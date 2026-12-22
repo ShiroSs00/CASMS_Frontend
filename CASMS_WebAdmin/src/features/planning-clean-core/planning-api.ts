@@ -325,6 +325,8 @@ export type CruiseDetail = {
   scopeCountry: string
   maxPassengers: number
   effectiveMaxPassengers: number
+  maxPassengersRaw?: number | null
+  effectiveMaxPassengersRaw?: number | null
   status: CruiseStatus
   saleControl: SaleControl
   saleState: SaleState
@@ -738,6 +740,7 @@ export const READINESS_GROUP_LABELS: Readonly<Record<string, string>> = {
 export const REVIEW_DECISION_LABELS: Readonly<Record<string, string>> = {
   SUBMITTED: 'Đã gửi phê duyệt',
   APPROVED: 'Đã phê duyệt kế hoạch',
+  RETURNED: 'Trả về chỉnh sửa',
   REJECTED: 'Trả lại bản nháp để chỉnh sửa',
   CANCELLED: 'Đã hủy kế hoạch',
 }
@@ -800,13 +803,15 @@ export function formatCountryLabel(code: string | null | undefined): string {
 export function formatBreakEvenStatusLabel(status: string | null | undefined): string {
   switch (status) {
     case 'ACHIEVABLE':
+    case 'REACHABLE':
       return 'Khả thi đạt mục tiêu'
     case 'INFEASIBLE':
+    case 'UNREACHABLE':
       return 'Không khả thi với cấu hình hiện tại'
     case 'INSUFFICIENT_DATA':
       return 'Chưa đủ dữ liệu giá hoặc chi phí'
     default:
-      return status || 'Chưa xác định'
+      return 'Chưa xác định'
   }
 }
 
@@ -968,34 +973,138 @@ function decodeReviewEvent(raw: unknown): CruiseReviewEventView | null {
   }
 }
 
+const LOCAL_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/
+const VALID_ROUTE_LEG_STATUSES = new Set(['DRAFT', 'CONFIRMED', 'RETIRED'])
+
+export function parseStrictLocalDate(
+  value: string | null | undefined,
+): { year: number; month: number; day: number; ymd: string } | null {
+  if (typeof value !== 'string') return null
+  const trimmed = value.trim()
+  const m = LOCAL_DATE_RE.exec(trimmed)
+  if (!m) return null
+  const year = Number(m[1])
+  const month = Number(m[2])
+  const day = Number(m[3])
+  if (month < 1 || month > 12 || day < 1 || day > 31) return null
+  const dt = new Date(Date.UTC(year, month - 1, day))
+  if (dt.getUTCFullYear() !== year || dt.getUTCMonth() !== month - 1 || dt.getUTCDate() !== day) {
+    return null
+  }
+  return { year, month, day, ymd: trimmed }
+}
+
+export function formatLocalDateVi(value: string | null | undefined): string {
+  if (value === null || value === undefined || value === '') return '—'
+  const parsed = parseStrictLocalDate(value)
+  if (!parsed) return 'Chưa xác minh'
+  return `${String(parsed.day).padStart(2, '0')}/${String(parsed.month).padStart(2, '0')}/${parsed.year}`
+}
+
+export function formatInstantVi24h(iso: string | null | undefined): string {
+  if (!iso || typeof iso !== 'string') return '—'
+  const ms = Date.parse(iso)
+  if (Number.isNaN(ms)) return 'Chưa xác minh'
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).formatToParts(new Date(ms))
+  const get = (t: string) => parts.find(p => p.type === t)?.value ?? ''
+  return `${get('hour')}:${get('minute')} ${get('day')}/${get('month')}/${get('year')}`
+}
+
+export function formatPlanningSourceVi(raw: string | null | undefined): { label: string; isSimulated: boolean } {
+  const trimmed = raw?.trim() ?? ''
+  if (!trimmed) return { label: 'Chưa ghi nhận nguồn', isSimulated: false }
+  const upper = trimmed.toUpperCase()
+  if (
+    upper.includes('DEMO_ESTIMATE') ||
+    upper.includes('SYNTHETIC') ||
+    upper.includes('SIMULATED_DEFAULT') ||
+    upper === 'SIMULATED'
+  ) {
+    return {
+      label: 'Dữ liệu mô phỏng để lập kế hoạch, chưa được xác nhận cho mục đích hàng hải.',
+      isSimulated: true,
+    }
+  }
+  return { label: trimmed, isSimulated: false }
+}
+
+function reqRouteStr(raw: Record<string, unknown>, key: string, code: string): string {
+  const v = raw[key]
+  if (typeof v !== 'string' || !v.trim()) malformed(code)
+  return v.trim()
+}
+
+function reqRouteInt(raw: Record<string, unknown>, key: string, min: number, code: string): number {
+  const v = raw[key]
+  if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < min) malformed(code)
+  return v
+}
+
 export function decodeRouteLeg(raw: unknown): RouteLegView {
   if (!isRecord(raw)) malformed('INVALID_ROUTE_LEG')
   const rawClass = optStr(raw, 'bufferClassification')
-  const bufferClassification: RouteLegBufferClassification =
-    rawClass === 'MANDATORY' ? 'MANDATORY' : 'OPTIONAL'
+  if (rawClass !== 'MANDATORY' && rawClass !== 'OPTIONAL') {
+    malformed('INVALID_ROUTE_LEG_BUFFER_CLASSIFICATION')
+  }
+  const rawStatus = optStr(raw, 'status')
+  if (!rawStatus || !VALID_ROUTE_LEG_STATUSES.has(rawStatus)) {
+    malformed('INVALID_ROUTE_LEG_STATUS')
+  }
+  const effectiveFrom = optStr(raw, 'effectiveFrom')
+  const effectiveTo = optStr(raw, 'effectiveTo')
+  if (effectiveFrom !== null && !parseStrictLocalDate(effectiveFrom)) {
+    malformed('INVALID_ROUTE_LEG_EFFECTIVE_FROM')
+  }
+  if (effectiveTo !== null && !parseStrictLocalDate(effectiveTo)) {
+    malformed('INVALID_ROUTE_LEG_EFFECTIVE_TO')
+  }
+  const rawDist = raw.distanceNauticalMiles
+  let distanceNauticalMiles: number | null = null
+  if (rawDist !== null && rawDist !== undefined) {
+    if (typeof rawDist !== 'number' || !Number.isFinite(rawDist) || rawDist < 0) {
+      malformed('INVALID_ROUTE_LEG_DISTANCE')
+    }
+    distanceNauticalMiles = rawDist
+  }
+  const rawOptReserve = raw.optionalReserveMinutes
+  let optionalReserveMinutes: number | null = null
+  if (rawOptReserve !== null && rawOptReserve !== undefined) {
+    if (typeof rawOptReserve !== 'number' || !Number.isSafeInteger(rawOptReserve) || rawOptReserve < 0) {
+      malformed('INVALID_ROUTE_LEG_OPTIONAL_RESERVE')
+    }
+    optionalReserveMinutes = rawOptReserve
+  }
   return {
-    id: str(raw, 'id'),
-    originPortId: str(raw, 'originPortId'),
-    originPortCode: str(raw, 'originPortCode'),
-    destinationPortId: str(raw, 'destinationPortId'),
-    destinationPortCode: str(raw, 'destinationPortCode'),
+    id: reqRouteStr(raw, 'id', 'INVALID_ROUTE_LEG_ID'),
+    originPortId: reqRouteStr(raw, 'originPortId', 'INVALID_ROUTE_LEG_ORIGIN_ID'),
+    originPortCode: reqRouteStr(raw, 'originPortCode', 'INVALID_ROUTE_LEG_ORIGIN_CODE'),
+    destinationPortId: reqRouteStr(raw, 'destinationPortId', 'INVALID_ROUTE_LEG_DEST_ID'),
+    destinationPortCode: reqRouteStr(raw, 'destinationPortCode', 'INVALID_ROUTE_LEG_DEST_CODE'),
     direction: optStr(raw, 'direction'),
     shipModelVersionId: optStr(raw, 'shipModelVersionId'),
     shipId: optStr(raw, 'shipId'),
-    version: num(raw, 'version', 1),
-    confirmedTravelMinutes: num(raw, 'confirmedTravelMinutes'),
-    planningBufferMinutes: num(raw, 'planningBufferMinutes'),
-    bufferClassification,
-    optionalReserveMinutes: optNum(raw, 'optionalReserveMinutes'),
-    requiredSailingMinutes: num(raw, 'requiredSailingMinutes'),
-    distanceNauticalMiles: optNum(raw, 'distanceNauticalMiles'),
-    effectiveFrom: optStr(raw, 'effectiveFrom'),
-    effectiveTo: optStr(raw, 'effectiveTo'),
-    status: str(raw, 'status', 'DRAFT'),
+    version: reqRouteInt(raw, 'version', 1, 'INVALID_ROUTE_LEG_VERSION'),
+    confirmedTravelMinutes: reqRouteInt(raw, 'confirmedTravelMinutes', 1, 'INVALID_ROUTE_LEG_TRAVEL_MINUTES'),
+    planningBufferMinutes: reqRouteInt(raw, 'planningBufferMinutes', 0, 'INVALID_ROUTE_LEG_PLANNING_BUFFER'),
+    bufferClassification: rawClass,
+    optionalReserveMinutes,
+    requiredSailingMinutes: reqRouteInt(raw, 'requiredSailingMinutes', 0, 'INVALID_ROUTE_LEG_REQUIRED_MINUTES'),
+    distanceNauticalMiles,
+    effectiveFrom,
+    effectiveTo,
+    status: rawStatus,
     sourceReference: optStr(raw, 'sourceReference'),
     confirmedByExternal: optStr(raw, 'confirmedByExternal'),
     confirmedAt: optStr(raw, 'confirmedAt'),
-    revision: num(raw, 'revision', 1),
+    revision: reqRouteInt(raw, 'revision', 1, 'INVALID_ROUTE_LEG_REVISION'),
   }
 }
 
@@ -1010,8 +1119,16 @@ export function isRouteLegEffectiveOnDate(
   dateYmd: string,
 ): boolean {
   if (!dateYmd) return true
-  if (leg.effectiveFrom && dateYmd < leg.effectiveFrom) return false
-  if (leg.effectiveTo && dateYmd > leg.effectiveTo) return false
+  const target = parseStrictLocalDate(dateYmd)
+  if (!target) return false
+  if (leg.effectiveFrom) {
+    const from = parseStrictLocalDate(leg.effectiveFrom)
+    if (!from || target.ymd < from.ymd) return false
+  }
+  if (leg.effectiveTo) {
+    const to = parseStrictLocalDate(leg.effectiveTo)
+    if (!to || target.ymd > to.ymd) return false
+  }
   return true
 }
 
@@ -1213,8 +1330,42 @@ export function decodeServicePackage(raw: unknown): ServicePackageView {
   }
 }
 
+const VALID_CRUISE_STATUSES = new Set<string>(['DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'])
+const VALID_SALE_CONTROLS = new Set<string>(['NOT_OPEN', 'OPEN', 'SUSPENDED', 'CLOSED'])
+const VALID_SALE_STATES = new Set<string>(['NOT_YET_OPEN', 'OPEN', 'CLOSED', 'SUSPENDED', 'SOLD_OUT'])
+
+function strictBoolField(obj: Record<string, unknown>, key: string, defaultValue = false): boolean {
+  const v = obj[key]
+  if (v === undefined || v === null) return defaultValue
+  if (typeof v === 'boolean') return v
+  malformed('INVALID_BOOLEAN_FIELD')
+}
+
+function strictOptNonNegInt(obj: Record<string, unknown>, key: string): number | null {
+  const v = obj[key]
+  if (v === undefined || v === null) return null
+  if (typeof v === 'number' && Number.isSafeInteger(v) && v >= 0) return v
+  malformed('INVALID_INTEGER_FIELD')
+}
+
 export function decodeCruiseDetail(raw: unknown): CruiseDetail {
   if (!isRecord(raw)) malformed('INVALID_CRUISE_DETAIL')
+  const rawStatus = typeof raw.status === 'string' ? raw.status.trim() : ''
+  if (!VALID_CRUISE_STATUSES.has(rawStatus)) malformed('INVALID_CRUISE_STATUS')
+  const rawSaleControl = raw.saleControl === undefined || raw.saleControl === null
+    ? 'NOT_OPEN'
+    : typeof raw.saleControl === 'string' ? raw.saleControl.trim() : ''
+  if (!VALID_SALE_CONTROLS.has(rawSaleControl)) malformed('INVALID_SALE_CONTROL')
+  const rawSaleState = raw.saleState === undefined || raw.saleState === null
+    ? 'NOT_YET_OPEN'
+    : typeof raw.saleState === 'string' ? raw.saleState.trim() : ''
+  if (!VALID_SALE_STATES.has(rawSaleState)) malformed('INVALID_SALE_STATE')
+  const rawRev = raw.revision
+  if (typeof rawRev !== 'number' || !Number.isSafeInteger(rawRev) || rawRev < 0) {
+    malformed('INVALID_CRUISE_REVISION')
+  }
+  const maxPaxRaw = strictOptNonNegInt(raw, 'maxPassengers')
+  const effMaxPaxRaw = strictOptNonNegInt(raw, 'effectiveMaxPassengers')
   return {
     id: str(raw, 'id'),
     code: str(raw, 'code'),
@@ -1228,16 +1379,18 @@ export function decodeCruiseDetail(raw: unknown): CruiseDetail {
     saleOpenAt: str(raw, 'saleOpenAt'),
     saleCloseAt: str(raw, 'saleCloseAt'),
     scopeCountry: str(raw, 'scopeCountry', 'VN'),
-    maxPassengers: num(raw, 'maxPassengers'),
-    effectiveMaxPassengers: num(raw, 'effectiveMaxPassengers'),
-    status: str(raw, 'status', 'DRAFT') as CruiseStatus,
-    saleControl: str(raw, 'saleControl', 'NOT_OPEN') as SaleControl,
-    saleState: str(raw, 'saleState', 'NOT_YET_OPEN') as SaleState,
-    publicDisplayEligible: Boolean(raw.publicDisplayEligible),
-    sellable: Boolean(raw.sellable),
-    transactionReady: Boolean(raw.transactionReady),
-    departureReady: Boolean(raw.departureReady),
-    revision: num(raw, 'revision', 1),
+    maxPassengers: maxPaxRaw ?? 0,
+    effectiveMaxPassengers: effMaxPaxRaw ?? 0,
+    maxPassengersRaw: maxPaxRaw,
+    effectiveMaxPassengersRaw: effMaxPaxRaw,
+    status: rawStatus as CruiseStatus,
+    saleControl: rawSaleControl as SaleControl,
+    saleState: rawSaleState as SaleState,
+    publicDisplayEligible: strictBoolField(raw, 'publicDisplayEligible'),
+    sellable: strictBoolField(raw, 'sellable'),
+    transactionReady: strictBoolField(raw, 'transactionReady'),
+    departureReady: strictBoolField(raw, 'departureReady'),
+    revision: rawRev,
     createdBy: optStr(raw, 'createdBy'),
     submittedBy: optStr(raw, 'submittedBy'),
     approvedBy: optStr(raw, 'approvedBy'),
@@ -1407,70 +1560,105 @@ export function decodeCruiseCost(raw: unknown): CruiseCostView {
   }
 }
 
-function decodeScenario(raw: unknown): OccupancyScenario | null {
-  if (!isRecord(raw)) return null
-  const mapNums = (v: unknown): Record<string, number> => {
-    if (!isRecord(v)) return {}
-    const out: Record<string, number> = {}
-    for (const [k, val] of Object.entries(v)) {
-      if (typeof val === 'number' && Number.isFinite(val)) out[k] = val
+function reqEconInt(
+  obj: Record<string, unknown>,
+  key: string,
+  code: string,
+  allowNegative = false,
+): number {
+  const v = obj[key]
+  if (typeof v !== 'number' || !Number.isSafeInteger(v) || (!allowNegative && v < 0)) {
+    malformed(code)
+  }
+  return v
+}
+
+function optEconInt(
+  obj: Record<string, unknown>,
+  key: string,
+  code: string,
+  allowNegative = false,
+): number | null {
+  const v = obj[key]
+  if (v === undefined || v === null) return null
+  if (typeof v !== 'number' || !Number.isSafeInteger(v) || (!allowNegative && v < 0)) {
+    malformed(code)
+  }
+  return v
+}
+
+function reqEconMap(v: unknown, code: string): Record<string, number> {
+  if (v === undefined || v === null) return {}
+  if (!isRecord(v)) malformed(code)
+  const out: Record<string, number> = {}
+  for (const [k, val] of Object.entries(v)) {
+    if (typeof val !== 'number' || !Number.isSafeInteger(val) || val < 0) {
+      malformed(code)
     }
-    return out
+    out[k] = val
+  }
+  return out
+}
+
+function decodeScenario(raw: unknown): OccupancyScenario | null {
+  if (raw === null || raw === undefined) return null
+  if (!isRecord(raw)) malformed('INVALID_ECONOMICS_SCENARIO')
+  const occ = raw.occupancyPercent
+  if (typeof occ !== 'number' || !Number.isFinite(occ) || occ < 0 || occ > 100) {
+    malformed('INVALID_ECONOMICS_OCCUPANCY')
   }
   return {
     label: str(raw, 'label'),
-    occupancyPercent: num(raw, 'occupancyPercent'),
-    passengers: num(raw, 'passengers'),
-    feasible: Boolean(raw.feasible),
-    roomAllocationByType: mapNums(raw.roomAllocationByType),
-    packageAllocation: mapNums(raw.packageAllocation),
-    projectedRoomRevenueVnd: num(raw, 'projectedRoomRevenueVnd'),
-    projectedGrossPackageVnd: num(raw, 'projectedGrossPackageVnd'),
-    projectedCommissionVnd: num(raw, 'projectedCommissionVnd'),
-    projectedSupplierPayableVnd: num(raw, 'projectedSupplierPayableVnd'),
-    projectedCompanyRevenueVnd: num(raw, 'projectedCompanyRevenueVnd'),
-    totalCostVnd: num(raw, 'totalCostVnd'),
-    projectedProfitVnd: num(raw, 'projectedProfitVnd'),
+    occupancyPercent: occ,
+    passengers: reqEconInt(raw, 'passengers', 'INVALID_ECONOMICS_PASSENGERS'),
+    feasible: strictBoolField(raw, 'feasible'),
+    roomAllocationByType: reqEconMap(raw.roomAllocationByType, 'INVALID_ECONOMICS_ROOM_ALLOC'),
+    packageAllocation: reqEconMap(raw.packageAllocation, 'INVALID_ECONOMICS_PKG_ALLOC'),
+    projectedRoomRevenueVnd: reqEconInt(raw, 'projectedRoomRevenueVnd', 'INVALID_ECONOMICS_ROOM_REV'),
+    projectedGrossPackageVnd: reqEconInt(raw, 'projectedGrossPackageVnd', 'INVALID_ECONOMICS_PKG_REV'),
+    projectedCommissionVnd: reqEconInt(raw, 'projectedCommissionVnd', 'INVALID_ECONOMICS_COMMISSION'),
+    projectedSupplierPayableVnd: reqEconInt(raw, 'projectedSupplierPayableVnd', 'INVALID_ECONOMICS_SUPPLIER_PAYABLE'),
+    projectedCompanyRevenueVnd: reqEconInt(raw, 'projectedCompanyRevenueVnd', 'INVALID_ECONOMICS_COMPANY_REV'),
+    totalCostVnd: reqEconInt(raw, 'totalCostVnd', 'INVALID_ECONOMICS_TOTAL_COST'),
+    projectedProfitVnd: reqEconInt(raw, 'projectedProfitVnd', 'INVALID_ECONOMICS_PROFIT', true),
     infeasibilityReason: optStr(raw, 'infeasibilityReason'),
   }
 }
 
 function decodeBreakEven(raw: unknown): BreakEvenResult | null {
-  if (!isRecord(raw)) return null
-  const mapNums = (v: unknown): Record<string, number> => {
-    if (!isRecord(v)) return {}
-    const out: Record<string, number> = {}
-    for (const [k, val] of Object.entries(v)) {
-      if (typeof val === 'number' && Number.isFinite(val)) out[k] = val
-    }
-    return out
-  }
+  if (raw === null || raw === undefined) return null
+  if (!isRecord(raw)) malformed('INVALID_ECONOMICS_BREAKEVEN')
   return {
     basis: str(raw, 'basis'),
-    targetProfitVnd: num(raw, 'targetProfitVnd'),
+    targetProfitVnd: reqEconInt(raw, 'targetProfitVnd', 'INVALID_BREAKEVEN_TARGET_PROFIT', true),
     feasibilityStatus: str(raw, 'feasibilityStatus'),
-    minimumPassengers: optNum(raw, 'minimumPassengers'),
-    roomAllocationByType: mapNums(raw.roomAllocationByType),
-    packageAllocation: mapNums(raw.packageAllocation),
-    projectedRoomRevenueVnd: optNum(raw, 'projectedRoomRevenueVnd'),
-    projectedCommissionVnd: optNum(raw, 'projectedCommissionVnd'),
-    totalCostVnd: optNum(raw, 'totalCostVnd'),
-    projectedProfitVnd: optNum(raw, 'projectedProfitVnd'),
+    minimumPassengers: optEconInt(raw, 'minimumPassengers', 'INVALID_BREAKEVEN_MIN_PAX'),
+    roomAllocationByType: reqEconMap(raw.roomAllocationByType, 'INVALID_BREAKEVEN_ROOM_ALLOC'),
+    packageAllocation: reqEconMap(raw.packageAllocation, 'INVALID_BREAKEVEN_PKG_ALLOC'),
+    projectedRoomRevenueVnd: optEconInt(raw, 'projectedRoomRevenueVnd', 'INVALID_BREAKEVEN_ROOM_REV'),
+    projectedCommissionVnd: optEconInt(raw, 'projectedCommissionVnd', 'INVALID_BREAKEVEN_COMMISSION'),
+    totalCostVnd: optEconInt(raw, 'totalCostVnd', 'INVALID_BREAKEVEN_TOTAL_COST'),
+    projectedProfitVnd: optEconInt(raw, 'projectedProfitVnd', 'INVALID_BREAKEVEN_PROFIT', true),
     reason: optStr(raw, 'reason'),
   }
 }
 
 export function decodeEconomicsReport(raw: unknown): CruiseEconomicsReport {
   if (!isRecord(raw)) malformed('INVALID_ECONOMICS')
+  const cruiseId = typeof raw.cruiseId === 'string' && raw.cruiseId.trim() ? raw.cruiseId.trim() : ''
+  if (!cruiseId) malformed('INVALID_ECONOMICS_CRUISE_ID')
+  if (raw.occupancyScenarios !== undefined && raw.occupancyScenarios !== null && !Array.isArray(raw.occupancyScenarios)) {
+    malformed('INVALID_ECONOMICS_SCENARIOS')
+  }
   return {
-    cruiseId: str(raw, 'cruiseId'),
-    effectiveMaxPassengers: num(raw, 'effectiveMaxPassengers'),
-    managementCostVnd: num(raw, 'managementCostVnd'),
-    operationCostVnd: num(raw, 'operationCostVnd'),
-    totalCostVnd: num(raw, 'totalCostVnd'),
-    actualRevenueVnd: optNum(raw, 'actualRevenueVnd'),
-    actualCostVnd: optNum(raw, 'actualCostVnd'),
-    actualProfitVnd: optNum(raw, 'actualProfitVnd'),
+    cruiseId,
+    effectiveMaxPassengers: reqEconInt(raw, 'effectiveMaxPassengers', 'INVALID_ECONOMICS_MAX_PAX'),
+    managementCostVnd: reqEconInt(raw, 'managementCostVnd', 'INVALID_ECONOMICS_MGMT_COST'),
+    operationCostVnd: reqEconInt(raw, 'operationCostVnd', 'INVALID_ECONOMICS_OPS_COST'),
+    totalCostVnd: reqEconInt(raw, 'totalCostVnd', 'INVALID_ECONOMICS_TOTAL_COST'),
+    actualRevenueVnd: optEconInt(raw, 'actualRevenueVnd', 'INVALID_ECONOMICS_ACTUAL_REV'),
+    actualCostVnd: optEconInt(raw, 'actualCostVnd', 'INVALID_ECONOMICS_ACTUAL_COST'),
+    actualProfitVnd: optEconInt(raw, 'actualProfitVnd', 'INVALID_ECONOMICS_ACTUAL_PROFIT', true),
     statedScenario: decodeScenario(raw.statedScenario),
     occupancyScenarios: Array.isArray(raw.occupancyScenarios)
       ? raw.occupancyScenarios.map(decodeScenario).filter((x): x is OccupancyScenario => x !== null)
@@ -1483,14 +1671,18 @@ export function decodeEconomicsReport(raw: unknown): CruiseEconomicsReport {
 
 export function decodeReadiness(raw: unknown): CruiseReadiness {
   if (!isRecord(raw)) malformed('INVALID_READINESS')
+  const rawSaleState = raw.saleState === undefined || raw.saleState === null
+    ? 'NOT_YET_OPEN'
+    : typeof raw.saleState === 'string' ? raw.saleState.trim() : ''
+  if (!VALID_SALE_STATES.has(rawSaleState)) malformed('INVALID_READINESS_SALE_STATE')
   return {
-    planningReady: Boolean(raw.planningReady),
-    approvalReady: Boolean(raw.approvalReady),
-    sellable: Boolean(raw.sellable),
-    publicDisplayEligible: Boolean(raw.publicDisplayEligible),
-    transactionReady: Boolean(raw.transactionReady),
-    departureReady: Boolean(raw.departureReady),
-    saleState: str(raw, 'saleState', 'NOT_YET_OPEN') as SaleState,
+    planningReady: strictBoolField(raw, 'planningReady'),
+    approvalReady: strictBoolField(raw, 'approvalReady'),
+    sellable: strictBoolField(raw, 'sellable'),
+    publicDisplayEligible: strictBoolField(raw, 'publicDisplayEligible'),
+    transactionReady: strictBoolField(raw, 'transactionReady'),
+    departureReady: strictBoolField(raw, 'departureReady'),
+    saleState: rawSaleState as SaleState,
     blockers: Array.isArray(raw.blockers)
       ? raw.blockers.filter(isRecord).map(b => ({
           entityId: optStr(b, 'entityId'),
@@ -1516,6 +1708,9 @@ export function decodeReadiness(raw: unknown): CruiseReadiness {
 export function listRouteLegs(params: {
   originPortId?: string
   destinationPortId?: string
+  shipId?: string
+  modelVersionId?: string
+  onDate?: string
   status?: string
   signal?: AbortSignal
   fetchImpl?: typeof fetch
@@ -1523,6 +1718,9 @@ export function listRouteLegs(params: {
   const query: Record<string, string | undefined> = {}
   if (params.originPortId) query.originPortId = params.originPortId
   if (params.destinationPortId) query.destinationPortId = params.destinationPortId
+  if (params.shipId) query.shipId = params.shipId
+  if (params.modelVersionId) query.modelVersionId = params.modelVersionId
+  if (params.onDate) query.onDate = params.onDate
   if (params.status) query.status = params.status
   return cleanCoreRequest({
     method: 'GET',
@@ -1530,7 +1728,10 @@ export function listRouteLegs(params: {
     auth: 'required',
     query,
     signal: params.signal,
-    decode: raw => (Array.isArray(raw) ? raw.map(decodeRouteLeg) : []),
+    decode: raw => {
+      if (!Array.isArray(raw)) malformed('INVALID_ROUTE_LEG_LIST')
+      return raw.map(decodeRouteLeg)
+    },
     fetchImpl: params.fetchImpl,
   })
 }
@@ -1769,7 +1970,10 @@ export function listCruises(params: { signal?: AbortSignal; fetchImpl?: typeof f
     path: '/cruises',
     auth: 'required',
     signal: params.signal,
-    decode: raw => (Array.isArray(raw) ? raw.map(decodeCruiseDetail) : []),
+    decode: raw => {
+      if (!Array.isArray(raw)) malformed('INVALID_CRUISE_LIST')
+      return raw.map(decodeCruiseDetail)
+    },
     fetchImpl: params.fetchImpl,
   })
 }
@@ -2100,7 +2304,25 @@ export function assignCruiseManager(params: {
     headers: formatIfMatchRevision(params.revision),
     body: { managerUserId: params.managerUserId, assignmentType: params.assignmentType },
     signal: params.signal,
-    decode: raw => (isRecord(raw) ? raw : {}),
+    decode: raw => {
+      if (!isRecord(raw)) malformed('INVALID_ASSIGNMENT_RESPONSE')
+      const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : ''
+      const managerUserId = typeof raw.managerUserId === 'string' && raw.managerUserId.trim() ? raw.managerUserId.trim() : ''
+      const assignmentType = typeof raw.assignmentType === 'string' && raw.assignmentType.trim() ? raw.assignmentType.trim() : ''
+      if (!id || !managerUserId || !assignmentType || typeof raw.active !== 'boolean') {
+        malformed('INVALID_ASSIGNMENT_RESPONSE')
+      }
+      return {
+        id,
+        cruiseId: str(raw, 'cruiseId', params.cruiseId),
+        managerUserId,
+        assignmentType,
+        active: raw.active,
+        assignedBy: optStr(raw, 'assignedBy'),
+        assignedAt: optStr(raw, 'assignedAt'),
+        revokedAt: optStr(raw, 'revokedAt'),
+      } as CruiseManagerView
+    },
     fetchImpl: params.fetchImpl,
   })
 }
@@ -2654,23 +2876,113 @@ export function listCruiseCabins(params: { cruiseId: string; signal?: AbortSigna
   })
 }
 
-export function putCruiseCabinPrices(params: {
+export class CabinPriceBatchError extends Error {
+  readonly verifiedIds: readonly string[]
+  readonly failedCabinTypeId: string
+  readonly failedPhase: 'put' | 'readback'
+  readonly status: number | null
+  readonly kind: string
+  readonly causeError: unknown
+
+  constructor(params: {
+    message: string
+    verifiedIds: readonly string[]
+    failedCabinTypeId: string
+    failedPhase: 'put' | 'readback'
+    status: number | null
+    kind: string
+    causeError: unknown
+  }) {
+    super(params.message)
+    this.name = 'CabinPriceBatchError'
+    this.verifiedIds = params.verifiedIds
+    this.failedCabinTypeId = params.failedCabinTypeId
+    this.failedPhase = params.failedPhase
+    this.status = params.status
+    this.kind = params.kind
+    this.causeError = params.causeError
+  }
+}
+
+export async function putCruiseCabinPrices(params: {
   cruiseId: string
-  prices: readonly { cabinTypeId: string; roomPriceVnd: number }[]
+  prices: readonly { cabinTypeId: string; roomPriceVnd: number; previousPriceVnd: number | null }[]
   revision: number
   signal?: AbortSignal
   fetchImpl?: typeof fetch
 }) {
-  return cleanCoreRequest({
-    method: 'PUT',
-    path: `/cruises/${params.cruiseId}/cabin-prices`,
-    auth: 'required',
-    headers: formatIfMatchRevision(params.revision),
-    body: params.prices,
-    signal: params.signal,
-    decode: decodeCruiseDetail,
-    fetchImpl: params.fetchImpl,
-  })
+  const rows = params.prices.map(row => ({ ...row }))
+  let revision = params.revision
+  if (!params.cruiseId || !Number.isSafeInteger(revision) || revision < 0 || !rows.length ||
+      new Set(rows.map(r => r.cabinTypeId)).size !== rows.length ||
+      rows.some(r => !r.cabinTypeId.trim() || !Number.isSafeInteger(r.roomPriceVnd) || r.roomPriceVnd <= 0)) {
+    malformed('INVALID_CABIN_PRICE_BATCH')
+  }
+  const path = `/cruises/${params.cruiseId}`
+  const shared = { auth: 'required' as const, signal: params.signal, fetchImpl: params.fetchImpl }
+  const verifiedIds: string[] = []
+  for (const [index, { cabinTypeId, roomPriceVnd }] of rows.entries()) {
+    params.signal?.throwIfAborted()
+    try {
+      await cleanCoreRequest({
+        ...shared, method: 'PUT', path: path + '/cabin-prices',
+        headers: formatIfMatchRevision(revision),
+        body: { cabinTypeId, roomPriceVnd },
+        decode(raw: unknown) {
+          if (!isRecord(raw) || raw.cabinTypeId !== cabinTypeId ||
+              raw.roomPriceVnd !== roomPriceVnd || raw.priceConfigured !== true) {
+            malformed('INVALID_PRICE_RECEIPT')
+          }
+          return raw
+        },
+      })
+    } catch (err) {
+      throw new CabinPriceBatchError({
+        message: err instanceof CleanCoreApiError ? err.message : 'Không thể lưu giá phòng.',
+        verifiedIds: [...verifiedIds],
+        failedCabinTypeId: cabinTypeId,
+        failedPhase: 'put',
+        status: err instanceof CleanCoreApiError ? err.status : null,
+        kind: err instanceof CleanCoreApiError ? err.kind : 'unknown',
+        causeError: err,
+      })
+    }
+    const previousRevision = revision
+    try {
+      revision = await cleanCoreRequest({
+        ...shared, method: 'GET', path,
+        decode(raw: unknown) {
+          if (!isRecord(raw) || raw.id !== params.cruiseId || raw.status !== 'DRAFT' ||
+              typeof raw.revision !== 'number' || !Number.isSafeInteger(raw.revision) ||
+              raw.revision <= previousRevision || !Array.isArray(raw.cabinTypes)) {
+            malformed('INVALID_PRICE_READBACK')
+          }
+          const types = raw.cabinTypes.filter(isRecord)
+          for (const [i, row] of rows.entries()) {
+            const matches = types.filter(t => t.cabinTypeId === row.cabinTypeId)
+            const expected = i <= index ? row.roomPriceVnd : row.previousPriceVnd
+            if (matches.length !== 1 || matches[0].roomPriceVnd !== expected ||
+                matches[0].priceConfigured !== (expected !== null) || matches[0].frozen === true) {
+              malformed('CABIN_PRICE_CHANGED')
+            }
+          }
+          return raw.revision
+        },
+      })
+    } catch (err) {
+      throw new CabinPriceBatchError({
+        message: err instanceof CleanCoreApiError ? err.message : 'Đã gửi lệnh lưu giá nhưng chưa đọc lại được dữ liệu xác minh.',
+        verifiedIds: [...verifiedIds],
+        failedCabinTypeId: cabinTypeId,
+        failedPhase: 'readback',
+        status: err instanceof CleanCoreApiError ? err.status : null,
+        kind: err instanceof CleanCoreApiError ? err.kind : 'unknown',
+        causeError: err,
+      })
+    }
+    verifiedIds.push(cabinTypeId)
+  }
+  return revision
 }
 
 export function listCruiseCosts(params: { cruiseId: string; signal?: AbortSignal; fetchImpl?: typeof fetch }) {

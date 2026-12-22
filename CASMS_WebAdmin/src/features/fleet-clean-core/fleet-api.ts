@@ -1393,6 +1393,11 @@ const SIMULATED_SPEED_SOURCES: Record<string, string> = {
 export function formatShipSpeedSourceLabel(source: string | null | undefined): string {
   if (!source || !source.trim()) return 'Chưa cấu hình'
   const normalized = source.trim().toUpperCase().replace(/[\s-]+/g, '_')
+  if (/^DEMO_ESTIMATE\b/i.test(source.trim())) {
+    return /standard conditions/i.test(source)
+      ? 'Ước tính trong điều kiện tiêu chuẩn (chưa chứng nhận)'
+      : SIMULATED_SPEED_SOURCES.DEMO_ESTIMATE
+  }
   return SIMULATED_SPEED_SOURCES[normalized] ?? source.trim()
 }
 
@@ -1683,6 +1688,58 @@ export function listPorts(params: { q?: string; page?: number; size?: number; si
     decode: raw => decodePage(raw, decodePort, 'INVALID_PORT_PAGE'),
     fetchImpl: params.fetchImpl,
   })
+}
+
+export async function listAllAuthorizedPorts(params: {
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+} = {}): Promise<readonly FleetPort[]> {
+  const PAGE_SIZE = 50
+  const MAX_PAGES = 10
+  const collected: FleetPort[] = []
+  const seenIds = new Set<string>()
+  let expectedTotal: number | null = null
+
+  for (let page = 0; page < MAX_PAGES; page += 1) {
+    if (params.signal?.aborted) {
+      throw new CleanCoreApiError({ message: 'Đã hủy tải danh mục cảng.', status: 0, kind: 'abort', code: 'ABORTED' })
+    }
+    const res = await listPorts({ page, size: PAGE_SIZE, signal: params.signal, fetchImpl: params.fetchImpl })
+    if (expectedTotal === null) {
+      expectedTotal = res.total
+    } else if (res.total !== expectedTotal) {
+      throw new CleanCoreApiError({
+        message: 'Danh mục cảng vừa thay đổi trong khi tải. Vui lòng thử tải lại.',
+        status: 502,
+        kind: 'malformed',
+        code: 'PORT_CATALOG_TOTAL_DRIFT',
+      })
+    }
+    if (page > 0 && res.items.length === 0 && collected.length < expectedTotal) {
+      throw new CleanCoreApiError({
+        message: 'Thiếu dữ liệu trang danh mục cảng. Vui lòng thử tải lại.',
+        status: 502,
+        kind: 'malformed',
+        code: 'PORT_CATALOG_INCOMPLETE',
+      })
+    }
+    for (const item of res.items) {
+      if (seenIds.has(item.id)) {
+        throw new CleanCoreApiError({
+          message: 'Phát hiện mã cảng bị trùng giữa các trang danh mục.',
+          status: 502,
+          kind: 'malformed',
+          code: 'PORT_CATALOG_DUPLICATE_ID',
+        })
+      }
+      seenIds.add(item.id)
+      collected.push(item)
+    }
+    if (collected.length >= expectedTotal || res.items.length < PAGE_SIZE) {
+      break
+    }
+  }
+  return collected
 }
 
 export function createPort(params: { code: string; name: string; countryCode: string; signal?: AbortSignal; fetchImpl?: typeof fetch }) {

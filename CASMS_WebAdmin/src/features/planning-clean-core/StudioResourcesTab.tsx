@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
   Badge,
   Button,
@@ -56,6 +56,14 @@ import styles from './PlanningWorkspace.module.css'
 export type PlanningCandidatePickerRenderer = (props: {
   selectedId: string | null
   onSelect: (candidate: { id: string; username: string }) => void
+  onSelectionInvalidated?: () => void
+}) => ReactNode
+
+export type OpsManagerPickerRenderer = (props: {
+  targetRole: 'CRUISE_MANAGER' | 'STAFF_MANAGER'
+  selectedId: string | null
+  onSelect: (candidate: { id: string; username: string; role: string }) => void
+  onSelectionInvalidated?: () => void
 }) => ReactNode
 
 export type EligibleCrewTeamOption = {
@@ -65,7 +73,7 @@ export type EligibleCrewTeamOption = {
   name: string
   teamType: TeamRole
   headcount: number
-  pricePerDayVnd: number
+  pricePerDayVnd: number | null
 }
 
 function isoToVnDatetimeLocal(iso: string | null | undefined): string {
@@ -115,6 +123,7 @@ export function StudioResourcesTab({
   programError,
   onReloadSection,
   renderAsmPicker,
+  renderOpsManagerPicker,
   onMutated,
 }: {
   mode: 'resources' | 'program'
@@ -136,14 +145,43 @@ export function StudioResourcesTab({
   programError?: string | null
   onReloadSection?: () => void
   renderAsmPicker?: PlanningCandidatePickerRenderer
+  renderOpsManagerPicker?: OpsManagerPickerRenderer
   onMutated: (feedback: string) => Promise<void>
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [conflictWindowIds, setConflictWindowIds] = useState<readonly string[]>([])
 
-  // ASM assignment
-  const [selectedAsm, setSelectedAsm] = useState<{ id: string; username: string } | null>(null)
+  // ASM & OPS manager assignments (scoped by cruise.id without setState in useEffect)
+  const [asmSelection, setAsmSelection] = useState<{ cruiseId: string; id: string; username: string } | null>(null)
+  const [opsAssignRole, setOpsAssignRole] = useState<'CRUISE_MANAGER' | 'STAFF_MANAGER'>('CRUISE_MANAGER')
+  const [opsSelection, setOpsSelection] = useState<{ cruiseId: string; id: string; username: string; role: string } | null>(null)
+  const [confirmAssignState, setConfirmAssignState] = useState<{
+    cruiseId: string
+    assignmentType: 'ACTIVITY_SERVICE_MANAGER' | 'CRUISE_MANAGER' | 'STAFF_MANAGER'
+    candidate: { id: string; username: string }
+    openedRev: number
+  } | null>(null)
+  const [assignSyncPending, setAssignSyncPending] = useState<{ cruiseId: string; message: string } | null>(null)
+  const [retryingAssignSync, setRetryingAssignSync] = useState(false)
+  const assignLockRef = useRef(false)
+
+  const selectedAsm = asmSelection?.cruiseId === cruise.id ? asmSelection : null
+  const selectedOpsCandidate = opsSelection?.cruiseId === cruise.id ? opsSelection : null
+  const confirmAssign = confirmAssignState?.cruiseId === cruise.id ? confirmAssignState : null
+  const activeAssignSyncPending = assignSyncPending?.cruiseId === cruise.id ? assignSyncPending : null
+
+  const clearAsmSelection = useCallback(() => {
+    setAsmSelection(null)
+    setConfirmAssignState(prev => (prev?.assignmentType === 'ACTIVITY_SERVICE_MANAGER' ? null : prev))
+  }, [])
+
+  const clearOpsSelection = useCallback(() => {
+    setOpsSelection(null)
+    setConfirmAssignState(prev =>
+      prev && (prev.assignmentType === 'CRUISE_MANAGER' || prev.assignmentType === 'STAFF_MANAGER') ? null : prev,
+    )
+  }, [])
 
   // Crew team assignment
   const [shipCrewTeamId, setShipCrewTeamId] = useState(
@@ -255,21 +293,61 @@ export function StudioResourcesTab({
   const shipCrewOptions = crewTeamOptions.filter(t => t.teamType === 'SHIP_CREW')
   const housekeepingOptions = crewTeamOptions.filter(t => t.teamType === 'HOUSEKEEPING_CREW')
 
-  async function handleAssignAsm() {
-    if (!selectedAsm || busy) return
+  async function executeConfirmedAssignment() {
+    if (!confirmAssign || assignLockRef.current || busy || activeAssignSyncPending) return
+    const { assignmentType, candidate, openedRev } = confirmAssign
+    if (!candidate.id?.trim() || openedRev !== cruise.revision) {
+      setError('Hồ sơ hoặc lựa chọn ứng viên đã thay đổi. Vui lòng chọn lại ứng viên hợp lệ.')
+      setConfirmAssignState(null)
+      return
+    }
+    const allowedForActor =
+      (actorMode === 'cm' && assignmentType === 'ACTIVITY_SERVICE_MANAGER' && canEditTeamsAndAssign)
+      || (actorMode === 'ops' && assignmentType === 'CRUISE_MANAGER' && cruise.status === 'DRAFT')
+      || (actorMode === 'ops' && assignmentType === 'STAFF_MANAGER' && cruise.status !== 'CANCELLED' && cruise.status !== 'COMPLETED')
+    if (!allowedForActor) {
+      setError('Vai trò phân công không hợp lệ với quyền hoặc trạng thái hiện tại của chuyến.')
+      setConfirmAssignState(null)
+      return
+    }
+    assignLockRef.current = true
     setBusy(true)
     setError(null)
     try {
       await assignCruiseManager({
         cruiseId: cruise.id,
-        managerUserId: selectedAsm.id,
-        assignmentType: 'ACTIVITY_SERVICE_MANAGER',
+        managerUserId: candidate.id,
+        assignmentType,
         revision: cruise.revision,
       })
-      await onMutated(`Đã phân công Quản lý hoạt động và dịch vụ (${selectedAsm.username}) phụ trách chương trình chuyến.`)
+      const roleLabel =
+        assignmentType === 'ACTIVITY_SERVICE_MANAGER'
+          ? 'Quản lý hoạt động và dịch vụ'
+          : assignmentType === 'CRUISE_MANAGER'
+            ? 'Quản lý chuyến du thuyền'
+            : 'Quản lý nhân sự chuyến'
+      setConfirmAssignState(null)
+      setAsmSelection(null)
+      setOpsSelection(null)
+      try {
+        await onMutated(`Đã phân công ${roleLabel} (${candidate.username}) cho chuyến ${cruise.code}.`)
+        setAssignSyncPending(null)
+      } catch {
+        setAssignSyncPending({
+          cruiseId: cruise.id,
+          message: `Đã gửi lệnh phân công ${roleLabel} (${candidate.username}), nhưng chưa tải lại được danh sách phân công mới nhất. Bấm "Thử lại đồng bộ" (chỉ đọc lại, không gửi lại lệnh phân công).`,
+        })
+      }
     } catch (err) {
-      setError(err instanceof CleanCoreApiError ? err.message : 'Không thể phân công nhân sự phụ trách.')
+      setConfirmAssignState(null)
+      if (err instanceof CleanCoreApiError && err.status === 409) {
+        setError(err.message || 'Phát sinh xung đột phân công hoặc tài khoản đã ngừng hoạt động. Hệ thống đang tải lại hồ sơ.')
+        onReloadSection?.()
+      } else {
+        setError(err instanceof CleanCoreApiError ? err.message : 'Không thể phân công nhân sự phụ trách.')
+      }
     } finally {
+      assignLockRef.current = false
       setBusy(false)
     }
   }
@@ -687,30 +765,206 @@ export function StudioResourcesTab({
       {error && <Notice tone="error" title="Thao tác chưa hoàn tất">{error}</Notice>}
 
       {/* PL-08: Assignment & Rental Teams (Resources workspace only) */}
-      {mode === 'resources' && (
+      {mode === 'resources' && (() => {
+        const activeCmAssignment = assignments.find(a => a.assignmentType === 'CRUISE_MANAGER' && a.active) ?? null
+        const activeStaffAssignment = assignments.find(a => a.assignmentType === 'STAFF_MANAGER' && a.active) ?? null
+        const canOpsAssignCm = actorMode === 'ops' && cruise.status === 'DRAFT'
+        const canOpsAssignStaff = actorMode === 'ops' && cruise.status !== 'CANCELLED' && cruise.status !== 'COMPLETED'
+        const effectiveOpsRole: 'CRUISE_MANAGER' | 'STAFF_MANAGER' =
+          opsAssignRole === 'CRUISE_MANAGER' && !canOpsAssignCm ? 'STAFF_MANAGER' : opsAssignRole
+
+        return (
       <Panel title="Phân công phụ trách & đội ngũ thuê ngoài">
         <div className={styles.stack}>
-          <div>
-            <strong>Phân công điều phối dịch vụ & hoạt động: </strong>
-            {activeAsmAssignment ? (
-              <Badge label="Đã phân công Quản lý hoạt động & dịch vụ" tone="success" />
-            ) : (
-              <Badge label="Chưa phân công" tone="warning" />
-            )}
+          <div className={styles.actionRow} style={{ flexWrap: 'wrap', gap: 10 }}>
+            <span>
+              <strong>Quản lý chuyến: </strong>
+              {activeCmAssignment ? <Badge label="Đã phân công" tone="success" /> : <Badge label="Chưa phân công" tone="warning" />}
+            </span>
+            <span>
+              <strong>Quản lý hoạt động & dịch vụ: </strong>
+              {activeAsmAssignment ? <Badge label="Đã phân công" tone="success" /> : <Badge label="Chưa phân công" tone="warning" />}
+            </span>
+            <span>
+              <strong>Quản lý nhân sự chuyến: </strong>
+              {activeStaffAssignment ? <Badge label="Đã phân công" tone="success" /> : <Badge label="Chưa phân công" tone="neutral" />}
+            </span>
           </div>
+
+          {activeAssignSyncPending && (
+            <Notice tone="warning" title="Đã ghi nhận phân công nhưng chưa đồng bộ danh sách">
+              <div>{activeAssignSyncPending.message}</div>
+              <div style={{ marginTop: 8 }}>
+                <Button
+                  type="button"
+                  tone="secondary"
+                  size="compact"
+                  autoWidth
+                  busy={retryingAssignSync}
+                  onClick={async () => {
+                    if (retryingAssignSync) return
+                    setRetryingAssignSync(true)
+                    try {
+                      await onMutated('Đã đồng bộ lại danh sách phân công từ máy chủ.')
+                      setAssignSyncPending(null)
+                    } catch {
+                      // Keep pending lock until GET succeeds
+                    } finally {
+                      setRetryingAssignSync(false)
+                    }
+                  }}
+                >
+                  Thử lại đồng bộ
+                </Button>
+              </div>
+            </Notice>
+          )}
+
           {canEditTeamsAndAssign && renderAsmPicker && (
             <div className={styles.stack}>
               {renderAsmPicker({
                 selectedId: selectedAsm?.id ?? null,
-                onSelect: setSelectedAsm,
+                onSelect: c => setAsmSelection({ cruiseId: cruise.id, ...c }),
+                onSelectionInvalidated: clearAsmSelection,
               })}
               <div className={styles.actionRow}>
-                <Button type="button" tone="primary" size="compact" autoWidth disabled={!selectedAsm || busy} onClick={() => void handleAssignAsm()}>
+                <Button
+                  type="button"
+                  tone="primary"
+                  size="compact"
+                  autoWidth
+                  disabled={!selectedAsm || busy || Boolean(activeAssignSyncPending)}
+                  onClick={() => {
+                    if (selectedAsm && !activeAssignSyncPending) {
+                      setConfirmAssignState({
+                        cruiseId: cruise.id,
+                        assignmentType: 'ACTIVITY_SERVICE_MANAGER',
+                        candidate: selectedAsm,
+                        openedRev: cruise.revision,
+                      })
+                    }
+                  }}
+                >
                   Phân công Quản lý hoạt động & dịch vụ
                 </Button>
               </div>
             </div>
           )}
+
+          {actorMode === 'ops' && renderOpsManagerPicker && (canOpsAssignCm || canOpsAssignStaff) && (
+            <div className={styles.readinessCard}>
+              <div className={styles.stack} style={{ gap: 10 }}>
+                <div className={styles.cardHeaderRow}>
+                  <strong>Bàn giao & phân công quản lý chuyến (Quản lý vận hành)</strong>
+                  <div className={styles.actionRow}>
+                    {canOpsAssignCm && (
+                      <Button
+                        type="button"
+                        tone={effectiveOpsRole === 'CRUISE_MANAGER' ? 'primary' : 'secondary'}
+                        size="compact"
+                        autoWidth
+                        disabled={Boolean(activeAssignSyncPending)}
+                        onClick={() => { setOpsAssignRole('CRUISE_MANAGER'); clearOpsSelection() }}
+                      >
+                        Quản lý chuyến (Bản nháp)
+                      </Button>
+                    )}
+                    {canOpsAssignStaff && (
+                      <Button
+                        type="button"
+                        tone={effectiveOpsRole === 'STAFF_MANAGER' ? 'primary' : 'secondary'}
+                        size="compact"
+                        autoWidth
+                        disabled={Boolean(activeAssignSyncPending)}
+                        onClick={() => { setOpsAssignRole('STAFF_MANAGER'); clearOpsSelection() }}
+                      >
+                        Quản lý nhân sự chuyến
+                      </Button>
+                    )}
+                  </div>
+                </div>
+                {renderOpsManagerPicker({
+                  targetRole: effectiveOpsRole,
+                  selectedId: selectedOpsCandidate?.id ?? null,
+                  onSelect: c => {
+                    if (c.role === effectiveOpsRole) setOpsSelection({ cruiseId: cruise.id, ...c })
+                  },
+                  onSelectionInvalidated: clearOpsSelection,
+                })}
+                <div className={styles.actionRow}>
+                  <Button
+                    type="button"
+                    tone="primary"
+                    size="compact"
+                    autoWidth
+                    disabled={!selectedOpsCandidate || selectedOpsCandidate.role !== effectiveOpsRole || busy || Boolean(activeAssignSyncPending)}
+                    onClick={() => {
+                      if (selectedOpsCandidate && selectedOpsCandidate.role === effectiveOpsRole && !activeAssignSyncPending) {
+                        setConfirmAssignState({
+                          cruiseId: cruise.id,
+                          assignmentType: effectiveOpsRole,
+                          candidate: { id: selectedOpsCandidate.id, username: selectedOpsCandidate.username },
+                          openedRev: cruise.revision,
+                        })
+                      }
+                    }}
+                  >
+                    {effectiveOpsRole === 'CRUISE_MANAGER' ? 'Xác nhận bàn giao Quản lý chuyến' : 'Xác nhận phân công Quản lý nhân sự'}
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {confirmAssign && (() => {
+            const existing = assignments.find(a => a.assignmentType === confirmAssign.assignmentType && a.active) ?? null
+            const roleLabel =
+              confirmAssign.assignmentType === 'ACTIVITY_SERVICE_MANAGER'
+                ? 'Quản lý hoạt động và dịch vụ'
+                : confirmAssign.assignmentType === 'CRUISE_MANAGER'
+                  ? 'Quản lý chuyến du thuyền'
+                  : 'Quản lý nhân sự chuyến'
+            const stale = confirmAssign.openedRev !== cruise.revision
+            return (
+              <Modal
+                title={`Xác nhận phân công ${roleLabel}`}
+                onClose={() => { if (!busy) setConfirmAssignState(null) }}
+                busy={busy}
+                footer={
+                  <div className={styles.modalFooter}>
+                    <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => setConfirmAssignState(null)}>
+                      Hủy
+                    </Button>
+                    <Button type="button" tone="primary" autoWidth busy={busy} disabled={stale} onClick={() => void executeConfirmedAssignment()}>
+                      Xác nhận phân công
+                    </Button>
+                  </div>
+                }
+              >
+                <div className={styles.stack} style={{ gap: 8 }}>
+                  <p style={{ margin: 0 }}>
+                    Chuyến: <strong>{cruise.title}</strong> ({cruise.code}) · Phiên bản #{cruise.revision}
+                  </p>
+                  <p style={{ margin: 0 }}>
+                    Vai trò: <strong>{roleLabel}</strong>
+                  </p>
+                  <p style={{ margin: 0 }}>
+                    Người nhận phân công: <strong>{confirmAssign.candidate.username}</strong>
+                  </p>
+                  <p className={styles.metaText} style={{ margin: 0 }}>
+                    {existing
+                      ? 'Chuyến hiện đã có người phụ trách vai trò này. Khi xác nhận, phân công trước đó sẽ tự động kết thúc và quyền chỉnh sửa của người cũ sẽ được cập nhật.'
+                      : 'Chuyến chưa có người phụ trách vai trò này. Xác nhận sẽ kích hoạt phân công mới.'}
+                  </p>
+                  {stale && (
+                    <Notice tone="error" title="Hồ sơ đã thay đổi phiên bản">
+                      Vui lòng đóng hộp thoại và kiểm tra lại hồ sơ chuyến trước khi phân công.
+                    </Notice>
+                  )}
+                </div>
+              </Modal>
+            )
+          })()}
 
           {cruise.teams.length > 0 && (
             <DataTable
@@ -751,7 +1005,7 @@ export function StudioResourcesTab({
                   <select id="team-ship" value={shipCrewTeamId} onChange={e => setShipCrewTeamId(e.target.value)}>
                     <option value="">— Chọn đội thuyền viên —</option>
                     {shipCrewOptions.map(t => (
-                      <option key={t.id} value={t.id}>{t.name} ({t.headcount} người · {formatVndAmount(t.pricePerDayVnd)}/ngày)</option>
+                      <option key={t.id} value={t.id}>{t.name} ({t.headcount} người · {t.pricePerDayVnd === null ? 'Chưa công bố giá' : `${formatVndAmount(t.pricePerDayVnd)}/ngày`})</option>
                     ))}
                   </select>
                 </Field>
@@ -759,7 +1013,7 @@ export function StudioResourcesTab({
                   <select id="team-hk" value={housekeepingTeamId} onChange={e => setHousekeepingTeamId(e.target.value)}>
                     <option value="">— Chọn đội buồng phòng —</option>
                     {housekeepingOptions.map(t => (
-                      <option key={t.id} value={t.id}>{t.name} ({t.headcount} người · {formatVndAmount(t.pricePerDayVnd)}/ngày)</option>
+                      <option key={t.id} value={t.id}>{t.name} ({t.headcount} người · {t.pricePerDayVnd === null ? 'Chưa công bố giá' : `${formatVndAmount(t.pricePerDayVnd)}/ngày`})</option>
                     ))}
                   </select>
                 </Field>
@@ -771,7 +1025,8 @@ export function StudioResourcesTab({
           )}
         </div>
       </Panel>
-      )}
+        )
+      })()}
 
       {/* TASK 02 & TASK 03: Program-first Activity Workspace */}
       {mode === 'program' && programError && (

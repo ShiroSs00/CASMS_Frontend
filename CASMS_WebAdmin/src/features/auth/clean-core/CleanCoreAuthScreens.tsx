@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router'
-import { Badge, BrandLogo, Button, Field, Notice, PageHeader, Panel } from '@/shared/ui'
+import { Badge, Icon, BrandLogo, Button, Field, Notice, PageHeader, Panel } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import { useCleanCoreAuth } from './clean-core-auth-context'
 import {
@@ -103,13 +103,14 @@ export function CleanCoreLoginPage() {
               />
               <Button
                 type="button"
-                tone="secondary"
+                tone="text"
                 autoWidth
+                disabled={submitting}
                 aria-pressed={showPassword}
                 onClick={() => setShowPassword(v => !v)}
                 aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
               >
-                {showPassword ? 'Ẩn' : 'Hiện'}
+                <Icon name={showPassword ? 'eyeOff' : 'eye'} size={20} />
               </Button>
             </div>
           </Field>
@@ -199,13 +200,14 @@ export function CleanCoreActivatePage() {
               />
               <Button
                 type="button"
-                tone="secondary"
+                tone="text"
                 autoWidth
+                disabled={submitting}
                 aria-pressed={showPassword}
                 onClick={() => setShowPassword(v => !v)}
                 aria-label={showPassword ? 'Ẩn mật khẩu mới' : 'Hiện mật khẩu mới'}
               >
-                {showPassword ? 'Ẩn' : 'Hiện'}
+                <Icon name={showPassword ? 'eyeOff' : 'eye'} size={20} />
               </Button>
             </div>
           </Field>

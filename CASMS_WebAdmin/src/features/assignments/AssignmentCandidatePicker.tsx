@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   Badge,
   Button,
@@ -25,17 +25,19 @@ export type AssignmentCandidatePickerProps = {
   allowedRoles: readonly AssignmentTargetRole[]
   selectedId?: string | null
   onSelect?: (candidate: AssignmentCandidate) => void
+  onSelectionInvalidated?: () => void
   pageSize?: number
 }
 
 /**
- * Reusable scoped candidate lookup component (P01-D).
- * Designed for direct reuse in P02 (ship manager handoff) and P03 (cruise manager / ASM / staff assignment).
+ * Reusable scoped candidate lookup component (P01-D / R4.1-04).
+ * Enforces strict role match, sequence guard against stale responses, and locks rows while loading.
  */
 export function AssignmentCandidatePicker({
   allowedRoles,
   selectedId = null,
   onSelect,
+  onSelectionInvalidated,
   pageSize = DEFAULT_PAGE_SIZE,
 }: AssignmentCandidatePickerProps) {
   const initialRole = allowedRoles[0] ?? null
@@ -48,6 +50,7 @@ export function AssignmentCandidatePicker({
   const [data, setData] = useState<AssignmentCandidatePage | null>(null)
   const [settledKey, setSettledKey] = useState<string>('')
   const [error, setError] = useState<string | null>(null)
+  const requestSeqRef = useRef(0)
 
   const activeRole =
     selectedRole && allowedRoles.includes(selectedRole) ? selectedRole : allowedRoles[0] ?? null
@@ -57,6 +60,7 @@ export function AssignmentCandidatePicker({
 
   useEffect(() => {
     if (!activeRole) return
+    const seq = ++requestSeqRef.current
     const controller = new AbortController()
     listAssignmentCandidates({
       role: activeRole,
@@ -66,24 +70,25 @@ export function AssignmentCandidatePicker({
       signal: controller.signal,
     })
       .then(result => {
-        if (!controller.signal.aborted) {
-          setData(result)
-          setError(null)
-          setSettledKey(requestKey)
-        }
+        if (controller.signal.aborted || seq !== requestSeqRef.current) return
+        setData(result)
+        setError(null)
+        setSettledKey(requestKey)
       })
       .catch(err => {
-        if (controller.signal.aborted) return
+        if (controller.signal.aborted || seq !== requestSeqRef.current) return
         if (err instanceof CleanCoreApiError && err.kind === 'abort') return
+        setData(null)
         setError(
           err instanceof CleanCoreApiError
             ? err.message
             : 'Không thể tải danh sách ứng viên phân công.',
         )
         setSettledKey(requestKey)
+        onSelectionInvalidated?.()
       })
     return () => controller.abort()
-  }, [activeRole, appliedQuery, page, pageSize, requestKey])
+  }, [activeRole, appliedQuery, page, pageSize, requestKey, onSelectionInvalidated])
 
   if (!activeRole) {
     return (
@@ -97,12 +102,29 @@ export function AssignmentCandidatePicker({
     event.preventDefault()
     setPage(0)
     setAppliedQuery(draftQuery)
+    onSelectionInvalidated?.()
   }
 
   function handleReset() {
     setDraftQuery('')
     setAppliedQuery('')
     setPage(0)
+    onSelectionInvalidated?.()
+  }
+
+  function handleSelectCandidate(candidate: AssignmentCandidate) {
+    if (loading || !onSelect) return
+    if (!candidate.eligible || candidate.role !== activeRole) {
+      setError('Danh sách nhân sự chưa khớp vai trò đã chọn. Vui lòng tải lại.')
+      onSelectionInvalidated?.()
+      return
+    }
+    if (!data?.items.some(item => item.id === candidate.id && item.role === activeRole && item.eligible)) {
+      setError('Lựa chọn không còn nằm trong danh sách hợp lệ. Vui lòng chọn lại.')
+      onSelectionInvalidated?.()
+      return
+    }
+    onSelect(candidate)
   }
 
   const total = data?.total ?? 0
@@ -115,12 +137,12 @@ export function AssignmentCandidatePicker({
         onSubmit={handleSubmit}
         actions={
           <>
-            <Button type="submit" tone="secondary" autoWidth>
+            <Button type="submit" tone="secondary" autoWidth disabled={loading}>
               Tìm kiếm
             </Button>
-            {appliedQuery && (
+            {(appliedQuery || draftQuery) && (
               <Button type="button" tone="text" autoWidth onClick={handleReset}>
-                Xóa từ khóa
+                Đặt lại
               </Button>
             )}
           </>
@@ -130,10 +152,13 @@ export function AssignmentCandidatePicker({
           <Field htmlFor="cc-candidate-role" label="Vai trò cần tìm">
             <select
               id="cc-candidate-role"
+              style={{ minWidth: 'min(260px, 100%)' }}
               value={activeRole}
               onChange={e => {
                 setSelectedRole(e.target.value as AssignmentTargetRole)
                 setPage(0)
+                setError(null)
+                onSelectionInvalidated?.()
               }}
             >
               {allowedRoles.map(role => (
@@ -147,6 +172,7 @@ export function AssignmentCandidatePicker({
           <Field htmlFor="cc-candidate-role-readonly" label="Vai trò cần tìm">
             <input
               id="cc-candidate-role-readonly"
+              style={{ minWidth: 'min(260px, 100%)' }}
               type="text"
               readOnly
               value={CLEAN_CORE_ROLE_LABELS[activeRole]}
@@ -181,7 +207,7 @@ export function AssignmentCandidatePicker({
           title={
             appliedQuery
               ? 'Không tìm thấy ứng viên phù hợp từ khóa'
-              : 'Chưa có ứng viên đủ điều kiện cho vai trò này'
+              : 'Chưa có ứng viên phù hợp vai trò này'
           }
         >
           {appliedQuery && (
@@ -194,21 +220,23 @@ export function AssignmentCandidatePicker({
         </Empty>
       )}
 
-      {data && data.items.length > 0 && (
+      {!error && data && data.items.length > 0 && (
         <>
           <DataTable
             label="Danh sách ứng viên phân công"
-            headers={onSelect ? ['Tên đăng nhập', 'Vai trò', 'Điều kiện', ''] : ['Tên đăng nhập', 'Vai trò', 'Điều kiện']}
+            headers={onSelect ? ['Tên đăng nhập', 'Vai trò', 'Trạng thái vai trò', ''] : ['Tên đăng nhập', 'Vai trò', 'Trạng thái vai trò']}
           >
             {data.items.map(candidate => {
               const isSelected = selectedId === candidate.id
+              const roleMatched = candidate.role === activeRole
+              const selectable = candidate.eligible && roleMatched && !loading
               return (
                 <tr key={candidate.id}>
                   <td><strong>{candidate.username}</strong></td>
-                  <td>{CLEAN_CORE_ROLE_LABELS[candidate.role]}</td>
+                  <td style={{ whiteSpace: 'normal', minWidth: '180px' }}>{CLEAN_CORE_ROLE_LABELS[candidate.role]}</td>
                   <td>
                     <Badge
-                      label={candidate.eligible ? 'Đủ điều kiện' : 'Chưa đủ điều kiện'}
+                      label={candidate.eligible ? 'Phù hợp vai trò' : 'Không đủ điều kiện'}
                       tone={candidate.eligible ? 'success' : 'warning'}
                     />
                   </td>
@@ -219,10 +247,11 @@ export function AssignmentCandidatePicker({
                         tone={isSelected ? 'primary' : 'secondary'}
                         size="compact"
                         autoWidth
-                        disabled={!candidate.eligible}
-                        onClick={() => onSelect(candidate)}
+                        aria-pressed={isSelected}
+                        disabled={!selectable}
+                        onClick={() => handleSelectCandidate(candidate)}
                       >
-                        {isSelected ? 'Đã chọn' : 'Chọn ứng viên'}
+                        {isSelected ? '✓ Đã chọn' : 'Chọn ứng viên'}
                       </Button>
                     </td>
                   )}
@@ -241,7 +270,10 @@ export function AssignmentCandidatePicker({
                 size="compact"
                 autoWidth
                 disabled={page <= 0 || loading}
-                onClick={() => setPage(p => Math.max(0, p - 1))}
+                onClick={() => {
+                  setPage(p => Math.max(0, p - 1))
+                  onSelectionInvalidated?.()
+                }}
               >
                 Trang trước
               </Button>
@@ -254,7 +286,10 @@ export function AssignmentCandidatePicker({
                 size="compact"
                 autoWidth
                 disabled={page + 1 >= totalPages || loading}
-                onClick={() => setPage(p => p + 1)}
+                onClick={() => {
+                  setPage(p => p + 1)
+                  onSelectionInvalidated?.()
+                }}
               >
                 Trang sau
               </Button>

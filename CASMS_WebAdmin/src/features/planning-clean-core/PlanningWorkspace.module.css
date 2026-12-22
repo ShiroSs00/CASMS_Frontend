@@ -357,3 +357,24 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* R4.1-04: Responsive desktop table vs mobile compact cards for CruisesListPage */
+.desktopTableOnly {
+  display: block;
+}
+
+.mobileCardList {
+  display: none;
+  flex-direction: column;
+  gap: 10px;
+}
+
+@media (max-width: 640px) {
+  .desktopTableOnly {
+    display: none;
+  }
+
+  .mobileCardList {
+    display: flex;
+  }
+}

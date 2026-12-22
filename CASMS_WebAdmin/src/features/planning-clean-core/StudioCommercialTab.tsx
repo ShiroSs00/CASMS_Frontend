@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   Badge,
   Button,
@@ -12,6 +12,7 @@ import {
 } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import {
+  CabinPriceBatchError,
   COST_GROUP_LABELS,
   COST_TYPE_LABELS,
   createCruiseCost,
@@ -35,6 +36,43 @@ import {
 } from './planning-api'
 import styles from './PlanningWorkspace.module.css'
 
+function quantityError(value: string, max = Number.MAX_SAFE_INTEGER) {
+  if (value === '') return undefined
+  if (!/^[0-9]+$/.test(value) || !Number.isSafeInteger(Number(value))) {
+    return 'Chỉ nhập số nguyên không âm, không dùng dấu phân cách.'
+  }
+  return Number(value) > max ? `Vượt tồn kho ${Number(value) - max} phòng (chỉ còn ${max} phòng thuộc hạng này).` : undefined
+}
+
+function scenarioReason(reason: string | null, offeringById?: Map<string, CruiseOfferingView>) {
+  const reasons: Record<string, string> = {
+    ROOMS_EXCEED_INVENTORY: 'Số phòng vượt quá số còn trống. Giảm số phòng hoặc thay đổi hạng.',
+    CABIN_TYPE_NOT_FOUND_OR_UNPRICED: 'Hạng phòng không còn khả dụng hoặc chưa có giá.',
+    PACKAGE_NOT_FOUND: 'Không tìm thấy gói đã chọn. Kiểm tra lại danh sách gói.',
+    PACKAGE_ALLOCATION_REQUIRED: 'Hãy phân bổ số khách theo gói dịch vụ.',
+    PASSENGERS_EXCEED_CAPACITY: 'Số khách vượt sức chứa của phòng hoặc tàu. Kiểm tra cả hai giới hạn.',
+    PASSENGERS_BELOW_MIN_OCCUPANCY: 'Số khách thấp hơn mức tối thiểu của các phòng đã chọn.',
+    OFFERING_CAPACITY_EXCEEDED: 'Số khách vượt sức phục vụ của dịch vụ. Điều chỉnh số khách theo gói.',
+    NO_FEASIBLE_ALLOCATION: 'Không có cách phân bổ phù hợp với công suất này.',
+    OCCUPANCY_INFEASIBLE_FOR_CABIN_LIMITS: 'Cơ cấu khách không phù hợp giới hạn từng phòng.',
+    COST_INCOMPLETE: 'Cần bổ sung chi phí trước khi xác định lợi nhuận.',
+    MANAGEMENT_COST_MISSING: 'Thiếu chi phí quản lý.',
+    OPERATION_COST_MISSING: 'Thiếu chi phí vận hành.',
+    CABIN_TYPE_PRICE_MISSING: 'Có hạng phòng chưa được định giá.',
+    NO_PRICED_CABINS_AVAILABLE: 'Chưa có phòng khả dụng đã định giá.',
+    EFFECTIVE_CAPACITY_ZERO: 'Chưa có sức chứa khả dụng.',
+    TARGET_PROFIT_UNREACHABLE_WITHIN_CAPACITY: 'Không thể đạt lợi nhuận mục tiêu trong giới hạn sức chứa hiện tại.',
+  }
+  const raw = (reason ?? '').trim()
+  const [code, entityId] = raw.split(':')
+  if (code === 'OFFERING_CAPACITY_EXCEEDED' && entityId && offeringById) {
+    const off = offeringById.get(entityId)
+    if (off) return `Số khách vượt sức phục vụ của dịch vụ "${off.offeringName}". Điều chỉnh số khách theo gói.`
+  }
+  if (Object.prototype.hasOwnProperty.call(reasons, code)) return reasons[code]
+  return 'Kiểm tra lại cơ cấu phòng và số khách từng gói trước khi tính lại.'
+}
+
 export function StudioCommercialTab({
   mode,
   cruise,
@@ -43,6 +81,7 @@ export function StudioCommercialTab({
   costs,
   canEditPackages,
   canEditPricingAndCosts,
+  onReloadDetail,
   onMutated,
 }: {
   mode: 'packages' | 'pricing-economics'
@@ -52,6 +91,7 @@ export function StudioCommercialTab({
   costs: readonly CruiseCostView[]
   canEditPackages: boolean
   canEditPricingAndCosts: boolean
+  onReloadDetail?: () => Promise<CruiseDetail | null>
   onMutated: (feedback: string) => Promise<void>
 }) {
   const [busy, setBusy] = useState(false)
@@ -85,6 +125,29 @@ export function StudioCommercialTab({
   const [scenarioPax, setScenarioPax] = useState<Record<string, string>>({})
   const [econReport, setEconReport] = useState<CruiseEconomicsReport | null>(null)
   const [econStale, setEconStale] = useState(false)
+  const [deletePriceTarget, setDeletePriceTarget] = useState<{ cabinTypeId: string; cabinTypeName: string } | null>(null)
+  const [priceSyncPending, setPriceSyncPending] = useState<{
+    cruiseId: string
+    message: string
+    statuses: Record<string, 'VERIFIED' | 'UNKNOWN' | 'REJECTED' | 'NOT_SENT'>
+    originalPrices: Record<string, number | null>
+    reconciled: boolean
+  } | null>(null)
+  const [reconcilingPrices, setReconcilingPrices] = useState(false)
+  const [savingPricesState, setSavingPricesState] = useState(false)
+  const econSeqRef = useRef(0)
+  const econAbortRef = useRef<AbortController | null>(null)
+  const priceAbortRef = useRef<AbortController | null>(null)
+
+  const activePriceSyncPending = priceSyncPending?.cruiseId === cruise.id ? priceSyncPending : null
+  const priceWritesLocked = Boolean(activePriceSyncPending && !activePriceSyncPending.reconciled)
+
+  useEffect(() => {
+    return () => {
+      priceAbortRef.current?.abort()
+      econAbortRef.current?.abort()
+    }
+  }, [cruise.id])
 
   const commercialOfferings = offerings.filter(o => o.sourceKind === 'COMMERCIAL')
   const offeringById = new Map(offerings.map(o => [o.id, o]))
@@ -154,13 +217,17 @@ export function StudioCommercialTab({
     }
   }
 
+  const savingPrices = useRef(false)
   async function handleSaveCabinPrices(e: FormEvent) {
     e.preventDefault()
-    if (busy) return
-    const payload: { cabinTypeId: string; roomPriceVnd: number }[] = []
+    if (busy || savingPrices.current || priceWritesLocked || !canEditPricingAndCosts || cruise.status !== 'DRAFT') return
+    const payload: { cabinTypeId: string; roomPriceVnd: number; previousPriceVnd: number | null }[] = []
+    const originalPrices: Record<string, number | null> = {}
     for (const ct of cruise.cabinTypes) {
-      const raw = (cabinPriceInputs[ct.cabinTypeId] ?? '').replace(/[^\d]/g, '')
-      if (!raw) {
+      originalPrices[ct.cabinTypeId] = ct.roomPriceVnd
+      if (ct.frozen) continue
+      const raw = (cabinPriceInputs[ct.cabinTypeId] ?? '').trim()
+      if (!/^\d+$/.test(raw)) {
         setError(`Vui lòng nhập giá phòng nguyên VND cho hạng phòng ${ct.cabinTypeName}.`)
         return
       }
@@ -169,23 +236,123 @@ export function StudioCommercialTab({
         setError(`Giá phòng của hạng ${ct.cabinTypeName} không hợp lệ.`)
         return
       }
-      payload.push({ cabinTypeId: ct.cabinTypeId, roomPriceVnd: val })
+      if (ct.roomPriceVnd === val && ct.priceConfigured) continue
+      payload.push({ cabinTypeId: ct.cabinTypeId, roomPriceVnd: val, previousPriceVnd: ct.roomPriceVnd })
     }
-    setBusy(true)
+    if (!payload.length) {
+      setError('Chưa có thay đổi để lưu.')
+      return
+    }
+    priceAbortRef.current?.abort()
+    const controller = new AbortController()
+    priceAbortRef.current = controller
+    savingPrices.current = true
+    setSavingPricesState(true)
+    setEconStale(true)
     setError(null)
     try {
-      await putCruiseCabinPrices({ cruiseId: cruise.id, prices: payload, revision: cruise.revision })
-      setEconStale(true)
+      await putCruiseCabinPrices({
+        cruiseId: cruise.id,
+        prices: payload,
+        revision: cruise.revision,
+        signal: controller.signal,
+      })
+      if (controller.signal.aborted) return
+      setPriceSyncPending(null)
       await onMutated('Đã lưu bảng giá phòng theo hạng phòng (VND / phòng / chuyến).')
     } catch (err) {
-      setError(err instanceof CleanCoreApiError ? err.message : 'Không thể lưu giá phòng.')
+      if (controller.signal.aborted) return
+      const statuses: Record<string, 'VERIFIED' | 'UNKNOWN' | 'REJECTED' | 'NOT_SENT'> = {}
+      if (err instanceof CabinPriceBatchError) {
+        const verifiedSet = new Set(err.verifiedIds)
+        let passedFailed = false
+        for (const item of payload) {
+          if (verifiedSet.has(item.cabinTypeId)) {
+            statuses[item.cabinTypeId] = 'VERIFIED'
+          } else if (item.cabinTypeId === err.failedCabinTypeId) {
+            passedFailed = true
+            const isUnknown =
+              err.failedPhase === 'readback'
+              || err.kind === 'timeout'
+              || err.kind === 'network'
+              || err.status === 0
+              || err.status === null
+            statuses[item.cabinTypeId] = isUnknown ? 'UNKNOWN' : 'REJECTED'
+          } else if (passedFailed) {
+            statuses[item.cabinTypeId] = 'NOT_SENT'
+          } else {
+            statuses[item.cabinTypeId] = 'UNKNOWN'
+          }
+        }
+        setPriceSyncPending({
+          cruiseId: cruise.id,
+          message:
+            err.failedPhase === 'readback'
+              ? 'Đã gửi lệnh lưu giá nhưng chưa đọc lại được xác minh từ máy chủ. Bấm "Tải lại để đối chiếu" (chỉ GET) trước khi tiếp tục.'
+              : err.kind === 'timeout' || err.kind === 'network' || err.status === 0
+                ? 'Yêu cầu lưu giá bị gián đoạn kết nối nên chưa xác định được kết quả trên máy chủ. Bấm "Tải lại để đối chiếu" trước khi tiếp tục.'
+                : 'Một số hạng phòng đã bị từ chối hoặc phát sinh xung đột phiên bản. Bấm "Tải lại để đối chiếu" để kiểm tra từng hạng phòng.',
+          statuses,
+          originalPrices,
+          reconciled: false,
+        })
+      } else {
+        for (const item of payload) {
+          statuses[item.cabinTypeId] = 'UNKNOWN'
+        }
+        setPriceSyncPending({
+          cruiseId: cruise.id,
+          message: 'Chưa xác nhận được toàn bộ bảng giá. Một số hạng có thể đã lưu. Bấm "Tải lại để đối chiếu" trước khi lưu tiếp.',
+          statuses,
+          originalPrices,
+          reconciled: false,
+        })
+      }
     } finally {
-      setBusy(false)
+      savingPrices.current = false
+      setSavingPricesState(false)
+    }
+  }
+
+  async function handleReconcilePrices() {
+    if (reconcilingPrices || !onReloadDetail) return
+    setReconcilingPrices(true)
+    setError(null)
+    try {
+      const fresh = await onReloadDetail()
+      if (!fresh || fresh.id !== cruise.id) return
+      setPriceSyncPending(prev => {
+        if (!prev || prev.cruiseId !== cruise.id) return null
+        const nextStatuses: Record<string, 'VERIFIED' | 'UNKNOWN' | 'REJECTED' | 'NOT_SENT'> = { ...prev.statuses }
+        let remainingDiff = 0
+        for (const ct of fresh.cabinTypes) {
+          const draftRaw = (cabinPriceInputs[ct.cabinTypeId] ?? '').trim()
+          const draftNum = /^\d+$/.test(draftRaw) ? Number(draftRaw) : null
+          if (draftNum !== null && ct.roomPriceVnd === draftNum && ct.priceConfigured) {
+            nextStatuses[ct.cabinTypeId] = 'VERIFIED'
+          } else if (draftNum !== null && draftNum !== ct.roomPriceVnd) {
+            remainingDiff += 1
+          }
+        }
+        if (remainingDiff === 0) {
+          return null
+        }
+        return {
+          ...prev,
+          statuses: nextStatuses,
+          reconciled: true,
+          message: `Đã đối chiếu với máy chủ (phiên bản #${fresh.revision}). Còn ${remainingDiff} hạng phòng khác với máy chủ — kiểm tra lại nháp bên dưới rồi bấm "Xác nhận lưu phần còn lại" nếu muốn tiếp tục.`,
+        }
+      })
+    } catch (err) {
+      setError(err instanceof CleanCoreApiError ? err.message : 'Chưa thể tải lại bảng giá để đối chiếu. Vui lòng thử lại.')
+    } finally {
+      setReconcilingPrices(false)
     }
   }
 
   async function handleDeleteCabinPrice(cabinTypeId: string, cabinTypeName: string) {
-    if (busy) return
+    if (busy || priceWritesLocked) return
     setBusy(true)
     setError(null)
     try {
@@ -203,9 +370,10 @@ export function StudioCommercialTab({
   async function handleSaveCost(e: FormEvent) {
     e.preventDefault()
     if (busy || !costModal) return
-    const val = Number(costEst.replace(/[^\d]/g, ''))
-    if (!costDesc.trim() || !Number.isSafeInteger(val) || val < 0) {
-      setError('Vui lòng nhập mô tả và số tiền dự toán VND hợp lệ.')
+    const val = costEst && !quantityError(costEst) ? Number(costEst) : Number.NaN
+    const descTrimmed = costDesc.trim()
+    if (!descTrimmed || descTrimmed.length > 300 || !Number.isSafeInteger(val) || val < 0) {
+      setError('Vui lòng nhập mô tả (tối đa 300 ký tự) và số tiền dự toán VND không âm hợp lệ.')
       return
     }
     setBusy(true)
@@ -257,20 +425,50 @@ export function StudioCommercialTab({
     }
   }
 
+  const assumptionErrors: Record<string, string | undefined> = {
+    'econ-profit': /^-?\d+$/.test(targetProfitVnd) && Number.isSafeInteger(Number(targetProfitVnd))
+      ? undefined : 'Nhập số nguyên VND, có thể dùng dấu trừ ở đầu.',
+  }
+  for (const ct of cruise.cabinTypes) {
+    assumptionErrors['sc-room-' + ct.cabinTypeId] = quantityError(scenarioRooms[ct.cabinTypeId] ?? '', ct.totalInventory)
+  }
+  for (const pkg of packages) {
+    assumptionErrors['sc-pkg-' + pkg.id] = quantityError(scenarioPax[pkg.id] ?? '')
+  }
+
+  const hasRoomInput = cruise.cabinTypes.some(ct => Boolean(scenarioRooms[ct.cabinTypeId]))
+  const allocatedPax = packages.reduce((sum, pkg) => sum + Number(scenarioPax[pkg.id] || 0), 0)
+  for (const pkg of packages) {
+    const id = 'sc-pkg-' + pkg.id
+    if (scenarioPax[pkg.id] && !assumptionErrors[id]) {
+      if (!hasRoomInput) assumptionErrors[id] = 'Hãy nhập số phòng để tính theo gói đã chọn.'
+      else if (allocatedPax > 2147483647) assumptionErrors[id] = 'Tổng số khách quá lớn. Kiểm tra lại số khách.'
+    }
+  }
+
   async function handleEvaluateEconomics(e: FormEvent) {
     e.preventDefault()
     if (busy) return
-    const target = Number(targetProfitVnd.replace(/[^\d-]/g, '')) || 0
+    const invalidId = Object.keys(assumptionErrors).find(id => assumptionErrors[id])
+    if (invalidId) {
+      document.getElementById(invalidId)?.focus()
+      return
+    }
+    const target = Number(targetProfitVnd)
     const roomsMap: Record<string, number> = {}
-    for (const [k, v] of Object.entries(scenarioRooms)) {
-      const n = Number(v)
-      if (Number.isInteger(n) && n > 0) roomsMap[k] = n
+    for (const ct of cruise.cabinTypes) {
+      const raw = scenarioRooms[ct.cabinTypeId]
+      if (raw !== undefined && raw !== '') roomsMap[ct.cabinTypeId] = Number(raw)
     }
     const paxMap: Record<string, number> = {}
-    for (const [k, v] of Object.entries(scenarioPax)) {
-      const n = Number(v)
-      if (Number.isInteger(n) && n > 0) paxMap[k] = n
+    for (const pkg of packages) {
+      const raw = scenarioPax[pkg.id]
+      if (raw !== undefined && raw !== '') paxMap[pkg.id] = Number(raw)
     }
+    econAbortRef.current?.abort()
+    const controller = new AbortController()
+    econAbortRef.current = controller
+    const seq = ++econSeqRef.current
     setBusy(true)
     setError(null)
     try {
@@ -279,13 +477,28 @@ export function StudioCommercialTab({
         targetProfitVnd: target,
         scenarioRoomsByCabinType: roomsMap,
         scenarioPassengersByPackage: paxMap,
+        signal: controller.signal,
       })
+      if (controller.signal.aborted || seq !== econSeqRef.current) return
+      if (report.cruiseId !== cruise.id) {
+        setError('Kết quả dự toán trả về không khớp chuyến đang mở. Vui lòng tính lại.')
+        return
+      }
       setEconReport(report)
       setEconStale(false)
     } catch (err) {
-      setError(err instanceof CleanCoreApiError ? err.message : 'Không thể tính toán dự toán hiệu quả chuyến.')
+      if (controller.signal.aborted || seq !== econSeqRef.current) return
+      if (err instanceof CleanCoreApiError && err.kind === 'abort') return
+      setEconReport(null)
+      setError(
+        err instanceof CleanCoreApiError && err.kind === 'malformed'
+          ? 'Dữ liệu dự toán trả về từ máy chủ không hợp lệ nên không thể kết luận lãi/lỗ. Vui lòng thử lại hoặc kiểm tra dữ liệu đầu vào.'
+          : err instanceof CleanCoreApiError
+            ? err.message
+            : 'Không thể tính toán dự toán hiệu quả chuyến.',
+      )
     } finally {
-      setBusy(false)
+      if (seq === econSeqRef.current) setBusy(false)
     }
   }
 
@@ -401,6 +614,32 @@ export function StudioCommercialTab({
       {/* PL-12: Cabin Pricing (Pricing & Economics workspace only) */}
       {mode === 'pricing-economics' && (
       <Panel title="Giá phòng theo hạng phòng (VND / phòng / chuyến)">
+        {activePriceSyncPending && (
+          <Notice
+            tone={activePriceSyncPending.reconciled ? 'info' : 'warning'}
+            title={
+              activePriceSyncPending.reconciled
+                ? 'Đã đối chiếu bảng giá với máy chủ'
+                : 'Bảng giá đang chờ đối chiếu — tạm khóa lưu và gỡ giá'
+            }
+          >
+            <div>{activePriceSyncPending.message}</div>
+            {!activePriceSyncPending.reconciled && onReloadDetail && (
+              <div style={{ marginTop: 8 }}>
+                <Button
+                  type="button"
+                  tone="secondary"
+                  size="compact"
+                  autoWidth
+                  busy={reconcilingPrices}
+                  onClick={() => void handleReconcilePrices()}
+                >
+                  Tải lại để đối chiếu
+                </Button>
+              </div>
+            )}
+          </Notice>
+        )}
         {cruise.cabinTypes.length === 0 ? (
           <Empty title="Chưa có dữ liệu hạng phòng khả dụng cho tàu này" />
         ) : (
@@ -410,7 +649,19 @@ export function StudioCommercialTab({
               headers={['Hạng phòng', 'Số khách / phòng', 'Số phòng mở bán', 'Giá phòng / chuyến (VND)', 'Trạng thái', '']}
               numericColumns={[2, 3]}
             >
-              {cruise.cabinTypes.map(ct => (
+              {cruise.cabinTypes.map(ct => {
+                const syncStatus = activePriceSyncPending?.statuses[ct.cabinTypeId]
+                const syncBadge =
+                  syncStatus === 'VERIFIED'
+                    ? { label: 'Đã xác minh', tone: 'success' as const }
+                    : syncStatus === 'UNKNOWN'
+                      ? { label: 'Chưa xác định', tone: 'warning' as const }
+                      : syncStatus === 'REJECTED'
+                        ? { label: 'Bị từ chối', tone: 'error' as const }
+                        : syncStatus === 'NOT_SENT'
+                          ? { label: 'Chưa gửi', tone: 'neutral' as const }
+                          : null
+                return (
                 <tr key={ct.cabinTypeId}>
                   <td className={styles.nowrap}><EntityIdentity name={ct.cabinTypeName} code={ct.cabinTypeCode} /></td>
                   <td className={styles.nowrap}>{ct.minOccupancy}–{ct.maxOccupancy} khách</td>
@@ -420,6 +671,8 @@ export function StudioCommercialTab({
                       <input
                         type="text"
                         aria-label={`Giá phòng ${ct.cabinTypeName}`}
+                        disabled={busy || savingPricesState || priceWritesLocked}
+                        inputMode="numeric"
                         value={cabinPriceInputs[ct.cabinTypeId] ?? ''}
                         onChange={e => {
                           setCabinPriceInputs(prev => ({ ...prev, [ct.cabinTypeId]: e.target.value }))
@@ -432,7 +685,10 @@ export function StudioCommercialTab({
                     )}
                   </td>
                   <td className={styles.nowrap}>
-                    <Badge label={ct.priceConfigured ? 'Đã cấu hình' : 'Chưa đặt giá'} tone={ct.priceConfigured ? 'success' : 'warning'} />
+                    <div className={styles.actionRow}>
+                      <Badge label={ct.priceConfigured ? 'Đã cấu hình' : 'Chưa đặt giá'} tone={ct.priceConfigured ? 'success' : 'warning'} />
+                      {syncBadge && <Badge label={syncBadge.label} tone={syncBadge.tone} />}
+                    </div>
                   </td>
                   <td className={styles.nowrap}>
                     {canEditPricingAndCosts && !ct.frozen && ct.priceConfigured && (
@@ -441,19 +697,29 @@ export function StudioCommercialTab({
                         tone="text"
                         size="compact"
                         autoWidth
-                        disabled={busy}
-                        onClick={() => void handleDeleteCabinPrice(ct.cabinTypeId, ct.cabinTypeName)}
+                        disabled={busy || savingPricesState || priceWritesLocked}
+                        onClick={() => setDeletePriceTarget({ cabinTypeId: ct.cabinTypeId, cabinTypeName: ct.cabinTypeName })}
                       >
                         Gỡ giá
                       </Button>
                     )}
                   </td>
                 </tr>
-              ))}
+                )
+              })}
             </DataTable>
             {canEditPricingAndCosts && (
               <div className={styles.actionRow}>
-                <Button type="submit" tone="primary" size="compact" autoWidth busy={busy}>Lưu bảng giá phòng</Button>
+                <Button
+                  type="submit"
+                  tone="primary"
+                  size="compact"
+                  autoWidth
+                  busy={savingPricesState}
+                  disabled={busy || priceWritesLocked}
+                >
+                  {activePriceSyncPending?.reconciled ? 'Xác nhận lưu phần còn lại' : 'Lưu bảng giá phòng'}
+                </Button>
               </div>
             )}
           </form>
@@ -539,10 +805,6 @@ export function StudioCommercialTab({
 
       {/* TASK 04: Responsive Economics Workspace — Side-by-side Assumptions + KPIs, Full-width Scenario Comparison below */}
       {mode === 'pricing-economics' && (() => {
-        const hasCustomAssumptions =
-          Object.values(scenarioRooms).some(v => v.trim() !== '')
-          || Object.values(scenarioPax).some(v => v.trim() !== '')
-          || (targetProfitVnd.trim() !== '' && targetProfitVnd.trim() !== '0')
         return (
       <Panel title="Dự toán hiệu quả tài chính & điểm hòa vốn">
         <div className={styles.stack}>
@@ -554,34 +816,33 @@ export function StudioCommercialTab({
               {econStale && <Badge label="Chưa cập nhật" tone="warning" />}
             </div>
             <p className={styles.metaText} style={{ margin: '0 0 8px' }}>
-              Để trống số phòng hoặc số khách chọn gói để hệ thống tự tính theo <strong>kịch bản mặc định</strong> (toàn bộ phòng khả dụng & cơ cấu gói hiện tại).
+              Để trống tất cả số phòng để xem các mức công suất tiêu chuẩn. Khi nhập số phòng, chỉ các hạng có số lượng lớn hơn 0 được tính.
             </p>
             <form className={styles.formStack} onSubmit={handleEvaluateEconomics} noValidate>
-              <Field htmlFor="econ-profit" label="Lợi nhuận mục tiêu (VND)">
+              <Field error={assumptionErrors['econ-profit']} htmlFor="econ-profit" label="Lợi nhuận mục tiêu (VND)">
                 <input
                   id="econ-profit"
-                  type="text"
+                  type="text" disabled={busy}
                   value={targetProfitVnd}
                   onChange={e => { setTargetProfitVnd(e.target.value); setEconStale(true) }}
                 />
               </Field>
               {cruise.cabinTypes.map(ct => (
-                <Field key={ct.cabinTypeId} htmlFor={`sc-room-${ct.cabinTypeId}`} label={`Số phòng ${ct.cabinTypeName} (tối đa ${ct.totalInventory})`}>
+                <Field error={assumptionErrors['sc-room-' + ct.cabinTypeId]} key={ct.cabinTypeId} htmlFor={`sc-room-${ct.cabinTypeId}`} label={`Số phòng ${ct.cabinTypeName} (tối đa ${ct.totalInventory})`}>
                   <input
                     id={`sc-room-${ct.cabinTypeId}`}
-                    type="number"
-                    min={0}
-                    max={ct.totalInventory}
-                    placeholder={`Mặc định: ${ct.totalInventory} phòng`}
+                    type="text" inputMode="numeric" disabled={busy}
+                    placeholder={`Tối đa: ${ct.totalInventory} phòng`}
                     value={scenarioRooms[ct.cabinTypeId] ?? ''}
                     onChange={e => { setScenarioRooms(prev => ({ ...prev, [ct.cabinTypeId]: e.target.value })); setEconStale(true) }}
                   />
                 </Field>
               ))}
               {(() => {
+                if (!hasRoomInput || Object.values(assumptionErrors).some(Boolean)) return null
                 const enteredRooms = cruise.cabinTypes.reduce((sum, ct) => {
                   const raw = scenarioRooms[ct.cabinTypeId]?.trim()
-                  const n = raw ? Number(raw) : ct.totalInventory
+                  const n = raw ? Number(raw) : 0
                   return sum + (Number.isFinite(n) && n > 0 ? n : 0)
                 }, 0)
                 const enteredPkgPax = packages.reduce((sum, p) => {
@@ -598,12 +859,11 @@ export function StudioCommercialTab({
                 )
               })()}
               {packages.map(pkg => (
-                <Field key={pkg.id} htmlFor={`sc-pkg-${pkg.id}`} label={`Số khách chọn ${pkg.name}`}>
+                <Field error={assumptionErrors['sc-pkg-' + pkg.id]} key={pkg.id} htmlFor={`sc-pkg-${pkg.id}`} label={`Số khách chọn ${pkg.name}`}>
                   <input
                     id={`sc-pkg-${pkg.id}`}
-                    type="number"
-                    min={0}
-                    placeholder="Mặc định theo cơ cấu chuyến"
+                    type="text" inputMode="numeric" disabled={busy}
+                    placeholder="Số khách"
                     value={scenarioPax[pkg.id] ?? ''}
                     onChange={e => { setScenarioPax(prev => ({ ...prev, [pkg.id]: e.target.value })); setEconStale(true) }}
                   />
@@ -630,9 +890,9 @@ export function StudioCommercialTab({
               <div className={styles.cardHeaderRow}>
                 <span className={styles.metaText}>
                   <strong>Kịch bản đang hiển thị:</strong>{' '}
-                  {hasCustomAssumptions
-                    ? 'Kịch bản tùy chỉnh theo giả định bên trái'
-                    : 'Kịch bản mặc định (100% công suất tàu & bảng giá hiện hành)'}
+                  {econReport.statedScenario
+                    ? 'Theo số phòng đã nhập'
+                    : 'Các mức công suất tiêu chuẩn'}
                 </span>
                 {econStale && <Badge label="Kết quả đã cũ — cần tính lại" tone="warning" />}
               </div>
@@ -645,28 +905,30 @@ export function StudioCommercialTab({
                 <div className={styles.kpiCard}>
                   <span className={styles.kpiLabel}>Lợi nhuận dự kiến</span>
                   <span className={styles.kpiValue}>
-                    {econReport.statedScenario ? formatVndAmount(econReport.statedScenario.projectedProfitVnd) : '—'}
+                    {econReport.statedScenario?.feasible ? formatVndAmount(econReport.statedScenario.projectedProfitVnd) : '—'}
                   </span>
                   <span className={styles.metaText}>
-                    {econReport.statedScenario ? `${econReport.statedScenario.label} · ${econReport.statedScenario.passengers} khách` : '—'}
+                    {econReport.statedScenario ? `Theo giả định · ${econReport.statedScenario.passengers} khách` : '—'}
                   </span>
                 </div>
                 <div className={styles.kpiCard}>
                   <span className={styles.kpiLabel}>Doanh thu công ty</span>
                   <span className={styles.kpiValue}>
-                    {econReport.statedScenario ? formatVndAmount(econReport.statedScenario.projectedCompanyRevenueVnd) : '—'}
+                    {econReport.statedScenario?.feasible ? formatVndAmount(econReport.statedScenario.projectedCompanyRevenueVnd) : '—'}
                   </span>
                   <span className={styles.metaText}>Phòng + hoa hồng gói</span>
                 </div>
                 <div className={styles.kpiCard}>
                   <span className={styles.kpiLabel}>Tổng chi phí dự toán</span>
-                  <span className={styles.kpiValue}>{formatVndAmount(econReport.totalCostVnd)}</span>
+                  <span className={styles.kpiValue}>{econReport.blockers.some(code => /^(MANAGEMENT|OPERATION)_COST_MISSING/.test(code)) ? 'Chưa đủ dữ liệu' : formatVndAmount(econReport.totalCostVnd)}</span>
                   <span className={styles.metaText}>Trần khách: {econReport.effectiveMaxPassengers}</span>
                 </div>
                 <div className={styles.kpiCard}>
-                  <span className={styles.kpiLabel}>Hòa vốn cơ cấu hiện tại</span>
+                  <span className={styles.kpiLabel}>
+                    {targetProfitVnd.trim() === '0' ? 'Hòa vốn cơ cấu hiện tại' : 'Đạt lợi nhuận mục tiêu (cơ cấu hiện tại)'}
+                  </span>
                   <span className={styles.kpiValue}>
-                    {econReport.statedMixBreakEven?.minimumPassengers != null ? `${econReport.statedMixBreakEven.minimumPassengers} khách` : '—'}
+                    {econReport.statedMixBreakEven?.minimumPassengers != null ? `${econReport.statedMixBreakEven.minimumPassengers} khách` : 'Không đạt trong sức chứa'}
                   </span>
                   <span className={styles.metaText}>
                     {formatBreakEvenStatusLabel(econReport.statedMixBreakEven?.feasibilityStatus)}
@@ -676,12 +938,12 @@ export function StudioCommercialTab({
 
               {econReport.blockers.length > 0 && (
                 <Notice tone="warning" title="Lưu ý dữ liệu đầu vào dự toán">
-                  {econReport.blockers.join('; ')}
+                  <ul>{econReport.blockers.map((reason, i) => <li key={i}>{scenarioReason(reason, offeringById)}</li>)}</ul>
                 </Notice>
               )}
 
               {/* Explanatory cashflow & theoretical break-even details (no duplicated KPIs) */}
-              {econReport.statedScenario && (() => {
+              {econReport.statedScenario?.feasible && (() => {
                 const sc = econReport.statedScenario
                 const grossTotal = sc.projectedRoomRevenueVnd + sc.projectedGrossPackageVnd
                 const maxVal = Math.max(grossTotal, sc.projectedCompanyRevenueVnd, sc.projectedSupplierPayableVnd, sc.totalCostVnd, 1)
@@ -730,18 +992,37 @@ export function StudioCommercialTab({
               numericColumns={[2, 3, 4]}
             >
               {[...(econReport.statedScenario ? [econReport.statedScenario] : []), ...econReport.occupancyScenarios].map((sc, idx) => {
-                const roomParts = Object.entries(sc.roomAllocationByType).map(([k, v]) => `${k}: ${v}p`)
-                const pkgParts = Object.entries(sc.packageAllocation).map(([k, v]) => `${k}: ${v}k`)
-                const mixSummary = [...roomParts, ...pkgParts].join(', ') || `${sc.occupancyPercent}% công suất`
+                const roomParts = Object.entries(sc.roomAllocationByType).map(([k, v]) => {
+                  const room = cruise.cabinTypes.find(c => c.cabinTypeId === k || c.cabinTypeCode === k)
+                  return (room?.cabinTypeName ?? 'Hạng phòng') + ': ' + v + ' phòng'
+                })
+                const pkgParts = Object.entries(sc.packageAllocation).map(([k, v]) => {
+                  const pkg = packages.find(p => p.id === k || p.code === k)
+                  return (pkg?.name ?? 'Gói dịch vụ') + ': ' + v + ' khách'
+                })
+                const mixSummary = [...roomParts, ...pkgParts].join(', ') || 'Chưa có phân bổ'
                 return (
                   <tr key={`${sc.label}-${idx}`}>
-                    <td className={styles.nowrap}><strong>{sc.label}</strong></td>
+                    <td className={styles.nowrap}><strong>{sc === econReport.statedScenario ? 'Theo giả định' : sc.occupancyPercent + '% công suất'}</strong></td>
                     <td><span className={styles.metaText}>{mixSummary}</span></td>
                     <td className={styles.numericCell}>{sc.passengers}</td>
-                    <td className={styles.numericCell}>{formatVndAmount(sc.projectedCompanyRevenueVnd)}</td>
-                    <td className={styles.numericCell}><strong>{formatVndAmount(sc.projectedProfitVnd)}</strong></td>
-                    <td className={styles.nowrap}>
-                      <Badge label={sc.feasible ? 'Khả thi' : sc.infeasibilityReason ?? 'Không khả thi'} tone={sc.feasible ? 'success' : 'error'} />
+                    <td className={styles.numericCell}>{sc.feasible ? formatVndAmount(sc.projectedCompanyRevenueVnd) : '—'}</td>
+                    <td className={styles.numericCell}><strong>{sc.feasible ? formatVndAmount(sc.projectedProfitVnd) : '—'}</strong></td>
+                    <td>
+                      <Badge label={sc.feasible ? 'Khả thi' : 'Chưa khả thi'} tone={sc.feasible ? 'success' : 'error'} />
+                      <details>
+                        <summary>{sc.feasible ? 'Xem dự toán' : 'Xem lý do'}</summary>
+                        {!sc.feasible && <p>{scenarioReason(sc.infeasibilityReason)}</p>}
+                        {sc.feasible && <>
+                        <p>Doanh thu công ty = doanh thu phòng + hoa hồng gói. Lợi nhuận = doanh thu công ty − tổng chi phí.</p>
+                        <p>Doanh thu phòng {formatVndAmount(sc.projectedRoomRevenueVnd)}</p>
+                        <p>Giá trị gói {formatVndAmount(sc.projectedGrossPackageVnd)}</p>
+                        <p>Hoa hồng {formatVndAmount(sc.projectedCommissionVnd)}</p>
+                        <p>Phải trả đối tác {formatVndAmount(sc.projectedSupplierPayableVnd)}</p>
+                        <p>Tổng chi phí {formatVndAmount(sc.totalCostVnd)}</p>
+                        <strong>Lợi nhuận dự kiến {formatVndAmount(sc.projectedProfitVnd)}</strong>
+                        </>}
+                      </details>
                     </td>
                   </tr>
                 )
@@ -830,9 +1111,38 @@ export function StudioCommercialTab({
               <input id="cost-desc" type="text" value={costDesc} onChange={e => setCostDesc(e.target.value)} />
             </Field>
             <Field htmlFor="cost-est" label="Số tiền dự toán (VND) *">
-              <input id="cost-est" type="text" value={costEst} onChange={e => setCostEst(e.target.value)} />
+              <input id="cost-est" type="text" inputMode="numeric" value={costEst} onChange={e => setCostEst(e.target.value)} />
             </Field>
           </form>
+        </Modal>
+      )}
+      {deletePriceTarget && (
+        <Modal
+          title="Xác nhận gỡ giá phòng"
+          onClose={() => { if (!busy) setDeletePriceTarget(null) }}
+          busy={busy}
+          footer={
+            <div className={styles.modalFooter}>
+              <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => setDeletePriceTarget(null)}>Hủy</Button>
+              <Button
+                type="button"
+                tone="danger"
+                autoWidth
+                busy={busy}
+                onClick={async () => {
+                  const target = deletePriceTarget
+                  setDeletePriceTarget(null)
+                  await handleDeleteCabinPrice(target.cabinTypeId, target.cabinTypeName)
+                }}
+              >
+                Xác nhận gỡ giá
+              </Button>
+            </div>
+          }
+        >
+          <p style={{ margin: 0 }}>
+            Gỡ giá phòng của hạng <strong>{deletePriceTarget.cabinTypeName}</strong> khỏi chuyến <strong>{cruise.code}</strong>? Dự toán và trạng thái rà soát sẽ cần được cập nhật lại sau khi gỡ.
+          </p>
         </Modal>
       )}
     </div>

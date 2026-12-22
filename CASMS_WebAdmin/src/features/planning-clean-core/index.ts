@@ -6,4 +6,4 @@ export { CreateCruisePage, type PlanningShipOption, type PlanningShipAvailabilit
 export { CruiseStudioPage } from './CruiseStudioPage'
 export { PortOperationsWorkspacePage } from './PortOperationsWorkspacePage'
 export * from './trip-operations-api'
-export type { EligibleCrewTeamOption, PlanningCandidatePickerRenderer } from './StudioResourcesTab'
+export type { EligibleCrewTeamOption, OpsManagerPickerRenderer, PlanningCandidatePickerRenderer } from './StudioResourcesTab'

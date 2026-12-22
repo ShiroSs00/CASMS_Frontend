@@ -5,6 +5,7 @@ import { AssignmentCandidatePicker, AssignmentCandidatesPage } from '@/features/
 import { CleanCoreModelCanvas } from '@/features/ship-model-viewer/clean-core'
 import {
   CabinTypesPage,
+  listAllAuthorizedPorts,
   listPortDestinations,
   listPorts,
   listShips,
@@ -34,6 +35,7 @@ import {
   RouteLegsPage,
   TemplatesPage,
   type EligibleCrewTeamOption,
+  type OpsManagerPickerRenderer,
   type PlanningCandidatePickerRenderer,
 } from '@/features/planning-clean-core'
 
@@ -217,16 +219,36 @@ export function CleanCoreSupplierSectionRoute({ section }: { section: SupplierSe
 
 // --- P03 Cruise Planning Studio Routes ---
 
-const renderAsmCandidatePicker: PlanningCandidatePickerRenderer = ({ selectedId, onSelect }) => (
+const renderAsmCandidatePicker: PlanningCandidatePickerRenderer = ({
+  selectedId,
+  onSelect,
+  onSelectionInvalidated,
+}) => (
   <AssignmentCandidatePicker
     allowedRoles={['ACTIVITY_SERVICE_MANAGER']}
     selectedId={selectedId}
     onSelect={candidate => onSelect({ id: candidate.id, username: candidate.username })}
+    onSelectionInvalidated={onSelectionInvalidated}
+  />
+)
+
+const renderOpsCruiseManagerPicker: OpsManagerPickerRenderer = ({
+  targetRole,
+  selectedId,
+  onSelect,
+  onSelectionInvalidated,
+}) => (
+  <AssignmentCandidatePicker
+    key={targetRole}
+    allowedRoles={[targetRole]}
+    selectedId={selectedId}
+    onSelect={candidate => onSelect({ id: candidate.id, username: candidate.username, role: candidate.role })}
+    onSelectionInvalidated={onSelectionInvalidated}
   />
 )
 
 export function CleanCoreOpsRouteLegsRoute() {
-  const loadPortsFn = useCallback(async (signal?: AbortSignal) => (await listPorts({ page: 0, size: 50, signal })).items, [])
+  const loadPortsFn = useCallback((signal?: AbortSignal) => listAllAuthorizedPorts({ signal }), [])
   return (
     <CleanCoreShell allowedRoles={['OPERATIONS_MANAGER']}>
       <RouteLegsPage canManage loadPorts={loadPortsFn} />
@@ -235,7 +257,7 @@ export function CleanCoreOpsRouteLegsRoute() {
 }
 
 export function CleanCoreCmRouteLegsRoute() {
-  const loadPortsFn = useCallback(async (signal?: AbortSignal) => (await listPorts({ page: 0, size: 50, signal })).items, [])
+  const loadPortsFn = useCallback((signal?: AbortSignal) => listAllAuthorizedPorts({ signal }), [])
   return (
     <CleanCoreShell allowedRoles={['CRUISE_MANAGER']}>
       <RouteLegsPage canManage={false} loadPorts={loadPortsFn} />
@@ -244,7 +266,7 @@ export function CleanCoreCmRouteLegsRoute() {
 }
 
 export function CleanCoreCmTemplatesRoute() {
-  const loadPortsFn = useCallback(async (signal?: AbortSignal) => (await listPorts({ page: 0, size: 50, signal })).items, [])
+  const loadPortsFn = useCallback((signal?: AbortSignal) => listAllAuthorizedPorts({ signal }), [])
   return (
     <CleanCoreShell allowedRoles={['CRUISE_MANAGER']}>
       <TemplatesPage loadPorts={loadPortsFn} />
@@ -268,7 +290,7 @@ export function CleanCoreCreateCruiseRoute() {
       listShipsAvailability({ departureAt, returnAt, signal }),
     [],
   )
-  const loadPortsFn = useCallback(async (signal?: AbortSignal) => (await listPorts({ page: 0, size: 50, signal })).items, [])
+  const loadPortsFn = useCallback((signal?: AbortSignal) => listAllAuthorizedPorts({ signal }), [])
   return (
     <CleanCoreShell allowedRoles={['CRUISE_MANAGER']}>
       <CreateCruisePage loadShips={loadShipsFn} loadShipsAvailability={loadAvailFn} loadPorts={loadPortsFn} />
@@ -285,9 +307,10 @@ export function CleanCoreStaffOperationsRoute() {
 }
 
 export function CleanCoreCruiseStudioRoute({ actorMode }: { actorMode: 'cm' | 'asm' | 'ops' }) {
+  const { session } = useCleanCoreAuth()
   const role = actorMode === 'cm' ? 'CRUISE_MANAGER' : actorMode === 'asm' ? 'ACTIVITY_SERVICE_MANAGER' : 'OPERATIONS_MANAGER'
   const [contextualNav, setContextualNav] = useState<CleanCoreContextualNav | null>(null)
-  const loadPortsFn = useCallback(async (signal?: AbortSignal) => (await listPorts({ page: 0, size: 50, signal })).items, [])
+  const loadPortsFn = useCallback((signal?: AbortSignal) => listAllAuthorizedPorts({ signal }), [])
   const loadShipsFn = useCallback(async (signal?: AbortSignal) => (await listShips({ page: 0, size: 50, signal })).items, [])
   const loadShoreCandidatesFn = useCallback(async (signal?: AbortSignal) => {
     const supPage = await listSuppliers({ page: 0, size: 50, signal }).catch(() => ({ items: [] }))
@@ -336,11 +359,13 @@ export function CleanCoreCruiseStudioRoute({ actorMode }: { actorMode: 'cm' | 'a
     <CleanCoreShell allowedRoles={[role]} contextualNav={contextualNav}>
       <CruiseStudioPage
         actorMode={actorMode}
+        actorUserId={session?.identity.id ?? null}
         loadPorts={loadPortsFn}
         loadShips={actorMode === 'cm' ? loadShipsFn : undefined}
         loadShoreOfferingCandidates={actorMode === 'asm' ? loadShoreCandidatesFn : undefined}
         loadCrewTeamOptions={actorMode === 'cm' ? loadCrewTeamsFn : undefined}
         renderAsmPicker={actorMode === 'cm' ? renderAsmCandidatePicker : undefined}
+        renderOpsManagerPicker={actorMode === 'ops' ? renderOpsCruiseManagerPicker : undefined}
         onContextualNavChange={setContextualNav}
       />
     </CleanCoreShell>

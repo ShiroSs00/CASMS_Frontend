@@ -123,9 +123,11 @@ function assertOptionalUuid(value: unknown, code: string): string | null {
 }
 
 function assertNonNegativeInt(value: unknown, code: string): number {
-  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0 || (code === 'INVALID_ADMIN_USER_PAGE_SIZE' && value === 0)) {
     throw new CleanCoreApiError({
-      message: 'Số lượng phân công trả về không hợp lệ.',
+      message: code === 'INVALID_ACTIVE_SHIP_COUNT' || code === 'INVALID_ACTIVE_CRUISE_COUNT'
+        ? 'Chưa xác minh được thông tin phân công. Hãy thử tải lại danh sách.'
+        : 'Chưa xác minh được thông tin phân trang. Hãy thử tải lại danh sách.',
       status: 502,
       kind: 'malformed',
       code,

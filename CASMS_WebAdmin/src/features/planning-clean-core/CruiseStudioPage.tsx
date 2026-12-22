@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router'
 import {
   Badge,
@@ -59,11 +59,12 @@ import { StudioItineraryTab } from './StudioItineraryTab'
 import {
   StudioResourcesTab,
   type EligibleCrewTeamOption,
+  type OpsManagerPickerRenderer,
   type PlanningCandidatePickerRenderer,
   type ShoreOfferingCandidateOption,
 } from './StudioResourcesTab'
 import { StudioCommercialTab } from './StudioCommercialTab'
-import { StudioReviewTab, type StudioSectionKey } from './StudioReviewTab'
+import { StudioReviewTab, type StudioSectionKey, type StudioSyncPendingState } from './StudioReviewTab'
 import styles from './PlanningWorkspace.module.css'
 
 export type StudioContextualNavDescriptor = {
@@ -122,19 +123,23 @@ function settledErrorMessage(reason: unknown, fallback: string): string | null {
 
 export function CruiseStudioPage({
   actorMode,
+  actorUserId = null,
   loadPorts,
   loadShips,
   loadCrewTeamOptions,
   loadShoreOfferingCandidates,
   renderAsmPicker,
+  renderOpsManagerPicker,
   onContextualNavChange,
 }: {
   actorMode: 'cm' | 'asm' | 'ops'
+  actorUserId?: string | null
   loadPorts: (signal?: AbortSignal) => Promise<readonly PlanningPortOption[]>
   loadShips?: (signal?: AbortSignal) => Promise<readonly { id: string; code: string; name: string }[]>
   loadCrewTeamOptions?: (signal?: AbortSignal) => Promise<readonly EligibleCrewTeamOption[]>
   loadShoreOfferingCandidates?: (signal?: AbortSignal) => Promise<readonly ShoreOfferingCandidateOption[]>
   renderAsmPicker?: PlanningCandidatePickerRenderer
+  renderOpsManagerPicker?: OpsManagerPickerRenderer
   onContextualNavChange?: (nav: StudioContextualNavDescriptor | null) => void
 }) {
   const { cruiseId } = useParams<{ cruiseId: string }>()
@@ -152,12 +157,22 @@ export function CruiseStudioPage({
   const section = parseSection(searchParams.get('section'), defaultSection)
   const programStopId = searchParams.get('stopId')
 
-  const [reloadTick, setReloadTick] = useState(0)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<string | null>(null)
+  const [syncPending, setSyncPending] = useState<StudioSyncPendingState | null>(null)
+  const [retryingSync, setRetryingSync] = useState(false)
+  const [settledContextKey, setSettledContextKey] = useState<string>('')
+  const loadSeqRef = useRef(0)
+  const studioAbortRef = useRef<AbortController | null>(null)
+  const actorKey = `${actorMode}:${actorUserId ?? ''}`
+  const expectedContextKey = `${cruiseId ?? ''}|${actorKey}`
+  const activeSyncPending =
+    syncPending && syncPending.cruiseId === cruiseId && syncPending.actorKey === actorKey
+      ? syncPending
+      : null
 
-  const [cruise, setCruise] = useState<CruiseDetail | null>(null)
+  const [cruiseState, setCruise] = useState<CruiseDetail | null>(null)
   const [itinerary, setItinerary] = useState<CruiseItineraryView | null>(null)
   const [assignments, setAssignments] = useState<readonly CruiseManagerView[]>([])
   const [offerings, setOfferings] = useState<readonly CruiseOfferingView[]>([])
@@ -215,123 +230,155 @@ export function CruiseStudioPage({
     setSearchParams(nextParams)
   }
 
+  const reloadStudio = useCallback(async (opts?: { successMessage?: string; throwOnFailure?: boolean }): Promise<CruiseDetail | null> => {
+    if (!cruiseId) return null
+    studioAbortRef.current?.abort()
+    const controller = new AbortController()
+    studioAbortRef.current = controller
+    const signal = controller.signal
+    const seq = ++loadSeqRef.current
+    const reqContextKey = `${cruiseId}|${actorKey}`
+    try {
+      const detail = await getCruiseDetail({ cruiseId, signal })
+      if (signal.aborted || seq !== loadSeqRef.current) return null
+      const settled = await Promise.allSettled([
+        getCruiseItinerary({ cruiseId, signal }),
+        listCruiseAssignments({ cruiseId, signal }),
+        listCruiseOfferings({ cruiseId, signal }),
+        listCruiseWindows({ cruiseId, signal }),
+        listCruisePackages({ cruiseId, signal }),
+        listCruiseCosts({ cruiseId, signal }),
+        getCruiseReadiness({ cruiseId, signal }),
+        listCruiseReviewHistory({ cruiseId, signal }),
+        listWeatherReferences({ cruiseId, signal }),
+        listWeatherReviews({ cruiseId, signal }),
+        loadPorts(signal),
+        listRouteLegs({ status: 'CONFIRMED', signal }),
+        loadCrewTeamOptions ? loadCrewTeamOptions(signal) : Promise.resolve([] as readonly EligibleCrewTeamOption[]),
+        listShoreConfirmations({ cruiseId, signal }),
+        listCruiseRegulations({ cruiseId, signal }),
+        loadShips ? loadShips(signal) : Promise.resolve([] as readonly { id: string; code: string; name: string }[]),
+        loadShoreOfferingCandidates
+          ? loadShoreOfferingCandidates(signal)
+          : Promise.resolve([] as readonly ShoreOfferingCandidateOption[]),
+        getCruiseDepartureReadiness({ cruiseId, signal }).catch(() => null),
+      ])
+      if (signal.aborted || seq !== loadSeqRef.current) return null
+      const [
+        itinRes,
+        asgnRes,
+        offsRes,
+        winsRes,
+        pkgsRes,
+        costsRes,
+        readyRes,
+        histRes,
+        wxRefsRes,
+        wxRevsRes,
+        portsRes,
+        legsRes,
+        teamsRes,
+        shoreConfRes,
+        regsRes,
+        shipsRes,
+        shoreCandRes,
+        depReadyRes,
+      ] = settled
+
+      setCruise(detail)
+      setItinerary(itinRes.status === 'fulfilled' ? itinRes.value : null)
+      setAssignments(asgnRes.status === 'fulfilled' ? asgnRes.value : [])
+      setOfferings(offsRes.status === 'fulfilled' ? offsRes.value : [])
+      setWindows(winsRes.status === 'fulfilled' ? winsRes.value : [])
+      setPackages(pkgsRes.status === 'fulfilled' && pkgsRes.value.length > 0 ? pkgsRes.value : detail.packages)
+      setCosts(costsRes.status === 'fulfilled' ? costsRes.value : [])
+      setReadiness(readyRes.status === 'fulfilled' ? readyRes.value : null)
+      setDepartureReadiness(depReadyRes.status === 'fulfilled' ? depReadyRes.value : null)
+      setReviewHistory(histRes.status === 'fulfilled' ? histRes.value : [])
+      setWeatherRefs(wxRefsRes.status === 'fulfilled' ? wxRefsRes.value : [])
+      setWeatherReviews(wxRevsRes.status === 'fulfilled' ? wxRevsRes.value : [])
+      setWeatherError(
+        wxRefsRes.status === 'rejected'
+          ? settledErrorMessage(wxRefsRes.reason, 'Không thể tải dữ liệu tham chiếu thời tiết.')
+          : wxRevsRes.status === 'rejected'
+            ? settledErrorMessage(wxRevsRes.reason, 'Không thể tải lịch sử đánh giá thời tiết.')
+            : null,
+      )
+      setPorts(portsRes.status === 'fulfilled' ? portsRes.value : [])
+      setRouteLegs(legsRes.status === 'fulfilled' ? legsRes.value : [])
+      setCrewTeamOptions(teamsRes.status === 'fulfilled' ? teamsRes.value : [])
+      setShoreConfirmations(shoreConfRes.status === 'fulfilled' ? shoreConfRes.value : [])
+      setRegulations(regsRes.status === 'fulfilled' ? regsRes.value : [])
+      setShips(shipsRes.status === 'fulfilled' ? shipsRes.value : [])
+      setShoreOfferingCandidates(shoreCandRes.status === 'fulfilled' ? shoreCandRes.value : [])
+
+      const progErr =
+        offsRes.status === 'rejected'
+          ? settledErrorMessage(offsRes.reason, 'Không thể tải danh sách dịch vụ & hoạt động.')
+          : winsRes.status === 'rejected'
+            ? settledErrorMessage(winsRes.reason, 'Không thể tải danh sách khung giờ phục vụ.')
+            : null
+
+      setSectionErrors({
+        itinerary: itinRes.status === 'rejected' ? settledErrorMessage(itinRes.reason, 'Không thể tải dữ liệu hải trình.') : null,
+        program: progErr,
+        readiness: readyRes.status === 'rejected' ? settledErrorMessage(readyRes.reason, 'Không thể tải trạng thái rà soát kế hoạch.') : null,
+        regulations: regsRes.status === 'rejected' ? settledErrorMessage(regsRes.reason, 'Không thể tải quy định áp dụng.') : null,
+      })
+      setSettledContextKey(reqContextKey)
+      setSyncPending(prev => (prev && prev.cruiseId === cruiseId && prev.actorKey === actorKey ? null : prev))
+      setError(null)
+      if (opts?.successMessage !== undefined) {
+        setFeedback(opts.successMessage)
+      }
+      setLoading(false)
+      return detail
+    } catch (err) {
+      if (signal.aborted || seq !== loadSeqRef.current) return null
+      if (err instanceof CleanCoreApiError && err.kind === 'abort') return null
+      if (err instanceof CleanCoreApiError && err.status === 403) {
+        setCruise(null)
+        setItinerary(null)
+        setAssignments([])
+        setReadiness(null)
+        setDepartureReadiness(null)
+        setFeedback(null)
+        setSyncPending(null)
+        setSettledContextKey(reqContextKey)
+      }
+      setError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải hồ sơ kế hoạch chuyến du thuyền.')
+      setLoading(false)
+      if (opts?.throwOnFailure) throw err
+      return null
+    }
+  }, [cruiseId, actorKey, loadPorts, loadShips, loadCrewTeamOptions, loadShoreOfferingCandidates])
+
   useEffect(() => {
     if (!cruiseId) return
-    const controller = new AbortController()
-    const signal = controller.signal
-    getCruiseDetail({ cruiseId, signal })
-      .then(async detail => {
-        if (signal.aborted) return
-        const settled = await Promise.allSettled([
-          getCruiseItinerary({ cruiseId, signal }),
-          listCruiseAssignments({ cruiseId, signal }),
-          listCruiseOfferings({ cruiseId, signal }),
-          listCruiseWindows({ cruiseId, signal }),
-          listCruisePackages({ cruiseId, signal }),
-          listCruiseCosts({ cruiseId, signal }),
-          getCruiseReadiness({ cruiseId, signal }),
-          listCruiseReviewHistory({ cruiseId, signal }),
-          listWeatherReferences({ cruiseId, signal }),
-          listWeatherReviews({ cruiseId, signal }),
-          loadPorts(signal),
-          listRouteLegs({ status: 'CONFIRMED', signal }),
-          loadCrewTeamOptions ? loadCrewTeamOptions(signal) : Promise.resolve([] as readonly EligibleCrewTeamOption[]),
-          listShoreConfirmations({ cruiseId, signal }),
-          listCruiseRegulations({ cruiseId, signal }),
-          loadShips ? loadShips(signal) : Promise.resolve([] as readonly { id: string; code: string; name: string }[]),
-          loadShoreOfferingCandidates
-            ? loadShoreOfferingCandidates(signal)
-            : Promise.resolve([] as readonly ShoreOfferingCandidateOption[]),
-          getCruiseDepartureReadiness({ cruiseId, signal }).catch(() => null),
-        ])
-        if (signal.aborted) return
-        const [
-          itinRes,
-          asgnRes,
-          offsRes,
-          winsRes,
-          pkgsRes,
-          costsRes,
-          readyRes,
-          histRes,
-          wxRefsRes,
-          wxRevsRes,
-          portsRes,
-          legsRes,
-          teamsRes,
-          shoreConfRes,
-          regsRes,
-          shipsRes,
-          shoreCandRes,
-          depReadyRes,
-        ] = settled
-
-        setCruise(detail)
-        setItinerary(itinRes.status === 'fulfilled' ? itinRes.value : null)
-        setAssignments(asgnRes.status === 'fulfilled' ? asgnRes.value : [])
-        setOfferings(offsRes.status === 'fulfilled' ? offsRes.value : [])
-        setWindows(winsRes.status === 'fulfilled' ? winsRes.value : [])
-        setPackages(pkgsRes.status === 'fulfilled' && pkgsRes.value.length > 0 ? pkgsRes.value : detail.packages)
-        setCosts(costsRes.status === 'fulfilled' ? costsRes.value : [])
-        setReadiness(readyRes.status === 'fulfilled' ? readyRes.value : null)
-        setDepartureReadiness(depReadyRes.status === 'fulfilled' ? depReadyRes.value : null)
-        setReviewHistory(histRes.status === 'fulfilled' ? histRes.value : [])
-        setWeatherRefs(wxRefsRes.status === 'fulfilled' ? wxRefsRes.value : [])
-        setWeatherReviews(wxRevsRes.status === 'fulfilled' ? wxRevsRes.value : [])
-        setWeatherError(
-          wxRefsRes.status === 'rejected'
-            ? settledErrorMessage(wxRefsRes.reason, 'Không thể tải dữ liệu tham chiếu thời tiết.')
-            : wxRevsRes.status === 'rejected'
-              ? settledErrorMessage(wxRevsRes.reason, 'Không thể tải lịch sử đánh giá thời tiết.')
-              : null,
-        )
-        setPorts(portsRes.status === 'fulfilled' ? portsRes.value : [])
-        setRouteLegs(legsRes.status === 'fulfilled' ? legsRes.value : [])
-        setCrewTeamOptions(teamsRes.status === 'fulfilled' ? teamsRes.value : [])
-        setShoreConfirmations(shoreConfRes.status === 'fulfilled' ? shoreConfRes.value : [])
-        setRegulations(regsRes.status === 'fulfilled' ? regsRes.value : [])
-        setShips(shipsRes.status === 'fulfilled' ? shipsRes.value : [])
-        setShoreOfferingCandidates(shoreCandRes.status === 'fulfilled' ? shoreCandRes.value : [])
-
-        const progErr =
-          offsRes.status === 'rejected'
-            ? settledErrorMessage(offsRes.reason, 'Không thể tải danh sách dịch vụ & hoạt động.')
-            : winsRes.status === 'rejected'
-              ? settledErrorMessage(winsRes.reason, 'Không thể tải danh sách khung giờ phục vụ.')
-              : null
-
-        setSectionErrors({
-          itinerary: itinRes.status === 'rejected' ? settledErrorMessage(itinRes.reason, 'Không thể tải dữ liệu hải trình.') : null,
-          program: progErr,
-          readiness: readyRes.status === 'rejected' ? settledErrorMessage(readyRes.reason, 'Không thể tải trạng thái rà soát kế hoạch.') : null,
-          regulations: regsRes.status === 'rejected' ? settledErrorMessage(regsRes.reason, 'Không thể tải quy định áp dụng.') : null,
-        })
-        setError(null)
-        setLoading(false)
-      })
-      .catch(err => {
-        if (signal.aborted) return
-        if (err instanceof CleanCoreApiError && err.kind === 'abort') return
-        setError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải hồ sơ kế hoạch chuyến du thuyền.')
-        setLoading(false)
-      })
-    return () => controller.abort()
-  }, [cruiseId, loadPorts, loadShips, loadCrewTeamOptions, loadShoreOfferingCandidates, reloadTick])
+    let cancelled = false
+    queueMicrotask(() => {
+      if (!cancelled) void reloadStudio()
+    })
+    return () => {
+      cancelled = true
+      studioAbortRef.current?.abort()
+    }
+  }, [cruiseId, reloadStudio])
 
   // Sub-prompt A: Register 8-section contextual sidebar inside single CleanCoreShell sidebar
   useEffect(() => {
     if (!onContextualNavChange) return
-    if (!cruise) {
+    if (!cruiseState) {
       onContextualNavChange(null)
       return
     }
-    const stopCount = itinerary?.stops.length ?? cruise.ports.length
+    const stopCount = itinerary?.stops.length ?? cruiseState.ports.length
     const blockerCount = readiness?.blockers.length ?? 0
     onContextualNavChange({
       backTo: basePath,
       backLabel: listLabel,
-      title: cruise.title,
-      subtitle: `${cruise.code} · ${CRUISE_STATUS_LABELS[cruise.status]}`,
+      title: cruiseState.title,
+      subtitle: `${cruiseState.code} · ${CRUISE_STATUS_LABELS[cruiseState.status]}`,
       activeKey: section,
       groups: [
         {
@@ -345,7 +392,7 @@ export function CruiseStudioPage({
         {
           title: 'Nguồn lực & sản phẩm',
           items: [
-            { key: 'resources', label: 'Nguồn lực', badge: String(cruise.teams.length) },
+            { key: 'resources', label: 'Nguồn lực', badge: String(cruiseState.teams.length) },
             { key: 'program', label: 'Chương trình', badge: String(offerings.length) },
             { key: 'packages', label: 'Gói nghỉ dưỡng', badge: String(packages.length) },
             { key: 'pricing-economics', label: 'Giá và dự toán' },
@@ -367,7 +414,7 @@ export function CruiseStudioPage({
       },
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cruise, itinerary?.stops.length, offerings.length, packages.length, readiness?.blockers.length, section, basePath, listLabel, onContextualNavChange])
+  }, [cruiseState, itinerary?.stops.length, offerings.length, packages.length, readiness?.blockers.length, section, basePath, listLabel, onContextualNavChange])
 
   useEffect(() => {
     return () => {
@@ -376,11 +423,31 @@ export function CruiseStudioPage({
   }, [onContextualNavChange])
 
   async function handleMutated(message: string) {
-    setFeedback(message)
-    setReloadTick(t => t + 1)
+    setFeedback(null)
+    await reloadStudio({ successMessage: message, throwOnFailure: true })
   }
 
-  if (loading && !cruise) {
+  const handleMarkSyncPending = useCallback((kind: 'write-unverified' | 'timeout-unknown', message: string) => {
+    if (!cruiseId) return
+    setFeedback(null)
+    setError(null)
+    setSyncPending({ cruiseId, actorKey, kind, message })
+  }, [cruiseId, actorKey])
+
+  const handleRetrySync = useCallback(async () => {
+    if (retryingSync) return
+    setRetryingSync(true)
+    try {
+      await reloadStudio({ successMessage: 'Đã đồng bộ lại dữ liệu mới nhất từ máy chủ.' })
+    } finally {
+      setRetryingSync(false)
+    }
+  }, [retryingSync, reloadStudio])
+
+  const cruise =
+    cruiseState && cruiseState.id === cruiseId && settledContextKey === expectedContextKey ? cruiseState : null
+
+  if ((loading || settledContextKey !== expectedContextKey) && !cruise) {
     return (
       <div className={styles.stack}>
         <PageHeader title="Không gian lập kế hoạch chuyến" breadcrumbItems={[{ label: listLabel, to: basePath }]} />
@@ -407,9 +474,25 @@ export function CruiseStudioPage({
     )
   }
 
-  const isDraft = cruise.status === 'DRAFT'
-  const canEditItineraryAndTeams = actorMode === 'cm' && isDraft
-  const canEditCommercial = (actorMode === 'cm' || actorMode === 'asm') && isDraft
+  const activeCruise = cruise
+  const previewIsCurrent =
+    Boolean(replacePreview)
+    && replacePreview?.candidateShipId === candidateShipId
+    && replacePreviewRevision === cruise.revision
+  const needsInvalidateConfirm =
+    previewIsCurrent
+    && Boolean(replacePreview)
+    && ((replacePreview?.invalidatedOfferingIds.length ?? 0) > 0 || (replacePreview?.invalidatedWindowIds.length ?? 0) > 0)
+  const canConfirmReplace =
+    previewIsCurrent
+    && Boolean(replacePreview)
+    && Boolean(replacePreview?.shipAvailable)
+    && (replacePreview?.blockers.length ?? 0) === 0
+    && (!needsInvalidateConfirm || confirmInvalidate)
+  const isDraft = activeCruise.status === 'DRAFT'
+  const syncLocked = Boolean(activeSyncPending)
+  const canEditItineraryAndTeams = actorMode === 'cm' && isDraft && !syncLocked
+  const canEditCommercial = (actorMode === 'cm' || actorMode === 'asm') && isDraft && !syncLocked
 
   const sectionLabels: Record<StudioSectionKey, string> = {
     overview: 'Tổng quan chuyến du thuyền',
@@ -427,25 +510,31 @@ export function CruiseStudioPage({
       <PageHeader
         title={sectionLabels[section]}
         breadcrumbItems={[
-          { label: listLabel, to: basePath },
-          { label: cruise.code, to: `${basePath}/${cruise.id}?section=overview` },
+          { label: `Quay lại ${listLabel}`, to: basePath },
         ]}
         meta={
           <div className={styles.actionRow}>
-            <Badge
-              label={CRUISE_STATUS_LABELS[cruise.status]}
-              tone={cruise.status === 'APPROVED' ? 'success' : cruise.status === 'PENDING_APPROVAL' ? 'warning' : 'neutral'}
-            />
-            <Badge label={SALE_STATE_LABELS[cruise.saleState]} tone={cruise.saleState === 'OPEN' ? 'success' : 'neutral'} />
+            {activeSyncPending ? (
+              <Badge label="Đang chờ đồng bộ" tone="warning" />
+            ) : (
+              <>
+                <Badge
+                  label={CRUISE_STATUS_LABELS[activeCruise.status]}
+                  tone={activeCruise.status === 'APPROVED' ? 'success' : activeCruise.status === 'PENDING_APPROVAL' ? 'warning' : 'neutral'}
+                />
+                <Badge label={SALE_STATE_LABELS[activeCruise.saleState]} tone={activeCruise.saleState === 'OPEN' ? 'success' : 'neutral'} />
+              </>
+            )}
           </div>
         }
       />
 
-      {/* Compact Studio Meta Bar (revision as subtle metadata, zero horizontal tab bar) */}
+      {/* Compact Studio Meta Bar (full cruise identity inside page content, revision as subtle metadata) */}
       <div className={styles.studioMetaBar}>
         <div className={styles.studioMetaGroup}>
-          <span><strong>Khởi hành:</strong> {formatVnDateTime(cruise.departureAt)} → {formatVnDateTime(cruise.returnAt)}</span>
-          <span><strong>Sức chứa khai thác:</strong> {cruise.effectiveMaxPassengers || cruise.maxPassengers} khách</span>
+          <span><strong>Chuyến:</strong> {activeCruise.code} · {activeCruise.title}</span>
+          <span><strong>Khởi hành:</strong> {formatVnDateTime(activeCruise.departureAt)} → {formatVnDateTime(activeCruise.returnAt)}</span>
+          <span><strong>Sức chứa khai thác:</strong> {activeCruise.effectiveMaxPassengers || activeCruise.maxPassengers} khách</span>
           {readiness ? (
             <span>
               <strong>Rà soát:</strong>{' '}
@@ -455,17 +544,42 @@ export function CruiseStudioPage({
             <span><strong>Rà soát:</strong> Chưa tải được</span>
           ) : null}
         </div>
-        <span className={styles.studioMetaRevision}>Bản đồng bộ #{cruise.revision}</span>
+        <span className={styles.studioMetaRevision}>Bản đồng bộ #{activeCruise.revision}</span>
       </div>
 
-      {cruise.latestReviewEvent?.decision === 'REJECTED' && cruise.latestReviewEvent.reason && cruise.status === 'DRAFT' && section !== 'review' && (
-        <Notice tone="warning" title="Kế hoạch vừa được Quản lý vận hành trả lại để chỉnh sửa">
-          Lý do: {cruise.latestReviewEvent.reason}
+      {activeSyncPending && (
+        <Notice
+          tone="warning"
+          title={
+            activeSyncPending.kind === 'timeout-unknown'
+              ? 'Chưa xác nhận được kết quả từ máy chủ'
+              : 'Đã ghi nhận lệnh nhưng chưa đồng bộ lại hồ sơ'
+          }
+        >
+          <div>{activeSyncPending.message}</div>
+          <div style={{ marginTop: 8 }}>
+            <Button
+              type="button"
+              tone="secondary"
+              size="compact"
+              autoWidth
+              busy={retryingSync}
+              onClick={() => void handleRetrySync()}
+            >
+              Thử lại đồng bộ
+            </Button>
+          </div>
         </Notice>
       )}
 
-      {feedback && <Notice tone="success" title="Đã cập nhật">{feedback}</Notice>}
-      {error && <Notice tone="error" title="Có lỗi xảy ra">{error}</Notice>}
+      {!activeSyncPending && activeCruise.latestReviewEvent?.decision === 'REJECTED' && activeCruise.latestReviewEvent.reason && activeCruise.status === 'DRAFT' && section !== 'review' && (
+        <Notice tone="warning" title="Kế hoạch vừa được Quản lý vận hành trả lại để chỉnh sửa">
+          Lý do: {activeCruise.latestReviewEvent.reason}
+        </Notice>
+      )}
+
+      {!activeSyncPending && feedback && <Notice tone="success" title="Đã cập nhật">{feedback}</Notice>}
+      {!activeSyncPending && error && <Notice tone="error" title="Có lỗi xảy ra">{error}</Notice>}
 
       {section === 'overview' && (
         <Panel title="Tổng quan hồ sơ chuyến du thuyền">
@@ -570,7 +684,7 @@ export function CruiseStudioPage({
                       const { result } = await reconcileCruiseCabins({ cruiseId: cruise.id, revision: cruise.revision })
                       setFeedback(null)
                       setReconcileResult(result)
-                      setReloadTick(t => t + 1)
+                      await reloadStudio()
                     } catch (err) {
                       setError(err instanceof CleanCoreApiError ? err.message : 'Không thể đối soát quỹ phòng của chuyến.')
                     } finally {
@@ -674,8 +788,9 @@ export function CruiseStudioPage({
           canEditTeamsAndAssign={canEditItineraryAndTeams}
           canEditCommercial={canEditCommercial}
           programError={sectionErrors.program}
-          onReloadSection={() => setReloadTick(t => t + 1)}
+          onReloadSection={() => { void reloadStudio() }}
           renderAsmPicker={renderAsmPicker}
+          renderOpsManagerPicker={renderOpsManagerPicker}
           onMutated={handleMutated}
         />
       )}
@@ -683,19 +798,20 @@ export function CruiseStudioPage({
       {(section === 'packages' || section === 'pricing-economics') && (
         <StudioCommercialTab
           mode={section}
-          cruise={cruise}
+          cruise={activeCruise}
           offerings={offerings}
           packages={packages}
           costs={costs}
           canEditPackages={canEditCommercial}
           canEditPricingAndCosts={canEditItineraryAndTeams}
+          onReloadDetail={() => reloadStudio()}
           onMutated={handleMutated}
         />
       )}
 
       {section === 'review' && (
         <StudioReviewTab
-          cruise={cruise}
+          cruise={activeCruise}
           readiness={readiness}
           readinessError={sectionErrors.readiness}
           departureReadiness={departureReadiness}
@@ -703,7 +819,12 @@ export function CruiseStudioPage({
           regulationsError={sectionErrors.regulations}
           reviewHistory={reviewHistory}
           actorMode={actorMode}
-          onReload={() => setReloadTick(t => t + 1)}
+          actorUserId={actorUserId}
+          syncPending={activeSyncPending}
+          retryingSync={retryingSync}
+          onMarkSyncPending={handleMarkSyncPending}
+          onRetrySync={handleRetrySync}
+          onReload={() => { void reloadStudio() }}
           onNavigateSection={next => selectSection(next)}
           onMutated={handleMutated}
         />
@@ -803,23 +924,7 @@ export function CruiseStudioPage({
       )}
 
       {/* Batch 02F: Ship Replacement Preview & Commit Modal */}
-      {replaceOpen && (() => {
-        const previewIsCurrent =
-          Boolean(replacePreview)
-          && replacePreview?.candidateShipId === candidateShipId
-          && replacePreviewRevision === cruise.revision
-        const needsInvalidateConfirm =
-          previewIsCurrent
-          && replacePreview
-          && (replacePreview.invalidatedOfferingIds.length > 0 || replacePreview.invalidatedWindowIds.length > 0)
-        const canConfirmReplace =
-          previewIsCurrent
-          && replacePreview
-          && replacePreview.shipAvailable
-          && replacePreview.blockers.length === 0
-          && (!needsInvalidateConfirm || confirmInvalidate)
-
-        return (
+      {replaceOpen && (
           <Modal
             title="Thay tàu vận hành cho chuyến bản nháp"
             onClose={() => { if (!replaceBusy) setReplaceOpen(false) }}
@@ -1054,8 +1159,7 @@ export function CruiseStudioPage({
               })()}
             </div>
           </Modal>
-        )
-      })()}
+      )}
     </div>
   )
 }

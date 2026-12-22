@@ -116,7 +116,7 @@ export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
     <div className={styles.stack}>
       <PageHeader
         title="Danh mục hạng phòng"
-        description="Chuẩn hóa các hạng phòng dùng chung cho việc khai báo phòng trên tàu và lập giá chuyến du thuyền."
+        description="Xem số khách được phép ở mỗi phòng theo cấu hình từng hạng. Tên hạng phòng không quyết định sức chứa."
         actions={
           canCreate ? (
             <Button type="button" tone="primary" autoWidth onClick={() => { setFeedback(null); setFormError(null); setOpenCreate(true) }}>

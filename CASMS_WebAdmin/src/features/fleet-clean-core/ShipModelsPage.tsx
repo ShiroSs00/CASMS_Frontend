@@ -726,32 +726,32 @@ export function ShipModelsPage({
                             <span className={styles.modelMobileOpenCue} aria-hidden="true">Xem chi tiết →</span>
                           </button>
                         </td>
-                        <td className={styles.nowrap}>
-                          {latestVer
-                            ? `Phiên bản ${latestVer.version}`
-                            : confirmedEmpty
-                              ? 'Chưa có phiên bản'
-                              : <span className={styles.unloadedCell} aria-label="Chưa tải — mở chi tiết để xem">—</span>}
-                        </td>
-                        <td className={styles.numericCell}>
-                          {latestVer
-                            ? (cap !== null && cap !== undefined ? `${cap.toLocaleString('vi-VN')} khách` : 'Chưa rõ')
-                            : confirmedEmpty
-                              ? <span className={styles.unloadedCell} aria-label="Chưa có dữ liệu">—</span>
-                              : <span className={styles.unloadedCell} aria-label="Chưa tải — mở chi tiết để xem">—</span>}
-                        </td>
-                        <td className={styles.nowrap}>
-                          {latestVer ? (
-                            <Badge
-                              label={latestVer.binaryAssetAvailable ? 'Có tệp 3D' : 'Chỉ có thông số'}
-                              tone={latestVer.binaryAssetAvailable ? 'success' : 'neutral'}
-                            />
-                          ) : confirmedEmpty ? (
-                            <span className={styles.unloadedCell} aria-label="Chưa có dữ liệu">—</span>
-                          ) : (
-                            <span className={styles.unloadedCell} aria-label="Chưa tải — mở chi tiết để xem">—</span>
-                          )}
-                        </td>
+                        {!latestVer && !confirmedEmpty ? (
+                          <td colSpan={3}>
+                            <span className={styles.unloadedCell}>Mở chi tiết để xem thông số</span>
+                          </td>
+                        ) : (
+                          <>
+                            <td className={styles.nowrap}>
+                              {latestVer ? `Phiên bản ${latestVer.version}` : 'Chưa có phiên bản'}
+                            </td>
+                            <td className={styles.numericCell}>
+                              {latestVer
+                                ? (cap !== null && cap !== undefined ? `${cap.toLocaleString('vi-VN')} khách` : 'Chưa rõ')
+                                : <span className={styles.unloadedCell} aria-label="Chưa có dữ liệu">Chưa có</span>}
+                            </td>
+                            <td className={styles.nowrap}>
+                              {latestVer ? (
+                                <Badge
+                                  label={latestVer.binaryAssetAvailable ? 'Có tệp 3D' : 'Chỉ có thông số'}
+                                  tone={latestVer.binaryAssetAvailable ? 'success' : 'neutral'}
+                                />
+                              ) : (
+                                <span className={styles.unloadedCell} aria-label="Chưa có dữ liệu">Chưa có</span>
+                              )}
+                            </td>
+                          </>
+                        )}
                         <td className={styles.nowrap}>
                           <Badge
                             label={formatModelStatusLabel(model.status)}

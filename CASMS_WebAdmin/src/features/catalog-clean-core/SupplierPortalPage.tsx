@@ -83,7 +83,7 @@ const SECTION_META: Readonly<Record<SupplierSection, { title: string; descriptio
     description: 'Theo dõi hợp đồng của đơn vị bạn và gửi đề xuất đơn giá thỏa thuận cho Quản lý tài chính phê duyệt.',
   },
   teams: {
-    title: 'Đội thuê ngoài',
+    title: 'Nhà cung cấp · Đội nhân sự',
     description: 'Đề xuất và theo dõi các gói đội thuyền viên hoặc đội buồng phòng gắn với hợp đồng của đơn vị bạn.',
   },
 }
@@ -478,7 +478,7 @@ export function SupplierPortalPage({
     if (mutating) return
     const hc = Number(teamHeadcount)
     const vnd = parseExactVnd(teamRateVnd)
-    if (!teamContractId || !teamCode.trim() || !teamName.trim() || !Number.isInteger(hc) || hc < 1 || vnd === null) {
+    if (!teamContractId || !teamCode.trim() || !teamName.trim() || !/^\d+$/.test(teamHeadcount.trim()) || !Number.isSafeInteger(hc) || hc < 1 || hc > 2147483647 || vnd === null) {
       setModalError('Vui lòng nhập đầy đủ thông tin gói đội thuê ngoài.')
       return
     }
@@ -848,17 +848,17 @@ export function SupplierPortalPage({
       )}
 
       {!loading && section === 'teams' && (
-        <Panel title={`Đội thuê ngoài (${teams.length})`}>
+        <Panel title={`Nhà cung cấp · Đội nhân sự (${teams.length})`}>
           {teams.length === 0 ? (
             <Empty title="Chưa có gói đội thuê ngoài nào" />
           ) : (
-            <DataTable label="Đội thuê ngoài của tôi" headers={['Gói đội', 'Phân loại', 'Số người', 'Đơn giá / ngày', 'Trạng thái']} numericColumns={[2, 3]}>
+            <DataTable label="Đội nhân sự của nhà cung cấp" headers={['Gói đội', 'Phân loại', 'Số người', 'Đơn giá / ngày', 'Trạng thái']} numericColumns={[2, 3]}>
               {teams.map(t => (
                 <tr key={t.id}>
                   <td><EntityIdentity name={t.name} code={t.code} /></td>
                   <td className={styles.nowrap}>{TEAM_TYPE_LABELS[t.teamType]}</td>
                   <td className={styles.numericCell}>{t.headcount}</td>
-                  <td className={styles.numericCell}>{formatVnd(t.pricePerDayVnd)}</td>
+                  <td className={styles.numericCell}>{t.pricePerDayVnd === null ? 'Không có thông tin giá' : formatVnd(t.pricePerDayVnd)}</td>
                   <td className={styles.nowrap}><Badge label={formatCatalogStatusLabel(t.status)} tone={t.status === 'APPROVED' ? 'success' : 'warning'} /></td>
                 </tr>
               ))}
