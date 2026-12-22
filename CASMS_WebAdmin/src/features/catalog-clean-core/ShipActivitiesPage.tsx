@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useSearchParams } from 'react-router'
 import {
   Badge,
   Button,
@@ -6,6 +7,8 @@ import {
   Empty,
   EntityIdentity,
   Field,
+  HrPagination,
+  ListFilters,
   Loading,
   Modal,
   Notice,
@@ -18,30 +21,61 @@ import {
   formatCatalogStatusLabel,
   getShipIncludedActivityDetail,
   listOfferings,
+  parsePageIndexParam,
+  parsePageSizeParam,
   transitionOffering,
   type CatalogOffering,
+  type CatalogPage,
 } from './catalog-api'
 import styles from './CatalogWorkspace.module.css'
 
+const PAGE_SIZE_OPTIONS = [20, 50] as const
+
 export function ShipActivitiesPage() {
+  const [searchParams, setSearchParams] = useSearchParams()
+  const appliedQuery = (searchParams.get('q') ?? '').trim()
+  const page = parsePageIndexParam(searchParams.get('page'))
+  const pageSize = parsePageSizeParam(searchParams.get('size'), PAGE_SIZE_OPTIONS, 20)
+
+  const [draftQuery, setDraftQuery] = useState(appliedQuery)
+  const prevAppliedRef = useRef(appliedQuery)
+  useEffect(() => {
+    if (prevAppliedRef.current !== appliedQuery) {
+      prevAppliedRef.current = appliedQuery
+      setDraftQuery(appliedQuery)
+    }
+  }, [appliedQuery])
+
   const [reloadTick, setReloadTick] = useState(0)
-  const [settledTick, setSettledTick] = useState(-1)
-  const [items, setItems] = useState<readonly CatalogOffering[]>([])
+  const listKey = `${appliedQuery}|${page}|${pageSize}|${reloadTick}`
+  const [settledKey, setSettledKey] = useState('')
+  const [activitiesPage, setActivitiesPage] = useState<CatalogPage<CatalogOffering> | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<string | null>(null)
+  const listSeqRef = useRef(0)
 
   const [openCreate, setOpenCreate] = useState(false)
   const [code, setCode] = useState('')
   const [name, setName] = useState('')
-  const [cap, setCap] = useState('30')
-  const [dur, setDur] = useState('60')
+  const [cap, setCap] = useState('')
+  const [dur, setDur] = useState('')
   const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)
   const [formError, setFormError] = useState<string | null>(null)
   const [detailItem, setDetailItem] = useState<CatalogOffering | null>(null)
   const [detailError, setDetailError] = useState<string | null>(null)
   const detailSeqRef = useRef(0)
   const detailAbortRef = useRef<AbortController | null>(null)
   const lastDetailTriggerRef = useRef<HTMLButtonElement | null>(null)
+
+  function updateListUrl(nextQ: string, nextPage: number, nextSize: number = pageSize) {
+    const next = new URLSearchParams()
+    const trimmed = nextQ.trim()
+    if (trimmed) next.set('q', trimmed)
+    if (nextPage > 0) next.set('page', String(nextPage + 1))
+    if (nextSize !== 20) next.set('size', String(nextSize))
+    setSearchParams(next, { replace: false })
+  }
 
   async function openDetail(id: string, trigger?: HTMLButtonElement | null) {
     if (trigger) lastDetailTriggerRef.current = trigger
@@ -73,32 +107,51 @@ export function ShipActivitiesPage() {
     }
   }, [])
 
-  const loading = settledTick !== reloadTick
+  const loading = settledKey !== listKey
 
   useEffect(() => {
     const controller = new AbortController()
-    listOfferings({ scope: 'ship-included', signal: controller.signal })
+    const seq = ++listSeqRef.current
+    listOfferings({ scope: 'ship-included', q: appliedQuery, page, size: pageSize, signal: controller.signal })
       .then(res => {
-        if (!controller.signal.aborted) {
-          setItems(res.items)
-          setError(null)
-          setSettledTick(reloadTick)
-        }
+        if (controller.signal.aborted || seq !== listSeqRef.current) return
+        setActivitiesPage(res)
+        setError(null)
+        setSettledKey(listKey)
       })
       .catch(err => {
-        if (controller.signal.aborted) return
+        if (controller.signal.aborted || seq !== listSeqRef.current) return
+        if (err instanceof CleanCoreApiError && err.kind === 'abort') return
+        setActivitiesPage(null)
         setError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải danh sách hoạt động trên tàu.')
-        setSettledTick(reloadTick)
+        setSettledKey(listKey)
       })
     return () => controller.abort()
-  }, [reloadTick])
+  }, [appliedQuery, page, pageSize, listKey])
+
+  function handleSearchSubmit(e: FormEvent) {
+    e.preventDefault()
+    const trimmed = draftQuery.trim()
+    if (!trimmed && !appliedQuery) {
+      setDraftQuery('')
+      return
+    }
+    setDraftQuery(trimmed)
+    updateListUrl(trimmed, 0, pageSize)
+  }
+
+  function handleResetFilters() {
+    setDraftQuery('')
+    updateListUrl('', 0, 20)
+  }
 
   async function handleCreate(e: FormEvent) {
     e.preventDefault()
-    if (saving || !code.trim() || !name.trim()) {
-      setFormError('Vui lòng nhập đầy đủ mã và tên hoạt động.')
+    if (savingRef.current || !code.trim() || !name.trim()) {
+      if (!savingRef.current) setFormError('Vui lòng nhập đầy đủ mã và tên hoạt động.')
       return
     }
+    savingRef.current = true
     setSaving(true)
     setFormError(null)
     try {
@@ -108,21 +161,26 @@ export function ShipActivitiesPage() {
         name,
         kind: 'ACTIVITY',
         locationType: 'ONBOARD',
-        capacity: cap ? Number(cap) : null,
-        durationMinutes: dur ? Number(dur) : null,
+        capacity: cap.trim() ? Number(cap) : null,
+        durationMinutes: dur.trim() ? Number(dur) : null,
         requiresReservation: false,
       })
       setFeedback(`Đã tạo hoạt động trên tàu ${created.name}.`)
       setOpenCreate(false)
       setCode('')
       setName('')
+      setCap('')
+      setDur('')
       setReloadTick(t => t + 1)
     } catch (err) {
       setFormError(err instanceof CleanCoreApiError ? err.message : 'Không thể tạo hoạt động trên tàu.')
     } finally {
+      savingRef.current = false
       setSaving(false)
     }
   }
+
+  const items = activitiesPage?.items ?? []
 
   return (
     <div className={styles.stack}>
@@ -130,39 +188,163 @@ export function ShipActivitiesPage() {
         title="Hoạt động có sẵn trên tàu"
         description="Quản lý các hoạt động miễn phí đi kèm trên tàu (không tính giá thương mại riêng) để bố trí vào khu vực hoạt động."
         actions={
-          <Button type="button" tone="primary" autoWidth onClick={() => { setFormError(null); setOpenCreate(true) }}>
-            Tạo hoạt động trên tàu
+          <Button type="button" tone="primary" autoWidth onClick={() => { setCode(''); setName(''); setCap(''); setDur(''); setFormError(null); setOpenCreate(true) }}>
+            Tạo hoạt động
           </Button>
         }
       />
 
       {feedback && <Notice tone="success" title="Đã cập nhật">{feedback}</Notice>}
-      {error && <Notice tone="error" title="Không thể tải dữ liệu">{error}</Notice>}
 
-      <Panel title="Danh sách hoạt động có sẵn trên tàu">
-        {loading && items.length === 0 ? (
+      <Panel title={`Danh sách hoạt động có sẵn trên tàu${activitiesPage ? ` (${activitiesPage.total})` : ''}`}>
+        <ListFilters
+          label="Tìm hoạt động trên tàu"
+          onSubmit={handleSearchSubmit}
+          actions={
+            <div className={styles.actionRow}>
+              <Button type="submit" tone="secondary" autoWidth>
+                Tìm kiếm
+              </Button>
+              {(draftQuery || appliedQuery || page > 0 || pageSize !== 20) && (
+                <Button type="button" tone="text" autoWidth onClick={handleResetFilters}>
+                  Đặt lại
+                </Button>
+              )}
+            </div>
+          }
+        >
+          <Field htmlFor="ship-act-search" label="Tên hoạt động">
+            <input
+              id="ship-act-search"
+              type="search"
+              placeholder="Nhập tên hoạt động…"
+              value={draftQuery}
+              onChange={e => setDraftQuery(e.target.value)}
+            />
+          </Field>
+        </ListFilters>
+
+        {appliedQuery && !error && (
+          <div className={styles.filterSummaryBar}>
+            <div className={styles.filterChips}>
+              <span className={styles.filterChip}>Từ khóa: “{appliedQuery}”</span>
+            </div>
+            {activitiesPage && <span>{activitiesPage.total} kết quả</span>}
+          </div>
+        )}
+
+        {error ? (
+          <Notice tone="error" title="Không thể tải danh sách hoạt động">
+            <div>{error}</div>
+            <div className={styles.inlineActions}>
+              <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setReloadTick(t => t + 1)}>
+                Thử lại
+              </Button>
+            </div>
+          </Notice>
+        ) : loading && !activitiesPage ? (
           <Loading label="Đang tải danh sách hoạt động…" />
         ) : items.length === 0 ? (
-          <Empty title="Chưa có hoạt động có sẵn trên tàu nào" />
+          appliedQuery ? (
+            <Empty title="Không tìm thấy hoạt động phù hợp.">
+              <div className={styles.inlineActions}>
+                <Button type="button" tone="secondary" size="compact" autoWidth onClick={handleResetFilters}>
+                  Đặt lại bộ lọc
+                </Button>
+              </div>
+            </Empty>
+          ) : (
+            <Empty title="Chưa có hoạt động có sẵn trên tàu nào." />
+          )
         ) : (
-          <DataTable label="Hoạt động có sẵn trên tàu" headers={['Hoạt động', 'Sức chứa', 'Thời lượng', 'Trạng thái', '']} numericColumns={[1]}>
-            {items.map(item => (
-              <tr key={item.id}>
-                <td className={styles.nowrap}><EntityIdentity name={item.name} code={item.code} /></td>
-                <td className={styles.numericCell}>{item.capacity ?? '—'}</td>
-                <td className={styles.nowrap}>{item.durationMinutes ? `${item.durationMinutes} phút` : '—'}</td>
-                <td className={styles.nowrap}>
-                  <Badge label={formatCatalogStatusLabel(item.status)} tone={item.status === 'ACTIVE' ? 'success' : 'neutral'} />
-                </td>
-                <td>
-                  <div className={styles.actionRow}>
-                    <Button
-                      type="button"
-                      tone="secondary"
-                      size="compact"
-                      autoWidth
-                      onClick={e => void openDetail(item.id, e.currentTarget)}
-                    >
+          <>
+            <div className={styles.desktopTable}>
+              <DataTable label="Hoạt động có sẵn trên tàu" headers={['Hoạt động', 'Sức chứa', 'Thời lượng', 'Trạng thái', '']} numericColumns={[1]}>
+                {items.map(item => (
+                  <tr key={item.id}>
+                    <td className={styles.nowrap}><EntityIdentity name={item.name} code={item.code} /></td>
+                    <td className={styles.numericCell}>{item.capacity ?? '—'}</td>
+                    <td className={styles.nowrap}>{item.durationMinutes ? `${item.durationMinutes} phút` : '—'}</td>
+                    <td className={styles.nowrap}>
+                      <Badge label={formatCatalogStatusLabel(item.status)} tone={item.status === 'ACTIVE' ? 'success' : 'neutral'} />
+                    </td>
+                    <td>
+                      <div className={styles.actionRow}>
+                        <Button
+                          type="button"
+                          tone="secondary"
+                          size="compact"
+                          autoWidth
+                          onClick={e => void openDetail(item.id, e.currentTarget)}
+                        >
+                          Chi tiết
+                        </Button>
+                        {item.status === 'DRAFT' && (
+                          <Button
+                            type="button"
+                            tone="secondary"
+                            size="compact"
+                            autoWidth
+                            onClick={async () => {
+                              if (savingRef.current) return
+                              savingRef.current = true
+                              try {
+                                await transitionOffering({ shipIncluded: true, offeringId: item.id, action: 'activate', revision: item.revision })
+                                setFeedback(`Đã kích hoạt ${item.name}.`)
+                                setReloadTick(t => t + 1)
+                              } catch (err) {
+                                setError(err instanceof CleanCoreApiError ? err.message : 'Không thể kích hoạt.')
+                              } finally {
+                                savingRef.current = false
+                              }
+                            }}
+                          >
+                            Kích hoạt
+                          </Button>
+                        )}
+                        {item.status === 'ACTIVE' && (
+                          <Button
+                            type="button"
+                            tone="text"
+                            size="compact"
+                            autoWidth
+                            onClick={async () => {
+                              if (savingRef.current) return
+                              savingRef.current = true
+                              try {
+                                await transitionOffering({ shipIncluded: true, offeringId: item.id, action: 'retire', revision: item.revision })
+                                setFeedback(`Đã ngừng áp dụng ${item.name}.`)
+                                setReloadTick(t => t + 1)
+                              } catch (err) {
+                                setError(err instanceof CleanCoreApiError ? err.message : 'Không thể ngừng áp dụng.')
+                              } finally {
+                                savingRef.current = false
+                              }
+                            }}
+                          >
+                            Ngừng áp dụng
+                          </Button>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </DataTable>
+            </div>
+
+            <div className={styles.mobileList} aria-label="Hoạt động có sẵn trên tàu">
+              {items.map(item => (
+                <article key={item.id} className={styles.mobileCard}>
+                  <div className={styles.mobileCardTop}>
+                    <EntityIdentity name={item.name} code={item.code} />
+                    <Badge label={formatCatalogStatusLabel(item.status)} tone={item.status === 'ACTIVE' ? 'success' : 'neutral'} />
+                  </div>
+                  <div className={styles.mobileCardMeta}>
+                    <span>Sức chứa: {item.capacity ?? '—'}</span>
+                    <span>Thời lượng: {item.durationMinutes ? `${item.durationMinutes} phút` : '—'}</span>
+                  </div>
+                  <div className={styles.mobileCardActions}>
+                    <Button type="button" tone="secondary" size="compact" autoWidth onClick={e => void openDetail(item.id, e.currentTarget)}>
                       Chi tiết
                     </Button>
                     {item.status === 'DRAFT' && (
@@ -172,12 +354,16 @@ export function ShipActivitiesPage() {
                         size="compact"
                         autoWidth
                         onClick={async () => {
+                          if (savingRef.current) return
+                          savingRef.current = true
                           try {
                             await transitionOffering({ shipIncluded: true, offeringId: item.id, action: 'activate', revision: item.revision })
                             setFeedback(`Đã kích hoạt ${item.name}.`)
                             setReloadTick(t => t + 1)
                           } catch (err) {
                             setError(err instanceof CleanCoreApiError ? err.message : 'Không thể kích hoạt.')
+                          } finally {
+                            savingRef.current = false
                           }
                         }}
                       >
@@ -191,12 +377,16 @@ export function ShipActivitiesPage() {
                         size="compact"
                         autoWidth
                         onClick={async () => {
+                          if (savingRef.current) return
+                          savingRef.current = true
                           try {
                             await transitionOffering({ shipIncluded: true, offeringId: item.id, action: 'retire', revision: item.revision })
                             setFeedback(`Đã ngừng áp dụng ${item.name}.`)
                             setReloadTick(t => t + 1)
                           } catch (err) {
                             setError(err instanceof CleanCoreApiError ? err.message : 'Không thể ngừng áp dụng.')
+                          } finally {
+                            savingRef.current = false
                           }
                         }}
                       >
@@ -204,10 +394,22 @@ export function ShipActivitiesPage() {
                       </Button>
                     )}
                   </div>
-                </td>
-              </tr>
-            ))}
-          </DataTable>
+                </article>
+              ))}
+            </div>
+            {activitiesPage && (
+              <HrPagination
+                page={page + 1}
+                pageSize={pageSize}
+                totalItems={activitiesPage.total}
+                pageSizeOptions={PAGE_SIZE_OPTIONS}
+                itemLabel="hoạt động"
+                ariaLabel="Phân trang hoạt động có sẵn trên tàu"
+                onPageChange={next1Based => updateListUrl(appliedQuery, Math.max(0, next1Based - 1), pageSize)}
+                onPageSizeChange={nextSize => updateListUrl(appliedQuery, 0, nextSize)}
+              />
+            )}
+          </>
         )}
       </Panel>
 
@@ -228,8 +430,8 @@ export function ShipActivitiesPage() {
             <Field htmlFor="sa-code" label="Mã hoạt động *"><input id="sa-code" type="text" value={code} onChange={e => setCode(e.target.value)} disabled={saving} /></Field>
             <Field htmlFor="sa-name" label="Tên hoạt động *"><input id="sa-name" type="text" value={name} onChange={e => setName(e.target.value)} disabled={saving} /></Field>
             <div className={styles.formGrid}>
-              <Field htmlFor="sa-cap" label="Sức chứa (khách)"><input id="sa-cap" type="number" min={1} value={cap} onChange={e => setCap(e.target.value)} disabled={saving} /></Field>
-              <Field htmlFor="sa-dur" label="Thời lượng (phút)"><input id="sa-dur" type="number" min={1} value={dur} onChange={e => setDur(e.target.value)} disabled={saving} /></Field>
+              <Field htmlFor="sa-cap" label="Sức chứa (khách)"><input id="sa-cap" type="number" min={1} value={cap} onChange={e => setCap(e.target.value)} disabled={saving} placeholder="Ví dụ: 30" /></Field>
+              <Field htmlFor="sa-dur" label="Thời lượng (phút)"><input id="sa-dur" type="number" min={1} value={dur} onChange={e => setDur(e.target.value)} disabled={saving} placeholder="Ví dụ: 60" /></Field>
             </div>
           </form>
         </Modal>
@@ -257,7 +459,7 @@ export function ShipActivitiesPage() {
               <dt>Thời lượng</dt><dd style={{ margin: 0 }}>{detailItem.durationMinutes !== null ? detailItem.durationMinutes + ' phút' : '—'}</dd>
               <dt>Đặt trước</dt><dd style={{ margin: 0 }}>{detailItem.requiresReservation ? 'Bắt buộc' : 'Không bắt buộc'}</dd>
             </dl>
-            <p className={styles.metaText} style={{ margin: 0 }}>
+            <p className={styles.metaText}>
               Phạm vi: Hoạt động chung miễn phí đi kèm trên tàu — không tính giá thương mại riêng, không cộng vào giá gói nghỉ dưỡng và không yêu cầu hợp đồng/đơn giá nhà cung cấp.
             </p>
           </div>

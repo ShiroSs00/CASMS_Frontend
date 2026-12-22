@@ -1,10 +1,12 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   Badge,
   Button,
   DataTable,
   Empty,
+  EntityIdentity,
   Field,
+  HrPagination,
   Loading,
   Modal,
   Notice,
@@ -14,21 +16,29 @@ import {
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import {
   FLEET_AREA_TYPE_LABELS,
+  FLEET_OFFERING_SOURCE_LABELS,
+  FLEET_PLACEMENT_STATUS_LABELS,
   deleteShipOfferingPlacement,
   getShipOfferingPlacementDetail,
-  listShipAreas,
+  listAllAuthorizedShips,
+  listAllShipAreas,
+  listShipOfferingPlacementCandidates,
   listShipOfferingPlacements,
-  listShips,
   patchShipOfferingPlacement,
   placeOfferingOnboard,
   retireShipOfferingPlacement,
   type FleetArea,
   type FleetOfferingLocation,
+  type FleetOfferingPlacementCandidate,
   type FleetOfferingPlacementDetail,
+  type FleetPage,
   type FleetPlacementStatusFilter,
   type FleetShip,
 } from './fleet-api'
 import styles from './FleetWorkspace.module.css'
+
+const PLACEMENTS_PAGE_SIZE = 20
+const CANDIDATES_PAGE_SIZE = 20
 
 export type PlaceableOfferingOption = {
   id: string
@@ -39,100 +49,213 @@ export type PlaceableOfferingOption = {
   status: string
 }
 
+export type OnboardOfferingsLoadResult = {
+  items: readonly PlaceableOfferingOption[]
+  partialFailures: number
+}
+
+function isOfferingsLoadResult(
+  value: OnboardOfferingsLoadResult | readonly PlaceableOfferingOption[],
+): value is OnboardOfferingsLoadResult {
+  return !Array.isArray(value) && typeof value === 'object' && value !== null && 'items' in value
+}
+
 export function OnboardPlacementsPage({
   canPlace = false,
   loadOnboardOfferings,
 }: {
   canPlace?: boolean
-  loadOnboardOfferings?: (signal: AbortSignal) => Promise<readonly PlaceableOfferingOption[]>
+  loadOnboardOfferings?: (signal: AbortSignal) => Promise<OnboardOfferingsLoadResult | readonly PlaceableOfferingOption[]>
 }) {
-  const [ships, setShips] = useState<readonly FleetShip[]>([])
+  const [shipsTick, setShipsTick] = useState(0)
+  const [shipsState, setShipsState] = useState<{ tick: number; items: readonly FleetShip[]; error: string | null }>({
+    tick: -1,
+    items: [],
+    error: null,
+  })
+  const ships = shipsState.items
+  const shipsLoading = shipsState.tick !== shipsTick
+  const shipsError = shipsState.tick === shipsTick ? shipsState.error : null
+
   const [selectedShipId, setSelectedShipId] = useState('')
   const [statusFilter, setStatusFilter] = useState<FleetPlacementStatusFilter>('ACTIVE')
-  const [areas, setAreas] = useState<readonly FleetArea[]>([])
-  const [placements, setPlacements] = useState<readonly FleetOfferingLocation[]>([])
-  const [offerings, setOfferings] = useState<readonly PlaceableOfferingOption[]>([])
+  const [placementsPageIdx, setPlacementsPageIdx] = useState(0)
   const [reloadTick, setReloadTick] = useState(0)
-  const [loading, setLoading] = useState(false)
-  const [error, setError] = useState<string | null>(null)
+
+  const shipDataReqKey = selectedShipId
+    ? `${selectedShipId}|${statusFilter}|${placementsPageIdx}|${reloadTick}`
+    : ''
+  const [shipDataState, setShipDataState] = useState<{
+    key: string
+    shipId: string
+    areas: readonly FleetArea[]
+    placementsPage: FleetPage<FleetOfferingLocation> | null
+    error: string | null
+  }>({
+    key: '',
+    shipId: '',
+    areas: [],
+    placementsPage: null,
+    error: null,
+  })
+  const placementsLoading = Boolean(shipDataReqKey && shipDataState.key !== shipDataReqKey)
+  const areas = shipDataState.key === shipDataReqKey ? shipDataState.areas : []
+  const placementsPage = shipDataState.key === shipDataReqKey ? shipDataState.placementsPage : null
+  const loadedShipId = shipDataState.key === shipDataReqKey && !shipDataState.error ? shipDataState.shipId : null
+  const placementsError = shipDataState.key === shipDataReqKey ? shipDataState.error : null
+
+  const [offeringsTick, setOfferingsTick] = useState(0)
+  const [offeringsState, setOfferingsState] = useState<{
+    tick: number
+    items: readonly PlaceableOfferingOption[]
+    partialFailures: number
+    error: string | null
+  }>({
+    tick: -1,
+    items: [],
+    partialFailures: 0,
+    error: null,
+  })
+  const offerings = offeringsState.items
+  const offeringsPartialFailures = offeringsState.tick === offeringsTick ? offeringsState.partialFailures : 0
+  const offeringsError = offeringsState.tick === offeringsTick ? offeringsState.error : null
+
   const [feedback, setFeedback] = useState<string | null>(null)
+  const [detailFetchError, setDetailFetchError] = useState<string | null>(null)
 
   const [openModal, setOpenModal] = useState(false)
   const [selectedAreaId, setSelectedAreaId] = useState('')
   const [selectedOfferingId, setSelectedOfferingId] = useState('')
+  const [offeringSearch, setOfferingSearch] = useState('')
+  const [appliedCandQ, setAppliedCandQ] = useState('')
+  const [candPageIdx, setCandPageIdx] = useState(0)
+  const [candTick, setCandTick] = useState(0)
+  const [candState, setCandState] = useState<{
+    key: string
+    page: FleetPage<FleetOfferingPlacementCandidate> | null
+    error: string | null
+  }>({
+    key: '',
+    page: null,
+    error: null,
+  })
   const [conditions, setConditions] = useState('')
   const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)
   const [formError, setFormError] = useState<string | null>(null)
+  const [formErrorCode, setFormErrorCode] = useState<string | null>(null)
 
-  // 02A: Placement detail, edit, retire, delete modal (SC-FE03B: separated View / Edit / Confirm modes)
   const [detailPlacement, setDetailPlacement] = useState<FleetOfferingPlacementDetail | null>(null)
   const [detailMode, setDetailMode] = useState<'view' | 'edit' | 'confirm-retire' | 'confirm-delete'>('view')
   const [editConditions, setEditConditions] = useState('')
   const [detailBusy, setDetailBusy] = useState(false)
   const [detailError, setDetailError] = useState<string | null>(null)
 
-  useEffect(() => {
-    const controller = new AbortController()
-    listShips({ page: 0, size: 50, signal: controller.signal })
-      .then(res => {
-        if (!controller.signal.aborted) {
-          setShips(res.items)
-          const firstActive = res.items.find(s => s.status === 'ACTIVE') ?? res.items[0]
-          if (firstActive) setSelectedShipId(prev => prev || firstActive.id)
-        }
-      })
-      .catch(err => {
-        if (!controller.signal.aborted) {
-          setError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải danh sách tàu.')
-        }
-      })
-    if (loadOnboardOfferings) {
-      loadOnboardOfferings(controller.signal)
-        .then(items => {
-          if (!controller.signal.aborted) setOfferings(items)
-        })
-        .catch(() => {
-          // Non-blocking
-        })
-    }
-    return () => controller.abort()
-  }, [loadOnboardOfferings])
+  const shipDataSeqRef = useRef(0)
 
+  // Load ALL authorized ships (so ship #63+ is always reachable — Task 03.2)
   useEffect(() => {
-    if (!selectedShipId) return
     const controller = new AbortController()
-    Promise.all([
-      listShipAreas({ shipId: selectedShipId, signal: controller.signal }),
-      listShipOfferingPlacements({ shipId: selectedShipId, status: statusFilter, signal: controller.signal }),
-    ])
-      .then(([aRes, pRes]) => {
-        if (!controller.signal.aborted) {
-          setAreas(aRes.items)
-          setPlacements(pRes.items)
-          setError(null)
-          setLoading(false)
+    listAllAuthorizedShips({ signal: controller.signal })
+      .then(allShips => {
+        if (controller.signal.aborted) return
+        setShipsState({ tick: shipsTick, items: allShips, error: null })
+        const firstActive = allShips.find(s => s.status === 'ACTIVE') ?? allShips[0]
+        if (firstActive) setSelectedShipId(prev => prev || firstActive.id)
+      })
+      .catch(err => {
+        if (controller.signal.aborted) return
+        if (err instanceof CleanCoreApiError && err.kind === 'abort') return
+        setShipsState(prev => ({
+          tick: shipsTick,
+          items: prev.items,
+          error: err instanceof CleanCoreApiError ? err.message : 'Không thể tải danh sách tàu.',
+        }))
+      })
+    return () => controller.abort()
+  }, [shipsTick])
+
+  // Load placeable onboard offerings with partial-failure awareness (Task 05.3)
+  useEffect(() => {
+    if (!loadOnboardOfferings) return
+    const controller = new AbortController()
+    loadOnboardOfferings(controller.signal)
+      .then(res => {
+        if (controller.signal.aborted) return
+        if (isOfferingsLoadResult(res)) {
+          setOfferingsState({ tick: offeringsTick, items: res.items, partialFailures: res.partialFailures, error: null })
+        } else {
+          setOfferingsState({ tick: offeringsTick, items: res, partialFailures: 0, error: null })
         }
       })
       .catch(err => {
-        if (!controller.signal.aborted) {
-          setError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải dữ liệu bố trí dịch vụ.')
-          setLoading(false)
-        }
+        if (controller.signal.aborted) return
+        if (err instanceof CleanCoreApiError && err.kind === 'abort') return
+        setOfferingsState({
+          tick: offeringsTick,
+          items: [],
+          partialFailures: 0,
+          error: err instanceof CleanCoreApiError ? err.message : 'Không thể tải danh mục dịch vụ để bố trí.',
+        })
       })
     return () => controller.abort()
-  }, [selectedShipId, statusFilter, reloadTick])
+  }, [loadOnboardOfferings, offeringsTick])
+
+  // Load areas & paginated placements for selected ship with strict race & stale protection (Task 06.3)
+  useEffect(() => {
+    if (!selectedShipId || !shipDataReqKey) {
+      return
+    }
+    const controller = new AbortController()
+    const seq = ++shipDataSeqRef.current
+    const targetShipId = selectedShipId
+
+    Promise.all([
+      listAllShipAreas({ shipId: targetShipId, signal: controller.signal }),
+      listShipOfferingPlacements({
+        shipId: targetShipId,
+        status: statusFilter,
+        page: placementsPageIdx,
+        size: PLACEMENTS_PAGE_SIZE,
+        signal: controller.signal,
+      }),
+    ])
+      .then(([allAreas, pRes]) => {
+        if (controller.signal.aborted || seq !== shipDataSeqRef.current) return
+        setShipDataState({
+          key: shipDataReqKey,
+          shipId: targetShipId,
+          areas: allAreas,
+          placementsPage: pRes,
+          error: null,
+        })
+      })
+      .catch(err => {
+        if (controller.signal.aborted || seq !== shipDataSeqRef.current) return
+        if (err instanceof CleanCoreApiError && err.kind === 'abort') return
+        setShipDataState({
+          key: shipDataReqKey,
+          shipId: '',
+          areas: [],
+          placementsPage: null,
+          error: err instanceof CleanCoreApiError ? err.message : 'Không thể tải dữ liệu bố trí dịch vụ.',
+        })
+      })
+    return () => controller.abort()
+  }, [selectedShipId, statusFilter, placementsPageIdx, shipDataReqKey])
 
   async function openPlacementDetail(placementId: string) {
-    if (!selectedShipId || detailBusy) return
+    if (!selectedShipId || loadedShipId !== selectedShipId || detailBusy) return
     setDetailBusy(true)
     setDetailError(null)
+    setDetailFetchError(null)
     try {
       const detail = await getShipOfferingPlacementDetail({ shipId: selectedShipId, placementId })
       setDetailPlacement(detail)
       setDetailMode('view')
       setEditConditions(detail.operatingConditions ?? '')
     } catch (err) {
-      setError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải chi tiết vị trí bố trí.')
+      setDetailFetchError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải chi tiết vị trí bố trí.')
     } finally {
       setDetailBusy(false)
     }
@@ -140,7 +263,7 @@ export function OnboardPlacementsPage({
 
   async function handleUpdatePlacement(e: FormEvent) {
     e.preventDefault()
-    if (!selectedShipId || !detailPlacement || detailBusy) return
+    if (!selectedShipId || loadedShipId !== selectedShipId || !detailPlacement || detailBusy) return
     setDetailBusy(true)
     setDetailError(null)
     try {
@@ -163,7 +286,7 @@ export function OnboardPlacementsPage({
   }
 
   async function handleRetirePlacement() {
-    if (!selectedShipId || !detailPlacement || detailBusy) return
+    if (!selectedShipId || loadedShipId !== selectedShipId || !detailPlacement || detailBusy) return
     setDetailBusy(true)
     setDetailError(null)
     try {
@@ -174,7 +297,7 @@ export function OnboardPlacementsPage({
       })
       setDetailPlacement(retired)
       setDetailMode('view')
-      setFeedback('Đã ngừng sử dụng vị trí bố trí (lịch sử cung ứng vẫn được bảo toàn).')
+      setFeedback('Đã ngừng bố trí vị trí dịch vụ (lịch sử cung ứng vẫn được bảo toàn).')
       setReloadTick(t => t + 1)
     } catch (err) {
       setDetailError(err instanceof CleanCoreApiError ? err.message : 'Không thể ngừng sử dụng vị trí bố trí.')
@@ -184,7 +307,7 @@ export function OnboardPlacementsPage({
   }
 
   async function handleDeletePlacement() {
-    if (!selectedShipId || !detailPlacement || detailBusy) return
+    if (!selectedShipId || loadedShipId !== selectedShipId || !detailPlacement || detailBusy) return
     setDetailBusy(true)
     setDetailError(null)
     try {
@@ -200,40 +323,132 @@ export function OnboardPlacementsPage({
   }
 
   const selectedShip = ships.find(s => s.id === selectedShipId) ?? null
+  const shipDataReady = Boolean(!shipsLoading && selectedShip && loadedShipId === selectedShip.id && !placementsLoading && !placementsError)
+  const placements = shipDataReady && placementsPage ? placementsPage.items : []
   const areaById = new Map(areas.map(a => [a.id, a]))
-  const offeringById = new Map(offerings.map(o => [o.id, o]))
+  const legacyOfferingById = new Map<string, { name: string; code: string }>(
+    offerings.map(o => [o.id, { name: o.name, code: o.code }] as const),
+  )
 
   const chosenArea = areaById.get(selectedAreaId) ?? null
-  const compatibleOfferings = offerings.filter(o => {
-    if (o.locationType !== 'ONBOARD' || o.status === 'RETIRED') return false
-    if (!chosenArea) return true
-    if (chosenArea.areaType === 'SERVICE') return o.kind === 'SERVICE'
-    if (chosenArea.areaType === 'ACTIVITY_SPACE') return o.kind === 'ACTIVITY'
-    return false
-  })
+  const canQueryCandidates = Boolean(
+    openModal
+    && canPlace
+    && selectedShip
+    && selectedShip.status === 'ACTIVE'
+    && shipDataReady
+    && chosenArea
+    && chosenArea.status === 'ACTIVE'
+    && chosenArea.modelVersionId === selectedShip.modelVersionId,
+  )
+  const candReqKey = canQueryCandidates && selectedShip && chosenArea
+    ? `ASM|${selectedShip.id}|${selectedShip.modelVersionId}|${chosenArea.id}|${appliedCandQ}|${candPageIdx}|${candTick}`
+    : ''
+  const candLoading = Boolean(candReqKey && candState.key !== candReqKey)
+  const candPage = candReqKey && candState.key === candReqKey ? candState.page : null
+  const candError = candReqKey && candState.key === candReqKey ? candState.error : null
+  const candSeqRef = useRef(0)
+
+  // BE04: Load server-paginated placement candidates ONLY when modal is open with valid active ship + active area
+  useEffect(() => {
+    if (!candReqKey || !selectedShip || !chosenArea) return
+    const controller = new AbortController()
+    const seq = ++candSeqRef.current
+    listShipOfferingPlacementCandidates({
+      shipId: selectedShip.id,
+      modelVersionId: selectedShip.modelVersionId,
+      shipAreaId: chosenArea.id,
+      q: appliedCandQ || undefined,
+      page: candPageIdx,
+      size: CANDIDATES_PAGE_SIZE,
+      signal: controller.signal,
+    })
+      .then(res => {
+        if (controller.signal.aborted || seq !== candSeqRef.current) return
+        setCandState({ key: candReqKey, page: res, error: null })
+      })
+      .catch(err => {
+        if (controller.signal.aborted || seq !== candSeqRef.current) return
+        if (err instanceof CleanCoreApiError && err.kind === 'abort') return
+        let msg = 'Không thể tải danh mục dịch vụ ứng viên cho khu vực này.'
+        if (err instanceof CleanCoreApiError) {
+          if (err.status === 403) msg = 'Bạn không có quyền truy cập danh mục ứng viên bố trí.'
+          else if (err.status === 422 || err.code === 'ACTIVITY_AREA_MODEL_MISMATCH') {
+            // Clearing the area invalidates candReqKey. Keep the recovery action at form level.
+            setFormErrorCode('ACTIVITY_AREA_MODEL_MISMATCH')
+            setFormError('Khu vực hoặc phiên bản mô hình tàu không còn khớp. Vui lòng tải lại danh sách khu vực.')
+            setSelectedAreaId('')
+            setSelectedOfferingId('')
+            setCandState({ key: '', page: null, error: null })
+            return
+          } else if (err.status === 404) {
+            msg = 'Không tìm thấy tàu hoặc khu vực đã chọn.'
+          } else {
+            msg = err.message
+          }
+        }
+        setCandState({ key: candReqKey, page: null, error: msg })
+      })
+    return () => controller.abort()
+  }, [candReqKey, selectedShip, chosenArea, appliedCandQ, candPageIdx])
+
+  const candidateItems = candPage?.items ?? []
+  const selectedCandidateValid = Boolean(
+    selectedOfferingId
+    && candPage
+    && !candLoading
+    && !candError
+    && candidateItems.some(c => c.id === selectedOfferingId),
+  )
 
   async function handlePlace(e: FormEvent) {
     e.preventDefault()
-    if (saving || !selectedShip || !selectedAreaId || !selectedOfferingId) {
-      setFormError('Vui lòng chọn đầy đủ khu vực trên tàu và dịch vụ/hoạt động tương thích.')
+    if (savingRef.current || !selectedShip || !shipDataReady || !selectedAreaId || !selectedCandidateValid) {
+      if (!savingRef.current && formErrorCode !== 'ACTIVITY_AREA_MODEL_MISMATCH') {
+        setFormError('Vui lòng chọn khu vực đang hoạt động và dịch vụ/hoạt động tương thích hợp lệ.')
+      }
       return
     }
+    savingRef.current = true
     setSaving(true)
     setFormError(null)
+    setFormErrorCode(null)
     try {
-      await placeOfferingOnboard({
+      const created = await placeOfferingOnboard({
         shipId: selectedShip.id,
         offeringId: selectedOfferingId,
         modelVersionId: selectedShip.modelVersionId,
         shipAreaId: selectedAreaId,
         operatingConditions: conditions,
       })
-      setFeedback('Đã bố trí dịch vụ/hoạt động vào khu vực trên tàu thành công.')
+      if (!created.operationallyEligible) {
+        setFeedback('Đã lưu bố trí. Dịch vụ chưa đủ điều kiện vận hành.')
+      } else {
+        setFeedback('Đã bố trí dịch vụ/hoạt động vào khu vực trên tàu thành công.')
+      }
       setOpenModal(false)
       setReloadTick(t => t + 1)
     } catch (err) {
-      setFormError(err instanceof CleanCoreApiError ? err.message : 'Không thể bố trí dịch vụ lên tàu.')
+      if (err instanceof CleanCoreApiError) {
+        setFormErrorCode(err.code ?? String(err.status))
+        if (err.code === 'ACTIVITY_AREA_MODEL_MISMATCH' || (err.status === 422 && !err.code)) {
+          setFormErrorCode('ACTIVITY_AREA_MODEL_MISMATCH')
+          setSelectedAreaId('')
+          setSelectedOfferingId('')
+          setFormError('Khu vực hoặc phiên bản mô hình tàu đã thay đổi. Vui lòng tải lại danh sách khu vực trước khi chọn lại.')
+        } else if (err.kind === 'malformed') {
+          setFormError('Đã gửi yêu cầu bố trí nhưng chưa thể xác minh dữ liệu trả về. Vui lòng tải lại danh sách để kiểm tra trước khi thử lại.')
+          setReloadTick(t => t + 1)
+        } else if (err.status === 409) {
+          setFormError('Không thể hoàn tất bố trí do xung đột trạng thái dữ liệu (dịch vụ đã ngừng hoạt động, tàu chưa sẵn sàng hoặc đã tồn tại bố trí). Vui lòng tải lại kiểm tra.')
+        } else {
+          setFormError(err.message)
+        }
+      } else {
+        setFormError('Không thể bố trí dịch vụ lên tàu.')
+      }
     } finally {
+      savingRef.current = false
       setSaving(false)
     }
   }
@@ -249,33 +464,82 @@ export function OnboardPlacementsPage({
               type="button"
               tone="primary"
               autoWidth
+              disabled={!shipDataReady}
               onClick={() => {
-                setSelectedAreaId(areas.find(a => a.status === 'ACTIVE')?.id ?? '')
+                setSelectedAreaId(areas.find(a => a.status === 'ACTIVE' && a.areaType !== 'OTHER')?.id ?? '')
                 setSelectedOfferingId('')
+                setOfferingSearch('')
                 setConditions('')
                 setFormError(null)
+                setFormErrorCode(null)
+                setAppliedCandQ('')
+                setCandPageIdx(0)
+                setCandTick(t => t + 1)
                 setOpenModal(true)
               }}
             >
-              Bố trí dịch vụ mới
+              Bố trí dịch vụ
             </Button>
           ) : undefined
         }
       />
 
-      {feedback && <Notice tone="success" title="Đã bố trí">{feedback}</Notice>}
-      {error && <Notice tone="error" title="Không thể tải dữ liệu">{error}</Notice>}
+      {feedback && <Notice tone="success" title="Đã cập nhật">{feedback}</Notice>}
+      {detailFetchError && <Notice tone="error" title="Không thể xem chi tiết">{detailFetchError}</Notice>}
 
-      <Panel title="Chọn tàu đang khai thác">
+      {shipsError && (
+        <Notice tone="error" title="Không thể tải danh sách tàu">
+          <div>{shipsError}</div>
+          <div style={{ marginTop: 8 }}>
+            <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setShipsTick(t => t + 1)}>
+              Thử lại
+            </Button>
+          </div>
+        </Notice>
+      )}
+
+      {offeringsError ? (
+        <Notice tone="error" title="Không thể tải danh mục dịch vụ để bố trí">
+          <div>{offeringsError}</div>
+          <div style={{ marginTop: 8 }}>
+            <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setOfferingsTick(t => t + 1)}>
+              Tải lại
+            </Button>
+          </div>
+        </Notice>
+      ) : offeringsPartialFailures > 0 ? (
+        <Notice tone="warning" title="Chưa tải được đầy đủ dịch vụ của một số đối tác.">
+          <div>Một số nguồn dịch vụ đối tác phản hồi lỗi tạm thời. Bạn có thể tải lại để đảm bảo danh sách đầy đủ.</div>
+          <div style={{ marginTop: 8 }}>
+            <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setOfferingsTick(t => t + 1)}>
+              Tải lại
+            </Button>
+          </div>
+        </Notice>
+      ) : null}
+
+      <Panel title={`Chọn tàu đang khai thác${ships.length > 0 ? ` (${ships.length} tàu)` : ''}`}>
         <div className={styles.formStack}>
           <div className={styles.formGrid}>
-            <Field htmlFor="placement-ship-select" label="Tàu">
+            <Field
+              htmlFor="placement-ship-select"
+              label="Tàu"
+              hint={
+                selectedShip
+                  ? `Đang chọn: ${selectedShip.name} (${selectedShip.code}) — Sức chứa ${selectedShip.operatingCapacity} khách`
+                  : 'Chọn tàu để xem và bố trí dịch vụ trên tàu.'
+              }
+            >
               <select
                 id="placement-ship-select"
                 value={selectedShipId}
+                disabled={shipsLoading}
                 onChange={e => {
-                  setSelectedShipId(e.target.value)
-                  setLoading(true)
+                  const nextId = e.target.value
+                  setOpenModal(false)
+                  setSelectedShipId(nextId)
+                  setPlacementsPageIdx(0)
+                  setDetailPlacement(null)
                 }}
               >
                 <option value="">Chọn tàu</option>
@@ -286,67 +550,148 @@ export function OnboardPlacementsPage({
                 ))}
               </select>
             </Field>
-            <Field htmlFor="placement-status-filter" label="Trạng thái vị trí">
+            <Field htmlFor="placement-status-filter" label="Trạng thái bố trí">
               <select
                 id="placement-status-filter"
                 value={statusFilter}
+                disabled={!selectedShipId}
                 onChange={e => {
                   setStatusFilter(e.target.value as FleetPlacementStatusFilter)
-                  setLoading(true)
+                  setPlacementsPageIdx(0)
                 }}
               >
-                <option value="ACTIVE">Đang sử dụng</option>
-                <option value="RETIRED">Đã ngừng sử dụng</option>
+                <option value="ACTIVE">Đang bố trí</option>
+                <option value="RETIRED">Đã ngừng bố trí</option>
                 <option value="ALL">Tất cả</option>
               </select>
             </Field>
           </div>
 
-          {loading ? (
+          {!selectedShipId ? (
+            <Empty title="Chọn một tàu để xem danh sách bố trí dịch vụ trên tàu." />
+          ) : placementsError ? (
+            <Notice tone="error" title="Không thể tải dữ liệu bố trí dịch vụ">
+              <div>{placementsError}</div>
+              <div style={{ marginTop: 8 }}>
+                <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setReloadTick(t => t + 1)}>
+                  Thử lại
+                </Button>
+              </div>
+            </Notice>
+          ) : placementsLoading || !shipDataReady ? (
             <Loading label="Đang tải danh sách bố trí dịch vụ…" />
           ) : placements.length === 0 ? (
-            <Empty title="Không có vị trí bố trí dịch vụ nào phù hợp bộ lọc" />
+            <Empty title="Không có vị trí bố trí dịch vụ nào phù hợp bộ lọc." />
           ) : (
-            <DataTable label="Danh sách bố trí dịch vụ trên tàu" headers={['Dịch vụ / Hoạt động', 'Khu vực trên tàu', 'Điều kiện vận hành', 'Trạng thái khả dụng', '']}>
-              {placements.map(p => {
-                const area = p.shipAreaId ? areaById.get(p.shipAreaId) : null
-                const off = offeringById.get(p.offeringId)
-                return (
-                  <tr key={p.id}>
-                    <td className={styles.nowrap}>
-                      <strong>{off ? `${off.name} (${off.code})` : p.offeringId.slice(0, 8)}</strong>
-                    </td>
-                    <td className={styles.nowrap}>
-                      {area ? `${area.name} — Boong ${area.deckCode} (${FLEET_AREA_TYPE_LABELS[area.areaType]})` : '—'}
-                    </td>
-                    <td>{p.operatingConditions ?? '—'}</td>
-                    <td className={styles.nowrap}>
-                      <Badge
-                        label={p.operationallyEligible ? 'Khả dụng vận hành' : 'Chưa khả dụng'}
-                        tone={p.operationallyEligible ? 'success' : 'warning'}
-                      />
-                    </td>
-                    <td className={styles.nowrap}>
-                      <Button
-                        type="button"
-                        tone="secondary"
-                        size="compact"
-                        autoWidth
-                        disabled={detailBusy}
-                        onClick={() => void openPlacementDetail(p.id)}
-                      >
-                        Chi tiết
-                      </Button>
-                    </td>
-                  </tr>
-                )
-              })}
-            </DataTable>
+            <>
+              <div className={styles.desktopTable}>
+                <DataTable
+                  label="Danh sách bố trí dịch vụ trên tàu"
+                  headers={['Dịch vụ / Hoạt động', 'Khu vực trên tàu', 'Điều kiện vận hành', 'Trạng thái bố trí', 'Khả năng vận hành', '']}
+                >
+                  {placements.map(p => {
+                    const area = p.shipAreaId ? areaById.get(p.shipAreaId) : null
+                    const legacyOff = legacyOfferingById.get(p.offeringId)
+                    const displayName = p.offeringName ?? legacyOff?.name ?? 'Dịch vụ trên tàu (chưa có tên)'
+                    const displayCode = p.offeringCode ?? legacyOff?.code ?? null
+                    const sourceLabel = p.offeringSourceType ? FLEET_OFFERING_SOURCE_LABELS[p.offeringSourceType] : 'Chưa xác định'
+                    const metaLine = displayCode ? `${displayCode} · ${sourceLabel}` : sourceLabel
+                    const placementStatusLabel = p.status ? FLEET_PLACEMENT_STATUS_LABELS[p.status] : 'Chưa rõ trạng thái'
+                    const placementStatusTone = p.status === 'ACTIVE' ? 'success' : 'neutral'
+                    return (
+                      <tr key={p.id}>
+                        <td>
+                          <EntityIdentity name={displayName} code={metaLine} />
+                        </td>
+                        <td>
+                          {area ? (
+                            <EntityIdentity name={area.name} code={`Boong ${area.deckCode} · ${FLEET_AREA_TYPE_LABELS[area.areaType]}`} />
+                          ) : '—'}
+                        </td>
+                        <td>{p.operatingConditions ?? '—'}</td>
+                        <td className={styles.nowrap}>
+                          <Badge label={placementStatusLabel} tone={placementStatusTone} />
+                        </td>
+                        <td className={styles.nowrap}>
+                          <Badge
+                            label={p.operationallyEligible ? 'Đủ điều kiện' : 'Chưa đủ điều kiện'}
+                            tone={p.operationallyEligible ? 'success' : 'warning'}
+                          />
+                        </td>
+                        <td className={styles.nowrap}>
+                          <Button
+                            type="button"
+                            tone="secondary"
+                            size="compact"
+                            autoWidth
+                            disabled={detailBusy || !shipDataReady}
+                            onClick={() => void openPlacementDetail(p.id)}
+                          >
+                            Chi tiết
+                          </Button>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </DataTable>
+              </div>
+
+              <div className={styles.mobileList} aria-label="Danh sách bố trí dịch vụ trên tàu">
+                {placements.map(p => {
+                  const area = p.shipAreaId ? areaById.get(p.shipAreaId) : null
+                  const legacyOff = legacyOfferingById.get(p.offeringId)
+                  const displayName = p.offeringName ?? legacyOff?.name ?? 'Dịch vụ trên tàu (chưa có tên)'
+                  const displayCode = p.offeringCode ?? legacyOff?.code ?? undefined
+                  const sourceLabel = p.offeringSourceType ? FLEET_OFFERING_SOURCE_LABELS[p.offeringSourceType] : 'Chưa xác định'
+                  const placementStatusLabel = p.status ? FLEET_PLACEMENT_STATUS_LABELS[p.status] : 'Chưa rõ trạng thái'
+                  const placementStatusTone = p.status === 'ACTIVE' ? 'success' : 'neutral'
+                  return (
+                    <article key={p.id} className={styles.mobileCard}>
+                      <div className={styles.mobileCardTop}>
+                        <EntityIdentity name={displayName} code={displayCode} />
+                        <Badge label={placementStatusLabel} tone={placementStatusTone} />
+                      </div>
+                      <div className={styles.mobileCardMeta}>
+                        <span>{sourceLabel}</span>
+                        <span>{area ? `${area.name} · Boong ${area.deckCode}` : '—'}</span>
+                        <Badge
+                          label={p.operationallyEligible ? 'Đủ điều kiện' : 'Chưa đủ điều kiện'}
+                          tone={p.operationallyEligible ? 'success' : 'warning'}
+                        />
+                        {p.operatingConditions && <span>{p.operatingConditions}</span>}
+                      </div>
+                      <div className={styles.mobileCardActions}>
+                        <Button
+                          type="button"
+                          tone="secondary"
+                          size="compact"
+                          autoWidth
+                          disabled={detailBusy || !shipDataReady}
+                          onClick={() => void openPlacementDetail(p.id)}
+                        >
+                          Chi tiết
+                        </Button>
+                      </div>
+                    </article>
+                  )
+                })}
+              </div>
+              {placementsPage && (
+                <HrPagination
+                  page={placementsPageIdx + 1}
+                  pageSize={PLACEMENTS_PAGE_SIZE}
+                  totalItems={placementsPage.total}
+                  itemLabel="vị trí bố trí"
+                  ariaLabel="Phân trang danh sách bố trí dịch vụ"
+                  onPageChange={next1Based => setPlacementsPageIdx(Math.max(0, next1Based - 1))}
+                />
+              )}
+            </>
           )}
         </div>
       </Panel>
 
-      {openModal && selectedShip && (
+      {openModal && selectedShip && shipDataReady && (
         <Modal
           title={`Bố trí dịch vụ lên tàu ${selectedShip.name}`}
           onClose={() => { if (!saving) setOpenModal(false) }}
@@ -354,14 +699,50 @@ export function OnboardPlacementsPage({
           footer={
             <div className={styles.modalFooter}>
               <Button type="button" tone="secondary" autoWidth disabled={saving} onClick={() => setOpenModal(false)}>Hủy</Button>
-              <Button type="submit" form="cc-place-offering-form" tone="primary" autoWidth busy={saving}>Xác nhận bố trí</Button>
+              <Button type="submit" form="cc-place-offering-form" tone="primary" autoWidth busy={saving} disabled={!selectedCandidateValid}>
+                Xác nhận bố trí
+              </Button>
             </div>
           }
         >
           <form id="cc-place-offering-form" className={styles.formStack} onSubmit={handlePlace} noValidate>
-            {formError && <Notice tone="error" title="Không thể bố trí">{formError}</Notice>}
+            {formError && (
+              <Notice tone="error" title="Không thể bố trí">
+                <div>{formError}</div>
+                {formErrorCode === 'ACTIVITY_AREA_MODEL_MISMATCH' && (
+                  <div className={styles.inlineActions}>
+                    <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => {
+                      setFormError(null)
+                      setFormErrorCode(null)
+                      setAppliedCandQ('')
+                      setOfferingSearch('')
+                      setCandPageIdx(0)
+                      setCandTick(t => t + 1)
+                      setShipsTick(t => t + 1)
+                      setReloadTick(t => t + 1)
+                    }}>
+                      Tải lại danh sách khu vực
+                    </Button>
+                  </div>
+                )}
+              </Notice>
+            )}
             <Field htmlFor="place-area" label="Khu vực trên tàu *">
-              <select id="place-area" value={selectedAreaId} onChange={e => { setSelectedAreaId(e.target.value); setSelectedOfferingId('') }} disabled={saving}>
+              <select
+                id="place-area"
+                value={selectedAreaId}
+                onChange={e => {
+                  setFormError(null)
+                  setFormErrorCode(null)
+                  setCandTick(t => t + 1)
+                  setSelectedAreaId(e.target.value)
+                  setSelectedOfferingId('')
+                  setOfferingSearch('')
+                  setAppliedCandQ('')
+                  setCandPageIdx(0)
+                }}
+                disabled={saving}
+              >
                 <option value="">Chọn khu vực đang hoạt động</option>
                 {areas.filter(a => a.status === 'ACTIVE' && a.areaType !== 'OTHER').map(a => (
                   <option key={a.id} value={a.id}>
@@ -370,16 +751,110 @@ export function OnboardPlacementsPage({
                 ))}
               </select>
             </Field>
-            <Field htmlFor="place-offering" label="Dịch vụ / hoạt động tương thích *">
-              <select id="place-offering" value={selectedOfferingId} onChange={e => setSelectedOfferingId(e.target.value)} disabled={saving}>
-                <option value="">Chọn dịch vụ hoặc hoạt động trên tàu</option>
-                {compatibleOfferings.map(o => (
-                  <option key={o.id} value={o.id}>
-                    {o.name} ({o.code})
-                  </option>
-                ))}
-              </select>
-            </Field>
+            {selectedAreaId && (
+              <>
+                <div className={styles.actionRow} style={{ alignItems: 'flex-end' }}>
+                  <div style={{ flex: 1 }}>
+                    <Field htmlFor="place-offering-search" label="Tìm dịch vụ / hoạt động ứng viên">
+                      <input
+                        id="place-offering-search"
+                        type="search"
+                        maxLength={100}
+                        placeholder="Nhập tên hoặc mã dịch vụ…"
+                        value={offeringSearch}
+                        onChange={e => setOfferingSearch(e.target.value)}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault()
+                            setAppliedCandQ(offeringSearch.trim())
+                            setCandPageIdx(0)
+                            setSelectedOfferingId('')
+                          }
+                        }}
+                        disabled={saving}
+                      />
+                    </Field>
+                  </div>
+                  <Button
+                    type="button"
+                    tone="secondary"
+                    size="compact"
+                    autoWidth
+                    disabled={saving || candLoading}
+                    onClick={() => {
+                      setAppliedCandQ(offeringSearch.trim())
+                      setCandPageIdx(0)
+                      setSelectedOfferingId('')
+                    }}
+                  >
+                    Tìm
+                  </Button>
+                  {(offeringSearch || appliedCandQ) && (
+                    <Button
+                      type="button"
+                      tone="text"
+                      size="compact"
+                      autoWidth
+                      disabled={saving || candLoading}
+                      onClick={() => {
+                        setOfferingSearch('')
+                        setAppliedCandQ('')
+                        setCandPageIdx(0)
+                        setSelectedOfferingId('')
+                      }}
+                    >
+                      Đặt lại
+                    </Button>
+                  )}
+                </div>
+
+                {candError ? (
+                  <Notice tone="error" title="Không thể tải dịch vụ ứng viên">
+                    <div>{candError}</div>
+                    <div className={styles.inlineActions}>
+                      <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setCandTick(t => t + 1)}>
+                        Thử lại
+                      </Button>
+                    </div>
+                  </Notice>
+                ) : candLoading ? (
+                  <Loading label="Đang tải dịch vụ tương thích cho khu vực đã chọn…" />
+                ) : candidateItems.length === 0 ? (
+                  <Empty title={appliedCandQ ? 'Không tìm thấy dịch vụ ứng viên phù hợp.' : 'Không có dịch vụ hoặc hoạt động tương thích với khu vực này.'} />
+                ) : (
+                  <>
+                    <Field htmlFor="place-offering" label={`Dịch vụ / hoạt động tương thích * (${candPage?.total ?? candidateItems.length})`}>
+                      <select id="place-offering" value={selectedOfferingId} onChange={e => setSelectedOfferingId(e.target.value)} disabled={saving}>
+                        <option value="">Chọn dịch vụ hoặc hoạt động trên tàu</option>
+                        {candidateItems.map(o => {
+                          const src = o.sourceType === 'SHIP_INCLUDED' ? 'Nội bộ trên tàu' : (o.supplierName ?? 'Đối tác')
+                          const cap = o.capacity !== null ? ` · Sức chứa ${o.capacity}` : ''
+                          const draftTag = o.status === 'DRAFT' ? ' — Bản nháp · Chưa thể vận hành' : ''
+                          return (
+                            <option key={o.id} value={o.id}>
+                              {o.name} ({o.code}) · {src}{cap}{draftTag}
+                            </option>
+                          )
+                        })}
+                      </select>
+                    </Field>
+                    {candPage && candPage.total > CANDIDATES_PAGE_SIZE && (
+                      <HrPagination
+                        page={candPageIdx + 1}
+                        pageSize={CANDIDATES_PAGE_SIZE}
+                        totalItems={candPage.total}
+                        itemLabel="dịch vụ ứng viên"
+                        ariaLabel="Phân trang dịch vụ ứng viên"
+                        onPageChange={next1Based => {
+                          setCandPageIdx(Math.max(0, next1Based - 1))
+                          setSelectedOfferingId('')
+                        }}
+                      />
+                    )}
+                  </>
+                )}
+              </>
+            )}
             <Field htmlFor="place-cond" label="Điều kiện vận hành (tùy chọn)">
               <input id="place-cond" type="text" value={conditions} onChange={e => setConditions(e.target.value)} disabled={saving} />
             </Field>
@@ -389,9 +864,14 @@ export function OnboardPlacementsPage({
 
       {detailPlacement && (() => {
         const detailArea = detailPlacement.shipAreaId ? areaById.get(detailPlacement.shipAreaId) : null
-        const detailOffering = offeringById.get(detailPlacement.offeringId)
+        const legacyOff = legacyOfferingById.get(detailPlacement.offeringId)
+        const detailName = detailPlacement.offeringName ?? legacyOff?.name ?? 'Dịch vụ trên tàu (chưa có tên)'
+        const detailCode = detailPlacement.offeringCode ?? legacyOff?.code ?? null
+        const detailSourceLabel = detailPlacement.offeringSourceType
+          ? FLEET_OFFERING_SOURCE_LABELS[detailPlacement.offeringSourceType]
+          : 'Chưa xác định'
         const hasRefs = detailPlacement.affectedCruiseIds.length > 0 || detailPlacement.affectedPosCount > 0
-        const canModify = canPlace && detailPlacement.status === 'ACTIVE'
+        const canModify = canPlace && detailPlacement.status === 'ACTIVE' && Number.isSafeInteger(detailPlacement.revision)
 
         return (
           <Modal
@@ -468,11 +948,14 @@ export function OnboardPlacementsPage({
             <div className={styles.stack}>
               {detailError && <Notice tone="error" title="Thao tác chưa hoàn tất">{detailError}</Notice>}
 
-              {/* Rich context header (Service, Ship, Area, Deck, Status) */}
-              <div style={{ padding: 12, borderRadius: 8, border: '1px solid var(--oc-border, #d8dfe6)', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
+              <div style={{ padding: 12, borderRadius: 8, border: '1px solid var(--border-default, #d5e0e4)', display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 }}>
                 <div>
                   <div style={{ fontSize: '0.75rem', color: 'var(--muted, #506777)' }}>Dịch vụ / hoạt động</div>
-                  <strong>{detailOffering ? `${detailOffering.name} (${detailOffering.code})` : 'Dịch vụ trên tàu'}</strong>
+                  <strong>{detailCode ? `${detailName} (${detailCode})` : detailName}</strong>
+                </div>
+                <div>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--muted, #506777)' }}>Nguồn cung ứng</div>
+                  <strong>{detailSourceLabel}</strong>
                 </div>
                 <div>
                   <div style={{ fontSize: '0.75rem', color: 'var(--muted, #506777)' }}>Tàu vận hành</div>
@@ -483,14 +966,14 @@ export function OnboardPlacementsPage({
                   <strong>{detailArea ? `${detailArea.name} · Boong ${detailArea.deckCode}` : '—'}</strong>
                 </div>
                 <div>
-                  <div style={{ fontSize: '0.75rem', color: 'var(--muted, #506777)' }}>Trạng thái</div>
+                  <div style={{ fontSize: '0.75rem', color: 'var(--muted, #506777)' }}>Trạng thái bố trí & khả năng vận hành</div>
                   <div className={styles.actionRow} style={{ marginTop: 2 }}>
                     <Badge
-                      label={detailPlacement.status === 'ACTIVE' ? 'Đang sử dụng' : 'Đã ngừng sử dụng'}
+                      label={FLEET_PLACEMENT_STATUS_LABELS[detailPlacement.status]}
                       tone={detailPlacement.status === 'ACTIVE' ? 'success' : 'neutral'}
                     />
                     <Badge
-                      label={detailPlacement.operationallyEligible ? 'Khả dụng' : 'Chưa khả dụng'}
+                      label={detailPlacement.operationallyEligible ? 'Đủ điều kiện' : 'Chưa đủ điều kiện'}
                       tone={detailPlacement.operationallyEligible ? 'success' : 'warning'}
                     />
                   </div>
@@ -502,7 +985,7 @@ export function OnboardPlacementsPage({
               </Notice>
 
               {detailMode === 'view' && (
-                <div style={{ padding: 12, borderRadius: 8, background: 'var(--oc-surface-subtle, #f7f9fb)' }}>
+                <div style={{ padding: 12, borderRadius: 8, background: 'var(--surface-subtle, #f4f6f8)' }}>
                   <div style={{ fontSize: '0.75rem', color: 'var(--muted, #506777)', marginBottom: 4 }}>
                     Điều kiện cung ứng / vận hành hiện tại
                   </div>
@@ -530,7 +1013,7 @@ export function OnboardPlacementsPage({
 
               {detailMode === 'confirm-retire' && (
                 <Notice tone="warning" title="Lưu ý khi ngừng sử dụng">
-                  Vị trí bố trí sẽ chuyển sang trạng thái <strong>Đã ngừng sử dụng</strong>. Lịch sử các chuyến đã lập vẫn được bảo toàn, và bạn có thể bố trí dịch vụ mới vào khu vực này.
+                  Vị trí bố trí sẽ chuyển sang trạng thái <strong>Đã ngừng bố trí</strong>. Lịch sử các chuyến đã lập vẫn được bảo toàn, và bạn có thể bố trí dịch vụ mới vào khu vực này.
                 </Notice>
               )}
 

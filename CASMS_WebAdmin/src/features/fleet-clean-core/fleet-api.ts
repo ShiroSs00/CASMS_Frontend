@@ -337,15 +337,32 @@ export type FleetDestination = {
   details: string | null
 }
 
+export type FleetOfferingSourceType = 'SHIP_INCLUDED' | 'SUPPLIER'
+export type FleetPlacementStatus = 'ACTIVE' | 'RETIRED'
+
 export type FleetOfferingLocation = {
   id: string
   offeringId: string
+  offeringName: string | null
+  offeringCode: string | null
+  offeringSourceType: FleetOfferingSourceType | null
   shipId: string | null
   shipAreaId: string | null
   portId: string | null
   destinationId: string | null
   operatingConditions: string | null
+  status: FleetPlacementStatus | null
   operationallyEligible: boolean
+}
+
+export const FLEET_OFFERING_SOURCE_LABELS: Readonly<Record<FleetOfferingSourceType, string>> = {
+  SHIP_INCLUDED: 'Tàu tự cung cấp',
+  SUPPLIER: 'Đối tác cung ứng',
+}
+
+export const FLEET_PLACEMENT_STATUS_LABELS: Readonly<Record<FleetPlacementStatus, string>> = {
+  ACTIVE: 'Đang bố trí',
+  RETIRED: 'Đã ngừng bố trí',
 }
 
 export const FLEET_AREA_TYPE_LABELS: Readonly<Record<FleetAreaType, string>> = {
@@ -815,17 +832,54 @@ export function decodeDestination(raw: unknown): FleetDestination {
   }
 }
 
+function decodeOptionalStrictStr(
+  obj: Record<string, unknown>,
+  key: string,
+  code: string,
+): string | null {
+  const v = obj[key]
+  if (v === null || v === undefined) return null
+  if (typeof v !== 'string') malformed(code, 'Dữ liệu văn bản không đúng định dạng.')
+  const trimmed = v.trim()
+  return trimmed.length > 0 ? trimmed : null
+}
+
+function decodeOptionalOfferingSourceType(
+  obj: Record<string, unknown>,
+): FleetOfferingSourceType | null {
+  const v = obj.offeringSourceType
+  if (v === null || v === undefined) return null
+  if (v === 'SHIP_INCLUDED' || v === 'SUPPLIER') return v
+  malformed('INVALID_PLACEMENT_SOURCE_TYPE', 'Nguồn cung ứng của vị trí bố trí không hợp lệ.')
+}
+
+function decodeOptionalPlacementStatus(
+  obj: Record<string, unknown>,
+): FleetPlacementStatus | null {
+  const v = obj.status
+  if (v === null || v === undefined) return null
+  if (v === 'ACTIVE' || v === 'RETIRED') return v
+  malformed('INVALID_PLACEMENT_STATUS', 'Trạng thái vị trí bố trí không hợp lệ.')
+}
+
 export function decodeOfferingLocation(raw: unknown): FleetOfferingLocation {
   if (!isRecord(raw)) malformed('INVALID_LOCATION', 'Dữ liệu bố trí dịch vụ không hợp lệ.')
+  if (typeof raw.operationallyEligible !== 'boolean') {
+    malformed('INVALID_PLACEMENT_ELIGIBILITY', 'Trạng thái khả dụng vận hành của vị trí bố trí không hợp lệ.')
+  }
   return {
     id: reqUuid(raw, 'id', 'INVALID_LOCATION_ID'),
     offeringId: reqUuid(raw, 'offeringId', 'INVALID_LOCATION_OFFERING_ID'),
+    offeringName: decodeOptionalStrictStr(raw, 'offeringName', 'INVALID_PLACEMENT_OFFERING_NAME'),
+    offeringCode: decodeOptionalStrictStr(raw, 'offeringCode', 'INVALID_PLACEMENT_OFFERING_CODE'),
+    offeringSourceType: decodeOptionalOfferingSourceType(raw),
     shipId: optUuid(raw, 'shipId', 'INVALID_LOCATION_SHIP_ID'),
     shipAreaId: optUuid(raw, 'shipAreaId', 'INVALID_LOCATION_AREA_ID'),
     portId: optUuid(raw, 'portId', 'INVALID_LOCATION_PORT_ID'),
     destinationId: optUuid(raw, 'destinationId', 'INVALID_LOCATION_DEST_ID'),
     operatingConditions: optStr(raw, 'operatingConditions'),
-    operationallyEligible: Boolean(raw.operationallyEligible),
+    status: decodeOptionalPlacementStatus(raw),
+    operationallyEligible: raw.operationallyEligible,
   }
 }
 
@@ -1772,6 +1826,162 @@ export function listPortDestinations(params: { portId: string; q?: string; page?
   })
 }
 
+export async function listAllFleetPages<T extends { id: string }>(
+  fetchPage: (page: number, size: number, signal?: AbortSignal) => Promise<FleetPage<T>>,
+  options: {
+    pageSize?: number
+    maxPages?: number
+    signal?: AbortSignal
+    codePrefix: string
+    entityLabel: string
+  },
+): Promise<readonly T[]> {
+  let effectiveSize = Math.min(100, Math.max(1, options.pageSize ?? 50))
+  const maxPages = Math.max(1, options.maxPages ?? 20)
+  const collected: T[] = []
+  const seenIds = new Set<string>()
+  let expectedTotal: number | null = null
+
+  for (let page = 0; page < maxPages; page += 1) {
+    if (options.signal?.aborted) {
+      throw new CleanCoreApiError({
+        message: `Đã hủy tải danh sách ${options.entityLabel}.`,
+        status: 0,
+        kind: 'abort',
+        code: 'ABORTED',
+      })
+    }
+    const res = await fetchPage(page, effectiveSize, options.signal)
+    if (!Number.isInteger(res.total) || res.total < 0) {
+      throw new CleanCoreApiError({
+        message: `Tổng số bản ghi ${options.entityLabel} trả về không hợp lệ.`,
+        status: 502,
+        kind: 'malformed',
+        code: `${options.codePrefix}_INVALID_TOTAL`,
+      })
+    }
+    if (res.page !== page) {
+      throw new CleanCoreApiError({
+        message: `Trang dữ liệu ${options.entityLabel} không khớp yêu cầu.`,
+        status: 502,
+        kind: 'malformed',
+        code: `${options.codePrefix}_PAGE_MISMATCH`,
+      })
+    }
+    if (expectedTotal === null) {
+      expectedTotal = res.total
+      if (expectedTotal === 0) {
+        if (res.items.length > 0) {
+          throw new CleanCoreApiError({
+            message: `Dữ liệu ${options.entityLabel} không nhất quán với tổng số bản ghi.`,
+            status: 502,
+            kind: 'malformed',
+            code: `${options.codePrefix}_TOTAL_MISMATCH`,
+          })
+        }
+        return []
+      }
+      if (Number.isInteger(res.size) && res.size >= 1 && res.size <= 100 && res.size !== effectiveSize) {
+        effectiveSize = res.size
+      }
+    } else if (res.total !== expectedTotal) {
+      throw new CleanCoreApiError({
+        message: `Danh sách ${options.entityLabel} vừa thay đổi trong khi tải. Vui lòng thử tải lại.`,
+        status: 502,
+        kind: 'malformed',
+        code: `${options.codePrefix}_TOTAL_DRIFT`,
+      })
+    }
+    if (res.items.length === 0 && collected.length < expectedTotal) {
+      throw new CleanCoreApiError({
+        message: `Thiếu dữ liệu trang ${options.entityLabel} (nhận 0/${expectedTotal} bản ghi). Vui lòng thử tải lại.`,
+        status: 502,
+        kind: 'malformed',
+        code: `${options.codePrefix}_INCOMPLETE`,
+      })
+    }
+    let addedOnPage = 0
+    for (const item of res.items) {
+      if (seenIds.has(item.id)) {
+        throw new CleanCoreApiError({
+          message: `Phát hiện bản ghi ${options.entityLabel} trùng lặp giữa các trang.`,
+          status: 502,
+          kind: 'malformed',
+          code: `${options.codePrefix}_DUPLICATE_ID`,
+        })
+      }
+      seenIds.add(item.id)
+      collected.push(item)
+      addedOnPage += 1
+    }
+    if (collected.length >= expectedTotal) {
+      return collected
+    }
+    if (addedOnPage === 0) {
+      throw new CleanCoreApiError({
+        message: `Không thể tiếp tục tải danh sách ${options.entityLabel}. Vui lòng thử lại.`,
+        status: 502,
+        kind: 'malformed',
+        code: `${options.codePrefix}_NO_PROGRESS`,
+      })
+    }
+    if (res.items.length < effectiveSize && collected.length < expectedTotal) {
+      if (Number.isInteger(res.size) && res.size >= 1 && res.items.length === res.size) {
+        effectiveSize = res.size
+      } else {
+        throw new CleanCoreApiError({
+          message: `Dữ liệu ${options.entityLabel} trả về chưa đầy đủ (${collected.length}/${expectedTotal}). Vui lòng thử tải lại.`,
+          status: 502,
+          kind: 'malformed',
+          code: `${options.codePrefix}_INCOMPLETE`,
+        })
+      }
+    }
+  }
+  if (expectedTotal !== null && collected.length < expectedTotal) {
+    throw new CleanCoreApiError({
+      message: `Danh sách ${options.entityLabel} có ${expectedTotal} bản ghi, vượt quá giới hạn tải tự động. Vui lòng dùng tìm kiếm.`,
+      status: 502,
+      kind: 'malformed',
+      code: `${options.codePrefix}_EXCEEDS_MAX_PAGES`,
+    })
+  }
+  return collected
+}
+
+export function listAllAuthorizedDestinations(params: {
+  portId: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}): Promise<readonly FleetDestination[]> {
+  return listAllFleetPages(
+    (page, size, signal) => listPortDestinations({ portId: params.portId, page, size, signal, fetchImpl: params.fetchImpl }),
+    { pageSize: 50, maxPages: 20, signal: params.signal, codePrefix: 'DESTINATION_CATALOG', entityLabel: 'điểm đến' },
+  )
+}
+
+export function listAllAuthorizedShips(params: {
+  q?: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+} = {}): Promise<readonly FleetShip[]> {
+  return listAllFleetPages(
+    (page, size, signal) => listShips({ q: params.q, page, size, signal, fetchImpl: params.fetchImpl }),
+    { pageSize: 50, maxPages: 20, signal: params.signal, codePrefix: 'SHIP_CATALOG', entityLabel: 'tàu' },
+  )
+}
+
+export function listAllShipAreas(params: {
+  shipId: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}): Promise<readonly FleetArea[]> {
+  return listAllFleetPages(
+    (page, size, signal) => listShipAreas({ shipId: params.shipId, page, size, signal, fetchImpl: params.fetchImpl }),
+    { pageSize: 50, maxPages: 20, signal: params.signal, codePrefix: 'AREA_CATALOG', entityLabel: 'khu vực trên tàu' },
+  )
+}
+
 export function createPortDestination(params: {
   portId: string
   code: string
@@ -1800,26 +2010,43 @@ export function createPortDestination(params: {
 export type FleetPlacementStatusFilter = 'ACTIVE' | 'RETIRED' | 'ALL'
 
 export type FleetOfferingPlacementDetail = FleetOfferingLocation & {
-  status: string
+  status: FleetPlacementStatus
   revision: number
   affectedCruiseIds: readonly string[]
   affectedWindowCount: number
   affectedPosCount: number
 }
 
-function decodeOfferingPlacementDetail(raw: unknown): FleetOfferingPlacementDetail {
+export function decodeOfferingPlacementDetail(raw: unknown): FleetOfferingPlacementDetail {
   const base = decodeOfferingLocation(raw)
   if (!isRecord(raw)) malformed('INVALID_PLACEMENT_DETAIL', 'Dữ liệu chi tiết bố trí dịch vụ không hợp lệ.')
+  if (base.status !== 'ACTIVE' && base.status !== 'RETIRED') {
+    malformed('INVALID_PLACEMENT_DETAIL_STATUS', 'Thiếu hoặc sai trạng thái chi tiết vị trí bố trí.')
+  }
+  const rawRev = raw.revision
+  if (typeof rawRev !== 'number' || !Number.isSafeInteger(rawRev) || rawRev < 0) {
+    malformed('INVALID_PLACEMENT_DETAIL_REVISION', 'Phiên bản đồng bộ của vị trí bố trí không hợp lệ.')
+  }
+  const rawWin = raw.affectedWindowCount
+  const rawPos = raw.affectedPosCount
+  const affectedWindowCount = rawWin === undefined || rawWin === null ? 0 : rawWin
+  const affectedPosCount = rawPos === undefined || rawPos === null ? 0 : rawPos
+  if (
+    typeof affectedWindowCount !== 'number' || !Number.isSafeInteger(affectedWindowCount) || affectedWindowCount < 0
+    || typeof affectedPosCount !== 'number' || !Number.isSafeInteger(affectedPosCount) || affectedPosCount < 0
+  ) {
+    malformed('INVALID_PLACEMENT_DETAIL_COUNTS', 'Số liệu ảnh hưởng của vị trí bố trí không hợp lệ.')
+  }
   const cruiseIds = Array.isArray(raw.affectedCruiseIds)
     ? raw.affectedCruiseIds.filter((v): v is string => typeof v === 'string')
     : []
   return {
     ...base,
-    status: typeof raw.status === 'string' ? raw.status : 'ACTIVE',
-    revision: optNum(raw, 'revision') ?? 0,
+    status: base.status,
+    revision: rawRev,
     affectedCruiseIds: cruiseIds,
-    affectedWindowCount: optNum(raw, 'affectedWindowCount') ?? 0,
-    affectedPosCount: optNum(raw, 'affectedPosCount') ?? 0,
+    affectedWindowCount,
+    affectedPosCount,
   }
 }
 
@@ -1912,6 +2139,124 @@ export function deleteShipOfferingPlacement(params: {
     auth: 'required',
     signal: params.signal,
     decode: () => undefined,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export type FleetOfferingPlacementCandidate = {
+  id: string
+  code: string
+  name: string
+  kind: 'SERVICE' | 'ACTIVITY'
+  locationType: 'ONBOARD'
+  status: 'DRAFT' | 'ACTIVE'
+  capacity: number | null
+  sourceType: 'SHIP_INCLUDED' | 'SUPPLIER'
+  supplierId: string | null
+  supplierName: string | null
+}
+
+export function decodeOfferingPlacementCandidate(raw: unknown): FleetOfferingPlacementCandidate {
+  if (!isRecord(raw)) malformed('INVALID_PLACEMENT_CANDIDATE', 'Dữ liệu dịch vụ ứng viên không hợp lệ.')
+  const id = reqUuid(raw, 'id', 'INVALID_PLACEMENT_CANDIDATE_ID')
+  const code = reqStr(raw, 'code', 'INVALID_PLACEMENT_CANDIDATE_CODE')
+  const name = reqStr(raw, 'name', 'INVALID_PLACEMENT_CANDIDATE_NAME')
+  const kind = reqStr(raw, 'kind', 'INVALID_PLACEMENT_CANDIDATE_KIND')
+  if (kind !== 'SERVICE' && kind !== 'ACTIVITY') {
+    malformed('INVALID_PLACEMENT_CANDIDATE_KIND', 'Loại dịch vụ ứng viên không hợp lệ.')
+  }
+  const locationType = reqStr(raw, 'locationType', 'INVALID_PLACEMENT_CANDIDATE_LOCATION')
+  if (locationType !== 'ONBOARD') {
+    malformed('INVALID_PLACEMENT_CANDIDATE_LOCATION', 'Ứng viên bố trí trên tàu phải có phạm vi ONBOARD.')
+  }
+  const status = reqStr(raw, 'status', 'INVALID_PLACEMENT_CANDIDATE_STATUS')
+  if (status !== 'DRAFT' && status !== 'ACTIVE') {
+    malformed('INVALID_PLACEMENT_CANDIDATE_STATUS', 'Trạng thái dịch vụ ứng viên không hợp lệ để bố trí.')
+  }
+  const rawCap = raw.capacity
+  let capacity: number | null = null
+  if (rawCap !== null && rawCap !== undefined) {
+    if (typeof rawCap !== 'number' || !Number.isSafeInteger(rawCap) || rawCap < 1) {
+      malformed('INVALID_PLACEMENT_CANDIDATE_CAPACITY', 'Sức chứa dịch vụ ứng viên không hợp lệ.')
+    }
+    capacity = rawCap
+  }
+  const sourceType = reqStr(raw, 'sourceType', 'INVALID_PLACEMENT_CANDIDATE_SOURCE')
+  if (sourceType !== 'SHIP_INCLUDED' && sourceType !== 'SUPPLIER') {
+    malformed('INVALID_PLACEMENT_CANDIDATE_SOURCE', 'Nguồn cung ứng của dịch vụ ứng viên không hợp lệ.')
+  }
+  const supplierId = optUuid(raw, 'supplierId', 'INVALID_PLACEMENT_CANDIDATE_SUPPLIER_ID')
+  const supplierName = optStr(raw, 'supplierName')
+  if (sourceType === 'SHIP_INCLUDED') {
+    if (supplierId !== null || supplierName !== null) {
+      malformed('INVALID_PLACEMENT_CANDIDATE_SOURCE_MISMATCH', 'Dịch vụ nội bộ trên tàu không được gắn thông tin đối tác.')
+    }
+  } else {
+    if (!supplierId || !supplierName) {
+      malformed('INVALID_PLACEMENT_CANDIDATE_SUPPLIER_MISSING', 'Dịch vụ đối tác thiếu thông tin đối tác cung ứng.')
+    }
+  }
+  return {
+    id,
+    code,
+    name,
+    kind,
+    locationType,
+    status,
+    capacity,
+    sourceType,
+    supplierId,
+    supplierName,
+  }
+}
+
+export function listShipOfferingPlacementCandidates(params: {
+  shipId: string
+  modelVersionId: string
+  shipAreaId: string
+  q?: string
+  page?: number
+  size?: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  const page = params.page ?? 0
+  const size = params.size ?? 20
+  if (!Number.isInteger(page) || page < 0) {
+    malformed('INVALID_CANDIDATE_PAGE', 'Số trang yêu cầu không hợp lệ.')
+  }
+  if (!Number.isInteger(size) || size < 1 || size > 100) {
+    malformed('INVALID_CANDIDATE_SIZE', 'Kích thước trang phải nằm trong khoảng 1–100.')
+  }
+  const trimmedQ = params.q?.trim() ?? ''
+  if (trimmedQ.length > 100) {
+    malformed('INVALID_CANDIDATE_QUERY', 'Từ khóa tìm kiếm không vượt quá 100 ký tự.')
+  }
+  const query: Record<string, string | number | undefined> = {
+    modelVersionId: params.modelVersionId,
+    shipAreaId: params.shipAreaId,
+    page,
+    size,
+  }
+  if (trimmedQ) query.q = trimmedQ
+
+  return cleanCoreRequest({
+    method: 'GET',
+    path: `/ships/${params.shipId}/offering-placement-candidates`,
+    auth: 'required',
+    query,
+    signal: params.signal,
+    decode: raw => {
+      const decoded = decodePage(raw, decodeOfferingPlacementCandidate, 'INVALID_PLACEMENT_CANDIDATE_PAGE')
+      const seen = new Set<string>()
+      for (const item of decoded.items) {
+        if (seen.has(item.id)) {
+          malformed('DUPLICATE_PLACEMENT_CANDIDATE_ID', 'Phát hiện dịch vụ ứng viên trùng lặp trong danh sách.')
+        }
+        seen.add(item.id)
+      }
+      return decoded
+    },
     fetchImpl: params.fetchImpl,
   })
 }

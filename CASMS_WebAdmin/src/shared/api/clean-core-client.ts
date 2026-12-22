@@ -47,7 +47,7 @@ const APPROVED_JSON_PATHS: readonly RegExp[] = [
   new RegExp(`^/ships/${UUID_SEG}/maintenance-blocks/${UUID_SEG}/cancel$`, 'i'),
   new RegExp(`^/ships/${UUID_SEG}/manager/(reassign|history)$`, 'i'),
   new RegExp(`^/ships/${UUID_SEG}/decommission$`, 'i'),
-  new RegExp(`^/ships/${UUID_SEG}/(decks|areas|cabins|offering-placements|pos-devices)$`, 'i'),
+  new RegExp(`^/ships/${UUID_SEG}/(decks|areas|cabins|offering-placements|offering-placement-candidates|pos-devices)$`, 'i'),
   new RegExp(`^/ships/${UUID_SEG}/offering-placements/${UUID_SEG}$`, 'i'),
   new RegExp(`^/ships/${UUID_SEG}/offering-placements/${UUID_SEG}/retire$`, 'i'),
   new RegExp(`^/ships/${UUID_SEG}/areas/${UUID_SEG}$`, 'i'),

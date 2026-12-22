@@ -97,8 +97,247 @@
   white-space: nowrap;
 }
 
+.metaText {
+  font-size: var(--text-sm, 13px);
+  color: var(--muted, #506777);
+  margin: 0;
+}
+
+.filterSummaryBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 8px 12px;
+  border-radius: var(--radius-control, 6px);
+  background: var(--surface-subtle, #f4f6f8);
+  border: 1px solid var(--border-default, #d5e0e4);
+  font-size: var(--text-sm, 13px);
+  color: var(--text-primary, #0b2a4a);
+}
+
+.filterChips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.filterChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 10px;
+  border-radius: var(--radius-pill, 9999px);
+  background: rgba(14, 107, 122, 0.1);
+  border: 1px solid rgba(14, 107, 122, 0.3);
+  color: var(--brand-navy, #0b2a4a);
+  font-size: var(--text-xs, 12px);
+  font-weight: 500;
+}
+
+.windowSection {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-panel, 8px);
+  background: var(--surface-subtle, #f4f6f8);
+  border: 1px solid var(--border-default, #d5e0e4);
+}
+
+.windowTitle {
+  margin: 0;
+  font-size: var(--text-base, 14px);
+  font-weight: 600;
+  color: var(--text-primary, #0b2a4a);
+}
+
+.inlineActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.searchPickerList {
+  max-height: 280px;
+  overflow-y: auto;
+  padding-right: 4px;
+}
+
+.formGroup {
+  border: 1px solid var(--border-default, #d5e0e4);
+  border-radius: var(--radius-panel, 8px);
+  padding: 12px 14px;
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: var(--surface-default, #ffffff);
+}
+
+.formGroupLegend {
+  padding: 0 6px;
+  font-size: var(--text-base, 14px);
+  font-weight: 600;
+  color: var(--text-primary, #0b2a4a);
+}
+
+.confirmBox {
+  padding: 12px 14px;
+  border-radius: var(--radius-panel, 8px);
+  border: 1px solid var(--border-default, #d5e0e4);
+  background: var(--surface-subtle, #f4f6f8);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px 14px;
+  font-size: var(--text-sm, 13px);
+}
+
+.confirmLabel {
+  display: block;
+  font-size: var(--text-xs, 12px);
+  color: var(--muted, #506777);
+  margin-bottom: 2px;
+}
+
+.menuPickerGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+.menuPickerPane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: var(--radius-panel, 8px);
+  border: 1px solid var(--border-default, #d5e0e4);
+  background: var(--surface-default, #ffffff);
+}
+
+.menuPickerList {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 300px;
+  overflow-y: auto;
+}
+
+.menuPickerRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-control, 6px);
+  border: 1px solid var(--border-default, #d5e0e4);
+  background: var(--surface-subtle, #f4f6f8);
+  font-size: var(--text-sm, 13px);
+}
+
+.menuPickerRowCopy {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.menuPickerRow button {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.menuPickerRowTitle {
+  font-weight: 600;
+  color: var(--text-primary, #0b2a4a);
+  overflow-wrap: anywhere;
+}
+
+.menuPickerRowMeta {
+  font-size: var(--text-xs, 12px);
+  color: var(--muted, #506777);
+}
+
+.menuMobileTabs {
+  display: none;
+}
+
+.desktopTable {
+  display: block;
+}
+
+.mobileList {
+  display: none;
+}
+
+.mobileCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--radius-panel, 8px);
+  border: 1px solid var(--border-default, #d5e0e4);
+  background: var(--surface-default, #ffffff);
+}
+
+.mobileCardTop {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mobileCardMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: var(--text-sm, 13px);
+  color: var(--muted, #506777);
+}
+
+.mobileCardActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-default, #d5e0e4);
+}
+
 @media (max-width: 1024px) {
   .splitGrid {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 768px) {
+  .menuPickerGrid {
+    grid-template-columns: 1fr;
+  }
+
+  .menuMobileTabs {
+    display: flex;
+    gap: 6px;
+    border-bottom: 1px solid var(--border-default, #d5e0e4);
+    padding-bottom: 8px;
+  }
+
+  .menuPaneHiddenMobile {
+    display: none;
+  }
+}
+
+@media (max-width: 720px) {
+  .desktopTable {
+    display: none;
+  }
+
+  .mobileList {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
   }
 }
