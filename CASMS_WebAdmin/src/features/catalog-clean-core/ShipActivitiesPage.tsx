@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   Badge,
   Button,
@@ -38,21 +38,40 @@ export function ShipActivitiesPage() {
   const [saving, setSaving] = useState(false)
   const [formError, setFormError] = useState<string | null>(null)
   const [detailItem, setDetailItem] = useState<CatalogOffering | null>(null)
-  const [detailLoading, setDetailLoading] = useState(false)
   const [detailError, setDetailError] = useState<string | null>(null)
+  const detailSeqRef = useRef(0)
+  const detailAbortRef = useRef<AbortController | null>(null)
+  const lastDetailTriggerRef = useRef<HTMLButtonElement | null>(null)
 
-  async function openDetail(id: string) {
-    setDetailLoading(true)
+  async function openDetail(id: string, trigger?: HTMLButtonElement | null) {
+    if (trigger) lastDetailTriggerRef.current = trigger
+    detailAbortRef.current?.abort()
+    const controller = new AbortController()
+    detailAbortRef.current = controller
+    const seq = ++detailSeqRef.current
     setDetailError(null)
     try {
-      const full = await getShipIncludedActivityDetail({ activityId: id })
+      const full = await getShipIncludedActivityDetail({ activityId: id, signal: controller.signal })
+      if (controller.signal.aborted || seq !== detailSeqRef.current) return
       setDetailItem(full)
     } catch (err) {
+      if (controller.signal.aborted || seq !== detailSeqRef.current) return
+      if (err instanceof CleanCoreApiError && err.kind === 'abort') return
       setDetailError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải chi tiết hoạt động.')
-    } finally {
-      setDetailLoading(false)
     }
   }
+
+  function closeDetail() {
+    setDetailItem(null)
+    const trigger = lastDetailTriggerRef.current
+    if (trigger) window.requestAnimationFrame(() => trigger.focus())
+  }
+
+  useEffect(() => {
+    return () => {
+      detailAbortRef.current?.abort()
+    }
+  }, [])
 
   const loading = settledTick !== reloadTick
 
@@ -142,8 +161,7 @@ export function ShipActivitiesPage() {
                       tone="secondary"
                       size="compact"
                       autoWidth
-                      disabled={detailLoading}
-                      onClick={() => void openDetail(item.id)}
+                      onClick={e => void openDetail(item.id, e.currentTarget)}
                     >
                       Chi tiết
                     </Button>
@@ -222,24 +240,23 @@ export function ShipActivitiesPage() {
       {detailItem && (
         <Modal
           title={`Chi tiết hoạt động trên tàu — ${detailItem.name}`}
-          onClose={() => setDetailItem(null)}
+          onClose={closeDetail}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="primary" autoWidth onClick={() => setDetailItem(null)}>Đóng</Button>
+              <Button type="button" tone="primary" autoWidth onClick={closeDetail}>Đóng</Button>
             </div>
           }
         >
           <div className={styles.stack}>
-            <div className={styles.actionRow}>
-              <Badge label={detailItem.code} tone="neutral" />
+            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 12 }}>
+              <strong>{detailItem.code}</strong>
               <Badge label={formatCatalogStatusLabel(detailItem.status)} tone={detailItem.status === 'ACTIVE' ? 'success' : 'neutral'} />
-              <Badge label="Hoạt động đi kèm theo tàu (SHIP_INCLUDED)" tone="neutral" />
             </div>
-            <p style={{ margin: 0 }}>
-              <strong>Sức chứa:</strong> {detailItem.capacity !== null ? `${detailItem.capacity} khách` : 'Chưa giới hạn'} ·{' '}
-              <strong>Thời lượng:</strong> {detailItem.durationMinutes !== null ? `${detailItem.durationMinutes} phút` : '—'} ·{' '}
-              <strong>Yêu cầu đặt trước:</strong> {detailItem.requiresReservation ? 'Có' : 'Không'}
-            </p>
+            <dl style={{ display: 'grid', gridTemplateColumns: 'auto 1fr', gap: 12, textAlign: 'left', margin: 0 }}>
+              <dt>Sức chứa</dt><dd style={{ margin: 0 }}>{detailItem.capacity !== null ? detailItem.capacity + ' khách' : 'Chưa giới hạn'}</dd>
+              <dt>Thời lượng</dt><dd style={{ margin: 0 }}>{detailItem.durationMinutes !== null ? detailItem.durationMinutes + ' phút' : '—'}</dd>
+              <dt>Đặt trước</dt><dd style={{ margin: 0 }}>{detailItem.requiresReservation ? 'Bắt buộc' : 'Không bắt buộc'}</dd>
+            </dl>
             <p className={styles.metaText} style={{ margin: 0 }}>
               Phạm vi: Hoạt động chung miễn phí đi kèm trên tàu — không tính giá thương mại riêng, không cộng vào giá gói nghỉ dưỡng và không yêu cầu hợp đồng/đơn giá nhà cung cấp.
             </p>

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
 import {
   Badge,
   Button,
@@ -36,6 +36,37 @@ export type StudioSectionKey =
   | 'pricing-economics'
   | 'review'
 
+export type StudioSyncPendingState = {
+  cruiseId: string
+  actorKey: string
+  kind: 'write-unverified' | 'timeout-unknown'
+  message: string
+}
+
+type SaleActionKind = 'sale/open' | 'sale/suspend' | 'sale/close'
+
+function formatSaleActionFeedback(action: SaleActionKind, updated: CruiseDetail): string {
+  if (action === 'sale/open') {
+    if (updated.saleState === 'NOT_YET_OPEN') {
+      return 'Đã bật mở bán. Chuyến chưa đến giờ nhận đặt chỗ.'
+    }
+    if (updated.saleState === 'OPEN' && !updated.transactionReady) {
+      return 'Đang trong thời gian bán. Chuyến chưa sẵn sàng nhận giao dịch.'
+    }
+    if (updated.saleState === 'OPEN' && updated.transactionReady) {
+      return 'Đã bật mở bán và chuyến sẵn sàng nhận đặt chỗ.'
+    }
+    if (updated.saleState === 'CLOSED') {
+      return 'Đã bật điều khiển mở bán, nhưng cửa sổ bán đã kết thúc.'
+    }
+    return `Đã cập nhật điều khiển bán (${SALE_STATE_LABELS[updated.saleState]}).`
+  }
+  if (action === 'sale/suspend') {
+    return 'Đã tạm dừng bán chuyến du thuyền. Kế hoạch chuyến không bị thay đổi.'
+  }
+  return 'Đã đóng bán chuyến du thuyền. Chuyến ngừng nhận đặt chỗ mới.'
+}
+
 export function StudioReviewTab({
   cruise,
   readiness,
@@ -45,6 +76,11 @@ export function StudioReviewTab({
   regulationsError,
   reviewHistory,
   actorMode,
+  actorUserId = null,
+  syncPending = null,
+  retryingSync = false,
+  onMarkSyncPending,
+  onRetrySync,
   onReload,
   onNavigateSection,
   onMutated,
@@ -57,64 +93,133 @@ export function StudioReviewTab({
   regulationsError?: string | null
   reviewHistory: readonly CruiseReviewEventView[]
   actorMode: 'cm' | 'asm' | 'ops'
+  actorUserId?: string | null
+  syncPending?: StudioSyncPendingState | null
+  retryingSync?: boolean
+  onMarkSyncPending?: (kind: 'write-unverified' | 'timeout-unknown', message: string) => void
+  onRetrySync?: () => Promise<void>
   onReload?: () => void
   onNavigateSection: (section: StudioSectionKey) => void
   onMutated: (feedback: string) => Promise<void>
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const [approveOpen, setApproveOpen] = useState(false)
-  const [rejectOpen, setRejectOpen] = useState(false)
+  const [approveModalRev, setApproveModalRev] = useState<number | null>(null)
+  const [rejectModalRev, setRejectModalRev] = useState<number | null>(null)
   const [rejectReason, setRejectReason] = useState('')
+  const [rejectError, setRejectError] = useState<string | null>(null)
+  const [saleModal, setSaleModal] = useState<{ action: SaleActionKind; rev: number } | null>(null)
+
+  const actionLockRef = useRef(false)
+  const isSyncLocked = Boolean(syncPending)
 
   const canSubmit = actorMode === 'cm' && cruise.status === 'DRAFT'
   const canReviewOps = actorMode === 'ops' && cruise.status === 'PENDING_APPROVAL'
   const canControlSale = actorMode === 'ops' && cruise.status === 'APPROVED'
 
-  async function handleAction(
-    action: 'submit' | 'approve' | 'sale/open' | 'sale/suspend' | 'sale/close',
-    successMessage: string,
+  const submitterUnknown = canReviewOps && !cruise.submittedBy
+  const isSelfApprover = canReviewOps && Boolean(actorUserId && cruise.submittedBy && actorUserId === cruise.submittedBy)
+  const approveBlockedReason = submitterUnknown
+    ? 'Chưa xác minh được người gửi duyệt. Vui lòng tải lại hồ sơ trước khi phê duyệt.'
+    : isSelfApprover
+      ? 'Người gửi duyệt không thể tự phê duyệt cùng một hồ sơ.'
+      : null
+
+  async function executeTransition(
+    action: 'submit' | 'approve' | SaleActionKind,
+    fallbackSuccess: string,
   ) {
-    if (busy) return
+    if (actionLockRef.current || busy || isSyncLocked) return
+    actionLockRef.current = true
     setBusy(true)
     setError(null)
     try {
-      await transitionCruiseLifecycle({ cruiseId: cruise.id, action, revision: cruise.revision })
-      await onMutated(successMessage)
+      const updated = await transitionCruiseLifecycle({
+        cruiseId: cruise.id,
+        action,
+        revision: cruise.revision,
+      })
+      const msg =
+        action === 'sale/open' || action === 'sale/suspend' || action === 'sale/close'
+          ? formatSaleActionFeedback(action, updated)
+          : fallbackSuccess
+      setApproveModalRev(null)
+      setSaleModal(null)
+      try {
+        await onMutated(msg)
+      } catch {
+        const pendingMsg = `${msg} Tuy nhiên chưa tải lại được dữ liệu mới nhất — vui lòng bấm "Thử lại đồng bộ" (chỉ đọc lại, không gửi lại lệnh).`
+        onMarkSyncPending?.('write-unverified', pendingMsg)
+      }
     } catch (err) {
-      if (err instanceof CleanCoreApiError && err.status === 409) {
-        setError('Hồ sơ chuyến đã thay đổi phiên bản. Hệ thống đã tải lại dữ liệu mới nhất — vui lòng rà soát trước khi thực hiện lại.')
-        await onMutated('Đã tải lại hồ sơ phiên bản mới nhất.')
+      setApproveModalRev(null)
+      setSaleModal(null)
+      if (err instanceof CleanCoreApiError && (err.kind === 'timeout' || err.kind === 'network')) {
+        const timeoutMsg = 'Chưa xác nhận được kết quả từ máy chủ do mất kết nối. Không khẳng định giao dịch đã ghi — vui lòng bấm "Thử lại đồng bộ" để đối chiếu trước khi thao tác tiếp.'
+        onMarkSyncPending?.('timeout-unknown', timeoutMsg)
+      } else if (err instanceof CleanCoreApiError && err.status === 409) {
+        setError('Hồ sơ chuyến đã thay đổi phiên bản. Hệ thống đang tải lại phiên bản mới nhất — vui lòng rà soát trước khi thực hiện lại.')
+        onReload?.()
+      } else if (err instanceof CleanCoreApiError && err.status === 422) {
+        setError(`${err.message} Hệ thống đang tải lại điều kiện sẵn sàng để bạn kiểm tra.`)
+        onReload?.()
+      } else if (err instanceof CleanCoreApiError && err.status === 403) {
+        setError(err.message || 'Bạn không có quyền thực hiện thao tác này trên hồ sơ chuyến.')
       } else {
         setError(err instanceof CleanCoreApiError ? err.message : 'Không thể thực hiện thao tác trạng thái chuyến.')
       }
     } finally {
+      actionLockRef.current = false
       setBusy(false)
     }
   }
 
   async function handleRejectSubmit(e: FormEvent) {
     e.preventDefault()
-    if (busy) return
-    if (!rejectReason.trim()) {
-      setError('Vui lòng nhập lý do trả lại bản nháp để người lập kế hoạch biết cần chỉnh sửa nội dung nào.')
+    if (actionLockRef.current || busy || isSyncLocked) return
+    if (rejectModalRev !== cruise.revision || cruise.status !== 'PENDING_APPROVAL') {
+      setRejectError('Hồ sơ đã thay đổi phiên bản hoặc trạng thái. Vui lòng đóng hộp thoại và rà soát lại.')
       return
     }
+    const trimmed = rejectReason.trim()
+    if (!trimmed) {
+      setRejectError('Vui lòng nhập lý do trả về bản nháp (không chỉ gồm khoảng trắng).')
+      return
+    }
+    if (trimmed.length > 1000) {
+      setRejectError('Lý do trả về không được vượt quá 1.000 ký tự.')
+      return
+    }
+    actionLockRef.current = true
     setBusy(true)
+    setRejectError(null)
     setError(null)
     try {
       await transitionCruiseLifecycle({
         cruiseId: cruise.id,
         action: 'reject',
         revision: cruise.revision,
-        reason: rejectReason,
+        reason: trimmed,
       })
-      setRejectOpen(false)
+      setRejectModalRev(null)
       setRejectReason('')
-      await onMutated('Đã trả lại kế hoạch về trạng thái Bản nháp kèm lý do cụ thể.')
+      try {
+        await onMutated('Đã trả hồ sơ về trạng thái Bản nháp kèm lý do chỉnh sửa.')
+      } catch {
+        onMarkSyncPending?.('write-unverified', 'Đã trả hồ sơ về Bản nháp, nhưng chưa tải lại được dữ liệu mới nhất — vui lòng bấm "Thử lại đồng bộ" (chỉ đọc lại, không gửi lại lệnh).')
+      }
     } catch (err) {
-      setError(err instanceof CleanCoreApiError ? err.message : 'Không thể trả lại kế hoạch.')
+      if (err instanceof CleanCoreApiError && (err.kind === 'timeout' || err.kind === 'network')) {
+        setRejectModalRev(null)
+        onMarkSyncPending?.('timeout-unknown', 'Chưa xác nhận được kết quả trả hồ sơ do mất kết nối. Vui lòng bấm "Thử lại đồng bộ" để đối chiếu trước khi gửi lại.')
+      } else if (err instanceof CleanCoreApiError && err.status === 409) {
+        setRejectError('Hồ sơ đã thay đổi phiên bản. Vui lòng đóng hộp thoại và rà soát lại.')
+        onReload?.()
+      } else {
+        setRejectError(err instanceof CleanCoreApiError ? err.message : 'Không thể trả hồ sơ về bản nháp.')
+      }
     } finally {
+      actionLockRef.current = false
       setBusy(false)
     }
   }
@@ -144,74 +249,185 @@ export function StudioReviewTab({
     PAYMENT_READINESS: 'pricing-economics',
   }
 
+  const isReturnedDraft =
+    cruise.status === 'DRAFT'
+    && (cruise.latestReviewEvent?.decision === 'RETURNED' || cruise.latestReviewEvent?.decision === 'REJECTED')
+    && Boolean(cruise.latestReviewEvent?.reason)
+
+  const openSaleLabel = cruise.saleControl === 'SUSPENDED' ? 'Tiếp tục bán' : 'Mở bán chuyến'
+  const canOpenSale = canControlSale && cruise.saleControl !== 'OPEN' && cruise.saleControl !== 'CLOSED'
+  const saleOpenBlockedByReadiness = !readiness || !readiness.approvalReady
+
   return (
     <div className={styles.stack}>
-      {error && <Notice tone="error" title="Thao tác chưa hoàn tất">{error}</Notice>}
+      {error && !isSyncLocked && (
+        <Notice tone="error" title="Thao tác chưa hoàn tất">
+          <div>{error}</div>
+          {onReload && (
+            <div style={{ marginTop: 8 }}>
+              <Button type="button" tone="secondary" size="compact" autoWidth onClick={onReload}>
+                Tải lại hồ sơ
+              </Button>
+            </div>
+          )}
+        </Notice>
+      )}
 
-      {/* Sub-prompt F: Role-specific Executive Decision / Action Header */}
+      {/* Executive Decision / Action Header */}
       {actorMode === 'ops' ? (
         <Panel title="Quyết định phê duyệt & điều khiển mở bán (Quản lý vận hành)">
           <div className={styles.stack}>
             <div className={styles.availabilityBanner}>
               <div className={styles.stack} style={{ gap: 4 }}>
-                <div className={styles.actionRow}>
-                  <Badge
-                    label={CRUISE_STATUS_LABELS[cruise.status]}
-                    tone={cruise.status === 'APPROVED' ? 'success' : cruise.status === 'PENDING_APPROVAL' ? 'warning' : 'neutral'}
-                  />
-                  <Badge label={`Bán: ${SALE_STATE_LABELS[cruise.saleState]}`} tone={cruise.saleState === 'OPEN' ? 'success' : 'neutral'} />
-                  {SALE_CONTROL_LABELS[cruise.saleControl] !== SALE_STATE_LABELS[cruise.saleState] && (
-                    <span className={styles.metaText}>Điều khiển: {SALE_CONTROL_LABELS[cruise.saleControl]}</span>
-                  )}
-                </div>
+                {isSyncLocked ? (
+                  <div className={styles.actionRow}>
+                    <Badge label="Đang chờ đồng bộ trạng thái" tone="warning" />
+                    <span className={styles.metaText}>
+                      Trạng thái hiển thị trước đó tạm ẩn để tránh nhầm lẫn. Vui lòng bấm "Thử lại đồng bộ" để đọc dữ liệu mới nhất từ máy chủ.
+                    </span>
+                  </div>
+                ) : (
+                  <div className={styles.actionRow}>
+                    <Badge
+                      label={CRUISE_STATUS_LABELS[cruise.status]}
+                      tone={cruise.status === 'APPROVED' ? 'success' : cruise.status === 'PENDING_APPROVAL' ? 'warning' : 'neutral'}
+                    />
+                    <Badge label={`Bán: ${SALE_STATE_LABELS[cruise.saleState]}`} tone={cruise.saleState === 'OPEN' ? 'success' : 'neutral'} />
+                    <span className={styles.metaText}>
+                      Điều khiển: <strong>{SALE_CONTROL_LABELS[cruise.saleControl]}</strong> · Phiên bản #{cruise.revision}
+                    </span>
+                  </div>
+                )}
+                <span className={styles.metaText}>
+                  Cửa sổ bán: <strong>{formatVnDateTime(cruise.saleOpenAt)} → {formatVnDateTime(cruise.saleCloseAt)}</strong>
+                </span>
                 <span className={styles.metaText}>
                   {readiness
                     ? `${readiness.blockers.length} điểm chặn · ${warningCount} lưu ý (không tự chặn duyệt) · ${unknownCount} mục chưa có thông tin`
-                    : 'Đang tổng hợp trạng thái sẵn sàng…'}
+                    : readinessError
+                      ? 'Chưa xác minh được danh sách điều kiện do lỗi tải dữ liệu.'
+                      : 'Đang tổng hợp trạng thái sẵn sàng…'}
                 </span>
               </div>
 
-              {canReviewOps && (
+              {isSyncLocked ? (
                 <div className={styles.actionRow}>
-                  <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => { setError(null); setRejectOpen(true) }}>
-                    Trả hồ sơ
-                  </Button>
-                  <Button
-                    type="button"
-                    tone="primary"
-                    autoWidth
-                    busy={busy}
-                    disabled={!readiness || !readiness.approvalReady}
-                    onClick={() => { setError(null); setApproveOpen(true) }}
-                  >
-                    Phê duyệt kế hoạch
-                  </Button>
+                  {onRetrySync && (
+                    <Button
+                      type="button"
+                      tone="secondary"
+                      autoWidth
+                      busy={retryingSync}
+                      onClick={() => void onRetrySync()}
+                    >
+                      Thử lại đồng bộ
+                    </Button>
+                  )}
                 </div>
-              )}
+              ) : (
+                <>
+                  {canReviewOps && (
+                    <div className={styles.actionRow}>
+                      <Button
+                        type="button"
+                        tone="secondary"
+                        autoWidth
+                        disabled={busy || isSyncLocked}
+                        onClick={() => { if (!isSyncLocked) { setError(null); setRejectError(null); setRejectModalRev(cruise.revision) } }}
+                      >
+                        Trả hồ sơ
+                      </Button>
+                      <Button
+                        type="button"
+                        tone="primary"
+                        autoWidth
+                        busy={busy}
+                        disabled={isSyncLocked || !readiness || !readiness.approvalReady || Boolean(approveBlockedReason)}
+                        onClick={() => { if (!isSyncLocked) { setError(null); setApproveModalRev(cruise.revision) } }}
+                      >
+                        Phê duyệt kế hoạch
+                      </Button>
+                    </div>
+                  )}
 
-              {canControlSale && (
-                <div className={styles.actionRow}>
-                  {cruise.saleControl !== 'OPEN' && cruise.saleControl !== 'CLOSED' && (
-                    <Button type="button" tone="primary" autoWidth busy={busy} onClick={() => void handleAction('sale/open', 'Đã mở bán chuyến du thuyền.')}>
-                      Mở bán chuyến
-                    </Button>
+                  {canControlSale && (
+                    <div className={styles.actionRow}>
+                      {canOpenSale && (
+                        <Button
+                          type="button"
+                          tone="primary"
+                          autoWidth
+                          busy={busy}
+                          disabled={isSyncLocked || saleOpenBlockedByReadiness}
+                          onClick={() => { if (!isSyncLocked) { setError(null); setSaleModal({ action: 'sale/open', rev: cruise.revision }) } }}
+                        >
+                          {openSaleLabel}
+                        </Button>
+                      )}
+                      {cruise.saleControl === 'OPEN' && (
+                        <Button
+                          type="button"
+                          tone="secondary"
+                          autoWidth
+                          busy={busy}
+                          disabled={isSyncLocked}
+                          onClick={() => { if (!isSyncLocked) { setError(null); setSaleModal({ action: 'sale/suspend', rev: cruise.revision }) } }}
+                        >
+                          Tạm dừng bán
+                        </Button>
+                      )}
+                      {cruise.saleControl !== 'CLOSED' && (
+                        <Button
+                          type="button"
+                          tone="danger"
+                          autoWidth
+                          busy={busy}
+                          disabled={isSyncLocked}
+                          onClick={() => { if (!isSyncLocked) { setError(null); setSaleModal({ action: 'sale/close', rev: cruise.revision }) } }}
+                        >
+                          Đóng bán
+                        </Button>
+                      )}
+                    </div>
                   )}
-                  {cruise.saleControl === 'OPEN' && (
-                    <Button type="button" tone="secondary" autoWidth busy={busy} onClick={() => void handleAction('sale/suspend', 'Đã tạm dừng bán chuyến du thuyền.')}>
-                      Tạm dừng bán
-                    </Button>
-                  )}
-                  {cruise.saleControl !== 'CLOSED' && (
-                    <Button type="button" tone="danger" autoWidth busy={busy} onClick={() => void handleAction('sale/close', 'Đã đóng bán chuyến du thuyền.')}>
-                      Đóng bán
-                    </Button>
-                  )}
-                </div>
+                </>
               )}
             </div>
+
+            {approveBlockedReason && (
+              <Notice tone="warning" title="Không thể tự phê duyệt hoặc thiếu thông tin người gửi">
+                <div className={styles.cardHeaderRow}>
+                  <span>{approveBlockedReason}</span>
+                  {submitterUnknown && onReload && (
+                    <Button type="button" tone="secondary" size="compact" autoWidth onClick={onReload}>
+                      Tải lại hồ sơ
+                    </Button>
+                  )}
+                </div>
+              </Notice>
+            )}
+
+            {canControlSale && cruise.saleControl === 'OPEN' && cruise.saleState === 'NOT_YET_OPEN' && (
+              <Notice tone="info" title="Đã bật mở bán nhưng chưa đến giờ nhận đặt chỗ">
+                Chuyến đang ở trạng thái điều khiển <strong>Đang mở bán</strong>, nhưng cửa sổ bán chỉ bắt đầu từ <strong>{formatVnDateTime(cruise.saleOpenAt)}</strong>.
+              </Notice>
+            )}
+
+            {canControlSale && cruise.saleControl === 'OPEN' && cruise.saleState === 'OPEN' && !cruise.transactionReady && (
+              <Notice tone="warning" title="Đang trong thời gian bán nhưng chưa sẵn sàng nhận giao dịch">
+                Chuyến đã mở bán theo cấu hình, nhưng điều kiện giao dịch chưa sẵn sàng. Bạn vẫn có thể tạm dừng bán hoặc rà soát nhóm điều kiện thanh toán & phương án đặt chỗ bên dưới.
+              </Notice>
+            )}
+
+            {canControlSale && cruise.saleControl === 'OPEN' && cruise.saleState === 'CLOSED' && (
+              <Notice tone="info" title="Cửa sổ bán đã kết thúc theo lịch">
+                Điều khiển bán vẫn ở trạng thái mở nhưng thời hạn đóng bán (<strong>{formatVnDateTime(cruise.saleCloseAt)}</strong>) đã qua. Khác với lệnh đóng bán thủ công.
+              </Notice>
+            )}
+
             {canControlSale && (
               <p className={styles.metaText} style={{ margin: 0 }}>
-                Phê duyệt kế hoạch không tự động mở bán. Bản chụp hải trình đã phê duyệt được khóa cố định và không bị thay đổi khi tốc độ tàu master cập nhật. Quản lý vận hành chủ động mở bán, tạm dừng hoặc đóng bán độc lập.
+                Phê duyệt kế hoạch tách biệt với điều khiển bán. Quản lý vận hành chủ động mở bán, tạm dừng hoặc đóng bán độc lập theo cửa sổ bán và trạng thái sẵn sàng thực tế.
               </p>
             )}
 
@@ -254,9 +470,9 @@ export function StudioReviewTab({
       ) : (
         <Panel title="Chuẩn bị & gửi phê duyệt kế hoạch">
           <div className={styles.stack}>
-            {cruise.latestReviewEvent?.decision === 'REJECTED' && cruise.latestReviewEvent.reason && cruise.status === 'DRAFT' && (
-              <Notice tone="warning" title="Hồ sơ đã bị trả lại — cần điều chỉnh trước khi gửi lại">
-                <p style={{ margin: '4px 0 0' }}><strong>Lý do trả lại:</strong> {cruise.latestReviewEvent.reason}</p>
+            {isReturnedDraft && (
+              <Notice tone="warning" title="Hồ sơ đã được trả về — cần điều chỉnh trước khi gửi lại">
+                <p style={{ margin: '4px 0 0' }}><strong>Lý do trả về:</strong> {cruise.latestReviewEvent?.reason}</p>
               </Notice>
             )}
             <div className={styles.availabilityBanner}>
@@ -271,18 +487,18 @@ export function StudioReviewTab({
                       : 'Đang kiểm tra điều kiện gửi duyệt…'}
                 </strong>
                 <span className={styles.metaText}>
-                  Trạng thái hiện tại: {CRUISE_STATUS_LABELS[cruise.status]}
+                  Trạng thái hiện tại: {CRUISE_STATUS_LABELS[cruise.status]} · Phiên bản #{cruise.revision}
                   {readiness ? ` · ${warningCount} lưu ý tham khảo (không chặn gửi duyệt)` : ''}
                 </span>
               </div>
-              {canSubmit && (
+              {canSubmit && !isSyncLocked && (
                 <Button
                   type="button"
                   tone="primary"
                   autoWidth
                   busy={busy}
-                  disabled={!readiness || !readiness.planningReady}
-                  onClick={() => void handleAction('submit', 'Đã gửi hồ sơ kế hoạch chuyến du thuyền sang Quản lý vận hành phê duyệt.')}
+                  disabled={isSyncLocked || !readiness || !readiness.planningReady}
+                  onClick={() => void executeTransition('submit', 'Đã gửi hồ sơ kế hoạch chuyến du thuyền sang Quản lý vận hành phê duyệt.')}
                 >
                   Gửi phê duyệt kế hoạch
                 </Button>
@@ -292,11 +508,11 @@ export function StudioReviewTab({
         </Panel>
       )}
 
-      {/* Batch 01C: Explicit readiness load error (never masked as 0 blockers) */}
+      {/* Explicit readiness load error (never masked as 0 blockers) */}
       {!readiness && readinessError && (
         <Notice tone="error" title="Không tải được trạng thái sẵn sàng của hồ sơ">
           <div className={styles.cardHeaderRow}>
-            <span>{readinessError} Các thao tác gửi duyệt và phê duyệt tạm khóa cho đến khi dữ liệu được xác minh.</span>
+            <span>{readinessError} Các thao tác gửi duyệt, phê duyệt và mở bán tạm khóa cho đến khi dữ liệu được xác minh.</span>
             {onReload && (
               <Button type="button" tone="secondary" size="compact" autoWidth onClick={onReload}>
                 Tải lại
@@ -306,7 +522,7 @@ export function StudioReviewTab({
         </Notice>
       )}
 
-      {/* UXF-05/06 & TASK 05: All 6 readiness flags strictly separated, business-task language */}
+      {/* All 6 readiness flags strictly separated */}
       {readiness && (
         <Panel title="Tình trạng sẵn sàng triển khai & kiểm tra điều kiện hồ sơ">
           <div className={styles.stack}>
@@ -330,15 +546,15 @@ export function StudioReviewTab({
                 </span>
               </div>
               <div className={styles.kpiCard}>
-                <span className={styles.kpiLabel}>Trạng thái mở bán</span>
+                <span className={styles.kpiLabel}>Trạng thái bán hiệu lực</span>
                 <span className={styles.kpiValue}>
-                  <Badge label={readiness.sellable ? 'Đang mở bán' : SALE_STATE_LABELS[readiness.saleState]} tone={readiness.sellable ? 'success' : 'neutral'} />
+                  <Badge label={readiness.sellable ? 'Đang nhận đặt chỗ' : SALE_STATE_LABELS[readiness.saleState]} tone={readiness.sellable ? 'success' : 'neutral'} />
                 </span>
               </div>
               <div className={styles.kpiCard}>
-                <span className={styles.kpiLabel}>Sẵn sàng thanh toán</span>
+                <span className={styles.kpiLabel}>Sẵn sàng giao dịch</span>
                 <span className={styles.kpiValue}>
-                  <Badge label={readiness.transactionReady ? 'Sẵn sàng thanh toán' : 'Chưa sẵn sàng thanh toán'} tone={readiness.transactionReady ? 'success' : 'neutral'} />
+                  <Badge label={readiness.transactionReady ? 'Sẵn sàng giao dịch' : 'Chưa sẵn sàng giao dịch'} tone={readiness.transactionReady ? 'success' : 'neutral'} />
                 </span>
               </div>
               <div className={styles.kpiCard}>
@@ -371,7 +587,7 @@ export function StudioReviewTab({
                 }
               >
                 <p style={{ margin: '4px 0 0' }}>
-                  Tàu chưa hoàn tất kiểm tra trước khởi hành. Bạn vẫn có thể phê duyệt kế hoạch nếu các điều kiện khác đã đáp ứng.
+                  Tàu chưa hoàn tất kiểm tra trước khởi hành. Điều kiện khởi hành được theo dõi độc lập với phê duyệt kế hoạch.
                 </p>
                 {departureReadiness.blockers.length > 0 && (
                   <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
@@ -395,7 +611,7 @@ export function StudioReviewTab({
               </Notice>
             )}
 
-            {/* 13 Readiness Checks Grouped by Task Domain with exact contextual section links */}
+            {/* 13 Readiness Checks Grouped by Task Domain */}
             {([
               { title: 'Hải trình & thời tiết', keys: ['ROUTE_AND_ITINERARY', 'PORT_AND_SHORE_WINDOW', 'WEATHER_REFERENCE'], section: 'itinerary' as const, asmAllowed: false },
               { title: 'Nguồn lực & chương trình', keys: ['ACTIVITY_AND_SERVICE', 'SUPPLIER_CONTRACT_AND_RATE', 'RENTAL_TEAMS'], section: 'program' as const, asmAllowed: true },
@@ -441,7 +657,7 @@ export function StudioReviewTab({
         </Panel>
       )}
 
-      {/* Batch 02H: Cruise Regulations (actual title, version, scope & body from GET /cruises/{id}/regulations) */}
+      {/* Cruise Regulations */}
       <Panel title={`Quy định áp dụng cho chuyến (${regulations.length})`}>
         {regulationsError ? (
           <Notice tone="error" title="Không tải được quy định áp dụng">
@@ -465,7 +681,6 @@ export function StudioReviewTab({
                   <div className={styles.actionRow}>
                     <Badge label={reg.code} tone="neutral" />
                     <Badge label={`Phiên bản ${reg.version}`} tone="neutral" />
-                    {reg.scopeKind && <Badge label={reg.scopeKind} tone="neutral" />}
                   </div>
                 </div>
                 <p style={{ margin: '6px 0 0', fontSize: '0.875rem', whiteSpace: 'pre-wrap' }}>{reg.body}</p>
@@ -485,32 +700,29 @@ export function StudioReviewTab({
               <div key={ev.id} className={styles.timelineEventItem}>
                 <div className={styles.cardHeaderRow}>
                   <Badge
-                    label={REVIEW_DECISION_LABELS[ev.decision] ?? ev.decision}
-                    tone={ev.decision === 'APPROVED' ? 'success' : ev.decision === 'REJECTED' ? 'error' : 'neutral'}
+                    label={REVIEW_DECISION_LABELS[ev.decision] ?? 'Sự kiện rà soát'}
+                    tone={ev.decision === 'APPROVED' ? 'success' : ev.decision === 'RETURNED' || ev.decision === 'REJECTED' ? 'warning' : 'neutral'}
                   />
                   <span className={styles.metaText}>
                     {formatVnDateTime(ev.createdAt)} · Phiên bản #{ev.reviewedRevision}
                   </span>
                 </div>
                 {ev.reason && <div style={{ fontSize: '0.875rem' }}><strong>Lý do:</strong> {ev.reason}</div>}
-                <div className={styles.metaText}>
-                  Mã tài khoản thực hiện: {ev.actorUserId.slice(0, 8)}…
-                </div>
               </div>
             ))}
           </div>
         )}
       </Panel>
 
-      {/* OPS Approve Confirmation Modal (explains snapshot freeze & independent sale control) */}
-      {approveOpen && (
+      {/* OPS Approve Confirmation Modal */}
+      {approveModalRev !== null && !isSyncLocked && (
         <Modal
           title="Xác nhận phê duyệt kế hoạch chuyến"
-          onClose={() => { if (!busy) setApproveOpen(false) }}
+          onClose={() => { if (!busy) setApproveModalRev(null) }}
           busy={busy}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => setApproveOpen(false)}>
+              <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => setApproveModalRev(null)}>
                 Quay lại
               </Button>
               <Button
@@ -518,10 +730,8 @@ export function StudioReviewTab({
                 tone="primary"
                 autoWidth
                 busy={busy}
-                onClick={async () => {
-                  setApproveOpen(false)
-                  await handleAction('approve', 'Đã phê duyệt kế hoạch chuyến du thuyền. Bản chụp đã được khóa; trạng thái bán vẫn độc lập và chưa tự động mở bán.')
-                }}
+                disabled={approveModalRev !== cruise.revision || cruise.status !== 'PENDING_APPROVAL' || Boolean(approveBlockedReason)}
+                onClick={() => void executeTransition('approve', 'Đã phê duyệt kế hoạch chuyến du thuyền. Bản chụp đã được khóa; trạng thái bán vẫn độc lập và chưa tự động mở bán.')}
               >
                 Xác nhận phê duyệt
               </Button>
@@ -530,10 +740,18 @@ export function StudioReviewTab({
         >
           <div className={styles.stack}>
             <p style={{ margin: 0 }}>
-              Khi phê duyệt, hệ thống sẽ <strong>khóa bản chụp kế hoạch hiện tại</strong> (hải trình, đội ngũ thuê ngoài, chương trình hoạt động, gói nghỉ dưỡng và bảng giá) để làm căn cứ mở bán và vận hành.
+              Chuyến: <strong>{cruise.title}</strong> ({cruise.code}) · Phiên bản <strong>#{cruise.revision}</strong>
+            </p>
+            {(approveModalRev !== cruise.revision || cruise.status !== 'PENDING_APPROVAL' || Boolean(approveBlockedReason)) && (
+              <Notice tone="error" title="Hồ sơ đã thay đổi trong lúc mở hộp thoại">
+                {approveBlockedReason || 'Phiên bản hoặc trạng thái hồ sơ đã thay đổi. Vui lòng đóng hộp thoại và rà soát lại trước khi phê duyệt.'}
+              </Notice>
+            )}
+            <p style={{ margin: 0 }}>
+              Khi phê duyệt, hệ thống sẽ <strong>khóa bản chụp kế hoạch hiện tại</strong> (hải trình, đội ngũ thuê ngoài, chương trình hoạt động, gói nghỉ dưỡng và bảng giá).
             </p>
             <p className={styles.metaText} style={{ margin: 0 }}>
-              Lưu ý: Phê duyệt không tự động mở bán chuyến. Sau khi phê duyệt, bạn có thể chủ động chọn <strong>Mở bán chuyến</strong> khi sẵn sàng.
+              Lưu ý: Phê duyệt không tự động mở bán chuyến. Sau khi phê duyệt, bạn chủ động điều khiển mở bán độc lập.
             </p>
             {attentionChecks.length > 0 && (
               <Notice tone="warning" title={`Hồ sơ đang có ${attentionChecks.length} mục lưu ý / chờ bổ sung`}>
@@ -544,30 +762,92 @@ export function StudioReviewTab({
         </Modal>
       )}
 
-      {/* OPS Reject Modal (mandatory reason) */}
-      {rejectOpen && (
+      {/* OPS Reject Modal */}
+      {rejectModalRev !== null && !isSyncLocked && (
         <Modal
           title="Trả hồ sơ về trạng thái Bản nháp"
-          onClose={() => { if (!busy) setRejectOpen(false) }}
+          onClose={() => { if (!busy) setRejectModalRev(null) }}
           busy={busy}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => setRejectOpen(false)}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => setRejectModalRev(null)}>Hủy</Button>
               <Button type="submit" form="cc-reject-form" tone="primary" autoWidth busy={busy}>Xác nhận trả hồ sơ</Button>
             </div>
           }
         >
           <form id="cc-reject-form" className={styles.formStack} onSubmit={handleRejectSubmit} noValidate>
-            <Field htmlFor="rej-reason" label="Lý do trả lại (bắt buộc) *">
+            <p className={styles.metaText} style={{ margin: 0 }}>
+              Chuyến: <strong>{cruise.title}</strong> ({cruise.code}) · Phiên bản #{cruise.revision}
+            </p>
+            <Field
+              htmlFor="rej-reason"
+              label="Lý do trả về (bắt buộc, tối đa 1.000 ký tự) *"
+              hint={`${rejectReason.trim().length} / 1.000 ký tự`}
+              error={rejectError ?? undefined}
+            >
               <textarea
                 id="rej-reason"
-                rows={3}
+                rows={4}
                 value={rejectReason}
-                onChange={e => setRejectReason(e.target.value)}
+                onChange={e => { setRejectReason(e.target.value); if (rejectError) setRejectError(null) }}
                 placeholder="Ghi rõ mục cần điều chỉnh về hải trình, chương trình, giá phòng hoặc dự toán…"
+                disabled={busy}
               />
             </Field>
           </form>
+        </Modal>
+      )}
+
+      {/* OPS Sale Control Confirmation Modal */}
+      {saleModal && !isSyncLocked && (
+        <Modal
+          title={
+            saleModal.action === 'sale/open'
+              ? (cruise.saleControl === 'SUSPENDED' ? 'Xác nhận tiếp tục bán chuyến' : 'Xác nhận mở bán chuyến')
+              : saleModal.action === 'sale/suspend'
+                ? 'Xác nhận tạm dừng bán chuyến'
+                : 'Xác nhận đóng bán chuyến'
+          }
+          onClose={() => { if (!busy) setSaleModal(null) }}
+          busy={busy}
+          footer={
+            <div className={styles.modalFooter}>
+              <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => setSaleModal(null)}>
+                Hủy
+              </Button>
+              <Button
+                type="button"
+                tone={saleModal.action === 'sale/close' ? 'danger' : 'primary'}
+                autoWidth
+                busy={busy}
+                disabled={saleModal.rev !== cruise.revision || cruise.status !== 'APPROVED'}
+                onClick={() => void executeTransition(saleModal.action, 'Đã cập nhật trạng thái điều khiển bán.')}
+              >
+                {saleModal.action === 'sale/open' ? (cruise.saleControl === 'SUSPENDED' ? 'Xác nhận tiếp tục bán' : 'Xác nhận mở bán') : saleModal.action === 'sale/suspend' ? 'Xác nhận tạm dừng' : 'Xác nhận đóng bán'}
+              </Button>
+            </div>
+          }
+        >
+          <div className={styles.stack}>
+            <p style={{ margin: 0 }}>
+              Chuyến: <strong>{cruise.title}</strong> ({cruise.code}) · Phiên bản <strong>#{cruise.revision}</strong>
+            </p>
+            <p className={styles.metaText} style={{ margin: 0 }}>
+              Cửa sổ bán: {formatVnDateTime(cruise.saleOpenAt)} → {formatVnDateTime(cruise.saleCloseAt)}
+            </p>
+            {(saleModal.rev !== cruise.revision || cruise.status !== 'APPROVED') && (
+              <Notice tone="error" title="Hồ sơ đã thay đổi phiên bản">
+                Phiên bản hoặc trạng thái chuyến đã thay đổi. Vui lòng đóng hộp thoại và rà soát lại.
+              </Notice>
+            )}
+            <p style={{ margin: 0 }}>
+              {saleModal.action === 'sale/open'
+                ? 'Hệ thống sẽ chuyển điều khiển bán sang Đang mở bán. Hiệu lực nhận đặt chỗ và khả năng giao dịch thực tế vẫn phụ thuộc cửa sổ bán và trạng thái sẵn sàng giao dịch.'
+                : saleModal.action === 'sale/suspend'
+                  ? 'Chuyến sẽ tạm ngừng nhận đặt chỗ mới cho đến khi Quản lý vận hành bật tiếp tục bán. Kế hoạch chuyến và các đơn đã ghi nhận không bị tự động hủy.'
+                  : 'Chuyến sẽ ngừng nhận đặt chỗ mới. Kế hoạch chuyến đã duyệt và các đơn đã ghi nhận không bị tự động hủy hay hoàn tiền.'}
+            </p>
+          </div>
         </Modal>
       )}
     </div>

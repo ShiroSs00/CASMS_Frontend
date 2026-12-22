@@ -15,6 +15,7 @@ import {
   commitItineraryMutation,
   formatDurationVi,
   formatFeasibilityIssueVi,
+  formatPlanningSourceVi,
   formatSlackVi,
   formatVnDateTime,
   formatVndAmount,
@@ -538,23 +539,26 @@ export function StudioItineraryTab({
                 Giờ đề xuất: <strong>{formatIctArrivalReference(activeLeg.recommendedArrivalAt, activeLeg.plannedDepartureAt)}</strong>
               </div>
               <div className={styles.metaText}>
-                Thời gian xác nhận: <strong>{formatStrictMinutes(activeLeg.confirmedDurationMinutesSnapshot)}</strong> ·{' '}
-                Dự phòng bắt buộc: <strong>{formatStrictMinutes(activeLeg.mandatoryBufferMinutes)}</strong> ·{' '}
-                Dự phòng bổ sung: <strong>{formatStrictMinutes(activeLeg.optionalReserveMinutes)}</strong> ·{' '}
-                Tối thiểu cần: <strong>{formatStrictMinutes(activeLeg.minimumTravelMinutes)}</strong>
-              </div>
-              <div className={styles.metaText}>
+                Thời gian tối thiểu: <strong>{formatStrictMinutes(activeLeg.minimumTravelMinutes)}</strong> ·{' '}
                 Quỹ thời gian phân bổ: <strong>{formatStrictMinutes(activeLeg.allocatedSailingMinutes)}</strong> ·{' '}
-                Chênh lệch: <strong>{activeLeg.slackMinutes !== null ? formatSlackVi(activeLeg.slackMinutes) : '—'}</strong> ·{' '}
-                Khoảng cách: <strong>{activeLeg.confirmedDistanceNauticalMiles !== null ? `${activeLeg.confirmedDistanceNauticalMiles} NM` : '—'}</strong>
+                Chênh lệch: <strong>{activeLeg.slackMinutes !== null ? formatSlackVi(activeLeg.slackMinutes) : 'Chưa có dữ liệu'}</strong>
               </div>
               <div className={styles.metaText}>
-                Tốc độ tối đa: <strong>{formatStrictKnots(activeLeg.vesselMaxSpeedKnots)}</strong> ·{' '}
-                Tốc độ hành trình: <strong>{formatStrictKnots(activeLeg.vesselCruisingSpeedKnots)}</strong>
-                {activeLeg.cruisingSpeedSource ? ` (${activeLeg.cruisingSpeedSource})` : ''} ·{' '}
-                Tốc độ TB yêu cầu: <strong>{formatStrictKnots(activeLeg.requiredAverageSpeedKnots)}</strong>
-                {activeLeg.provenanceSnapshot ? ` · Nguồn snapshot: ${activeLeg.provenanceSnapshot}` : ''}
+                Thời gian di chuyển đã xác nhận: <strong>{formatStrictMinutes(activeLeg.confirmedDurationMinutesSnapshot)}</strong> ·{' '}
+                Dự phòng bắt buộc: <strong>{formatStrictMinutes(activeLeg.mandatoryBufferMinutes)}</strong> ·{' '}
+                Dự phòng bổ sung: <strong>{formatStrictMinutes(activeLeg.optionalReserveMinutes)}</strong>
               </div>
+              <div className={styles.metaText}>
+                Khoảng cách: <strong>{activeLeg.confirmedDistanceNauticalMiles !== null ? `${activeLeg.confirmedDistanceNauticalMiles} hải lý` : 'Chưa có dữ liệu'}</strong> ·{' '}
+                Tốc độ tối đa: <strong>{formatStrictKnots(activeLeg.vesselMaxSpeedKnots)}</strong> ·{' '}
+                Tốc độ hành trình: <strong>{formatStrictKnots(activeLeg.vesselCruisingSpeedKnots)}</strong> ·{' '}
+                Tốc độ TB yêu cầu: <strong>{formatStrictKnots(activeLeg.requiredAverageSpeedKnots)}</strong>
+              </div>
+              {(activeLeg.cruisingSpeedSource || activeLeg.provenanceSnapshot) && (
+                <div className={styles.metaText}>
+                  Nguồn dữ liệu: <strong>{formatPlanningSourceVi(activeLeg.provenanceSnapshot || activeLeg.cruisingSpeedSource).label}</strong>
+                </div>
+              )}
               {activeLeg.issues.length > 0 && (
                 <ul style={{ margin: '4px 0 0', paddingLeft: 18, fontSize: '0.82rem' }}>
                   {deduplicateFeasibilityIssues(activeLeg.issues).map((iss, idx) => (

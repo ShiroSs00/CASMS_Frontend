@@ -55,10 +55,10 @@ export function getCleanCoreNavGroups(role: WebAdminCleanCoreRole): readonly Cle
         items: [
           { to: '/ops/cruises', label: 'Phê duyệt & mở bán', icon: 'calendarCheck' },
           { to: '/ops/route-legs', label: 'Chặng di chuyển', icon: 'route' },
-          { to: '/ops/fleet', label: 'Đội tàu', icon: 'anchor' },
+          { to: '/ops/fleet', label: 'Danh sách tàu', icon: 'anchor' },
           { to: '/ops/cabin-types', label: 'Danh mục hạng phòng', icon: 'bedDouble' },
           { to: '/ops/ports', label: 'Cảng và điểm đến', icon: 'mapPin' },
-          { to: '/assignments/candidates', label: 'Ứng viên phân công', icon: 'userRoundCheck' },
+          { to: '/assignments/candidates', label: 'Phân công nhân viên', icon: 'userRoundCheck' },
         ],
       }]
     case 'CRUISE_MANAGER':
@@ -68,7 +68,7 @@ export function getCleanCoreNavGroups(role: WebAdminCleanCoreRole): readonly Cle
           { to: '/cm/cruises', label: 'Chuyến du thuyền', icon: 'calendarRange' },
           { to: '/cm/templates', label: 'Khung chuyến', icon: 'clipboardList' },
           { to: '/cm/route-legs', label: 'Tra cứu chặng', icon: 'route' },
-          { to: '/assignments/candidates', label: 'Ứng viên phân công', icon: 'userRoundCheck' },
+          { to: '/assignments/candidates', label: 'Phân công nhân viên', icon: 'userRoundCheck' },
         ],
       }]
     case 'ACTIVITY_SERVICE_MANAGER':
@@ -108,7 +108,7 @@ export function getCleanCoreNavGroups(role: WebAdminCleanCoreRole): readonly Cle
           { to: '/supplier/products', label: 'Sản phẩm / món', icon: 'package' },
           { to: '/supplier/menus', label: 'Thực đơn', icon: 'bookOpen' },
           { to: '/supplier/contracts', label: 'Hợp đồng và đơn giá', icon: 'receiptText' },
-          { to: '/supplier/teams', label: 'Đội thuê ngoài', icon: 'usersRound' },
+          { to: '/supplier/teams', label: 'Đội nhân sự', icon: 'usersRound' },
         ],
       }]
   }

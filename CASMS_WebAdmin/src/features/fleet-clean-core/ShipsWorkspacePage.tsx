@@ -175,6 +175,33 @@ function formatInstantVietnam(iso: string): string {
   return `${hh}:${get('minute')} ${get('day')}/${get('month')}/${get('year')}`
 }
 
+function registrationLabel(value: string | null | undefined) {
+  return !value?.trim() || /^CHUA-DANG-KY(?:-|$)/i.test(value.trim()) ? 'Chưa cập nhật' : value
+}
+
+// The current paginated endpoint supports q only. Never filter just the visible page.
+async function loadFleetList(q: string, page: number, status: string, signal: AbortSignal): Promise<FleetPage<FleetShip>> {
+  if (!status) return listShips({ q, page, size: 20, signal })
+  const matches: FleetShip[] = []
+  const seen = new Set<string>()
+  let expected: number | undefined
+  for (let index = 0; ; index++) {
+    signal.throwIfAborted()
+    const batch = await listShips({ q, page: index, size: 100, signal })
+    expected ??= batch.total
+    if (batch.total !== expected || batch.page !== index || (!batch.items.length && seen.size < expected)) {
+      throw new Error('Fleet list changed')
+    }
+    for (const ship of batch.items) {
+      if (seen.has(ship.id)) throw new Error('Duplicate ship')
+      seen.add(ship.id)
+      if (ship.status === status) matches.push(ship)
+    }
+    if (seen.size >= expected) break
+  }
+  return { items: matches.slice(page * 20, page * 20 + 20), total: matches.length, page, size: 20 }
+}
+
 function shipStatusTone(status: FleetShip['status']): 'success' | 'warning' | 'neutral' {
   if (status === 'ACTIVE') return 'success'
   if (status === 'MAINTENANCE') return 'warning'
@@ -185,9 +212,10 @@ function formatDeviceTypeLabel(deviceType: string): string {
   switch (deviceType) {
     case 'HANDHELD_POS': return 'Máy POS cầm tay'
     case 'FIXED_POS': return 'Máy POS cố định'
+    case 'TABLET': return 'Máy tính bảng'
     case 'TABLET_POS': return 'Máy tính bảng POS'
     case 'KIOSK': return 'Kiosk tự phục vụ'
-    default: return deviceType
+    default: return "Chưa xác định loại thiết bị"
   }
 }
 
@@ -216,9 +244,12 @@ export function ShipsWorkspacePage({
   const urlPageRaw = routeShipId ? 0 : Number.parseInt(searchParams.get('page') ?? '0', 10)
   const page = Number.isFinite(urlPageRaw) && urlPageRaw > 0 ? urlPageRaw : 0
 
+  const rawStatus = searchParams.get('status') ?? ''
+  const appliedStatus = Object.prototype.hasOwnProperty.call(FLEET_SHIP_STATUS_LABELS, rawStatus) ? rawStatus : ''
+  const [draftStatus, setDraftStatus] = useState(appliedStatus)
   const [draftQuery, setDraftQuery] = useState(appliedQuery)
   const [reloadTick, setReloadTick] = useState(0)
-  const listKey = `${appliedQuery}|${page}|${reloadTick}`
+  const listKey = appliedStatus + "|" + `${appliedQuery}|${page}|${reloadTick}`
 
   // Restore scroll position when returning from ship detail to list
   useEffect(() => {
@@ -231,9 +262,10 @@ export function ShipsWorkspacePage({
     }
   }, [routeShipId, navState?.restoreScrollY])
 
-  function updateListParams(nextQ: string, nextPage: number) {
+  function updateListParams(nextQ: string, nextPage: number, status = appliedStatus) {
     const trimmed = nextQ.trim()
     const params = new URLSearchParams()
+    if (status) params.set('status', status)
     if (trimmed) params.set('q', trimmed)
     if (nextPage > 0) params.set('page', String(nextPage))
     setSearchParams(params, { replace: true })
@@ -436,7 +468,7 @@ export function ShipsWorkspacePage({
   const [deviceTarget, setDeviceTarget] = useState<FleetDevice | null>(null)
   const [devCode, setDevCode] = useState('')
   const [devSerial, setDevSerial] = useState('')
-  const [devType, setDevType] = useState('HANDHELD_POS')
+  const [devType, setDevType] = useState('')
   const [devModel, setDevModel] = useState('')
   const [moveAreaId, setMoveAreaId] = useState('')
   const [nextDevStatus, setNextDevStatus] = useState<FleetDeviceStatus>('ACTIVE')
@@ -450,7 +482,7 @@ export function ShipsWorkspacePage({
   useEffect(() => {
     if (routeShipId) return
     const controller = new AbortController()
-    listShips({ q: appliedQuery, page, size: 20, signal: controller.signal })
+    loadFleetList(appliedQuery, page, appliedStatus, controller.signal)
       .then(res => {
         if (!controller.signal.aborted) {
           setShipsPage(res)
@@ -465,7 +497,7 @@ export function ShipsWorkspacePage({
         setSettledKey(listKey)
       })
     return () => controller.abort()
-  }, [routeShipId, appliedQuery, page, listKey])
+  }, [routeShipId, appliedQuery, page, appliedStatus, listKey])
 
   // P01-UX-02: Load paginated/searchable models on demand when Create Ship modal is open
   const createModelsRequestKey = `${createModelAppliedQuery}|${createModelPageIndex}|${createModelsReloadTick}`
@@ -1509,7 +1541,7 @@ export function ShipsWorkspacePage({
   async function handleRegisterDevice(e: FormEvent) {
     e.preventDefault()
     if (mutating || !selectedShip) return
-    if (!devCode.trim() || !devSerial.trim() || !devType.trim()) {
+    if (!devCode.trim() || !devSerial.trim() || !posTypeByCode.has(devType)) {
       setModalError('Vui lòng nhập đầy đủ mã thiết bị, số serial và loại thiết bị.')
       return
     }
@@ -1656,7 +1688,7 @@ export function ShipsWorkspacePage({
       {!isDetailView && (
         <>
           <PageHeader
-            title={isShipManager ? 'Tàu của tôi' : 'Đội tàu'}
+            title={isShipManager ? 'Tàu của tôi' : 'Danh sách tàu'}
             description={
               isShipManager
                 ? 'Tạo tàu từ mô hình đã xác minh, khai báo phòng, cấu hình khu vực và bố trí thiết bị trên các tàu được giao.'
@@ -1712,26 +1744,27 @@ export function ShipsWorkspacePage({
             </Notice>
           )}
 
-          <Panel title={isShipManager ? 'Danh sách tàu được giao' : 'Danh sách đội tàu'}>
+          <Panel title={isShipManager ? 'Danh sách tàu được giao' : 'Danh sách tàu'}>
             <ListFilters
               label="Tìm tàu"
               onSubmit={e => {
                 e.preventDefault()
-                updateListParams(draftQuery, 0)
+                updateListParams(draftQuery, 0, draftStatus)
               }}
               actions={
                 <>
                   <Button type="submit" tone="secondary" autoWidth>
                     Tìm kiếm
                   </Button>
-                  {(draftQuery.trim() || appliedQuery.trim()) && (
+                  {(draftStatus || appliedStatus || draftQuery.trim() || appliedQuery.trim()) && (
                     <Button
                       type="button"
                       tone="text"
                       autoWidth
                       onClick={() => {
                         setDraftQuery('')
-                        updateListParams('', 0)
+                        setDraftStatus('')
+                        updateListParams('', 0, '')
                       }}
                     >
                       Xóa bộ lọc
@@ -1750,15 +1783,25 @@ export function ShipsWorkspacePage({
                   onChange={e => setDraftQuery(e.target.value)}
                 />
               </Field>
+              <Field htmlFor="fleet-status" label="Trạng thái tàu">
+                <select id="fleet-status" value={draftStatus} onChange={e => setDraftStatus(e.target.value)}>
+                  <option value="">Tất cả trạng thái</option>
+                  {Object.entries(FLEET_SHIP_STATUS_LABELS).map(([code, label]) => (
+                    <option key={code} value={code}>{label}</option>
+                  ))}
+                </select>
+              </Field>
             </ListFilters>
 
-            {listError && <Notice tone="error" title="Không thể tải danh sách tàu">{listError}</Notice>}
-            {loading && !shipsPage && <Loading label="Đang tải danh sách tàu…" />}
+            {!loading && listError && <Notice tone="error" title="Không thể tải danh sách tàu">
+              {listError} <Button tone="text" autoWidth onClick={() => setReloadTick(t => t + 1)}>Thử lại</Button>
+            </Notice>}
+            {loading && <Loading label="Đang tải danh sách tàu…" />}
             {!loading && !listError && shipsPage && shipsPage.items.length === 0 && (
-              appliedQuery.trim() ? (
+              appliedQuery.trim() || appliedStatus || page > 0 ? (
                 <Empty title="Không tìm thấy tàu phù hợp">
                   <p style={{ margin: '0 0 10px' }}>
-                    Không có tàu nào khớp với từ khóa “{appliedQuery.trim()}”. Thử đổi từ khóa hoặc xóa bộ lọc.
+                    Thử chọn trạng thái khác hoặc xóa bộ lọc để xem lại danh sách.
                   </p>
                   <Button
                     type="button"
@@ -1766,7 +1809,8 @@ export function ShipsWorkspacePage({
                     autoWidth
                     onClick={() => {
                       setDraftQuery('')
-                      updateListParams('', 0)
+                      setDraftStatus('')
+                      updateListParams('', 0, '')
                     }}
                   >
                     Xóa bộ lọc
@@ -1777,7 +1821,7 @@ export function ShipsWorkspacePage({
               )
             )}
 
-            {shipsPage && shipsPage.items.length > 0 && (
+            {!loading && !listError && shipsPage && shipsPage.items.length > 0 && (
               <>
                 <DataTable
                   label="Danh sách tàu"
@@ -1790,7 +1834,7 @@ export function ShipsWorkspacePage({
                         <EntityIdentity name={ship.name} code={ship.code} />
                       </td>
                       <td className={styles.nowrap}>
-                        {ship.registrationNumber} ({ship.registrationCountry === 'VN' ? 'Việt Nam' : ship.registrationCountry})
+                        {registrationLabel(ship.registrationNumber)} ({ship.registrationCountry === 'VN' ? 'Việt Nam' : ship.registrationCountry})
                       </td>
                       <td className={styles.numericCell}>{ship.operatingCapacity} khách</td>
                       <td className={styles.nowrap}>
@@ -1881,8 +1925,8 @@ export function ShipsWorkspacePage({
           <PageHeader
             variant="detail"
             title={`${activeShip.name} (${activeShip.code})`}
-            description={`Số đăng ký: ${activeShip.registrationNumber} (${activeShip.registrationCountry === 'VN' ? 'Việt Nam' : activeShip.registrationCountry}) · Sức chứa khai thác tàu: ${activeShip.operatingCapacity} khách${modelBinding && modelBinding.shipId === activeShip.id ? ` · Mô hình ${modelBinding.modelCode} (Phiên bản ${modelBinding.version})` : ''}`}
-            breadcrumbItems={[{ label: isShipManager ? 'Tàu của tôi' : 'Đội tàu', to: returnTo }]}
+            description={`Số đăng ký: ${registrationLabel(activeShip.registrationNumber)} (${activeShip.registrationCountry === 'VN' ? 'Việt Nam' : activeShip.registrationCountry}) · Sức chứa khai thác tàu: ${activeShip.operatingCapacity} khách${modelBinding && modelBinding.shipId === activeShip.id ? ` · Mô hình ${modelBinding.modelCode} (Phiên bản ${modelBinding.version})` : ''}`}
+            breadcrumbItems={[{ label: isShipManager ? 'Tàu của tôi' : 'Danh sách tàu', to: returnTo }]}
             meta={
               <Badge label={FLEET_SHIP_STATUS_LABELS[activeShip.status] ?? activeShip.status} tone={shipStatusTone(activeShip.status)} />
             }
@@ -2367,7 +2411,7 @@ export function ShipsWorkspacePage({
                           {matchedType ? (
                             <EntityIdentity name={matchedType.name} code={matchedType.code} />
                           ) : (
-                            c.cabinTypeCode
+                            <span>Chưa tải được tên hạng phòng <small>({c.cabinTypeCode})</small></span>
                           )}
                         </td>
                         <td className={styles.nowrap}>{c.modelCabinCode ?? '—'}</td>
@@ -2519,7 +2563,7 @@ export function ShipsWorkspacePage({
                   <>
                     <DataTable
                       label="Danh sách khu vực trên tàu"
-                      headers={['Khu vực', 'Boong', 'Phân loại', 'Sức chứa khai thác', 'Trạng thái', '']}
+                      headers={['Khu vực', 'Boong', 'Phân loại', 'Sức chứa khu vực (người)', 'Trạng thái', '']}
                       numericColumns={[3]}
                     >
                       {visibleAreas.map(area => (
@@ -2530,7 +2574,7 @@ export function ShipsWorkspacePage({
                           <td className={styles.nowrap}>{area.deckCode}</td>
                           <td className={styles.nowrap}>{FLEET_AREA_TYPE_LABELS[area.areaType]}</td>
                           <td className={styles.numericCell}>
-                            {area.operatingCapacity !== null ? area.operatingCapacity.toLocaleString('vi-VN') : 'Chưa giới hạn'}
+                            {area.operatingCapacity !== null ? area.operatingCapacity.toLocaleString('vi-VN') : 'Chưa thiết lập'}
                           </td>
                           <td className={styles.nowrap}>
                             <Badge label={area.status === 'ACTIVE' ? 'Đang hoạt động' : 'Tạm ngưng'} tone={area.status === 'ACTIVE' ? 'success' : 'neutral'} />
@@ -2693,7 +2737,7 @@ export function ShipsWorkspacePage({
                         if (feedback?.tab === 'devices') setFeedback(null)
                         setDevCode('')
                         setDevSerial('')
-                        setDevType('HANDHELD_POS')
+                        setDevType('')
                         setDevModel('')
                         setModalError(null)
                         setModal('register-device')
@@ -2725,7 +2769,8 @@ export function ShipsWorkspacePage({
                         const showModel = Boolean(
                           dev.deviceModel
                             && dev.deviceModel.trim().toLowerCase() !== typeLabel.trim().toLowerCase()
-                            && dev.deviceModel.trim().toLowerCase() !== dev.deviceType.trim().toLowerCase(),
+                            && dev.deviceModel.trim().toLowerCase() !== dev.deviceType.trim().toLowerCase()
+                            && !dev.deviceModel.trim().toLowerCase().startsWith(typeLabel.toLowerCase()),
                         )
                         const canMove = Boolean(isShipManager && selectedShip?.status === 'ACTIVE' && dev.status === 'ACTIVE')
                         const overflowItems: OverflowMenuItem[] = []
@@ -2753,7 +2798,7 @@ export function ShipsWorkspacePage({
                         <tr key={dev.id}>
                           <td className={styles.nowrap}><strong>{dev.code}</strong></td>
                           <td className={styles.nowrap}>{dev.serialNumber}</td>
-                          <td>{typeLabel}{showModel ? ` · ${dev.deviceModel}` : ''}</td>
+                          <td>{dev.deviceModel?.trim().toLowerCase().startsWith(typeLabel.toLowerCase()) ? dev.deviceModel : typeLabel}{showModel ? ` · ${dev.deviceModel}` : ''}</td>
                           <td className={styles.nowrap}>
                             <Badge label={FLEET_DEVICE_STATUS_LABELS[dev.status]} tone={dev.status === 'ACTIVE' ? 'success' : 'neutral'} />
                           </td>
@@ -3754,7 +3799,7 @@ export function ShipsWorkspacePage({
               <Field htmlFor="maint-cabin" label="Chọn phòng *">
                 <select id="maint-cabin" value={maintCabinId} onChange={e => setMaintCabinId(e.target.value)} disabled={mutating}>
                   <option value="">Chọn phòng cần bảo trì</option>
-                  {cabins.map(c => <option key={c.id} value={c.id}>{c.code} — Boong {c.deckCode} ({cabinTypeById.get(c.cabinTypeId)?.name ?? c.cabinTypeCode})</option>)}
+                  {cabins.map(c => <option key={c.id} value={c.id}>{c.code} — Boong {c.deckCode} ({cabinTypeById.get(c.cabinTypeId)?.name ?? "Chưa có tên hạng phòng"})</option>)}
                 </select>
               </Field>
             )}
@@ -3808,7 +3853,7 @@ export function ShipsWorkspacePage({
         >
           <form id="cc-edit-area-form" className={`${styles.formStack} ${styles.modalFormScrollPadding}`.trim()} onSubmit={handleEditArea} noValidate>
             {modalError && <Notice tone="error" title="Không thể cập nhật khu vực">{modalError}</Notice>}
-            <Field htmlFor="area-cap" label="Sức chứa khai thác" hint="Số nguyên dương. Để trống nếu không giới hạn riêng (null khác 0).">
+            <Field htmlFor="area-cap" label="Sức chứa khu vực (người)" hint="Số nguyên dương (người). Để trống nếu chưa thiết lập riêng (không nhập 0).">
               <input id="area-cap" type="number" min={1} step={1} value={areaCap} onChange={e => setAreaCap(e.target.value)} disabled={mutating} />
             </Field>
             <Field htmlFor="area-status" label="Trạng thái">
@@ -3834,7 +3879,7 @@ export function ShipsWorkspacePage({
           footer={
             <div className={styles.modalFooter}>
               <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>Hủy</Button>
-              <Button type="submit" form="cc-register-device-form" tone="primary" autoWidth busy={mutating}>Đăng ký</Button>
+              <Button type="submit" form="cc-register-device-form" disabled={!posTypeByCode.has(devType)} tone="primary" autoWidth busy={mutating}>Đăng ký</Button>
             </div>
           }
         >
@@ -3849,12 +3894,21 @@ export function ShipsWorkspacePage({
             <Field htmlFor="dev-type" label="Loại thiết bị *">
               {posDeviceTypes.length > 0 ? (
                 <select id="dev-type" value={devType} onChange={e => setDevType(e.target.value)} disabled={mutating}>
+                  <option value="">Chọn loại thiết bị</option>
                   {posDeviceTypes.map(pt => (
                     <option key={pt.code} value={pt.code}>{pt.displayName}</option>
                   ))}
                 </select>
               ) : (
-                <input id="dev-type" type="text" value={devType} onChange={e => setDevType(e.target.value)} disabled={mutating} />
+                <div className={styles.stack} style={{ gap: '6px' }}>
+                  <select id="dev-type" disabled><option>Chưa có danh mục thiết bị</option></select>
+                  <p className={styles.listHintNote}>
+                    Chưa tải được danh mục loại thiết bị hoặc danh mục đang trống. Vui lòng thử tải lại danh mục (giữ nguyên thông tin đã nhập) hoặc liên hệ Quản trị hệ thống.
+                  </p>
+                  <Button type="button" tone="text" size="compact" autoWidth onClick={() => setReloadTick(t => t + 1)}>
+                    Tải lại danh mục
+                  </Button>
+                </div>
               )}
             </Field>
             <Field htmlFor="dev-model" label="Dòng thiết bị">

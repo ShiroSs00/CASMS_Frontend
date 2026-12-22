@@ -158,7 +158,7 @@ export type CrewTeamPackage = {
   teamType: CrewTeamType
   headcount: number
   contactName: string | null
-  pricePerDayVnd: number
+  pricePerDayVnd: number | null
   version: number
   previousTeamId: string | null
   status: string
@@ -355,16 +355,22 @@ export function decodeCatalogMenu(raw: unknown): CatalogMenu {
 
 export function decodeCrewTeamPackage(raw: unknown): CrewTeamPackage {
   if (!isRecord(raw)) malformed('INVALID_TEAM')
+  const teamType = str(raw, 'team_type', 'teamType')
+  if (teamType !== 'HOUSEKEEPING_CREW' && teamType !== 'SHIP_CREW') malformed('INVALID_TEAM_TYPE')
+  const headcount = raw.headcount
+  if (typeof headcount !== 'number' || !Number.isSafeInteger(headcount) || headcount < 1) malformed('INVALID_TEAM_SIZE')
+  const price = raw.price_per_day_vnd ?? raw.pricePerDayVnd ?? null
+  if (price !== null && (typeof price !== 'number' || !Number.isSafeInteger(price) || price < 0)) malformed('INVALID_TEAM_PRICE')
   return {
     id: str(raw, 'id'),
     supplierId: str(raw, 'supplier_id', 'supplierId'),
     contractId: str(raw, 'contract_id', 'contractId'),
     code: str(raw, 'code'),
     name: str(raw, 'name'),
-    teamType: (str(raw, 'team_type', 'teamType') === 'HOUSEKEEPING_CREW' ? 'HOUSEKEEPING_CREW' : 'SHIP_CREW') as CrewTeamType,
-    headcount: num(raw, 'headcount'),
+    teamType,
+    headcount,
     contactName: optStr(raw, 'contact_name', 'contactName'),
-    pricePerDayVnd: num(raw, 'price_per_day_vnd', 'pricePerDayVnd'),
+    pricePerDayVnd: price,
     version: num(raw, 'version') || 1,
     previousTeamId: optStr(raw, 'previous_team_id', 'previousTeamId'),
     status: str(raw, 'status'),

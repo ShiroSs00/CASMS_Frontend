@@ -864,7 +864,7 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
                         <td className={styles.nowrap}><EntityIdentity name={t.name} code={t.code} /></td>
                         <td className={styles.nowrap}>{TEAM_TYPE_LABELS[t.teamType]}</td>
                         <td className={styles.numericCell}>{t.headcount}</td>
-                        <td className={styles.numericCell}>{formatVnd(t.pricePerDayVnd)}</td>
+                        <td className={styles.numericCell}>{t.pricePerDayVnd === null ? 'Không có thông tin giá' : formatVnd(t.pricePerDayVnd)}</td>
                         <td className={styles.numericCell}>v{t.version}</td>
                         <td className={styles.nowrap}><Badge label={formatCatalogStatusLabel(t.status)} tone={statusTone(t.status)} /></td>
                         <td>

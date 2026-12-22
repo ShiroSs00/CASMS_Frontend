@@ -117,7 +117,10 @@ export function decodeAssignmentCandidate(raw: unknown): AssignmentCandidate {
   }
 }
 
-export function decodeAssignmentCandidatePage(raw: unknown): AssignmentCandidatePage {
+export function decodeAssignmentCandidatePage(
+  raw: unknown,
+  expectedRole?: AssignmentTargetRole,
+): AssignmentCandidatePage {
   if (!isRecord(raw) || !Array.isArray(raw.items)) {
     throw new CleanCoreApiError({
       message: 'Phản hồi danh sách ứng viên không đúng cấu trúc.',
@@ -144,8 +147,17 @@ export function decodeAssignmentCandidatePage(raw: unknown): AssignmentCandidate
       code: 'INVALID_CANDIDATE_PAGINATION',
     })
   }
+  const items = raw.items.map(decodeAssignmentCandidate)
+  if (expectedRole && items.some(item => item.role !== expectedRole)) {
+    throw new CleanCoreApiError({
+      message: 'Danh sách nhân sự chưa khớp vai trò đã chọn. Vui lòng tải lại.',
+      status: 502,
+      kind: 'malformed',
+      code: 'CANDIDATE_ROLE_MISMATCH',
+    })
+  }
   return {
-    items: raw.items.map(decodeAssignmentCandidate),
+    items,
     total: raw.total,
     page: raw.page,
     size: raw.size,
@@ -176,7 +188,7 @@ export async function listAssignmentCandidates(params: {
     context: 'assignments',
     query,
     signal: params.signal,
-    decode: raw => decodeAssignmentCandidatePage(raw),
+    decode: raw => decodeAssignmentCandidatePage(raw, params.role),
     fetchImpl: params.fetchImpl,
   })
 }

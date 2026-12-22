@@ -7,22 +7,40 @@ import { changeCleanCorePassword } from '../src/features/auth/clean-core/clean-c
 import {
   deleteShipOfferingPlacement,
   getShipOfferingPlacementDetail,
+  listAllAuthorizedPorts,
   listShipOfferingPlacements,
   patchShipOfferingPlacement,
   retireShipOfferingPlacement,
 } from '../src/features/fleet-clean-core/fleet-api.ts'
 import { getShipIncludedActivityDetail } from '../src/features/catalog-clean-core/catalog-api.ts'
 import {
+  decodeAssignmentCandidatePage,
+  listAssignmentCandidates,
+} from '../src/features/assignments/assignment-candidates-api.ts'
+import {
   addCruiseOfferingWithRevision,
+  assignCruiseManager,
+  CabinPriceBatchError,
   createShoreConfirmation,
+  decodeCruiseDetail,
+  decodeEconomicsReport,
+  decodeReadiness,
   deleteCruiseCabinPrice,
   deleteCruiseTeam,
+  formatInstantVi24h,
+  formatLocalDateVi,
+  formatPlanningSourceVi,
+  isRouteLegEffectiveOnDate,
   listCruiseRegulations,
   listCruiseTemplates,
+  listCruises,
+  listRouteLegs,
   listShoreConfirmations,
+  parseStrictLocalDate,
   patchCruiseDraft,
   patchCruiseTemplate,
   previewShipReplacement,
+  putCruiseCabinPrices,
   reconcileCruiseCabins,
   replaceCruiseShip,
   resolveAuthoritativeCruiseRevision,
@@ -330,8 +348,317 @@ test('V37 Batch 03A: changeCleanCorePassword sends exact payload, 204 success & 
       assert.ok(String(url).endsWith('/auth/change-password'))
       const parsed = JSON.parse(init.body)
       assert.deepEqual(Object.keys(parsed).sort(), ['currentPassword', 'newPassword'])
+  assert.equal(parsed.newPassword, 'BrandNewPassword123!')
       return jsonResponse(undefined, 204)
     },
   })
+  clearCleanCoreSession()
+})
+
+test('R4.1-03: strict LocalDate, ICT 24h Instant, RouteLeg decoder fail-closed & listAllAuthorizedPorts', async () => {
+  seedSession('OPERATIONS_MANAGER')
+
+  // T06: strict LocalDate parsing & leap years
+  assert.deepEqual(parseStrictLocalDate('2028-02-29'), { year: 2028, month: 2, day: 29, ymd: '2028-02-29' })
+  assert.equal(parseStrictLocalDate('2027-02-29'), null)
+  assert.equal(parseStrictLocalDate('2026-04-31'), null)
+  assert.equal(parseStrictLocalDate('2026-12-01T00:00:00Z'), null)
+  assert.equal(formatLocalDateVi('2026-12-01'), '01/12/2026')
+  assert.equal(formatLocalDateVi('2026-12-01T00:00:00.000Z'), 'Chưa xác minh')
+
+  // T07: confirmedAt Instant in Asia/Ho_Chi_Minh 24h
+  assert.equal(formatInstantVi24h('2026-12-01T18:30:00Z'), '01:30 02/12/2026')
+  assert.equal(formatInstantVi24h('invalid-ts'), 'Chưa xác minh')
+
+  // Source localization (T14)
+  const simSource = formatPlanningSourceVi('DEMO_ESTIMATE')
+  assert.equal(simSource.isSimulated, true)
+  assert.equal(simSource.label, 'Dữ liệu mô phỏng để lập kế hoạch, chưa được xác nhận cho mục đích hàng hải.')
+  const realSource = formatPlanningSourceVi('Hải đồ số 04/2026 — Cảng vụ Quảng Ninh')
+  assert.equal(realSource.isSimulated, false)
+  assert.equal(realSource.label, 'Hải đồ số 04/2026 — Cảng vụ Quảng Ninh')
+
+  // T05: listRouteLegs rejects non-array & malformed DTOs (fail-closed)
+  await assert.rejects(
+    () => listRouteLegs({ fetchImpl: async () => jsonResponse({ items: [] }) }),
+    err => err && err.code === 'INVALID_ROUTE_LEG_LIST',
+  )
+  await assert.rejects(
+    () => listRouteLegs({
+      fetchImpl: async () => jsonResponse([{
+        id: ID_1,
+        originPortId: ID_2,
+        originPortCode: '',
+        destinationPortId: ID_3,
+        destinationPortCode: 'TITOP',
+        version: 1,
+        confirmedTravelMinutes: 72,
+        planningBufferMinutes: 20,
+        bufferClassification: 'MANDATORY',
+        optionalReserveMinutes: 15,
+        requiredSailingMinutes: 92,
+        distanceNauticalMiles: null,
+        effectiveFrom: '2026-12-01',
+        effectiveTo: '2027-12-31',
+        status: 'CONFIRMED',
+        revision: 1,
+      }]),
+    }),
+    err => err && err.name === 'CleanCoreApiError',
+  )
+  await assert.rejects(
+    () => listRouteLegs({
+      fetchImpl: async () => jsonResponse([{
+        id: ID_1,
+        originPortId: ID_2,
+        originPortCode: 'TC',
+        destinationPortId: ID_3,
+        destinationPortCode: 'TT',
+        version: 1,
+        confirmedTravelMinutes: 72,
+        planningBufferMinutes: 20,
+        bufferClassification: 'UNKNOWN_BUF',
+        optionalReserveMinutes: 15,
+        requiredSailingMinutes: 92,
+        distanceNauticalMiles: 12,
+        effectiveFrom: '2026-12-01T00:00:00Z',
+        effectiveTo: '2027-12-31',
+        status: 'CONFIRMED',
+        revision: 1,
+      }]),
+    }),
+    err => err && err.name === 'CleanCoreApiError',
+  )
+
+  // Valid route leg + inclusive effective-date check
+  const validLegs = await listRouteLegs({
+    fetchImpl: async () => jsonResponse([{
+      id: ID_1,
+      originPortId: ID_2,
+      originPortCode: 'VN-TC',
+      destinationPortId: ID_3,
+      destinationPortCode: 'VN-TT',
+      version: 1,
+      confirmedTravelMinutes: 72,
+      planningBufferMinutes: 20,
+      bufferClassification: 'MANDATORY',
+      optionalReserveMinutes: 15,
+      requiredSailingMinutes: 92,
+      distanceNauticalMiles: null,
+      effectiveFrom: '2026-12-01',
+      effectiveTo: '2026-12-31',
+      status: 'CONFIRMED',
+      sourceReference: 'Hải đồ số 04/2026',
+      confirmedByExternal: 'Cảng vụ Hàng hải',
+      confirmedAt: '2026-12-01T18:30:00Z',
+      revision: 1,
+    }]),
+  })
+  assert.equal(validLegs.length, 1)
+  assert.equal(validLegs[0].distanceNauticalMiles, null)
+  assert.equal(isRouteLegEffectiveOnDate(validLegs[0], '2026-12-01'), true)
+  assert.equal(isRouteLegEffectiveOnDate(validLegs[0], '2026-12-31'), true)
+  assert.equal(isRouteLegEffectiveOnDate(validLegs[0], '2026-11-30'), false)
+  assert.equal(isRouteLegEffectiveOnDate(validLegs[0], '2027-01-01'), false)
+  assert.equal(isRouteLegEffectiveOnDate(validLegs[0], '2026-04-31'), false)
+
+  // T01/T04: listAllAuthorizedPorts fetches 63 ports across 2 pages & rejects duplicate IDs
+  const all63 = Array.from({ length: 63 }, (_, i) => ({
+    id: `00000000-0000-4000-8000-${String(i + 1).padStart(12, '0')}`,
+    code: `P${String(i + 1).padStart(2, '0')}`,
+    name: `Cảng số ${i + 1}`,
+    countryCode: 'VN',
+  }))
+  const fetchedPorts = await listAllAuthorizedPorts({
+    fetchImpl: async url => {
+      const u = new URL(String(url), 'http://localhost')
+      const page = Number(u.searchParams.get('page') ?? '0')
+      const size = Number(u.searchParams.get('size') ?? '50')
+      const items = all63.slice(page * size, (page + 1) * size)
+      return jsonResponse({ items, page, size, total: all63.length })
+    },
+  })
+  assert.equal(fetchedPorts.length, 63)
+  assert.equal(fetchedPorts[50].code, 'P51')
+
+  await assert.rejects(
+    () => listAllAuthorizedPorts({
+      fetchImpl: async url => {
+        const u = new URL(String(url), 'http://localhost')
+        const page = Number(u.searchParams.get('page') ?? '0')
+        const items = page === 0 ? all63.slice(0, 50) : [all63[0]]
+        return jsonResponse({ items, page, size: 50, total: 51 })
+      },
+    }),
+    err => err && err.name === 'CleanCoreApiError' && err.message.includes('trùng'),
+  )
+  clearCleanCoreSession()
+})
+
+test('R4.1-04: strict CruiseDetail/Readiness decoders (rev 0, real 0 vs null, string false), assignManager & candidate role mismatch', async () => {
+  seedSession('OPERATIONS_MANAGER')
+
+  // A04: revision 0 valid, missing revision rejected, string "false" rejected, real 0 vs null capacity preserved
+  const rev0 = decodeCruiseDetail({
+    id: ID_1,
+    code: 'OV-0',
+    title: 'Chuyến Revision 0',
+    shipId: ID_2,
+    departureAt: '2026-12-10T02:00:00Z',
+    returnAt: '2026-12-12T04:00:00Z',
+    saleOpenAt: '2026-11-01T00:00:00Z',
+    saleCloseAt: '2026-12-09T00:00:00Z',
+    maxPassengers: 0,
+    effectiveMaxPassengers: null,
+    status: 'DRAFT',
+    saleControl: 'NOT_OPEN',
+    saleState: 'NOT_YET_OPEN',
+    publicDisplayEligible: false,
+    sellable: false,
+    transactionReady: false,
+    departureReady: false,
+    revision: 0,
+  })
+  assert.equal(rev0.revision, 0)
+  assert.equal(rev0.maxPassengersRaw, 0)
+  assert.equal(rev0.effectiveMaxPassengersRaw, null)
+
+  assert.throws(() => decodeCruiseDetail({ id: ID_1, status: 'UNKNOWN_X', revision: 1 }))
+  assert.throws(() => decodeCruiseDetail({ id: ID_1, status: 'DRAFT' })) // missing revision
+  assert.throws(() => decodeCruiseDetail({ id: ID_1, status: 'DRAFT', revision: 1, sellable: 'false' }))
+  assert.throws(() => decodeReadiness({ planningReady: true, approvalReady: 'false', sellable: false, publicDisplayEligible: false, transactionReady: false, departureReady: false, saleState: 'NOT_YET_OPEN' }))
+
+  // listCruises rejects non-array
+  await assert.rejects(() => listCruises({ fetchImpl: async () => jsonResponse({ items: [] }) }))
+
+  // assignCruiseManager rejects empty {} response
+  await assert.rejects(() => assignCruiseManager({
+    cruiseId: ID_1,
+    managerUserId: ID_2,
+    assignmentType: 'CRUISE_MANAGER',
+    revision: 1,
+    fetchImpl: async () => jsonResponse({}),
+  }))
+
+  // A14: assignment candidates decoder rejects mismatched role (e.g., requested CRUISE_MANAGER, got SHIP_MANAGER)
+  assert.throws(
+    () => decodeAssignmentCandidatePage({
+      items: [{ id: ID_2, username: 'ship_mgr_1', role: 'SHIP_MANAGER', eligible: true }],
+      total: 1,
+      page: 0,
+      size: 20,
+    }, 'CRUISE_MANAGER'),
+    err => err && err.code === 'CANDIDATE_ROLE_MISMATCH',
+  )
+  await assert.rejects(
+    () => listAssignmentCandidates({
+      role: 'CRUISE_MANAGER',
+      fetchImpl: async () => jsonResponse({
+        items: [{ id: ID_2, username: 'ship_mgr_1', role: 'SHIP_MANAGER', eligible: true }],
+        total: 1,
+        page: 0,
+        size: 20,
+      }),
+    }),
+    err => err && err.code === 'CANDIDATE_ROLE_MISMATCH',
+  )
+
+  clearCleanCoreSession()
+})
+
+test('Hotfix Final HF02/HF03: putCruiseCabinPrices structured partial-save & strict economics decoders', async () => {
+  seedSession('CRUISE_MANAGER')
+
+  let step = 0
+  await assert.rejects(
+    () => putCruiseCabinPrices({
+      cruiseId: ID_1,
+      revision: 1,
+      prices: [
+        { cabinTypeId: ID_2, roomPriceVnd: 2000000, previousPriceVnd: 1500000 },
+        { cabinTypeId: ID_3, roomPriceVnd: 3500000, previousPriceVnd: 3000000 },
+      ],
+      fetchImpl: async (_url, init) => {
+        step += 1
+        if (step === 1) {
+          assert.equal(init?.method, 'PUT')
+          return jsonResponse({ cabinTypeId: ID_2, roomPriceVnd: 2000000, priceConfigured: true }, 200)
+        }
+        if (step === 2) {
+          assert.equal(init?.method, 'GET')
+          return jsonResponse({
+            id: ID_1,
+            status: 'DRAFT',
+            revision: 2,
+            cabinTypes: [
+              { cabinTypeId: ID_2, roomPriceVnd: 2000000, priceConfigured: true, frozen: false },
+              { cabinTypeId: ID_3, roomPriceVnd: 3000000, priceConfigured: true, frozen: false },
+            ],
+          }, 200)
+        }
+        assert.equal(init?.method, 'PUT')
+        return jsonResponse({ message: 'Revision conflict' }, 409)
+      },
+    }),
+    err => {
+      assert.ok(err instanceof CabinPriceBatchError)
+      assert.deepEqual(err.verifiedIds, [ID_2])
+      assert.equal(err.failedCabinTypeId, ID_3)
+      assert.equal(err.failedPhase, 'put')
+      assert.equal(err.status, 409)
+      return true
+    },
+  )
+
+  const validNeg = decodeEconomicsReport({
+    cruiseId: ID_1,
+    effectiveMaxPassengers: 40,
+    managementCostVnd: 10000000,
+    operationCostVnd: 5000000,
+    totalCostVnd: 15000000,
+    actualRevenueVnd: null,
+    actualCostVnd: null,
+    actualProfitVnd: null,
+    statedScenario: {
+      label: 'Giả định',
+      occupancyPercent: 50,
+      passengers: 20,
+      feasible: true,
+      roomAllocationByType: { [ID_2]: 10 },
+      packageAllocation: {},
+      projectedRoomRevenueVnd: 10000000,
+      projectedGrossPackageVnd: 0,
+      projectedCommissionVnd: 0,
+      projectedSupplierPayableVnd: 0,
+      projectedCompanyRevenueVnd: 10000000,
+      totalCostVnd: 15000000,
+      projectedProfitVnd: -5000000,
+      infeasibilityReason: null,
+    },
+    occupancyScenarios: [],
+    statedMixBreakEven: {
+      basis: 'STATED_MIX',
+      targetProfitVnd: 0,
+      feasibilityStatus: 'INFEASIBLE',
+      minimumPassengers: null,
+      roomAllocationByType: {},
+      packageAllocation: {},
+      projectedRoomRevenueVnd: null,
+      projectedCommissionVnd: null,
+      totalCostVnd: null,
+      projectedProfitVnd: null,
+      reason: 'TARGET_PROFIT_UNREACHABLE_WITHIN_CAPACITY',
+    },
+    optimisticBreakEven: null,
+    blockers: [],
+  })
+  assert.equal(validNeg.statedScenario?.projectedProfitVnd, -5000000)
+  assert.equal(validNeg.statedScenario?.projectedCommissionVnd, 0)
+  assert.equal(validNeg.statedMixBreakEven?.minimumPassengers, null)
+
+  assert.throws(() => decodeEconomicsReport({ cruiseId: ID_1, effectiveMaxPassengers: 40, managementCostVnd: '100', operationCostVnd: 0, totalCostVnd: 100 }))
+  assert.throws(() => decodeEconomicsReport({ cruiseId: ID_1, effectiveMaxPassengers: 40, managementCostVnd: 12.5, operationCostVnd: 0, totalCostVnd: 12 }))
+  assert.throws(() => decodeEconomicsReport({ cruiseId: ID_1, effectiveMaxPassengers: 40, managementCostVnd: 0, operationCostVnd: 0 }))
+
   clearCleanCoreSession()
 })

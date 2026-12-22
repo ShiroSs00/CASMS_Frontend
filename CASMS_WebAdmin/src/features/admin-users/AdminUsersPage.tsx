@@ -199,12 +199,12 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
   const [draftQuery, setDraftQuery] = useState('')
   const [draftRole, setDraftRole] = useState<CleanCoreHumanRole | ''>('')
   const [draftStatus, setDraftStatus] = useState<AdminUserStatus | ''>('')
-  const [draftSort, setDraftSort] = useState<AdminUserSort>('username,asc')
+  const [draftSort, setDraftSort] = useState<AdminUserSort>('role,asc')
 
   const [appliedQuery, setAppliedQuery] = useState('')
   const [appliedRole, setAppliedRole] = useState<CleanCoreHumanRole | ''>('')
   const [appliedStatus, setAppliedStatus] = useState<AdminUserStatus | ''>('')
-  const [appliedSort, setAppliedSort] = useState<AdminUserSort>('username,asc')
+  const [appliedSort, setAppliedSort] = useState<AdminUserSort>('role,asc')
   const [page, setPage] = useState(0)
   const [reloadTick, setReloadTick] = useState(0)
 
@@ -251,6 +251,11 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
     })
       .then(result => {
         if (!controller.signal.aborted) {
+          const maxPage = Math.max(0, Math.ceil(result.total / result.size) - 1)
+          if (page > maxPage) {
+            setPage(maxPage)
+            return
+          }
           setData(result)
           setListError(null)
           setSettledKey(requestKey)
@@ -259,6 +264,7 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
       .catch(err => {
         if (controller.signal.aborted) return
         if (err instanceof CleanCoreApiError && err.kind === 'abort') return
+        setData(null)
         setListError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải danh sách tài khoản.')
         setSettledKey(requestKey)
       })
@@ -312,7 +318,8 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
   function handleApplyFilters(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setPage(0)
-    setAppliedQuery(draftQuery)
+    setDraftQuery(draftQuery.trim())
+    setAppliedQuery(draftQuery.trim())
     setAppliedRole(draftRole)
     setAppliedStatus(draftStatus)
     setAppliedSort(draftSort)
@@ -322,11 +329,11 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
     setDraftQuery('')
     setDraftRole('')
     setDraftStatus('')
-    setDraftSort('username,asc')
+    setDraftSort('role,asc')
     setAppliedQuery('')
     setAppliedRole('')
     setAppliedStatus('')
-    setAppliedSort('username,asc')
+    setAppliedSort('role,asc')
     setPage(0)
   }
 
@@ -511,7 +518,10 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
 
   const total = data?.total ?? 0
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
-  const hasFilters = Boolean(appliedQuery || appliedRole || appliedStatus || appliedSort !== 'username,asc')
+  const pendingFilters = draftQuery !== appliedQuery || draftRole !== appliedRole ||
+    draftStatus !== appliedStatus || draftSort !== appliedSort
+  const hasAppliedFilters = Boolean(appliedQuery || appliedRole || appliedStatus || appliedSort !== 'role,asc')
+  const hasFilters = pendingFilters || hasAppliedFilters
 
   return (
     <div className={styles.stack}>
@@ -533,12 +543,13 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
 
       <Panel title="Danh sách tài khoản">
         <ListFilters
+          className={styles.accountFilters}
           label="Bộ lọc tài khoản"
           onSubmit={handleApplyFilters}
           actions={
             <>
               <Button type="submit" tone="secondary" autoWidth>
-                Lọc
+                Áp dụng
               </Button>
               {hasFilters && (
                 <Button type="button" tone="text" autoWidth onClick={handleResetFilters}>
@@ -565,7 +576,12 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
               onChange={e => setDraftRole(e.target.value as CleanCoreHumanRole | '')}
             >
               <option value="">Tất cả vai trò</option>
-              {CLEAN_CORE_HUMAN_ROLES.map(role => (
+              <optgroup label="Nhân sự nội bộ">
+                {CLEAN_CORE_HUMAN_ROLES.filter(role => role !== 'PASSENGER' && role !== 'SUPPLIER').map(role => (
+                  <option key={role} value={role}>{CLEAN_CORE_ROLE_LABELS[role]}</option>
+                ))}
+              </optgroup>
+              {CLEAN_CORE_HUMAN_ROLES.filter(role => role === 'PASSENGER' || role === 'SUPPLIER').map(role => (
                 <option key={role} value={role}>
                   {CLEAN_CORE_ROLE_LABELS[role]}
                 </option>
@@ -594,17 +610,18 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
               value={draftSort}
               onChange={e => setDraftSort(e.target.value as AdminUserSort)}
             >
-              <option value="username,asc">Tên đăng nhập (A → Z)</option>
-              <option value="username,desc">Tên đăng nhập (Z → A)</option>
-              <option value="role,asc">Vai trò (A → Z)</option>
-              <option value="role,desc">Vai trò (Z → A)</option>
-              <option value="status,asc">Trạng thái (A → Z)</option>
-              <option value="status,desc">Trạng thái (Z → A)</option>
+              <option value="username,asc">Tên A–Z</option>
+              <option value="username,desc">Tên Z–A</option>
+              <option value="role,asc">Vai trò A–Z</option>
+              <option value="role,desc">Vai trò Z–A</option>
+              <option value="status,asc">Trạng thái A–Z</option>
+              <option value="status,desc">Trạng thái Z–A</option>
             </select>
           </Field>
         </ListFilters>
 
-        {listError && (
+        {pendingFilters && <p role="status">Bộ lọc đã thay đổi. Chọn “Áp dụng” để cập nhật kết quả.</p>}
+        {!loading && listError && (
           <div style={{ marginTop: '12px' }}>
             <Notice tone="error" title="Không thể tải danh sách tài khoản">
               <p style={{ margin: '0 0 8px' }}>{listError}</p>
@@ -615,16 +632,16 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
           </div>
         )}
 
-        {loading && !data && <Loading label="Đang tải danh sách tài khoản…" />}
+        {loading && <Loading label="Đang tải danh sách tài khoản…" />}
 
         {!loading && !listError && data && data.items.length === 0 && (
-          <Empty title={hasFilters ? 'Không tìm thấy tài khoản phù hợp bộ lọc' : 'Chưa có tài khoản nào'}>
+          <Empty title={hasAppliedFilters ? 'Không tìm thấy tài khoản phù hợp bộ lọc' : 'Chưa có tài khoản nào'}>
             <p style={{ margin: '8px 0 12px' }}>
-              {hasFilters
+              {hasAppliedFilters
                 ? 'Hãy điều chỉnh từ khóa tìm kiếm hoặc xóa bộ lọc để xem toàn bộ danh sách.'
                 : 'Bắt đầu bằng thao tác mời tài khoản mới.'}
             </p>
-            {hasFilters ? (
+            {hasAppliedFilters ? (
               <Button type="button" tone="secondary" autoWidth onClick={handleResetFilters}>
                 Xóa bộ lọc
               </Button>
@@ -636,7 +653,7 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
           </Empty>
         )}
 
-        {data && data.items.length > 0 && (
+        {!loading && !listError && data && data.items.length > 0 && (
           <div className={styles.tableContainer}>
             <DataTable
               label="Danh sách tài khoản hệ thống"
@@ -697,7 +714,7 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
             </DataTable>
 
             <ListFooter
-              summary={`Hiển thị ${data.items.length} / ${total} tài khoản${loading ? ' (đang cập nhật…)' : ''}`}
+              summary={`Hiển thị ${page * data.size + 1}–${page * data.size + data.items.length} trong ${total} tài khoản`}
             >
               <div className={styles.pagerRow}>
                 <Button

@@ -22,6 +22,7 @@ export {
   listDevicePlacementHistory,
   listModelVersions,
   listPortDestinations,
+  listAllAuthorizedPorts,
   listPorts,
   listShipAreas,
   listShipCabins,

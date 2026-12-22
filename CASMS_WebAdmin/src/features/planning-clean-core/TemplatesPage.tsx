@@ -32,6 +32,7 @@ import {
   patchCruiseTemplate,
   retireCruiseTemplate,
   retireCruiseTemplateVersion,
+  ROUTE_LEG_STATUS_LABELS,
   type CruiseRegulationView,
   type CruiseTemplateSummary,
   type RouteLegView,
@@ -127,7 +128,7 @@ export function TemplatesPage({
     Promise.all([
       listCruiseTemplates({ status: statusFilter, q: searchQuery, signal: controller.signal }),
       loadPorts(controller.signal).catch(() => [] as readonly PlanningPortOption[]),
-      listRouteLegs({ status: 'CONFIRMED', signal: controller.signal }).catch(() => [] as readonly RouteLegView[]),
+      listRouteLegs({ signal: controller.signal }).catch(() => [] as readonly RouteLegView[]),
       listRegulations({ signal: controller.signal }).catch(() => [] as readonly CruiseRegulationView[]),
     ])
       .then(([tpls, portList, legs, regList]) => {
@@ -508,6 +509,29 @@ export function TemplatesPage({
                           })}
                         </DataTable>
                       )}
+                      {ver.legs.length > 0 && (
+                        <div className={styles.metaText} style={{ marginTop: 8 }}>
+                          {ver.legs.map(legSpec => {
+                            const refLeg = legSpec.routeLegVersionId
+                              ? routeLegs.find(r => r.id === legSpec.routeLegVersionId)
+                              : null
+                            if (!legSpec.routeLegVersionId) {
+                              return <div key={legSpec.seq}>Chặng #{legSpec.seq}: Chưa gắn phiên bản chặng</div>
+                            }
+                            if (!refLeg) {
+                              return <div key={legSpec.seq}>Chặng #{legSpec.seq}: Tham chiếu phiên bản lịch sử ({legSpec.routeLegVersionId})</div>
+                            }
+                            const oName = portById.get(refLeg.originPortId)?.name ?? refLeg.originPortCode
+                            const dName = portById.get(refLeg.destinationPortId)?.name ?? refLeg.destinationPortCode
+                            const stLabel = ROUTE_LEG_STATUS_LABELS[refLeg.status] ?? refLeg.status
+                            return (
+                              <div key={legSpec.seq}>
+                                Chặng #{legSpec.seq}: <strong>{oName} → {dName}</strong> (Phiên bản {refLeg.version} · {stLabel})
+                              </div>
+                            )
+                          })}
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -762,8 +786,12 @@ export function TemplatesPage({
                       label={`Chặng nối #${idx + 1} → #${idx + 2}`}
                       hint={
                         matchedLeg
-                          ? `Hành trình chuẩn: ${formatDurationHmVi(matchedLeg.requiredSailingMinutes)} (di chuyển ${matchedLeg.confirmedTravelMinutes}p + dự phòng ${matchedLeg.planningBufferMinutes}p).`
-                          : undefined
+                          ? `Hành trình chuẩn: ${formatDurationHmVi(matchedLeg.requiredSailingMinutes)} (di chuyển ${matchedLeg.confirmedTravelMinutes}p + dự phòng ${matchedLeg.planningBufferMinutes}p).${
+                              matchedLeg.effectiveFrom || matchedLeg.effectiveTo
+                                ? ` Cần ngày khởi hành để kiểm tra hiệu lực (${matchedLeg.effectiveFrom ?? 'không giới hạn'} → ${matchedLeg.effectiveTo ?? 'không giới hạn'}).`
+                                : ''
+                            }`
+                          : 'Khung chuyến chưa có ngày khởi hành; hiệu lực chặng sẽ được kiểm tra theo ngày khai thác thực tế khi lập chuyến.'
                       }
                     >
                       <select
@@ -772,11 +800,14 @@ export function TemplatesPage({
                         onChange={e => setLegRouteIds(prev => prev.map((id, i) => (i === idx ? e.target.value : id)))}
                       >
                         <option value="">— Chưa gán chặng xác nhận —</option>
-                        {routeLegs.map(rl => (
-                          <option key={rl.id} value={rl.id}>
-                            {rl.originPortCode} → {rl.destinationPortCode} (v{rl.version}, {formatDurationHmVi(rl.requiredSailingMinutes)})
-                          </option>
-                        ))}
+                        {routeLegs
+                          .filter(rl => rl.status === 'CONFIRMED')
+                          .map(rl => (
+                            <option key={rl.id} value={rl.id}>
+                              {portById.get(rl.originPortId)?.name ?? rl.originPortCode} ({rl.originPortCode}) → {portById.get(rl.destinationPortId)?.name ?? rl.destinationPortCode} ({rl.destinationPortCode}) — Phiên bản {rl.version}, {formatDurationHmVi(rl.requiredSailingMinutes)}
+                              {rl.effectiveFrom || rl.effectiveTo ? ` (${rl.effectiveFrom ?? '…'} → ${rl.effectiveTo ?? '…'})` : ''}
+                            </option>
+                          ))}
                       </select>
                     </Field>
                   )}

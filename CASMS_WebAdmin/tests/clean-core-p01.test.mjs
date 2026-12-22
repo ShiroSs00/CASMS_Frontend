@@ -232,6 +232,25 @@ test('P01-C: Admin Account Management allowlist, validation, list, invite, reset
     },
   })
   assert.equal(enabled.status, 'ACTIVE')
+
+  // R4.1-01: strict non-negative safe integer validation on pagination & assignment counts
+  await assert.rejects(
+    () => listAdminUsers({
+      fetchImpl: async () => jsonResponse({ items: [], total: 0, page: 0, size: 0 }),
+    }),
+    err => err instanceof CleanCoreApiError && err.code === 'INVALID_ADMIN_USER_PAGE_SIZE' && err.message.includes('phân trang'),
+  )
+  await assert.rejects(
+    () => listAdminUsers({
+      fetchImpl: async () => jsonResponse({
+        items: [{ id: UID_1, username: 'admin_a', role: 'ADMIN', status: 'ACTIVE', supplierId: null, activeCruiseAssignmentCount: 0 }],
+        total: 1,
+        page: 0,
+        size: 20,
+      }),
+    }),
+    err => err instanceof CleanCoreApiError && err.code === 'INVALID_ACTIVE_SHIP_COUNT' && err.message.includes('phân công'),
+  )
   clearCleanCoreSession()
 })
 
@@ -321,7 +340,7 @@ test('P01-UX-00: getCleanCoreNavGroups covers all 8 roles with icons; breadcrumb
     isAllowed: true,
   })
   assert.deepEqual(detailCrumbs, [
-    { label: 'Đội tàu', to: '/ops/fleet' },
+    { label: 'Danh sách tàu', to: '/ops/fleet' },
     { label: 'Chi tiết' },
   ])
 
@@ -333,7 +352,7 @@ test('P01-UX-00: getCleanCoreNavGroups covers all 8 roles with icons; breadcrumb
     isAllowed: true,
     contextualNav: {
       backTo: '/ops/fleet',
-      backLabel: 'Đội tàu',
+      backLabel: 'Danh sách tàu',
       title: 'OceVie Sóng Xanh',
       activeKey: 'cabins',
       groups: [{ title: 'Cấu hình', items: [{ key: 'cabins', label: 'Phòng thực tế' }] }],
@@ -341,7 +360,7 @@ test('P01-UX-00: getCleanCoreNavGroups covers all 8 roles with icons; breadcrumb
     },
   })
   assert.deepEqual(ctxCrumbs, [
-    { label: 'Đội tàu', to: '/ops/fleet' },
+    { label: 'Danh sách tàu', to: '/ops/fleet' },
     { label: 'OceVie Sóng Xanh' },
     { label: 'Phòng thực tế' },
   ])
@@ -522,6 +541,8 @@ test('P01-UX-03: model-cabin-candidates, pos-device-types, 3-way patchShipCabin 
 
     assert.equal(formatShipSpeedSourceLabel('SIMULATED_DEFAULT'), 'Ước tính mô phỏng mặc định (chưa chứng nhận)')
     assert.equal(formatShipSpeedSourceLabel('Hồ sơ đăng kiểm VR-2026'), 'Hồ sơ đăng kiểm VR-2026')
+    assert.match(formatShipSpeedSourceLabel('DEMO_ESTIMATE – not certified'), /chưa chứng nhận/)
+    assert.match(formatShipSpeedSourceLabel('DEMO_ESTIMATE – standard conditions'), /điều kiện tiêu chuẩn/)
     assert.equal(formatShipSpeedSourceLabel(null), 'Chưa cấu hình')
 
     // R2-04: ICT overnight maintenance wall time -> exact UTC instants independent of host TZ
