@@ -345,9 +345,62 @@
   font-weight: 600;
 }
 
+.desktopTable {
+  display: block;
+}
+
+.mobileList {
+  display: none;
+}
+
+.mobileCard {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--radius-panel, 8px);
+  border: 1px solid var(--border-default, #d5e0e4);
+  background: var(--surface-default, #ffffff);
+}
+
+.mobileCardTop {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.mobileCardMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  font-size: var(--text-sm, 13px);
+  color: var(--muted, #506777);
+}
+
+.mobileCardActions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border-default, #d5e0e4);
+}
+
 @media (max-width: 1024px) {
   .splitGrid,
   .viewerSplit {
     grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 720px) {
+  .desktopTable {
+    display: none;
+  }
+
+  .mobileList {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
   }
 }

@@ -146,6 +146,8 @@ export type CatalogMenu = {
   status: string
   version: number | null
   revision: number
+  itemCount: number | null
+  enabledItemCount: number | null
   items: readonly CatalogMenuItem[]
 }
 
@@ -258,39 +260,152 @@ export function decodeSupplierProfile(raw: unknown): SupplierProfile {
   }
 }
 
-export function decodeSupplierContract(raw: unknown): SupplierContract {
+const ALLOWED_CONTRACT_STATUSES = new Set(['DRAFT', 'ACTIVE', 'TERMINATED'])
+const ALLOWED_RATE_STATUSES = new Set(['PROPOSED', 'APPROVED', 'REJECTED', 'RETIRED'])
+const ALLOWED_TEAM_STATUSES = new Set(['PROPOSED', 'APPROVED', 'RETIRED'])
+
+/**
+ * Validates strict YYYY-MM-DD real calendar date (accepts leap year 2028-02-29, rejects 2026-02-30).
+ */
+export function isStrictLocalDate(value: string): boolean {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
+  if (!m) return false
+  const year = Number(m[1])
+  const month = Number(m[2])
+  const day = Number(m[3])
+  if (month < 1 || month > 12 || day < 1 || day > 31) return false
+  const probe = new Date(Date.UTC(year, month - 1, day))
+  return (
+    probe.getUTCFullYear() === year
+    && probe.getUTCMonth() === month - 1
+    && probe.getUTCDate() === day
+  )
+}
+
+function reqStrictRevision(row: Record<string, unknown>, code: string): number {
+  const v = row.revision
+  if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 0) {
+    malformed(code)
+  }
+  return v
+}
+
+function reqStrictMoneyVnd(row: Record<string, unknown>, snake: string, camel: string, code: string): number {
+  const v = row[snake] !== undefined ? row[snake] : row[camel]
+  if (typeof v === 'number') {
+    if (!Number.isSafeInteger(v) || v < 0) malformed(code)
+    return v
+  }
+  if (typeof v === 'string') {
+    const trimmed = v.trim()
+    if (!/^\d+(?:\.0+)?$/.test(trimmed)) malformed(code)
+    const intPart = trimmed.split('.')[0] ?? ''
+    const n = Number(intPart)
+    if (!Number.isSafeInteger(n) || n < 0 || String(n) !== intPart.replace(/^0+(?=\d)/, '')) malformed(code)
+    return n
+  }
+  malformed(code)
+}
+
+function countDecimalFractionDigits(n: number): number {
+  const raw = String(n)
+  if (!/e/i.test(raw)) {
+    const frac = raw.split('.')[1] ?? ''
+    return frac.replace(/0+$/, '').length
+  }
+  const [mantissa = '', expStr = '0'] = raw.toLowerCase().split('e')
+  const exp = Number(expStr)
+  if (!Number.isInteger(exp)) return Number.POSITIVE_INFINITY
+  const [intPart = '', fracPart = ''] = mantissa.split('.')
+  const sigDigits = `${intPart}${fracPart}`.replace(/^0+/, '').replace(/0+$/, '')
+  if (!sigDigits) return 0
+  return Math.max(0, fracPart.length - exp)
+}
+
+function reqStrictCommissionFraction(row: Record<string, unknown>, snake: string, camel: string, code: string): number {
+  const v = row[snake] !== undefined ? row[snake] : row[camel]
+  if (typeof v === 'number') {
+    if (!Number.isFinite(v) || v < 0 || v > 1) malformed(code)
+    if (countDecimalFractionDigits(v) > 6) malformed(code)
+    return v
+  }
+  if (typeof v === 'string') {
+    const trimmed = v.trim()
+    if (!/^\d+(?:\.\d+)?$/.test(trimmed)) malformed(code)
+    const frac = (trimmed.split('.')[1] ?? '').replace(/0+$/, '')
+    if (frac.length > 6) malformed(code)
+    const n = Number(trimmed)
+    if (!Number.isFinite(n) || n < 0 || n > 1) malformed(code)
+    return n
+  }
+  malformed(code)
+}
+
+export function decodeSupplierContract(raw: unknown, expectedSupplierId?: string): SupplierContract {
   if (!isRecord(raw)) malformed('INVALID_CONTRACT')
+  const id = str(raw, 'id')
+  const supplierId = str(raw, 'supplier_id', 'supplierId')
+  const code = str(raw, 'code')
+  const validFrom = str(raw, 'valid_from', 'validFrom')
+  const validTo = str(raw, 'valid_to', 'validTo')
+  const status = str(raw, 'status')
+  if (!id) malformed('INVALID_CONTRACT_ID')
+  if (!supplierId) malformed('INVALID_CONTRACT_SUPPLIER_ID')
+  if (expectedSupplierId && supplierId !== expectedSupplierId) malformed('CONTRACT_SUPPLIER_MISMATCH')
+  if (!code) malformed('INVALID_CONTRACT_CODE')
+  if (!isStrictLocalDate(validFrom) || !isStrictLocalDate(validTo) || validTo < validFrom) {
+    malformed('INVALID_CONTRACT_DATES')
+  }
+  if (!ALLOWED_CONTRACT_STATUSES.has(status)) malformed('INVALID_CONTRACT_STATUS')
+  const revision = reqStrictRevision(raw, 'INVALID_CONTRACT_REVISION')
   return {
-    id: str(raw, 'id'),
-    supplierId: str(raw, 'supplier_id', 'supplierId'),
-    code: str(raw, 'code'),
-    validFrom: str(raw, 'valid_from', 'validFrom'),
-    validTo: str(raw, 'valid_to', 'validTo'),
+    id,
+    supplierId,
+    code,
+    validFrom,
+    validTo,
     signedOn: optStr(raw, 'signed_on', 'signedOn'),
     documentRef: optStr(raw, 'document_ref', 'documentRef'),
     terms: optStr(raw, 'terms'),
-    status: str(raw, 'status'),
+    status,
     submittedAt: optStr(raw, 'submitted_at', 'submittedAt'),
     approvedAt: optStr(raw, 'approved_at', 'approvedAt'),
-    revision: num(raw, 'revision'),
+    revision,
     eligible: optBool(raw, 'eligible'),
     planningEligible: optBool(raw, 'planning_eligible', 'planningEligible'),
     planningBlockerReason: optStr(raw, 'planning_blocker_reason', 'planningBlockerReason'),
   }
 }
 
-export function decodeCommercialRate(raw: unknown): CommercialRate {
+export function decodeCommercialRate(raw: unknown, expectedContractId?: string): CommercialRate {
   if (!isRecord(raw)) malformed('INVALID_RATE')
+  const id = str(raw, 'id')
+  const contractId = str(raw, 'contract_id', 'contractId')
+  const offeringId = str(raw, 'offering_id', 'offeringId')
+  const status = str(raw, 'status')
+  const effectiveFrom = str(raw, 'effective_from', 'effectiveFrom')
+  const effectiveTo = str(raw, 'effective_to', 'effectiveTo')
+  if (!id) malformed('INVALID_RATE_ID')
+  if (!contractId) malformed('INVALID_RATE_CONTRACT_ID')
+  if (expectedContractId && contractId !== expectedContractId) malformed('RATE_CONTRACT_MISMATCH')
+  if (!offeringId) malformed('INVALID_RATE_OFFERING_ID')
+  if (!ALLOWED_RATE_STATUSES.has(status)) malformed('INVALID_RATE_STATUS')
+  if (!isStrictLocalDate(effectiveFrom) || !isStrictLocalDate(effectiveTo) || effectiveTo < effectiveFrom) {
+    malformed('INVALID_RATE_DATES')
+  }
+  const priceVnd = reqStrictMoneyVnd(raw, 'price_vnd', 'priceVnd', 'INVALID_RATE_PRICE')
+  const commissionRate = reqStrictCommissionFraction(raw, 'commission_rate', 'commissionRate', 'INVALID_RATE_COMMISSION')
+  const revision = reqStrictRevision(raw, 'INVALID_RATE_REVISION')
   return {
-    id: str(raw, 'id'),
-    contractId: str(raw, 'contract_id', 'contractId'),
-    offeringId: str(raw, 'offering_id', 'offeringId'),
-    priceVnd: num(raw, 'price_vnd', 'priceVnd'),
-    commissionRate: num(raw, 'commission_rate', 'commissionRate'),
-    effectiveFrom: str(raw, 'effective_from', 'effectiveFrom'),
-    effectiveTo: str(raw, 'effective_to', 'effectiveTo'),
-    status: str(raw, 'status'),
-    revision: num(raw, 'revision'),
+    id,
+    contractId,
+    offeringId,
+    priceVnd,
+    commissionRate,
+    effectiveFrom,
+    effectiveTo,
+    status,
+    revision,
     eligible: optBool(raw, 'eligible'),
     planningEligible: optBool(raw, 'planning_eligible', 'planningEligible'),
     planningBlockerReason: optStr(raw, 'planning_blocker_reason', 'planningBlockerReason'),
@@ -330,8 +445,50 @@ export function decodeCatalogProduct(raw: unknown): CatalogProduct {
   }
 }
 
+function decodeOptionalMenuItemCounts(raw: Record<string, unknown>): { itemCount: number | null; enabledItemCount: number | null } {
+  const rawTotal = raw.item_count !== undefined ? raw.item_count : raw.itemCount
+  const rawEnabled = raw.enabled_item_count !== undefined ? raw.enabled_item_count : raw.enabledItemCount
+
+  let itemCount: number | null = null
+  if (rawTotal !== undefined && rawTotal !== null) {
+    if (typeof rawTotal !== 'number' || !Number.isSafeInteger(rawTotal) || rawTotal < 0) {
+      malformed('INVALID_MENU_ITEM_COUNTS')
+    }
+    itemCount = rawTotal
+  }
+
+  let enabledItemCount: number | null = null
+  if (rawEnabled !== undefined && rawEnabled !== null) {
+    if (typeof rawEnabled !== 'number' || !Number.isSafeInteger(rawEnabled) || rawEnabled < 0) {
+      malformed('INVALID_MENU_ITEM_COUNTS')
+    }
+    enabledItemCount = rawEnabled
+  }
+
+  if (enabledItemCount !== null && (itemCount === null || enabledItemCount > itemCount)) {
+    malformed('INVALID_MENU_ITEM_COUNTS')
+  }
+
+  return { itemCount, enabledItemCount }
+}
+
+/**
+ * Forward-compatible formatter for BE03 menu item counts.
+ * Never coerces missing counts to 0 and never infers item_count as enabled count.
+ */
+export function formatMenuItemCountSummary(menu: Pick<CatalogMenu, 'itemCount' | 'enabledItemCount'>): string | null {
+  if (menu.itemCount !== null && menu.enabledItemCount !== null) {
+    return `${menu.enabledItemCount}/${menu.itemCount} món đang bật`
+  }
+  if (menu.itemCount !== null) {
+    return `${menu.itemCount} món`
+  }
+  return null
+}
+
 export function decodeCatalogMenu(raw: unknown): CatalogMenu {
   if (!isRecord(raw)) malformed('INVALID_MENU')
+  const { itemCount, enabledItemCount } = decodeOptionalMenuItemCounts(raw)
   const itemsRaw = Array.isArray(raw.items) ? raw.items.filter(isRecord) : []
   return {
     id: str(raw, 'id'),
@@ -343,6 +500,8 @@ export function decodeCatalogMenu(raw: unknown): CatalogMenu {
     status: str(raw, 'status'),
     version: optNum(raw, 'version'),
     revision: num(raw, 'revision'),
+    itemCount,
+    enabledItemCount,
     items: itemsRaw.map(it => ({
       productId: str(it, 'product_id', 'productId'),
       displayName: str(it, 'display_name', 'displayName'),
@@ -353,19 +512,96 @@ export function decodeCatalogMenu(raw: unknown): CatalogMenu {
   }
 }
 
+/**
+ * Strict decoder for canonical menu detail (GET /supplier/me/menus/{id} & PUT /items).
+ * Never coerces missing/malformed items to [] or string "false" to true.
+ */
+export function decodeCatalogMenuDetail(raw: unknown, expectedMenuId?: string): CatalogMenu {
+  if (!isRecord(raw)) malformed('INVALID_MENU_DETAIL')
+  const id = str(raw, 'id')
+  if (!id) malformed('INVALID_MENU_DETAIL_ID')
+  if (expectedMenuId && id !== expectedMenuId) malformed('MENU_DETAIL_ID_MISMATCH')
+
+  const rawRev = raw.revision
+  if (typeof rawRev !== 'number' || !Number.isInteger(rawRev) || rawRev < 0) {
+    malformed('INVALID_MENU_DETAIL_REVISION')
+  }
+
+  if (!Array.isArray(raw.items)) {
+    malformed('MISSING_MENU_DETAIL_ITEMS')
+  }
+
+  const seenProducts = new Set<string>()
+  const decodedItems: CatalogMenuItem[] = raw.items.map(entry => {
+    if (!isRecord(entry)) malformed('INVALID_MENU_ITEM_ENTRY')
+    const productId = str(entry, 'product_id', 'productId')
+    if (!productId) malformed('INVALID_MENU_ITEM_PRODUCT_ID')
+    if (seenProducts.has(productId)) malformed('DUPLICATE_MENU_ITEM_PRODUCT')
+    seenProducts.add(productId)
+
+    const displayName = str(entry, 'display_name', 'displayName')
+    if (!displayName) malformed('INVALID_MENU_ITEM_DISPLAY_NAME')
+
+    const rawSort = entry.sort_order ?? entry.sortOrder
+    if (typeof rawSort !== 'number' || !Number.isInteger(rawSort) || rawSort < 0) {
+      malformed('INVALID_MENU_ITEM_SORT_ORDER')
+    }
+
+    const rawEnabled = entry.enabled
+    if (typeof rawEnabled !== 'boolean') {
+      malformed('INVALID_MENU_ITEM_ENABLED')
+    }
+
+    return {
+      productId,
+      displayName,
+      portionDescription: optStr(entry, 'portion_description', 'portionDescription'),
+      sortOrder: rawSort,
+      enabled: rawEnabled,
+    }
+  })
+
+  const counts = decodeOptionalMenuItemCounts(raw)
+  return {
+    id,
+    supplierId: str(raw, 'supplier_id', 'supplierId'),
+    offeringId: str(raw, 'offering_id', 'offeringId'),
+    name: str(raw, 'name'),
+    effectiveFrom: str(raw, 'effective_from', 'effectiveFrom'),
+    effectiveTo: str(raw, 'effective_to', 'effectiveTo'),
+    status: str(raw, 'status'),
+    version: optNum(raw, 'version'),
+    revision: rawRev,
+    itemCount: counts.itemCount ?? decodedItems.length,
+    enabledItemCount: counts.enabledItemCount ?? decodedItems.filter(it => it.enabled).length,
+    items: decodedItems,
+  }
+}
+
 export function decodeCrewTeamPackage(raw: unknown): CrewTeamPackage {
   if (!isRecord(raw)) malformed('INVALID_TEAM')
+  const id = str(raw, 'id')
+  const supplierId = str(raw, 'supplier_id', 'supplierId')
+  const contractId = str(raw, 'contract_id', 'contractId')
+  const code = str(raw, 'code')
+  const status = str(raw, 'status')
+  if (!id || !supplierId || !contractId || !code) malformed('INVALID_TEAM_IDENTITY')
+  if (!ALLOWED_TEAM_STATUSES.has(status)) malformed('INVALID_TEAM_STATUS')
   const teamType = str(raw, 'team_type', 'teamType')
   if (teamType !== 'HOUSEKEEPING_CREW' && teamType !== 'SHIP_CREW') malformed('INVALID_TEAM_TYPE')
   const headcount = raw.headcount
   if (typeof headcount !== 'number' || !Number.isSafeInteger(headcount) || headcount < 1) malformed('INVALID_TEAM_SIZE')
-  const price = raw.price_per_day_vnd ?? raw.pricePerDayVnd ?? null
-  if (price !== null && (typeof price !== 'number' || !Number.isSafeInteger(price) || price < 0)) malformed('INVALID_TEAM_PRICE')
+  const rawPrice = raw.price_per_day_vnd !== undefined ? raw.price_per_day_vnd : raw.pricePerDayVnd
+  let price: number | null = null
+  if (rawPrice !== undefined && rawPrice !== null) {
+    price = reqStrictMoneyVnd(raw, 'price_per_day_vnd', 'pricePerDayVnd', 'INVALID_TEAM_PRICE')
+  }
+  const revision = reqStrictRevision(raw, 'INVALID_TEAM_REVISION')
   return {
-    id: str(raw, 'id'),
-    supplierId: str(raw, 'supplier_id', 'supplierId'),
-    contractId: str(raw, 'contract_id', 'contractId'),
-    code: str(raw, 'code'),
+    id,
+    supplierId,
+    contractId,
+    code,
     name: str(raw, 'name'),
     teamType,
     headcount,
@@ -373,8 +609,8 @@ export function decodeCrewTeamPackage(raw: unknown): CrewTeamPackage {
     pricePerDayVnd: price,
     version: num(raw, 'version') || 1,
     previousTeamId: optStr(raw, 'previous_team_id', 'previousTeamId'),
-    status: str(raw, 'status'),
-    revision: num(raw, 'revision'),
+    status,
+    revision,
     eligible: optBool(raw, 'eligible'),
     planningEligible: optBool(raw, 'planning_eligible', 'planningEligible'),
     planningBlockerReason: optStr(raw, 'planning_blocker_reason', 'planningBlockerReason'),
@@ -410,10 +646,44 @@ export function parseExactVnd(input: string): number | null {
   return value
 }
 
+export type CommissionPercentParseResult =
+  | { ok: true; percent: number; fraction: number }
+  | { ok: false; reason: 'empty' | 'format' | 'range' | 'precision'; message: string }
+
+/**
+ * Unified commission percentage parser matching BE CatalogInput.commission(BigDecimal):
+ * - Rejects empty/whitespace (NEVER coerces "" to 0)
+ * - Rejects negative, > 100%, NaN, Infinity, scientific notation (e.g. 1e2)
+ * - Allows explicit "0" (0%) and "100" (100%)
+ * - Enforces at most 4 decimal places on percentage (<= 6 decimal places on fraction)
+ */
+export function parseCommissionPercentInput(percentInput: string): CommissionPercentParseResult {
+  const trimmed = percentInput.trim()
+  if (!trimmed) {
+    return { ok: false, reason: 'empty', message: 'Vui lòng nhập tỷ lệ hoa hồng.' }
+  }
+  if (trimmed.startsWith('-')) {
+    return { ok: false, reason: 'range', message: 'Tỷ lệ hoa hồng phải từ 0 đến 100%.' }
+  }
+  if (!/^\d+(?:\.\d+)?$/.test(trimmed)) {
+    return { ok: false, reason: 'format', message: 'Tỷ lệ hoa hồng không đúng định dạng số thập phân.' }
+  }
+  const fracPart = trimmed.split('.')[1] ?? ''
+  const trimmedFrac = fracPart.replace(/0+$/, '')
+  if (trimmedFrac.length > 4) {
+    return { ok: false, reason: 'precision', message: 'Tỷ lệ hoa hồng chỉ hỗ trợ tối đa 4 chữ số thập phân.' }
+  }
+  const percent = Number(trimmed)
+  if (!Number.isFinite(percent) || percent < 0 || percent > 100) {
+    return { ok: false, reason: 'range', message: 'Tỷ lệ hoa hồng phải từ 0 đến 100%.' }
+  }
+  const fraction = Math.round(percent * 10_000) / 1_000_000
+  return { ok: true, percent, fraction }
+}
+
 export function percentToCommissionFraction(percentInput: string): number | null {
-  const n = Number(percentInput)
-  if (!Number.isFinite(n) || n < 0 || n > 100) return null
-  return Math.round((n / 100) * 1_000_000) / 1_000_000
+  const parsed = parseCommissionPercentInput(percentInput)
+  return parsed.ok ? parsed.fraction : null
 }
 
 export function formatContractStatusLabel(contract: Pick<SupplierContract, 'status' | 'submittedAt'>): string {
@@ -584,7 +854,7 @@ export function listSupplierContracts(params: {
     auth: 'required',
     query,
     signal: params.signal,
-    decode: raw => decodeCatalogPage(raw, decodeSupplierContract, 'INVALID_CONTRACT_PAGE'),
+    decode: raw => decodeCatalogPage(raw, r => decodeSupplierContract(r, params.supplierId === 'me' ? undefined : params.supplierId), 'INVALID_CONTRACT_PAGE'),
     fetchImpl: params.fetchImpl,
   })
 }
@@ -611,6 +881,36 @@ export function createSupplierContract(params: {
       ...(params.signedOn ? { signedOn: params.signedOn } : {}),
       ...(params.documentRef?.trim() ? { documentRef: params.documentRef.trim() } : {}),
       ...(params.terms?.trim() ? { terms: params.terms.trim() } : {}),
+    },
+    signal: params.signal,
+    decode: raw => decodeSupplierContract(raw),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function editSupplierContract(params: {
+  supplierId: string
+  contractId: string
+  validFrom: string
+  validTo: string
+  signedOn?: string | null
+  documentRef?: string | null
+  terms?: string | null
+  revision: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'PATCH',
+    path: `/suppliers/${params.supplierId}/contracts/${params.contractId}`,
+    auth: 'required',
+    body: {
+      validFrom: params.validFrom,
+      validTo: params.validTo,
+      signedOn: params.signedOn?.trim() || null,
+      documentRef: params.documentRef?.trim() || null,
+      terms: params.terms?.trim() || null,
+      revision: params.revision,
     },
     signal: params.signal,
     decode: raw => decodeSupplierContract(raw),
@@ -1058,7 +1358,7 @@ export function listContractRates(params: {
     auth: 'required',
     query,
     signal: params.signal,
-    decode: raw => decodeCatalogPage(raw, decodeCommercialRate, 'INVALID_RATE_PAGE'),
+    decode: raw => decodeCatalogPage(raw, r => decodeCommercialRate(r, params.contractId), 'INVALID_RATE_PAGE'),
     fetchImpl: params.fetchImpl,
   })
 }
@@ -1206,4 +1506,303 @@ export function getShipIncludedActivityDetail(params: {
     decode: raw => decodeCatalogOffering(raw),
     fetchImpl: params.fetchImpl,
   })
+}
+
+// --- P02-UX-01: Canonical Menu Detail, Bounded Pagination, Planning Window Validation & Menu Preservation ---
+
+export function getMenuDetail(params: {
+  scope: 'me' | string
+  menuId: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  const path =
+    params.scope === 'me'
+      ? `/supplier/me/menus/${params.menuId}`
+      : `/suppliers/${params.scope}/menus/${params.menuId}`
+  return cleanCoreRequest({
+    method: 'GET',
+    path,
+    auth: 'required',
+    signal: params.signal,
+    decode: raw => decodeCatalogMenuDetail(raw, params.menuId),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export type PlanningWindowValidation =
+  | { valid: true; active: false; useFrom: ''; useTo: '' }
+  | { valid: true; active: true; useFrom: string; useTo: string }
+  | { valid: false; field: 'from' | 'to'; error: string }
+
+/**
+ * Validates optional commercial planning date window (useFrom, useTo).
+ * - Both empty -> inactive valid filter (no query params sent).
+ * - Half-filled -> invalid (never sends partial date).
+ * - useTo < useFrom -> invalid.
+ */
+export function validatePlanningWindow(useFromRaw: string, useToRaw: string): PlanningWindowValidation {
+  const from = useFromRaw.trim()
+  const to = useToRaw.trim()
+  if (!from && !to) return { valid: true, active: false, useFrom: '', useTo: '' }
+  if (from && !to) {
+    return { valid: false, field: 'to', error: 'Vui lòng chọn ngày kết thúc để kiểm tra hiệu lực.' }
+  }
+  if (!from && to) {
+    return { valid: false, field: 'from', error: 'Vui lòng chọn ngày bắt đầu để kiểm tra hiệu lực.' }
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(from)) {
+    return { valid: false, field: 'from', error: 'Ngày bắt đầu không đúng định dạng.' }
+  }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(to)) {
+    return { valid: false, field: 'to', error: 'Ngày kết thúc không đúng định dạng.' }
+  }
+  if (to < from) {
+    return { valid: false, field: 'to', error: 'Ngày kết thúc không được trước ngày bắt đầu.' }
+  }
+  return { valid: true, active: true, useFrom: from, useTo: to }
+}
+
+/**
+ * Preserves existing menu item fields (displayName, portionDescription, sortOrder, enabled)
+ * even when a product is inactive or outside the first page of the active product catalog.
+ * Only adds newly selected products and removes items explicitly deselected by the user.
+ */
+export function buildPreservedMenuItemsPayload(
+  existingItems: readonly CatalogMenuItem[],
+  selectedProductIds: readonly string[],
+  catalogProducts: readonly CatalogProduct[],
+): readonly CatalogMenuItem[] {
+  const selectedSet = new Set(selectedProductIds)
+  const existingByProductId = new Map(existingItems.map(it => [it.productId, it]))
+  const catalogById = new Map(catalogProducts.map(p => [p.id, p]))
+
+  // Keep existing items in their canonical sortOrder if still selected
+  const keptExisting = [...existingItems]
+    .sort((a, b) => a.sortOrder - b.sortOrder)
+    .filter(it => selectedSet.has(it.productId))
+
+  const keptIds = new Set(keptExisting.map(it => it.productId))
+  const newlyAdded: CatalogMenuItem[] = []
+  for (const productId of selectedProductIds) {
+    if (keptIds.has(productId)) continue
+    const existing = existingByProductId.get(productId)
+    if (existing) {
+      newlyAdded.push(existing)
+      keptIds.add(productId)
+      continue
+    }
+    const product = catalogById.get(productId)
+    if (!product) {
+      throw new CleanCoreApiError({
+        message: 'Không tìm thấy thông tin đầy đủ của một số món đã chọn. Vui lòng tải lại danh mục sản phẩm trước khi lưu.',
+        status: 422,
+        kind: 'malformed',
+        code: 'MENU_ITEM_PRODUCT_UNRESOLVED',
+      })
+    }
+    newlyAdded.push({
+      productId: product.id,
+      displayName: product.name,
+      portionDescription: product.unit,
+      sortOrder: 0,
+      enabled: true,
+    })
+    keptIds.add(productId)
+  }
+
+  return [...keptExisting, ...newlyAdded].map((it, idx) => ({
+    productId: it.productId,
+    displayName: it.displayName,
+    portionDescription: it.portionDescription,
+    sortOrder: idx,
+    enabled: it.enabled,
+  }))
+}
+
+export async function listAllCatalogPages<T extends { id: string }>(
+  fetchPage: (page: number, size: number, signal?: AbortSignal) => Promise<CatalogPage<T>>,
+  options: {
+    pageSize?: number
+    maxPages?: number
+    signal?: AbortSignal
+    codePrefix: string
+    entityLabel: string
+  },
+): Promise<readonly T[]> {
+  let effectiveSize = Math.min(100, Math.max(1, options.pageSize ?? 50))
+  const maxPages = Math.max(1, options.maxPages ?? 20)
+  const collected: T[] = []
+  const seenIds = new Set<string>()
+  let expectedTotal: number | null = null
+
+  for (let page = 0; page < maxPages; page += 1) {
+    if (options.signal?.aborted) {
+      throw new CleanCoreApiError({
+        message: `Đã hủy tải danh sách ${options.entityLabel}.`,
+        status: 0,
+        kind: 'abort',
+        code: 'ABORTED',
+      })
+    }
+    const res = await fetchPage(page, effectiveSize, options.signal)
+    if (!Number.isInteger(res.total) || res.total < 0) {
+      throw new CleanCoreApiError({
+        message: `Tổng số bản ghi ${options.entityLabel} trả về không hợp lệ.`,
+        status: 502,
+        kind: 'malformed',
+        code: `${options.codePrefix}_INVALID_TOTAL`,
+      })
+    }
+    if (res.page !== page) {
+      throw new CleanCoreApiError({
+        message: `Trang dữ liệu ${options.entityLabel} không khớp yêu cầu.`,
+        status: 502,
+        kind: 'malformed',
+        code: `${options.codePrefix}_PAGE_MISMATCH`,
+      })
+    }
+    if (expectedTotal === null) {
+      expectedTotal = res.total
+      if (expectedTotal === 0) {
+        if (res.items.length > 0) {
+          throw new CleanCoreApiError({
+            message: `Dữ liệu ${options.entityLabel} không nhất quán với tổng số bản ghi.`,
+            status: 502,
+            kind: 'malformed',
+            code: `${options.codePrefix}_TOTAL_MISMATCH`,
+          })
+        }
+        return []
+      }
+      // Respect server-enforced effective page size if server returned a smaller valid size
+      if (Number.isInteger(res.size) && res.size >= 1 && res.size <= 100 && res.size !== effectiveSize) {
+        effectiveSize = res.size
+      }
+    } else if (res.total !== expectedTotal) {
+      throw new CleanCoreApiError({
+        message: `Danh sách ${options.entityLabel} vừa thay đổi trong khi tải. Vui lòng thử lại.`,
+        status: 502,
+        kind: 'malformed',
+        code: `${options.codePrefix}_TOTAL_DRIFT`,
+      })
+    }
+
+    if (res.items.length === 0 && collected.length < expectedTotal) {
+      throw new CleanCoreApiError({
+        message: `Thiếu dữ liệu trang ${options.entityLabel} (nhận 0/${expectedTotal} bản ghi). Vui lòng thử tải lại.`,
+        status: 502,
+        kind: 'malformed',
+        code: `${options.codePrefix}_INCOMPLETE`,
+      })
+    }
+
+    let addedOnPage = 0
+    for (const item of res.items) {
+      if (seenIds.has(item.id)) {
+        throw new CleanCoreApiError({
+          message: `Phát hiện bản ghi ${options.entityLabel} trùng lặp giữa các trang.`,
+          status: 502,
+          kind: 'malformed',
+          code: `${options.codePrefix}_DUPLICATE_ID`,
+        })
+      }
+      seenIds.add(item.id)
+      collected.push(item)
+      addedOnPage += 1
+    }
+
+    if (collected.length >= expectedTotal) {
+      return collected
+    }
+
+    if (addedOnPage === 0) {
+      throw new CleanCoreApiError({
+        message: `Không thể tiếp tục tải danh sách ${options.entityLabel}. Vui lòng thử lại.`,
+        status: 502,
+        kind: 'malformed',
+        code: `${options.codePrefix}_NO_PROGRESS`,
+      })
+    }
+
+    // If server returned fewer items than its own reported size yet total isn't reached, data is incomplete
+    if (res.items.length < effectiveSize && collected.length < expectedTotal) {
+      // Allow continuing only when server returned a smaller batch consistent with its own reported size
+      if (Number.isInteger(res.size) && res.size >= 1 && res.items.length === res.size) {
+        effectiveSize = res.size
+      } else {
+        throw new CleanCoreApiError({
+          message: `Dữ liệu ${options.entityLabel} trả về chưa đầy đủ (${collected.length}/${expectedTotal}). Vui lòng thử tải lại.`,
+          status: 502,
+          kind: 'malformed',
+          code: `${options.codePrefix}_INCOMPLETE`,
+        })
+      }
+    }
+  }
+
+  if (expectedTotal !== null && collected.length < expectedTotal) {
+    throw new CleanCoreApiError({
+      message: `Danh sách ${options.entityLabel} có ${expectedTotal} bản ghi, vượt quá giới hạn tải tự động. Vui lòng thu hẹp bằng tìm kiếm.`,
+      status: 502,
+      kind: 'malformed',
+      code: `${options.codePrefix}_EXCEEDS_MAX_PAGES`,
+    })
+  }
+  return collected
+}
+
+export function listAllSuppliers(params: { q?: string; signal?: AbortSignal; fetchImpl?: typeof fetch } = {}) {
+  return listAllCatalogPages(
+    (page, size, signal) => listSuppliers({ q: params.q, page, size, signal, fetchImpl: params.fetchImpl }),
+    { pageSize: 50, maxPages: 20, signal: params.signal, codePrefix: 'SUPPLIER_CATALOG', entityLabel: 'đối tác' },
+  )
+}
+
+export function listAllOfferings(params: { scope: 'me' | 'ship-included' | string; q?: string; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
+  return listAllCatalogPages(
+    (page, size, signal) => listOfferings({ scope: params.scope, q: params.q, page, size, signal, fetchImpl: params.fetchImpl }),
+    { pageSize: 50, maxPages: 20, signal: params.signal, codePrefix: 'OFFERING_CATALOG', entityLabel: 'dịch vụ và hoạt động' },
+  )
+}
+
+export function listAllProducts(params: { scope: 'me' | string; q?: string; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
+  return listAllCatalogPages(
+    (page, size, signal) => listProducts({ scope: params.scope, q: params.q, page, size, signal, fetchImpl: params.fetchImpl }),
+    { pageSize: 50, maxPages: 20, signal: params.signal, codePrefix: 'PRODUCT_CATALOG', entityLabel: 'sản phẩm' },
+  )
+}
+
+export function listAllSupplierContracts(params: {
+  supplierId: string | 'me'
+  useFrom?: string
+  useTo?: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return listAllCatalogPages(
+    (page, size, signal) =>
+      listSupplierContracts({
+        supplierId: params.supplierId,
+        useFrom: params.useFrom,
+        useTo: params.useTo,
+        page,
+        size,
+        signal,
+        fetchImpl: params.fetchImpl,
+      }),
+    { pageSize: 50, maxPages: 20, signal: params.signal, codePrefix: 'CONTRACT_CATALOG', entityLabel: 'hợp đồng' },
+  )
+}
+
+export function parsePageIndexParam(raw: string | null): number {
+  if (!raw || !/^\d+$/.test(raw.trim())) return 0
+  const parsed = Number(raw.trim())
+  return Number.isSafeInteger(parsed) && parsed >= 1 ? parsed - 1 : 0
+}
+
+export function parsePageSizeParam(raw: string | null, allowed: readonly number[] = [20, 50], fallback = 20): number {
+  if (!raw || !/^\d+$/.test(raw.trim())) return fallback
+  const parsed = Number(raw.trim())
+  return allowed.includes(parsed) ? parsed : fallback
 }

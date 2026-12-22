@@ -5,9 +5,8 @@ import { AssignmentCandidatePicker, AssignmentCandidatesPage } from '@/features/
 import { CleanCoreModelCanvas } from '@/features/ship-model-viewer/clean-core'
 import {
   CabinTypesPage,
+  listAllAuthorizedDestinations,
   listAllAuthorizedPorts,
-  listPortDestinations,
-  listPorts,
   listShips,
   listShipsAvailability,
   OnboardPlacementsPage,
@@ -16,12 +15,12 @@ import {
   ShipsWorkspacePage,
   type CandidatePickerRenderer,
   type ModelViewerRenderer,
-  type PlaceableOfferingOption,
 } from '@/features/fleet-clean-core'
 import {
+  listAllCatalogPages,
+  listAllOfferings,
+  listAllSuppliers,
   listCrewTeams,
-  listOfferings,
-  listSuppliers,
   ShipActivitiesPage,
   SupplierPortalPage,
   SuppliersWorkspacePage,
@@ -152,33 +151,9 @@ export function CleanCoreAsmShipActivitiesRoute() {
 }
 
 export function CleanCoreAsmPlacementsRoute() {
-  const loadOnboardOfferings = useCallback(async (signal: AbortSignal): Promise<readonly PlaceableOfferingOption[]> => {
-    const [shipIncluded, supPage] = await Promise.all([
-      listOfferings({ scope: 'ship-included', signal }).catch(() => ({ items: [] })),
-      listSuppliers({ page: 0, size: 20, signal }).catch(() => ({ items: [] })),
-    ])
-    const supplierOfferings = await Promise.all(
-      supPage.items
-        .filter(s => s.status === 'ACTIVE' && s.kind === 'SERVICE_ACTIVITY')
-        .map(s => listOfferings({ scope: s.id, signal }).catch(() => ({ items: [] }))),
-    )
-    const merged = [
-      ...shipIncluded.items,
-      ...supplierOfferings.flatMap(p => p.items),
-    ]
-    return merged.map(o => ({
-      id: o.id,
-      code: o.code,
-      name: o.name,
-      kind: o.kind,
-      locationType: o.locationType,
-      status: o.status,
-    }))
-  }, [])
-
   return (
     <CleanCoreShell allowedRoles={['ACTIVITY_SERVICE_MANAGER']}>
-      <OnboardPlacementsPage canPlace loadOnboardOfferings={loadOnboardOfferings} />
+      <OnboardPlacementsPage canPlace />
     </CleanCoreShell>
   )
 }
@@ -193,17 +168,11 @@ export function CleanCoreFinanceContractsRoute() {
 
 export function CleanCoreSupplierSectionRoute({ section }: { section: SupplierSection }) {
   const loadPortsFn = useCallback(
-    async (signal: AbortSignal) => {
-      const res = await listPorts({ page: 0, size: 50, signal })
-      return res.items
-    },
+    (signal: AbortSignal) => listAllAuthorizedPorts({ signal }),
     [],
   )
   const loadDestinationsFn = useCallback(
-    async (portId: string, signal: AbortSignal) => {
-      const res = await listPortDestinations({ portId, page: 0, size: 50, signal })
-      return res.items
-    },
+    (portId: string, signal: AbortSignal) => listAllAuthorizedDestinations({ portId, signal }),
     [],
   )
   return (
@@ -313,13 +282,25 @@ export function CleanCoreCruiseStudioRoute({ actorMode }: { actorMode: 'cm' | 'a
   const loadPortsFn = useCallback((signal?: AbortSignal) => listAllAuthorizedPorts({ signal }), [])
   const loadShipsFn = useCallback(async (signal?: AbortSignal) => (await listShips({ page: 0, size: 50, signal })).items, [])
   const loadShoreCandidatesFn = useCallback(async (signal?: AbortSignal) => {
-    const supPage = await listSuppliers({ page: 0, size: 50, signal }).catch(() => ({ items: [] }))
-    const offPages = await Promise.all(
-      supPage.items
-        .filter(s => s.status === 'ACTIVE')
-        .map(async s => {
-          const page = await listOfferings({ scope: s.id, signal }).catch(() => ({ items: [] }))
-          return page.items
+    const allSuppliers = await listAllSuppliers({ signal })
+    const activeServiceSuppliers = allSuppliers.filter(s => s.status === 'ACTIVE' && s.kind === 'SERVICE_ACTIVITY')
+    const out: {
+      offeringId: string
+      code: string
+      name: string
+      supplierName: string
+      durationMinutes: number | null
+      capacity: number | null
+      status: string
+    }[] = []
+    const CONCURRENCY = 4
+    for (let i = 0; i < activeServiceSuppliers.length; i += CONCURRENCY) {
+      if (signal?.aborted) break
+      const batch = activeServiceSuppliers.slice(i, i + CONCURRENCY)
+      const pages = await Promise.all(
+        batch.map(async s => {
+          const items = await listAllOfferings({ scope: s.id, signal })
+          return items
             .filter(o => o.locationType === 'ONSHORE' && o.status !== 'RETIRED')
             .map(o => ({
               offeringId: o.id,
@@ -331,28 +312,43 @@ export function CleanCoreCruiseStudioRoute({ actorMode }: { actorMode: 'cm' | 'a
               status: o.status,
             }))
         }),
-    )
-    return offPages.flat()
+      )
+      for (const rows of pages) out.push(...rows)
+    }
+    return out
   }, [])
   const loadCrewTeamsFn = useCallback(async (signal?: AbortSignal): Promise<readonly EligibleCrewTeamOption[]> => {
-    const supPage = await listSuppliers({ page: 0, size: 50, signal }).catch(() => ({ items: [] }))
-    const teamPages = await Promise.all(
-      supPage.items
-        .filter(s => s.status === 'ACTIVE')
-        .map(s => listCrewTeams({ supplierId: s.id, signal }).catch(() => ({ items: [] }))),
-    )
-    return teamPages
-      .flatMap(p => p.items)
-      .filter(t => t.status === 'APPROVED')
-      .map(t => ({
-        id: t.id,
-        contractId: t.contractId,
-        code: t.code,
-        name: t.name,
-        teamType: t.teamType,
-        headcount: t.headcount,
-        pricePerDayVnd: t.pricePerDayVnd,
-      }))
+    const allSuppliers = await listAllSuppliers({ signal })
+    const activeCrewSuppliers = allSuppliers.filter(s => s.status === 'ACTIVE' && s.kind === 'CREW')
+    const out: EligibleCrewTeamOption[] = []
+    const CONCURRENCY = 4
+    for (let i = 0; i < activeCrewSuppliers.length; i += CONCURRENCY) {
+      if (signal?.aborted) break
+      const batch = activeCrewSuppliers.slice(i, i + CONCURRENCY)
+      const pages = await Promise.all(
+        batch.map(s =>
+          listAllCatalogPages(
+            (page, size, sig) => listCrewTeams({ supplierId: s.id, page, size, signal: sig }),
+            { pageSize: 50, maxPages: 20, signal, codePrefix: 'CRUISE_CREW_TEAMS', entityLabel: 'đội thuê ngoài' },
+          ),
+        ),
+      )
+      for (const list of pages) {
+        for (const t of list) {
+          if (t.status !== 'APPROVED') continue
+          out.push({
+            id: t.id,
+            contractId: t.contractId,
+            code: t.code,
+            name: t.name,
+            teamType: t.teamType,
+            headcount: t.headcount,
+            pricePerDayVnd: t.pricePerDayVnd,
+          })
+        }
+      }
+    }
+    return out
   }, [])
 
   return (

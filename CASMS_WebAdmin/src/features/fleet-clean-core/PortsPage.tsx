@@ -1,12 +1,13 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useSearchParams } from 'react-router'
 import {
   Button,
   DataTable,
   Empty,
   EntityIdentity,
   Field,
+  HrPagination,
   ListFilters,
-  ListFooter,
   Loading,
   Modal,
   Notice,
@@ -25,6 +26,21 @@ import {
 } from './fleet-api'
 import styles from './FleetWorkspace.module.css'
 
+const PAGE_SIZE_OPTIONS = [20, 50] as const
+const DEST_PAGE_SIZE = 20
+
+function parsePageParam(raw: string | null): number {
+  if (!raw || !/^\d+$/.test(raw.trim())) return 0
+  const n = Number(raw.trim())
+  return Number.isSafeInteger(n) && n >= 1 ? n - 1 : 0
+}
+
+function parseSizeParam(raw: string | null): number {
+  if (!raw || !/^\d+$/.test(raw.trim())) return 20
+  const n = Number(raw.trim())
+  return (PAGE_SIZE_OPTIONS as readonly number[]).includes(n) ? n : 20
+}
+
 function formatPortCountry(code: string): string {
   const normalized = code.trim().toUpperCase()
   if (normalized === 'VN') return 'Việt Nam'
@@ -32,23 +48,55 @@ function formatPortCountry(code: string): string {
 }
 
 export function PortsPage({ canManage = false }: { canManage?: boolean }) {
-  const PAGE_SIZE = 20
-  const [draftQuery, setDraftQuery] = useState('')
-  const [appliedQuery, setAppliedQuery] = useState('')
-  const [page, setPage] = useState(0)
+  const [searchParams, setSearchParams] = useSearchParams()
+  const appliedQuery = (searchParams.get('q') ?? '').trim()
+  const page = parsePageParam(searchParams.get('page'))
+  const pageSize = parseSizeParam(searchParams.get('size'))
+
+  const [draftQuery, setDraftQuery] = useState(appliedQuery)
+  const prevAppliedRef = useRef(appliedQuery)
+  useEffect(() => {
+    if (prevAppliedRef.current !== appliedQuery) {
+      prevAppliedRef.current = appliedQuery
+      setDraftQuery(appliedQuery)
+    }
+  }, [appliedQuery])
+
   const [reloadTick, setReloadTick] = useState(0)
-  const listKey = `${appliedQuery}|${page}|${reloadTick}`
+  const listKey = `${appliedQuery}|${page}|${pageSize}|${reloadTick}`
+  const listSeqRef = useRef(0)
 
   const [portsPage, setPortsPage] = useState<FleetPage<FleetPort> | null>(null)
   const [settledKey, setSettledKey] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<string | null>(null)
 
+  // Selected port & independent paginated destinations state (Task 01.2, 03.1, 06) — keyed for zero stale frames
   const [selectedPort, setSelectedPort] = useState<FleetPort | null>(null)
-  const [destinations, setDestinations] = useState<readonly FleetDestination[]>([])
-  const [destPortId, setDestPortId] = useState<string | null>(null)
-  const [destError, setDestError] = useState<string | null>(null)
+  const [destDraftQuery, setDestDraftQuery] = useState('')
+  const [destAppliedQuery, setDestAppliedQuery] = useState('')
+  const [destPageIdx, setDestPageIdx] = useState(0)
+  const [destTick, setDestTick] = useState(0)
   const destSeqRef = useRef(0)
+
+  const destReqKey = selectedPort
+    ? `${selectedPort.id}|${destAppliedQuery}|${destPageIdx}|${destTick}|${reloadTick}`
+    : ''
+  const [destState, setDestState] = useState<{
+    key: string
+    portId: string | null
+    page: FleetPage<FleetDestination> | null
+    error: string | null
+  }>({
+    key: '',
+    portId: null,
+    page: null,
+    error: null,
+  })
+  const destLoading = Boolean(destReqKey && destState.key !== destReqKey)
+  const destinationsPage = destState.key === destReqKey ? destState.page : null
+  const destPortId = destState.key === destReqKey ? destState.portId : null
+  const destError = destState.key === destReqKey ? destState.error : null
 
   const [modal, setModal] = useState<'port' | 'destination' | null>(null)
   const [code, setCode] = useState('')
@@ -56,64 +104,121 @@ export function PortsPage({ canManage = false }: { canManage?: boolean }) {
   const [countryOrDetails, setCountryOrDetails] = useState('VN')
   const [formError, setFormError] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
+  const savingRef = useRef(false)
 
   const loading = settledKey !== listKey
-  const destLoading = Boolean(selectedPort && destPortId !== selectedPort.id && !destError)
+
+  function updatePortsUrl(nextQ: string, nextPage: number, nextSize: number = pageSize) {
+    const next = new URLSearchParams()
+    const trimmed = nextQ.trim()
+    if (trimmed) next.set('q', trimmed)
+    if (nextPage > 0) next.set('page', String(nextPage + 1))
+    if (nextSize !== 20) next.set('size', String(nextSize))
+    setSearchParams(next, { replace: false })
+  }
 
   useEffect(() => {
     const controller = new AbortController()
-    listPorts({ q: appliedQuery, page, size: PAGE_SIZE, signal: controller.signal })
+    const seq = ++listSeqRef.current
+    listPorts({ q: appliedQuery, page, size: pageSize, signal: controller.signal })
       .then(res => {
-        if (!controller.signal.aborted) {
-          setPortsPage(res)
-          setError(null)
-          setSettledKey(listKey)
-        }
+        if (controller.signal.aborted || seq !== listSeqRef.current) return
+        setPortsPage(res)
+        setError(null)
+        setSettledKey(listKey)
       })
       .catch(err => {
-        if (controller.signal.aborted) return
+        if (controller.signal.aborted || seq !== listSeqRef.current) return
         if (err instanceof CleanCoreApiError && err.kind === 'abort') return
+        setPortsPage(null)
         setError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải danh mục cảng.')
         setSettledKey(listKey)
       })
     return () => controller.abort()
-  }, [appliedQuery, page, listKey])
+  }, [appliedQuery, page, pageSize, listKey])
 
   useEffect(() => {
-    if (!selectedPort) return
+    if (!selectedPort || !destReqKey) {
+      return
+    }
     const currentPortId = selectedPort.id
     const seq = ++destSeqRef.current
     const controller = new AbortController()
-    listPortDestinations({ portId: currentPortId, signal: controller.signal })
+    listPortDestinations({
+      portId: currentPortId,
+      q: destAppliedQuery,
+      page: destPageIdx,
+      size: DEST_PAGE_SIZE,
+      signal: controller.signal,
+    })
       .then(res => {
         if (controller.signal.aborted || seq !== destSeqRef.current) return
-        setDestinations(res.items)
-        setDestPortId(currentPortId)
-        setDestError(null)
+        setDestState({ key: destReqKey, portId: currentPortId, page: res, error: null })
       })
       .catch(err => {
         if (controller.signal.aborted || seq !== destSeqRef.current) return
         if (err instanceof CleanCoreApiError && err.kind === 'abort') return
-        setDestinations([])
-        setDestPortId(currentPortId)
-        setDestError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải danh sách điểm đến.')
+        setDestState({
+          key: destReqKey,
+          portId: currentPortId,
+          page: null,
+          error: err instanceof CleanCoreApiError ? err.message : 'Không thể tải danh sách điểm đến.',
+        })
       })
     return () => controller.abort()
-  }, [selectedPort, reloadTick])
+  }, [selectedPort, destAppliedQuery, destPageIdx, destReqKey])
+
+  function handlePortSearchSubmit(e: FormEvent) {
+    e.preventDefault()
+    const trimmed = draftQuery.trim()
+    if (!trimmed && !appliedQuery) {
+      setDraftQuery('')
+      return
+    }
+    setDraftQuery(trimmed)
+    updatePortsUrl(trimmed, 0, pageSize)
+  }
+
+  function handleResetPorts() {
+    setDraftQuery('')
+    updatePortsUrl('', 0, 20)
+  }
+
+  function handleDestSearchSubmit(e: FormEvent) {
+    e.preventDefault()
+    const trimmed = destDraftQuery.trim()
+    if (!trimmed && !destAppliedQuery) {
+      setDestDraftQuery('')
+      return
+    }
+    setDestDraftQuery(trimmed)
+    setDestAppliedQuery(trimmed)
+    setDestPageIdx(0)
+  }
+
+  function handleResetDestinations() {
+    setDestDraftQuery('')
+    setDestAppliedQuery('')
+    setDestPageIdx(0)
+  }
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
-    if (saving) return
+    if (savingRef.current) return
     if (!code.trim() || !name.trim()) {
       setFormError('Vui lòng nhập đầy đủ mã và tên.')
       return
     }
+    savingRef.current = true
     setSaving(true)
     setFormError(null)
     try {
       if (modal === 'port') {
         const created = await createPort({ code, name, countryCode: countryOrDetails || 'VN' })
         setSelectedPort(created)
+        setDestDraftQuery('')
+        setDestAppliedQuery('')
+        setDestPageIdx(0)
         setFeedback(`Đã tạo cảng ${created.name} (${created.code}).`)
       } else if (modal === 'destination' && selectedPort) {
         const created = await createPortDestination({
@@ -129,9 +234,12 @@ export function PortsPage({ canManage = false }: { canManage?: boolean }) {
     } catch (err) {
       setFormError(err instanceof CleanCoreApiError ? err.message : 'Không thể lưu dữ liệu.')
     } finally {
+      savingRef.current = false
       setSaving(false)
     }
   }
+
+  const destReady = Boolean(selectedPort && destPortId === selectedPort.id && !destLoading && !destError)
 
   return (
     <div className={styles.stack}>
@@ -164,37 +272,25 @@ export function PortsPage({ canManage = false }: { canManage?: boolean }) {
         <Panel title={`Danh mục cảng${portsPage ? ` (${portsPage.total})` : ''}`}>
           <ListFilters
             label="Tìm cảng"
-            onSubmit={e => {
-              e.preventDefault()
-              setAppliedQuery(draftQuery.trim())
-              setPage(0)
-            }}
+            onSubmit={handlePortSearchSubmit}
             actions={
               <div className={styles.actionRow}>
                 <Button type="submit" tone="secondary" autoWidth>
                   Tìm kiếm
                 </Button>
-                {(draftQuery || appliedQuery || page > 0) && (
-                  <Button
-                    type="button"
-                    tone="text"
-                    autoWidth
-                    onClick={() => {
-                      setDraftQuery('')
-                      setAppliedQuery('')
-                      setPage(0)
-                    }}
-                  >
+                {(draftQuery || appliedQuery || page > 0 || pageSize !== 20) && (
+                  <Button type="button" tone="text" autoWidth onClick={handleResetPorts}>
                     Đặt lại
                   </Button>
                 )}
               </div>
             }
           >
-            <Field htmlFor="ports-search" label="Tìm theo tên hoặc mã cảng">
+            <Field htmlFor="ports-search" label="Tên hoặc mã cảng">
               <input
                 id="ports-search"
                 type="search"
+                maxLength={100}
                 placeholder="Nhập tên hoặc mã cảng…"
                 value={draftQuery}
                 onChange={e => setDraftQuery(e.target.value)}
@@ -202,16 +298,32 @@ export function PortsPage({ canManage = false }: { canManage?: boolean }) {
             </Field>
           </ListFilters>
 
-          {error && <Notice tone="error" title="Không thể tải danh mục cảng">{error}</Notice>}
-          {loading && !portsPage && <Loading label="Đang tải danh mục cảng…" />}
-          {!loading && !error && portsPage && portsPage.items.length === 0 && <Empty title="Chưa có cảng nào" />}
-
-          {portsPage && portsPage.items.length > 0 && (() => {
-            const totalPages = Math.max(1, Math.ceil(portsPage.total / PAGE_SIZE))
-            const startIdx = page * PAGE_SIZE + 1
-            const endIdx = Math.min(page * PAGE_SIZE + portsPage.items.length, portsPage.total)
-            return (
-              <>
+          {error ? (
+            <Notice tone="error" title="Không thể tải danh mục cảng">
+              <div>{error}</div>
+              <div style={{ marginTop: 8 }}>
+                <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setReloadTick(t => t + 1)}>
+                  Thử lại
+                </Button>
+              </div>
+            </Notice>
+          ) : loading && !portsPage ? (
+            <Loading label="Đang tải danh mục cảng…" />
+          ) : portsPage && portsPage.items.length === 0 ? (
+            appliedQuery ? (
+              <Empty title="Không tìm thấy cảng phù hợp.">
+                <div style={{ marginTop: 8 }}>
+                  <Button type="button" tone="secondary" size="compact" autoWidth onClick={handleResetPorts}>
+                    Đặt lại bộ lọc
+                  </Button>
+                </div>
+              </Empty>
+            ) : (
+              <Empty title="Chưa có cảng nào." />
+            )
+          ) : portsPage ? (
+            <>
+              <div className={styles.desktopTable}>
                 <DataTable label="Danh mục cảng" headers={['Cảng', 'Quốc gia', '']}>
                   {portsPage.items.map(port => (
                     <tr key={port.id}>
@@ -228,9 +340,9 @@ export function PortsPage({ canManage = false }: { canManage?: boolean }) {
                             autoWidth
                             onClick={() => {
                               if (selectedPort?.id !== port.id) {
-                                setDestinations([])
-                                setDestPortId(null)
-                                setDestError(null)
+                                setDestDraftQuery('')
+                                setDestAppliedQuery('')
+                                setDestPageIdx(0)
                                 setSelectedPort(port)
                               }
                             }}
@@ -242,18 +354,56 @@ export function PortsPage({ canManage = false }: { canManage?: boolean }) {
                     </tr>
                   ))}
                 </DataTable>
-                <ListFooter summary={<>Hiển thị {startIdx}–{endIdx} / {portsPage.total} cảng</>}>
-                  <Button type="button" tone="secondary" size="compact" autoWidth disabled={page === 0 || loading} onClick={() => setPage(p => Math.max(0, p - 1))}>Trang trước</Button>
-                  <span>Trang {page + 1} / {totalPages}</span>
-                  <Button type="button" tone="secondary" size="compact" autoWidth disabled={page + 1 >= totalPages || loading} onClick={() => setPage(p => p + 1)}>Trang sau</Button>
-                </ListFooter>
-              </>
-            )
-          })()}
+              </div>
+
+              <div className={styles.mobileList} aria-label="Danh mục cảng">
+                {portsPage.items.map(port => (
+                  <article key={port.id} className={styles.mobileCard}>
+                    <div className={styles.mobileCardTop}>
+                      <EntityIdentity name={port.name} code={port.code} />
+                      <span>{formatPortCountry(port.countryCode)}</span>
+                    </div>
+                    <div className={styles.mobileCardActions}>
+                      <Button
+                        type="button"
+                        tone={selectedPort?.id === port.id ? 'primary' : 'secondary'}
+                        size="compact"
+                        autoWidth
+                        onClick={() => {
+                          if (selectedPort?.id !== port.id) {
+                            setDestDraftQuery('')
+                            setDestAppliedQuery('')
+                            setDestPageIdx(0)
+                            setSelectedPort(port)
+                          }
+                        }}
+                      >
+                        {selectedPort?.id === port.id ? 'Đang xem' : 'Điểm đến'}
+                      </Button>
+                    </div>
+                  </article>
+                ))}
+              </div>
+              <HrPagination
+                page={page + 1}
+                pageSize={pageSize}
+                totalItems={portsPage.total}
+                pageSizeOptions={PAGE_SIZE_OPTIONS}
+                itemLabel="cảng"
+                ariaLabel="Phân trang danh mục cảng"
+                onPageChange={next1Based => updatePortsUrl(appliedQuery, Math.max(0, next1Based - 1), pageSize)}
+                onPageSizeChange={nextSize => updatePortsUrl(appliedQuery, 0, nextSize)}
+              />
+            </>
+          ) : null}
         </Panel>
 
         <Panel
-          title={selectedPort ? `Điểm đến thuộc ${selectedPort.name} (${selectedPort.code})` : 'Điểm đến bờ'}
+          title={
+            selectedPort
+              ? `Điểm đến thuộc ${selectedPort.name} (${selectedPort.code})${destinationsPage && destReady ? ` · ${destinationsPage.total}` : ''}`
+              : 'Điểm đến bờ'
+          }
           actions={
             canManage && selectedPort ? (
               <Button
@@ -275,24 +425,92 @@ export function PortsPage({ canManage = false }: { canManage?: boolean }) {
           }
         >
           {!selectedPort ? (
-            <Empty title="Chọn một cảng để xem danh sách điểm đến bờ" />
-          ) : destError ? (
-            <Notice tone="error" title="Không thể tải điểm đến">{destError}</Notice>
-          ) : destLoading ? (
-            <Loading label={`Đang tải điểm đến thuộc ${selectedPort.name}…`} />
-          ) : destinations.length === 0 ? (
-            <Empty title="Cảng này chưa có điểm đến bờ nào" />
+            <Empty title="Chọn một cảng để xem các điểm đến trực thuộc." />
           ) : (
-            <DataTable label="Điểm đến bờ" headers={['Điểm đến', 'Mô tả']}>
-              {destinations.map(dest => (
-                <tr key={dest.id}>
-                  <td className={styles.nowrap}>
-                    <EntityIdentity name={dest.name} code={dest.code} />
-                  </td>
-                  <td>{dest.details ?? '—'}</td>
-                </tr>
-              ))}
-            </DataTable>
+            <div className={styles.stack}>
+              <ListFilters
+                label="Tìm điểm đến bờ"
+                onSubmit={handleDestSearchSubmit}
+                actions={
+                  <div className={styles.actionRow}>
+                    <Button type="submit" tone="secondary" autoWidth>
+                      Tìm kiếm
+                    </Button>
+                    {(destDraftQuery || destAppliedQuery || destPageIdx > 0) && (
+                      <Button type="button" tone="text" autoWidth onClick={handleResetDestinations}>
+                        Đặt lại
+                      </Button>
+                    )}
+                  </div>
+                }
+              >
+                <Field htmlFor="dest-search" label="Tên điểm đến">
+                  <input
+                    id="dest-search"
+                    type="search"
+                    placeholder="Nhập tên điểm đến…"
+                    value={destDraftQuery}
+                    onChange={e => setDestDraftQuery(e.target.value)}
+                  />
+                </Field>
+              </ListFilters>
+
+              {destError ? (
+                <Notice tone="error" title="Không thể tải danh sách điểm đến.">
+                  <div>{destError}</div>
+                  <div style={{ marginTop: 8 }}>
+                    <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setDestTick(t => t + 1)}>
+                      Thử lại
+                    </Button>
+                  </div>
+                </Notice>
+              ) : destLoading || !destReady ? (
+                <Loading label={`Đang tải điểm đến thuộc ${selectedPort.name}…`} />
+              ) : !destinationsPage || destinationsPage.items.length === 0 ? (
+                destAppliedQuery ? (
+                  <Empty title="Không tìm thấy điểm đến phù hợp.">
+                    <div style={{ marginTop: 8 }}>
+                      <Button type="button" tone="secondary" size="compact" autoWidth onClick={handleResetDestinations}>
+                        Đặt lại bộ lọc
+                      </Button>
+                    </div>
+                  </Empty>
+                ) : (
+                  <Empty title="Chưa có điểm đến tại cảng này." />
+                )
+              ) : (
+                <>
+                  <div className={styles.desktopTable}>
+                    <DataTable label="Điểm đến bờ" headers={['Điểm đến', 'Mô tả']}>
+                      {destinationsPage.items.map(dest => (
+                        <tr key={dest.id}>
+                          <td className={styles.nowrap}>
+                            <EntityIdentity name={dest.name} code={dest.code} />
+                          </td>
+                          <td>{dest.details ?? '—'}</td>
+                        </tr>
+                      ))}
+                    </DataTable>
+                  </div>
+                  <div className={styles.mobileList} aria-label="Điểm đến bờ">
+                    {destinationsPage.items.map(dest => (
+                      <article key={dest.id} className={styles.mobileCard}>
+                        <EntityIdentity name={dest.name} code={dest.code} />
+                        {dest.details && <div className={styles.mobileCardMeta}>{dest.details}</div>}
+                      </article>
+                    ))}
+                  </div>
+                  <HrPagination
+                    page={destPageIdx + 1}
+                    pageSize={DEST_PAGE_SIZE}
+                    totalItems={destinationsPage.total}
+                    itemLabel="điểm đến"
+                    ariaLabel="Phân trang điểm đến bờ"
+                    onPageChange={next1Based => setDestPageIdx(Math.max(0, next1Based - 1))}
+                  />
+                </>
+              )}
+            </div>
           )}
         </Panel>
       </div>

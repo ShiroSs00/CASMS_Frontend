@@ -6,6 +6,7 @@ export { FormErrorSummary } from './AdminUI'
 
 export { BrandLogo } from './BrandLogo'
 export { ListFilters, ListFooter } from './ListControls'
+export { HrPagination } from './HrPagination'
 export { PermissionLink } from './PermissionLink'
 export { CollectionSummary } from './CollectionSummary'
 export { FormSection } from './FormSection'

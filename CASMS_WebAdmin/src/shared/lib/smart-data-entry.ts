@@ -103,6 +103,21 @@ export function formatVnDateOnly(isoOrDate: string | null | undefined): string {
 }
 
 /**
+ * Returns today's canonical LocalDate (`YYYY-MM-DD`) in Asia/Ho_Chi_Minh (+07:00).
+ * Never uses UTC `toISOString().slice(0, 10)` which drifts to yesterday between 00:00 and 06:59 ICT.
+ */
+export function todayVnLocalDate(now: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(now)
+  const get = (t: string) => parts.find(p => p.type === t)?.value ?? ''
+  return `${get('year')}-${get('month')}-${get('day')}`
+}
+
+/**
  * Adds durationMinutes to a VN wall-clock datetime-local string (`YYYY-MM-DDTHH:mm`),
  * returning the resulting VN wall-clock string safely across midnight, month-end, and leap years.
  */
