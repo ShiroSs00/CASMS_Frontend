@@ -1,2 +1,2 @@
-import { PassengerItineraryScreen } from '@/features/itinerary/PassengerItineraryScreen';
-export default function ItineraryRoute() { return <PassengerItineraryScreen />; }
+import { CleanCoreItineraryScreen } from '@/features/passenger-clean-core/PassengerCleanCoreScreens';
+export default function PassengerItineraryRoute() { return <CleanCoreItineraryScreen />; }

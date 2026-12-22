@@ -1,2 +1,2 @@
-import { PassengerHomeScreen } from '@/features/home/PassengerHomeScreen';
-export default function PassengerHomeRoute() { return <PassengerHomeScreen />; }
+import { CleanCoreHomeScreen } from '@/features/passenger-clean-core/PassengerCleanCoreScreens';
+export default function PassengerHomeRoute() { return <CleanCoreHomeScreen />; }

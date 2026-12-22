@@ -10,7 +10,7 @@ import { MaterialIcon } from './MaterialIcon';
 import { type PassengerTab } from './PassengerNavigation';
 export type { PassengerTab } from './PassengerNavigation';
 
-const titles: Record<PassengerTab, string> = { home: 'OceVie', itinerary: 'Lịch trình', services: 'Dịch vụ', notifications: 'Thông báo', account: 'Tài khoản' };
+const titles: Record<PassengerTab, string> = { home: 'OceVie', itinerary: 'Lịch trình', services: 'Dịch vụ', account: 'Tài khoản' };
 
 export function PassengerScaffold({ children, selected = 'home', title, detail = false }: {
   children: ReactNode; selected?: PassengerTab; title?: string; detail?: boolean;

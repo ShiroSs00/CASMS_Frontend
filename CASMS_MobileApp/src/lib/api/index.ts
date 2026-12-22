@@ -1,8 +1,16 @@
 import { ApiError, createApiClient, resolveApiUrl } from './api-client';
 
-function readApiConfiguration(): { url: string; error: null } | { url: null; error: ApiError } {
+function isProductionRuntime(): boolean {
+  if (typeof __DEV__ === 'boolean') return !__DEV__;
+  return process.env.NODE_ENV === 'production';
+}
+
+export function readApiConfiguration(
+  configured = process.env.EXPO_PUBLIC_API_URL,
+  production = isProductionRuntime(),
+): { url: string; error: null } | { url: null; error: ApiError } {
   try {
-    return { url: resolveApiUrl(process.env.EXPO_PUBLIC_API_URL), error: null };
+    return { url: resolveApiUrl(configured, production), error: null };
   } catch (error) {
     if (!(error instanceof ApiError)) throw error;
     return { url: null, error };

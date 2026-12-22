@@ -1,2 +1,2 @@
-import { PassengerAccountScreen } from '@/features/auth/PassengerAccountScreen';
-export default function AccountRoute() { return <PassengerAccountScreen />; }
+import { CleanCoreAccountScreen } from '@/features/passenger-clean-core/PassengerCleanCoreScreens';
+export default function PassengerAccountRoute() { return <CleanCoreAccountScreen />; }

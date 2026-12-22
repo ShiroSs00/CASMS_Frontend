@@ -1,3 +1,4 @@
+import type { Href } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useRef, useState } from 'react';
@@ -21,7 +22,7 @@ import { appEntryTokens as entry, contentLayout } from '@/constants/ocevie';
 import { usePassengerNavigation } from '@/hooks/use-passenger-navigation';
 
 import { mapLoginError, validateLogin, type LoginCredentials, type LoginStatus } from './login-model';
-import { authActions } from './session-store';
+import { authActions, useAuth } from './session-store';
 
 export function PassengerLoginScreen({
   initialStatus = 'default',
@@ -31,6 +32,8 @@ export function PassengerLoginScreen({
   signIn?: (credentials: LoginCredentials) => Promise<void>;
 }) {
   const nav = usePassengerNavigation();
+  const logoutNotice = useAuth(state => state.logoutNotice);
+  const [retryingLogout, setRetryingLogout] = useState(false);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [touched, setTouched] = useState({ username: false, password: false });
@@ -81,7 +84,7 @@ export function PassengerLoginScreen({
     }
   }
 
-  const message = apiMessage ?? (
+  const message = apiMessage ?? logoutNotice?.message ?? (
     status === 'expired'
       ? 'Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.'
       : status === 'offline'
@@ -91,7 +94,7 @@ export function PassengerLoginScreen({
           : undefined
   );
 
-  const isErrorNotice = status === 'error';
+  const isErrorNotice = status === 'error' || logoutNotice?.kind === 'both-failed';
 
   return (
     <SafeAreaView
@@ -128,6 +131,18 @@ export function PassengerLoginScreen({
                   style={[styles.noticeText, isErrorNotice && styles.errorNoticeText]}>
                   {message}
                 </Text>
+                {logoutNotice && (
+                  <PassengerButton
+                    label="Thử xóa lại dữ liệu phiên"
+                    variant="text"
+                    loading={retryingLogout}
+                    disabled={busy || retryingLogout}
+                    onPress={() => {
+                      setRetryingLogout(true);
+                      void authActions.retryLogoutPersistence().finally(() => setRetryingLogout(false));
+                    }}
+                  />
+                )}
               </View>
             )}
             <View style={styles.form}>
@@ -170,6 +185,12 @@ export function PassengerLoginScreen({
               />
             </View>
             <View style={styles.footer}>
+              <PassengerButton
+                label="Chế độ thiết bị POS"
+                variant="secondary"
+                disabled={busy}
+                onPress={() => { nav.openDetail('/pos-device' as Href); }}
+              />
               <PassengerButton
                 label="Hỗ trợ đăng nhập"
                 variant="text"

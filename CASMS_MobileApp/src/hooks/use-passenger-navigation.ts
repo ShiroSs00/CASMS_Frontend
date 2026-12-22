@@ -2,11 +2,11 @@ import { router, useGlobalSearchParams, usePathname, type Href } from 'expo-rout
 import { useCallback, useEffect, useRef } from 'react';
 
 import { useAuth } from '@/features/auth/session-store';
-import { useVoyageSelection } from '@/features/passenger-actions/voyage-selection';
+import { useSelectedTrip } from '@/features/passenger-clean-core/passenger-trip-store';
 
-export type PassengerTabHref = '/home' | '/itinerary' | '/services' | '/notifications' | '/account';
+export type PassengerTabHref = '/home' | '/itinerary' | '/services' | '/account';
 
-const PASSENGER_TAB_ROUTES = new Set<string>(['/home', '/itinerary', '/services', '/notifications', '/account']);
+const PASSENGER_TAB_ROUTES = new Set<string>(['/home', '/itinerary', '/services', '/account']);
 
 /** Safety fallback timeout if a navigation call is a no-op or rejected silently by the native stack. */
 const FALLBACK_UNLOCK_MS = 650;
@@ -86,10 +86,10 @@ export function usePassengerNavigationLifecycle() {
   const params = useGlobalSearchParams();
   const owner = useAuth(state => state.session?.user.id ?? '');
   const signedInAt = useAuth(state => state.session?.signedInAt ?? 0);
-  const activationSeq = useVoyageSelection(state => state.selection?.activationSeq ?? 0);
+  const selectionSeq = useSelectedTrip(state => state.selectionSeq);
 
   const locationKey = `${pathname}${normalizeParams(params as Record<string, unknown>)}`;
-  const scopeKey = `${owner}:${signedInAt}:${activationSeq}`;
+  const scopeKey = `${owner}:${signedInAt}:${selectionSeq}`;
 
   useEffect(() => {
     if (lastKnownLocation && lastKnownLocation !== locationKey) {
@@ -123,10 +123,10 @@ export function usePassengerNavigation() {
   const authenticated = useAuth(state => state.status === 'authenticated');
   const owner = useAuth(state => state.session?.user.id ?? '');
   const signedInAt = useAuth(state => state.session?.signedInAt ?? 0);
-  const activationSeq = useVoyageSelection(state => state.selection?.activationSeq ?? 0);
+  const selectionSeq = useSelectedTrip(state => state.selectionSeq);
 
   const locationKey = `${pathname}${normalizeParams(params as Record<string, unknown>)}`;
-  const scopeKey = `${owner}:${signedInAt}:${activationSeq}`;
+  const scopeKey = `${owner}:${signedInAt}:${selectionSeq}`;
   const mountedRef = useRef(true);
 
   useEffect(() => {

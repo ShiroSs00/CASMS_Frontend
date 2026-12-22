@@ -1,3 +1,5 @@
-import { PassengerBookingsScreen } from '@/features/passenger-actions/PassengerBookingScreens';
-import { AccountBoundScreen } from '@/features/passenger-actions/AccountBoundScreen';
-export default function BookingsRoute() { return <AccountBoundScreen component={PassengerBookingsScreen} />; }
+import { VerifiedPassengerGuard } from '@/features/auth/VerifiedPassengerGuard';
+import { CleanCoreBookingsListScreen } from '@/features/passenger-clean-core/PassengerCleanCoreScreens';
+export default function PassengerBookingsRoute() {
+  return <VerifiedPassengerGuard><CleanCoreBookingsListScreen /></VerifiedPassengerGuard>;
+}

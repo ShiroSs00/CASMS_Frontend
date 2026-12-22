@@ -16,7 +16,7 @@ export async function readSection<T>(request: Promise<T>, label: string) {
   }
 }
 export type RequestOptions = { method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; body?: unknown; query?: Record<string, string | number | undefined>; signal?: AbortSignal; authenticated?: boolean; posSession?: string; idempotencyKey?: string };
-export function resolveApiUrl(configured: string | undefined) {
+export function resolveApiUrl(configured: string | undefined, requireHttps = false) {
   const value = configured?.trim();
   if (!value) throw new ApiError('Chưa cấu hình địa chỉ máy chủ (EXPO_PUBLIC_API_URL).', 0, 'API_CONFIGURATION');
   const invalid = () => new ApiError('Địa chỉ máy chủ (EXPO_PUBLIC_API_URL) phải là URL HTTP hoặc HTTPS hợp lệ.', 0, 'API_CONFIGURATION');
@@ -24,6 +24,9 @@ export function resolveApiUrl(configured: string | undefined) {
   let url: URL;
   try { url = new URL(value); } catch { throw invalid(); }
   if (url.username || url.password) throw invalid();
+  if (requireHttps && url.protocol !== 'https:') {
+    throw new ApiError('Địa chỉ máy chủ production bắt buộc sử dụng HTTPS.', 0, 'API_CONFIGURATION');
+  }
   const prefix = url.pathname.replace(/\/+$/, '').replace(/(?:\/api)+$/i, '');
   return `${url.origin}${prefix}/api`;
 }
@@ -58,8 +61,8 @@ export function createApiClient(config: { baseUrl: () => string; fetch?: typeof 
       const token = options.authenticated === false ? null : accessToken;
       const generation = tokenGeneration;
       const posPath = path.startsWith('/pos/');
-      if (options.posSession && (!posPath || !token)) {
-        throw new ApiError('Cần xác thực nhân viên cho phiên POS.', 401);
+      if (options.posSession) {
+        throw new ApiError('Cần xác thực thiết bị cho phiên POS.', 401);
       }
       const controller = new AbortController();
       const abort = () => controller.abort();
@@ -71,12 +74,12 @@ export function createApiClient(config: { baseUrl: () => string; fetch?: typeof 
         const headers: Record<string, string> = { Accept: 'application/json' };
         if (options.body !== undefined) headers['Content-Type'] = 'application/json';
         if (token) headers.Authorization = `Bearer ${token}`;
-        if (options.posSession) headers['X-POS-Session'] = options.posSession;
         if (options.idempotencyKey) {
           if (!/^[A-Za-z0-9._:-]{1,100}$/.test(options.idempotencyKey)) throw new ApiError('Mã thao tác không hợp lệ.', 422);
           headers['Idempotency-Key'] = options.idempotencyKey;
         }
-        const response = await (config.fetch ?? fetch)(`${config.baseUrl()}${path}${query.size ? `?${query}` : ''}`, { method: options.method ?? 'GET', headers, body: options.body === undefined ? undefined : JSON.stringify(options.body), signal: controller.signal });
+        const normalizedPath = path.startsWith('/') ? path : `/${path}`;
+        const response = await (config.fetch ?? fetch)(`${config.baseUrl()}${normalizedPath}${query.size ? `?${query}` : ''}`, { method: options.method ?? 'GET', headers, body: options.body === undefined ? undefined : JSON.stringify(options.body), signal: controller.signal });
         throwIfAborted(options.signal);
         if (response.status === 204 || response.status === 205) return undefined as T;
         let payload: unknown;

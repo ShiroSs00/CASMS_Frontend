@@ -1,3 +1,9 @@
-import { PassengerServiceRequestsScreen } from '@/features/passenger-actions/PassengerServiceRequestsScreen';
-import { AccountBoundScreen } from '@/features/passenger-actions/AccountBoundScreen';
-export default function ServiceRequestsRoute() { return <AccountBoundScreen component={PassengerServiceRequestsScreen} />; }
+import { VerifiedPassengerGuard } from '@/features/auth/VerifiedPassengerGuard';
+import { CleanCoreServicesWorkspace } from '@/features/passenger-clean-core/PassengerServicesWorkspace';
+export default function PassengerServicesStandaloneRoute() {
+  return (
+    <VerifiedPassengerGuard>
+      <CleanCoreServicesWorkspace initialFilter="SERVICE" title="Dịch vụ trên tàu" />
+    </VerifiedPassengerGuard>
+  );
+}
