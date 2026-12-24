@@ -14,7 +14,7 @@
     "dev:clean-core": "vite --mode backend-clean-core --port 5173 --strictPort",
     "build": "tsc -b && vite build --mode backend-clean-core",
     "build:clean-core": "npm run build",
-    "test:clean-core": "node --test ./tests/clean-core-runtime.test.mjs && node --test ./tests/clean-core-foundation.test.mjs ./tests/clean-core-sc-fe-r1.test.mjs",
+    "test:clean-core": "node --test ./tests/clean-core-runtime.test.mjs && node --test ./tests/clean-core-foundation.test.mjs ./tests/clean-core-sc-fe-r1.test.mjs ./tests/clean-core-p04-public-catalog.test.mjs ./tests/clean-core-p04-selection-checkout.test.mjs ./tests/clean-core-p04-booking-payment.test.mjs ./tests/clean-core-p04-passenger-workspace.test.mjs",
     "typecheck": "tsc -b",
     "lint": "eslint . --max-warnings 0",
     "test:production-api": "node --test ./tests/production-api.test.mjs",

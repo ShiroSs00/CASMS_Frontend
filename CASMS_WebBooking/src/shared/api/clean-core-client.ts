@@ -22,18 +22,45 @@ const ALLOWED_HEADER_NAMES = new Set(['idempotency-key', 'accept'])
 
 const UUID_SEG = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
 
-// Extensible per batch; CC-FE-01 IAM + SC-FE-R1 FE-09 P04 Public Catalog & Quote paths.
+// Extensible per batch; P04 WebBooking Clean Core explicit allowlist (zero wildcards, zero internal paths).
 const APPROVED_JSON_PATHS: readonly RegExp[] = [
+  // Auth & Passenger Identity
   /^\/auth\/register$/,
   /^\/auth\/login$/,
   /^\/auth\/activate$/,
   /^\/auth\/me$/,
+  /^\/auth\/register-phone$/,
+  /^\/auth\/activate-passenger$/,
+  /^\/auth\/activate-passenger\/resend$/,
+  /^\/auth\/forgot-password$/,
+  /^\/auth\/reset-password$/,
+  /^\/auth\/change-password$/,
+  // Public Cruise Discovery, Detail, Availability & Quote
   /^\/public\/cruises$/,
   new RegExp(`^/public/cruises/${UUID_SEG}$`, 'i'),
+  new RegExp(`^/public/cruises/${UUID_SEG}/available-cabins$`, 'i'),
   new RegExp(`^/public/cruises/${UUID_SEG}/quote$`, 'i'),
+  // Passenger Bookings Lifecycle
   /^\/bookings$/,
   /^\/bookings\/me$/,
   new RegExp(`^/bookings/${UUID_SEG}$`, 'i'),
+  new RegExp(`^/bookings/${UUID_SEG}/cancel$`, 'i'),
+  new RegExp(`^/bookings/${UUID_SEG}/entitlements$`, 'i'),
+  new RegExp(`^/bookings/${UUID_SEG}/provisioning-status$`, 'i'),
+  new RegExp(`^/bookings/${UUID_SEG}/passengers/${UUID_SEG}/qr$`, 'i'),
+  new RegExp(`^/bookings/${UUID_SEG}/passengers/${UUID_SEG}/qr/revoke$`, 'i'),
+  // Passenger Personal Workspace & Claims
+  /^\/passenger\/me\/home$/,
+  /^\/passenger\/me\/profile$/,
+  /^\/passenger\/me\/trips$/,
+  new RegExp(`^/passenger/me/trips/${UUID_SEG}$`, 'i'),
+  new RegExp(`^/passenger/me/trips/${UUID_SEG}/ship-map$`, 'i'),
+  /^\/passenger\/me\/claims\/request$/,
+  /^\/passenger\/me\/claims\/verify$/,
+]
+
+const APPROVED_BINARY_PATHS: readonly RegExp[] = [
+  new RegExp(`^/passenger/me/trips/${UUID_SEG}/ship-map/asset$`, 'i'),
 ]
 
 export type CleanCoreRequestOptions<T> = {
@@ -244,7 +271,7 @@ export async function cleanCoreRequest<T>(options: CleanCoreRequestOptions<T>): 
       })
     }
     throw new CleanCoreApiError({
-      message: 'Không thể kết nối tới máy chủ Clean Core. Vui lòng kiểm tra kết nối mạng.',
+      message: 'Không thể kết nối tới máy chủ. Vui lòng kiểm tra kết nối mạng và thử lại.',
       status: 0,
       kind: 'network',
       code: 'NETWORK_ERROR',
@@ -281,6 +308,167 @@ export function createIdempotencyAttempt(generateKey: () => string = () => crypt
       currentKey = null
       currentFingerprint = null
     },
+  }
+}
+
+export type CleanCoreBinaryAssetResult = {
+  bytes: ArrayBuffer
+  mimeType: string
+  sha256: string | null
+  byteLength: number
+}
+
+export function validateCleanCoreBinaryPath(path: string): string {
+  return validateCleanCoreRelativePath(path, APPROVED_BINARY_PATHS)
+}
+
+/**
+ * Dedicated authenticated binary downloader for GLB ship-map assets.
+ * Never parses binary through the JSON client and validates Content-Type strictly.
+ */
+export async function cleanCoreBinaryRequest(options: {
+  path: string
+  signal?: AbortSignal
+  timeoutMs?: number
+  bearerOverride?: string
+  expectedGeneration?: number
+  fetchImpl?: typeof fetch
+}): Promise<CleanCoreBinaryAssetResult> {
+  const safePath = validateCleanCoreBinaryPath(options.path)
+  const baseUrl = resolveCleanCoreApiBaseUrl('/api')
+  const url = `${baseUrl}${safePath}`
+
+  const generation = options.expectedGeneration ?? getCleanCoreSessionGeneration()
+  const token = options.bearerOverride ?? getCleanCoreAccessToken()
+  if (!token) {
+    throw new CleanCoreApiError({
+      message: 'Vui lòng đăng nhập để tải sơ đồ tàu 3D.',
+      status: 401,
+      kind: 'http',
+      code: 'MISSING_SESSION',
+    })
+  }
+
+  const controller = new AbortController()
+  const untrack = trackCleanCoreController(controller)
+  const onExternalAbort = () => controller.abort()
+  options.signal?.addEventListener('abort', onExternalAbort, { once: true })
+  if (options.signal?.aborted) controller.abort()
+
+  let timedOut = false
+  const timeoutMs = options.timeoutMs ?? 60000
+  const timer = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, timeoutMs)
+
+  const doFetch = options.fetchImpl ?? fetch
+
+  try {
+    const response = await doFetch(url, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'model/gltf-binary, application/octet-stream',
+      },
+      signal: controller.signal,
+      credentials: 'same-origin',
+      cache: 'no-store',
+    })
+
+    if (generation !== getCleanCoreSessionGeneration()) {
+      throw new CleanCoreApiError({
+        message: 'Phiên đăng nhập đã thay đổi. Tải sơ đồ đã bị hủy.',
+        status: 0,
+        kind: 'abort',
+        code: 'SESSION_CHANGED',
+      })
+    }
+
+    if (!response.ok) {
+      const errorText = await response.text().catch(() => '')
+      if (response.status === 401) {
+        notifyCleanCoreUnauthorized(generation)
+      }
+      throw parseCleanCoreHttpError(response.status, errorText, response.headers.get('content-type'), 'asset')
+    }
+
+    const mimeType = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
+    if (mimeType !== 'model/gltf-binary' && mimeType !== 'application/octet-stream') {
+      throw new CleanCoreApiError({
+        message: 'Tệp mô hình tàu không đúng định dạng GLB hợp lệ.',
+        status: response.status,
+        kind: 'malformed',
+        code: 'INVALID_BINARY_CONTENT_TYPE',
+      })
+    }
+
+    const bytes = await response.arrayBuffer()
+    if (generation !== getCleanCoreSessionGeneration()) {
+      throw new CleanCoreApiError({
+        message: 'Phiên đăng nhập đã thay đổi. Tải sơ đồ đã bị hủy.',
+        status: 0,
+        kind: 'abort',
+        code: 'SESSION_CHANGED',
+      })
+    }
+
+    // Validate GLB magic header ("glTF" = 0x67 0x6C 0x54 0x46) when buffer has >= 12 bytes
+    if (bytes.byteLength < 12) {
+      throw new CleanCoreApiError({
+        message: 'Dữ liệu mô hình tàu không đầy đủ.',
+        status: response.status,
+        kind: 'malformed',
+        code: 'INVALID_GLB_PAYLOAD',
+      })
+    }
+    const header = new Uint8Array(bytes, 0, 4)
+    if (header[0] !== 0x67 || header[1] !== 0x6c || header[2] !== 0x54 || header[3] !== 0x46) {
+      throw new CleanCoreApiError({
+        message: 'Tệp mô hình tàu không hợp lệ (không đúng chuẩn GLB).',
+        status: response.status,
+        kind: 'malformed',
+        code: 'INVALID_GLB_MAGIC',
+      })
+    }
+
+    const shaHeader = response.headers.get('x-asset-sha256')
+    return {
+      bytes,
+      mimeType,
+      sha256: shaHeader && shaHeader.trim() ? shaHeader.trim() : null,
+      byteLength: bytes.byteLength,
+    }
+  } catch (err) {
+    if (err instanceof CleanCoreApiError) throw err
+    if (timedOut) {
+      throw new CleanCoreApiError({
+        message: 'Hết thời gian chờ tải mô hình tàu 3D. Bạn có thể xem danh sách boong bên dưới.',
+        status: 0,
+        kind: 'timeout',
+        code: 'REQUEST_TIMEOUT',
+        retryableRead: true,
+      })
+    }
+    if (controller.signal.aborted) {
+      throw new CleanCoreApiError({
+        message: 'Đã hủy tải mô hình tàu.',
+        status: 0,
+        kind: 'abort',
+        code: 'REQUEST_ABORTED',
+      })
+    }
+    throw new CleanCoreApiError({
+      message: 'Không thể tải tệp mô hình tàu 3D. Bạn vẫn có thể xem danh sách boong và khu vực.',
+      status: 0,
+      kind: 'network',
+      code: 'NETWORK_ERROR',
+      retryableRead: true,
+    })
+  } finally {
+    clearTimeout(timer)
+    untrack()
+    options.signal?.removeEventListener('abort', onExternalAbort)
   }
 }
 

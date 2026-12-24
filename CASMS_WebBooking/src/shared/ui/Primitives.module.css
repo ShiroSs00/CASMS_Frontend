@@ -67,7 +67,7 @@
 .topbar { position:fixed; z-index:8; top:0; right:0; left:240px; display:flex; min-height:68px; align-items:center; justify-content:space-between; gap:24px; padding:0 32px; border-bottom:1px solid var(--border-default); background:#fff; color:var(--text-secondary); font-size:13px; line-height:20px; }
 .mainWithTopbar { padding-top:92px; }
 .buttonLink { text-decoration:none; }
-@media(max-width:760px) { .sidebar { position:static; width:100%; padding:16px; } .brand { margin-bottom:4px; } .topbar { position:static; min-height:60px; padding:12px 16px; } .main,.mainWithTopbar { margin-left:0; padding:24px 16px 48px; } .navList { display:flex; flex-wrap:wrap; flex-direction:row; } .navList > div { flex-basis:100%; order:1; } .children { flex-direction:row; } .child { flex:1; } .button { width:100%; } .panel { padding:20px 16px; } .modal { padding:20px 16px; } }
+@media(max-width:760px) { .sidebar { position:static; width:100%; padding:16px; } .brand { margin-bottom:4px; } .topbar { position:static; min-height:60px; padding:12px 16px; } .main,.mainWithTopbar { margin-left:0; padding:24px 16px 48px; } .navList { display:flex; flex-wrap:wrap; flex-direction:row; } .navList > div { flex-basis:100%; order:1; } .children { flex-direction:row; } .child { flex:1; } .button:not(.autoWidth):not(.compact) { width:100%; } .panel { padding:20px 16px; } .modal { padding:20px 16px; } }
 @keyframes loadingPulse { 50% { opacity:.4; } }
 @media(prefers-reduced-motion:reduce) { .spinner,.btnSpinner { animation:loadingPulse 1.6s var(--ease-feedback) infinite; } }
 

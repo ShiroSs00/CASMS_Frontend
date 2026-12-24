@@ -1,9 +1,11 @@
 export { CleanCoreCustomerAuthProvider } from './CleanCoreCustomerAuthProvider'
+export { useCleanCoreCustomerAuth } from './clean-core-customer-context'
 export {
   CleanCoreCustomerActivatePage,
-  CleanCoreCustomerHomePage,
+  CleanCoreCustomerForgotPasswordPage,
   CleanCoreCustomerLoginPage,
-  CleanCoreCustomerMyBookingsPlaceholder,
   CleanCoreCustomerNotAvailablePage,
+  CleanCoreCustomerProfilePage,
   CleanCoreCustomerRegisterPage,
+  CleanCoreCustomerResetPasswordPage,
 } from './CleanCoreCustomerScreens'

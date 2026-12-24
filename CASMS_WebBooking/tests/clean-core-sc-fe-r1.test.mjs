@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 
 import { validateCleanCoreRelativePath } from '../src/shared/api/clean-core-client.ts'
 import {
@@ -10,9 +11,13 @@ import {
   resolvePublicCruiseCta,
 } from '../src/features/booking/api/clean-core-public-booking-api.ts'
 
-const CRUISE_1 = '11111111-1111-4111-8111-111111111111'
-const PKG_1 = '22222222-2222-4222-8222-222222222222'
-const CABIN_1 = '33333333-3333-4333-8333-333333333333'
+const fixtures = JSON.parse(
+  readFileSync(new URL('./fixtures/p04-public-api-fixtures.json', import.meta.url), 'utf8'),
+)
+
+const CRUISE_ID = fixtures.cases.detail.response.id
+const PKG_ID = fixtures.cases.quote.request.servicePackageId
+const CABIN_ID = fixtures.cases.quote.request.rooms[0].cruiseCabinId
 
 function jsonResponse(body, status = 200) {
   return new Response(JSON.stringify(body), {
@@ -21,89 +26,95 @@ function jsonResponse(body, status = 200) {
   })
 }
 
-test('FE-09 / T14: WebBooking Clean Core allowlist, sellable vs visible distinction, quote flow & zero internalNote leak', async () => {
+test('FE-09 / T14: WebBooking Clean Core allowlist, sellable vs visible distinction, exact BE quote contract & zero internalNote leak', async () => {
   assert.equal(validateCleanCoreRelativePath('/public/cruises'), '/public/cruises')
-  assert.equal(validateCleanCoreRelativePath(`/public/cruises/${CRUISE_1}`), `/public/cruises/${CRUISE_1}`)
-  assert.equal(validateCleanCoreRelativePath(`/public/cruises/${CRUISE_1}/quote`), `/public/cruises/${CRUISE_1}/quote`)
+  assert.equal(validateCleanCoreRelativePath(`/public/cruises/${CRUISE_ID}`), `/public/cruises/${CRUISE_ID}`)
+  assert.equal(validateCleanCoreRelativePath(`/public/cruises/${CRUISE_ID}/available-cabins`), `/public/cruises/${CRUISE_ID}/available-cabins`)
+  assert.equal(validateCleanCoreRelativePath(`/public/cruises/${CRUISE_ID}/quote`), `/public/cruises/${CRUISE_ID}/quote`)
   assert.throws(() => validateCleanCoreRelativePath('/public/cruises/not-a-uuid'))
+  assert.throws(() => validateCleanCoreRelativePath('/internal/bookings/expire-holds'))
+  assert.throws(() => validateCleanCoreRelativePath('/payments/sepay/webhook'))
 
-  // sellable=false stays viewable, CTA blocks booking
+  // sellable=false stays viewable, CTA blocks quote & booking
   const notSellableCta = resolvePublicCruiseCta({
     sellable: false,
     transactionReady: false,
-    saleState: 'NOT_OPEN',
+    saleState: 'NOT_YET_OPEN',
   })
   assert.equal(notSellableCta.canRequestQuote, false)
-  assert.match(notSellableCta.label, /Chưa mở bán/)
+  assert.equal(notSellableCta.canProceedBooking, false)
 
-  // sellable=true allows quote (even if inspection is PENDING on BE)
-  const sellableCta = resolvePublicCruiseCta({
+  // sellable=true, transactionReady=false allows quote only
+  const quoteOnlyCta = resolvePublicCruiseCta({
+    sellable: true,
+    transactionReady: false,
+    saleState: 'OPEN',
+  })
+  assert.equal(quoteOnlyCta.canRequestQuote, true)
+  assert.equal(quoteOnlyCta.canProceedBooking, false)
+  assert.match(quoteOnlyCta.reason, /chưa nhận đặt chỗ/)
+
+  // sellable=true, transactionReady=true allows quote & booking
+  const fullCta = resolvePublicCruiseCta({
     sellable: true,
     transactionReady: true,
     saleState: 'OPEN',
   })
-  assert.equal(sellableCta.canRequestQuote, true)
+  assert.equal(fullCta.canRequestQuote, true)
+  assert.equal(fullCta.canProceedBooking, true)
 
-  // Public detail projection NEVER leaks internalNote
-  const projected = decodePublicCruiseDetail({
-    id: CRUISE_1,
-    code: 'OV-PUB-01',
-    title: 'Hạ Long 3N2Đ',
-    shipName: 'OceVie Star',
-    departureAt: '2026-12-20T08:00:00+07:00',
-    returnAt: '2026-12-22T18:00:00+07:00',
-    durationDays: 3,
-    durationNights: 2,
-    scopeCountry: 'VN',
-    saleState: 'OPEN',
-    publicDisplayEligible: true,
-    sellable: true,
-    transactionReady: true,
-    startingRoomPriceVnd: 5000000,
-    startingPackagePriceVnd: 1500000,
-    minimumEstimatedBookingPriceVnd: 6500000,
-    availableCabins: 10,
-    remainingPassengerCapacity: 20,
+  // Public detail projection NEVER leaks internalNote and maps exact BE fields
+  const rawWithSecret = {
+    ...fixtures.cases.detail.response,
     internalNote: 'SECRET_OPS_NOTE_MUST_NOT_LEAK',
-    stops: [],
-    cabinTypes: [{ cabinTypeId: CABIN_1, cabinTypeCode: 'DLX', cabinTypeName: 'Deluxe', minOccupancy: 1, maxOccupancy: 2, availableCabins: 10, roomPriceVnd: 5000000 }],
-    packages: [{ id: PKG_1, code: 'STD', name: 'Tiêu chuẩn', unitPriceVnd: 1500000 }],
-  })
+  }
+  const projected = decodePublicCruiseDetail(rawWithSecret)
   assert.equal('internalNote' in projected, false, 'internalNote must never be exposed in public model')
+  assert.equal(projected.shipSummary?.name, 'OceVie Sóng Xanh')
+  assert.equal(projected.itinerary.length, 4)
+  assert.equal(projected.cabinTypes.length, 5)
+  assert.equal(projected.packages.length, 3)
 
   // Public endpoints never send Authorization header
   let listAuthHeader = 'UNSET'
   const list = await listPublicCruises({
     fetchImpl: async (_url, init) => {
       listAuthHeader = init.headers.Authorization ?? null
-      return jsonResponse([projected])
+      return jsonResponse(fixtures.cases.catalog.response)
     },
   })
   assert.equal(listAuthHeader, null)
-  assert.equal(list.length, 1)
+  assert.equal(list.length, 9)
 
   const detail = await getPublicCruiseDetail({
-    cruiseId: CRUISE_1,
-    fetchImpl: async () => jsonResponse(projected),
+    cruiseId: CRUISE_ID,
+    fetchImpl: async () => jsonResponse(rawWithSecret),
   })
   assert.equal(detail.sellable, true)
+  assert.equal(detail.transactionReady, false)
 
+  // Quote sends EXACT BE contract { servicePackageId, rooms: [{ cruiseCabinId, passengerCount }] }
+  let sentBody = null
+  let quoteAuthHeader = 'UNSET'
   const quote = await requestPublicCruiseQuote({
-    cruiseId: CRUISE_1,
-    body: { packageId: PKG_1, passengerCount: 2, cabinSelections: [{ cabinTypeId: CABIN_1, quantity: 1 }] },
-    fetchImpl: async (_url, init) => {
+    cruiseId: CRUISE_ID,
+    body: {
+      servicePackageId: PKG_ID,
+      rooms: [{ cruiseCabinId: CABIN_ID, passengerCount: 1 }],
+    },
+    fetchImpl: async (url, init) => {
+      assert.equal(url, fixtures.cases.quote.path)
       assert.equal(init.method, 'POST')
-      return jsonResponse({
-        cruiseId: CRUISE_1,
-        packageId: PKG_1,
-        passengerCount: 2,
-        roomTotalVnd: 5000000,
-        packageTotalVnd: 3000000,
-        totalVnd: 8000000,
-        currency: 'VND',
-        expiresAt: '2026-12-20T08:15:00+07:00',
-      })
+      quoteAuthHeader = init.headers.Authorization ?? null
+      sentBody = JSON.parse(init.body)
+      return jsonResponse(fixtures.cases.quote.response)
     },
   })
-  assert.equal(quote.totalVnd, 8000000)
+  assert.equal(quoteAuthHeader, null)
+  assert.deepEqual(sentBody, fixtures.cases.quote.request)
+  assert.equal('packageId' in sentBody, false)
+  assert.equal('cabinSelections' in sentBody, false)
+  assert.equal(quote.totalAmountVnd, 3959000)
+  assert.equal('totalVnd' in quote, false)
+  assert.equal('expiresAt' in quote, false)
 })
