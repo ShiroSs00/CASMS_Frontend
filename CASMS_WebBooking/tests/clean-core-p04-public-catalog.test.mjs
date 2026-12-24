@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 
 import { CleanCoreApiError } from '../src/shared/api/clean-core-errors.ts'
 import {
@@ -22,6 +22,13 @@ import {
   formatTimingStatusLabel,
   formatVnd,
 } from '../src/features/booking/lib/clean-core-format.ts'
+import {
+  COMMON_VN_DESTINATION_PORTS,
+  FEATURED_VN_DESTINATIONS,
+  resolveCabinTypeImage,
+  resolvePackageExperienceImage,
+  resolveVoyageHeroImage,
+} from '../src/features/booking/lib/ocevie-media.ts'
 
 const fixtures = JSON.parse(
   readFileSync(new URL('./fixtures/p04-public-api-fixtures.json', import.meta.url), 'utf8'),
@@ -247,4 +254,76 @@ test('UX-P04-4: Unknown or missing saleState fails closed with INVALID_SALE_STAT
       }),
     err => err instanceof CleanCoreApiError && err.code === 'INVALID_SALE_STATE' && err.kind === 'malformed',
   )
+})
+
+test('OceVie luxury media resolver maps real VN ports, cabin types & packages to existing local assets', () => {
+  const publicDir = new URL('../public', import.meta.url)
+  const verifyExists = asset => {
+    assert.ok(asset.src.startsWith('/images/'), `Expected /images/ path, got ${asset.src}`)
+    const diskPath = new URL(`../public${asset.src}`, import.meta.url)
+    assert.equal(existsSync(diskPath), true, `Missing image asset on disk: ${asset.src} (publicDir=${publicDir.pathname})`)
+    assert.ok(asset.alt.length > 0)
+  }
+
+  const halong = resolveVoyageHeroImage({ originPortCode: 'VNHLG', originPortName: 'Cảng Tuần Châu Hạ Long', title: 'Vịnh Hạ Long 2N1Đ' })
+  assert.equal(halong.src, '/images/ports/ha-long-bay.webp')
+  verifyExists(halong)
+
+  const lanha = resolveVoyageHeroImage({ originPortCode: 'VNHLG', originPortName: 'Cảng Tuần Châu', title: 'Hạ Long – Cát Bà 3N2Đ' })
+  assert.equal(lanha.src, '/images/ports/ha-long-editorial.jpg')
+  verifyExists(lanha)
+
+  const danang = resolveVoyageHeroImage({ originPortCode: 'VNDAD', originPortName: 'Cảng Tiên Sa Đà Nẵng' })
+  assert.equal(danang.src, '/images/ports/da-nang-panorama.webp')
+  verifyExists(danang)
+
+  const nhatrang = resolveVoyageHeroImage({ originPortCode: 'VNNHA', title: 'Nha Trang – Hòn Tằm' })
+  assert.equal(nhatrang.src, '/images/ports/coastal-excursion.jpg')
+  verifyExists(nhatrang)
+
+  const condao = resolveVoyageHeroImage({ originPortCode: 'VNCDO', title: 'Côn Đảo Bình Minh' })
+  assert.equal(condao.src, '/images/experiences/sea-day.jpg')
+  verifyExists(condao)
+
+  const fallback = resolveVoyageHeroImage({ originPortCode: null, title: 'Hải trình đặc biệt' })
+  verifyExists(fallback)
+
+  const suite = resolveCabinTypeImage({ code: 'SUITE_ROYAL', name: 'Suite Hoàng Gia' })
+  assert.equal(suite.src, '/images/cabins/suite.jpg')
+  verifyExists(suite)
+
+  const balcony = resolveCabinTypeImage({ code: 'F1-BALCONY', name: 'Phòng Ban Công' })
+  assert.equal(balcony.src, '/images/cabins/balcony.jpg')
+  verifyExists(balcony)
+
+  const ocean = resolveCabinTypeImage({ code: 'DELUXE_SEA', name: 'Deluxe Hướng Biển' })
+  assert.equal(ocean.src, '/images/cabins/oceanview.jpg')
+  verifyExists(ocean)
+
+  const interior = resolveCabinTypeImage({ code: 'STD', name: 'Phòng Tiêu Chuẩn' })
+  assert.equal(interior.src, '/images/cabins/interior.jpg')
+  verifyExists(interior)
+
+  const dining = resolvePackageExperienceImage({ code: 'DINNER', name: 'Set ẩm thực duyên hải + Lớp cuốn nem' })
+  assert.equal(dining.src, '/images/experiences/dining.jpg')
+  verifyExists(dining)
+
+  const excursion = resolvePackageExperienceImage({ code: 'BREAKFAST', name: 'Bữa sáng miền Trung + Tham quan Hòn Tằm' })
+  assert.equal(excursion.src, '/images/ports/coastal-excursion.jpg')
+  verifyExists(excursion)
+
+  const spa = resolvePackageExperienceImage({ code: 'VIP_SPA', name: 'Gói Trọn Gói Thư Giãn' })
+  assert.equal(spa.src, '/images/experiences/spa-wellness.jpg')
+  verifyExists(spa)
+
+  const entertain = resolvePackageExperienceImage({ code: 'LUNCH', name: 'Buffet duyên hải + Giao lưu văn hóa' })
+  assert.equal(entertain.src, '/images/experiences/entertainment.jpg')
+  verifyExists(entertain)
+
+  assert.ok(COMMON_VN_DESTINATION_PORTS.length >= 5)
+  assert.equal(FEATURED_VN_DESTINATIONS.length, 4)
+  for (const dest of FEATURED_VN_DESTINATIONS) {
+    verifyExists(dest.image)
+    assert.ok(dest.searchQuery.length > 0)
+  }
 })

@@ -13,6 +13,11 @@ import {
   type PublicCruiseSummary,
 } from '../api/clean-core-public-booking-api'
 import { formatDateTimeIct, formatDurationLabel, formatVnd } from '../lib/clean-core-format'
+import {
+  COMMON_VN_DESTINATION_PORTS,
+  FEATURED_VN_DESTINATIONS,
+  resolveVoyageHeroImage,
+} from '../lib/ocevie-media'
 import styles from './CleanCoreBooking.module.css'
 
 const PAGE_SIZE = 12
@@ -53,18 +58,6 @@ function readFiltersFromParams(sp: URLSearchParams): FilterState {
     saleState: sp.get('saleState') ?? '',
     sort: validSort,
   }
-}
-
-function resolveVerifiedOriginPortImage(originPortCode: string | null): { src: string; alt: string } | null {
-  if (!originPortCode) return null
-  const upper = originPortCode.trim().toUpperCase()
-  if (upper.startsWith('F1-HL-')) {
-    return { src: '/images/ports/ha-long-bay.webp', alt: 'Vịnh Hạ Long' }
-  }
-  if (upper.startsWith('F1-DN-')) {
-    return { src: '/images/ports/da-nang-panorama.webp', alt: 'Bờ biển Đà Nẵng' }
-  }
-  return null
 }
 
 function parseOptionalInt(raw: string): number | undefined {
@@ -430,9 +423,10 @@ export function CleanCorePublicCruisesPage({
           </div>
         </section>
       ) : (
-        <header>
-          <h1 style={{ margin: 0, fontFamily: 'var(--font-display)' }}>Khám phá chuyến du thuyền OceVie</h1>
-          <p className={styles.mutedText} style={{ marginTop: 6 }}>
+        <header className={styles.catalogHeader}>
+          <p className={styles.catalogEyebrow}>LỊCH KHỞI HÀNH CÔNG BỐ OCEVIE</p>
+          <h1 className={styles.pageHeading}>Khám phá chuyến du thuyền OceVie</h1>
+          <p className={styles.mutedText}>
             Lọc theo điểm khởi hành, thời gian, ngân sách phòng và số khách. Giá hiển thị tách rõ giá phòng khởi điểm và gói dịch vụ theo từng khách.
           </p>
         </header>
@@ -545,14 +539,22 @@ export function CleanCorePublicCruisesPage({
                   />
                 </Field>
 
-                <Field htmlFor="cc-filter-dest" label="Mã cảng điểm đến (nếu có)">
+                <Field htmlFor="cc-filter-dest" label="Điểm đến / mã cảng (tùy chọn)">
                   <input
                     id="cc-filter-dest"
                     type="text"
+                    list="cc-dest-port-options"
                     placeholder="Ví dụ: VNHLG"
                     value={draft.destinationPortCode}
                     onChange={e => setDraft(d => ({ ...d, destinationPortCode: e.target.value }))}
                   />
+                  <datalist id="cc-dest-port-options">
+                    {COMMON_VN_DESTINATION_PORTS.map(port => (
+                      <option key={port.code} value={port.code}>
+                        {port.label}
+                      </option>
+                    ))}
+                  </datalist>
                 </Field>
 
                 <Field htmlFor="cc-filter-min-days" label="Số ngày tối thiểu" error={filterErrors.daysRange}>
@@ -695,24 +697,32 @@ export function CleanCorePublicCruisesPage({
               const detailLink = parsedPassengers && parsedPassengers >= 1
                 ? `/cruises/${cruise.id}?passengers=${parsedPassengers}`
                 : `/cruises/${cruise.id}`
-              const portVisual = resolveVerifiedOriginPortImage(cruise.originPortCode)
+              const portVisual = resolveVoyageHeroImage({
+                originPortCode: cruise.originPortCode,
+                originPortName: cruise.originPortName,
+                title: cruise.title,
+                shipName: cruise.shipName,
+              })
               return (
                 <article key={cruise.id} className={styles.cruiseCard}>
                   <div className={styles.cardVisual}>
-                    {portVisual && (
-                      <img src={portVisual.src} alt="" aria-hidden="true" className={styles.cardVisualImg} />
-                    )}
+                    <img
+                      src={portVisual.src}
+                      alt=""
+                      aria-hidden="true"
+                      loading="lazy"
+                      className={styles.cardVisualImg}
+                    />
                     <div className={styles.cardVisualScrim} aria-hidden="true" />
+                    <div className={styles.cardVisualTop}>
+                      <Badge label={availability.label} tone={availability.tone} />
+                    </div>
                     <div className={styles.cardVisualCaption}>
-                      <span>{cruise.shipName}</span>
-                      <span className={styles.tabular}>
+                      <span className={styles.cardVisualShip}>{cruise.shipName}</span>
+                      <span className={`${styles.cardVisualDuration} ${styles.tabular}`}>
                         {formatDurationLabel(cruise.durationDays, cruise.departureAt, cruise.returnAt)}
                       </span>
                     </div>
-                  </div>
-
-                  <div className={styles.cardBadgeRow}>
-                    <Badge label={availability.label} tone={availability.tone} />
                   </div>
 
                   <div className={styles.cardTop}>
@@ -726,6 +736,11 @@ export function CleanCorePublicCruisesPage({
                     <div className={styles.tabular}>
                       Giờ khởi hành: <strong>{formatDateTimeIct(cruise.departureAt)}</strong>
                     </div>
+                    {cruise.saleState === 'NOT_YET_OPEN' && cruise.saleOpenAt && (
+                      <div className={`${styles.saleScheduleLine} ${styles.tabular}`}>
+                        Mở bán từ: <strong>{formatDateTimeIct(cruise.saleOpenAt)}</strong>
+                      </div>
+                    )}
                     <div className={styles.metaRow}>
                       <span className={styles.tabular}>Phòng còn: <strong>{cruise.availableCabins}</strong></span>
                       <span className={styles.tabular}>Sức chứa còn: <strong>{cruise.remainingPassengerCapacity} khách</strong></span>
@@ -771,6 +786,82 @@ export function CleanCorePublicCruisesPage({
               </Button>
             </div>
           )}
+        </>
+      )}
+
+      {isHome && (
+        <>
+          <section className={styles.editorialSection} aria-labelledby="home-destinations-heading">
+            <div className={styles.editorialSectionHead}>
+              <div>
+                <p className={styles.catalogEyebrow}>ĐIỂM ĐẾN TIÊU BIỂU</p>
+                <h2 id="home-destinations-heading" className={styles.sectionHeading}>
+                  Khám phá theo vùng vịnh &amp; hải trình
+                </h2>
+              </div>
+              <Link to="/cruises" className={styles.editorialMoreLink}>
+                Xem tất cả lịch khởi hành →
+              </Link>
+            </div>
+
+            <div className={styles.destinationGrid}>
+              {FEATURED_VN_DESTINATIONS.map(dest => (
+                <Link
+                  key={dest.id}
+                  to={`/cruises?q=${encodeURIComponent(dest.searchQuery)}`}
+                  className={styles.destinationCard}
+                >
+                  <img
+                    src={dest.image.src}
+                    alt=""
+                    aria-hidden="true"
+                    loading="lazy"
+                    className={styles.destinationCardImg}
+                  />
+                  <div className={styles.destinationCardScrim} aria-hidden="true" />
+                  <div className={styles.destinationCardContent}>
+                    <strong className={styles.destinationCardTitle}>{dest.name}</strong>
+                    <span className={styles.destinationCardSub}>{dest.subtitle}</span>
+                  </div>
+                </Link>
+              ))}
+            </div>
+          </section>
+
+          <section className={styles.trustSection} aria-labelledby="home-steps-heading">
+            <div className={styles.editorialSectionHead}>
+              <div>
+                <p className={styles.catalogEyebrow}>TRẢI NGHIỆM ĐẶT CHỖ TRỰC TIẾP</p>
+                <h2 id="home-steps-heading" className={styles.sectionHeading}>
+                  Ba bước minh bạch trước khi khởi hành
+                </h2>
+              </div>
+            </div>
+
+            <ol className={styles.stepGrid}>
+              <li className={styles.stepCard}>
+                <span className={`${styles.stepNumber} ${styles.tabular}`} aria-hidden="true">01</span>
+                <strong className={styles.stepTitle}>Xem lịch trình &amp; quyền lợi công bố</strong>
+                <p className={styles.mutedText}>
+                  Kiểm tra đầy đủ điểm dừng, hạn lên tàu lại và so sánh chi tiết quyền lợi từng gói dịch vụ ngay cả khi chưa đăng nhập.
+                </p>
+              </li>
+              <li className={styles.stepCard}>
+                <span className={`${styles.stepNumber} ${styles.tabular}`} aria-hidden="true">02</span>
+                <strong className={styles.stepTitle}>Chọn phòng cụ thể &amp; nhận báo giá thực</strong>
+                <p className={styles.mutedText}>
+                  Giá phòng trọn căn và giá gói dịch vụ theo khách luôn tách bạch; có gợi ý chia phòng cho cả đoàn và xác nhận báo giá tức thì.
+                </p>
+              </li>
+              <li className={styles.stepCard}>
+                <span className={`${styles.stepNumber} ${styles.tabular}`} aria-hidden="true">03</span>
+                <strong className={styles.stepTitle}>Thanh toán VietQR &amp; nhận mã lên tàu</strong>
+                <p className={styles.mutedText}>
+                  Chuyển khoản xác nhận tự động trong thời hạn giữ chỗ, sau đó mỗi hành khách tự xem lịch trình và mã QR lên tàu cá nhân.
+                </p>
+              </li>
+            </ol>
+          </section>
         </>
       )}
     </div>

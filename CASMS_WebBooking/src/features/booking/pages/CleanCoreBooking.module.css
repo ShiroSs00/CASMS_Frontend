@@ -30,8 +30,136 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-  opacity: 0.22;
+  opacity: 0.34;
   pointer-events: none;
+}
+
+.catalogHeader {
+  display: grid;
+  gap: var(--space-2, 8px);
+  padding-bottom: var(--space-3, 12px);
+  border-bottom: 1px solid var(--border-soft, #d5e0e4);
+}
+
+.catalogEyebrow {
+  margin: 0;
+  font-size: var(--text-xs, 12px);
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-2, #0e6b7a);
+}
+
+.detailHeroHeader {
+  display: grid;
+  gap: var(--space-3, 12px);
+}
+
+.detailHero {
+  position: relative;
+  border-radius: var(--radius-lg, 16px);
+  overflow: hidden;
+  background: linear-gradient(135deg, #061a2b 0%, #0b2a4a 60%, #0e6b7a 100%);
+  color: #ffffff;
+  padding: var(--space-6, 24px) var(--space-8, 32px);
+  border: 1px solid rgba(212, 175, 55, 0.32);
+  box-shadow: var(--ocevie-shadow-panel, 0 4px 20px rgb(6 26 43 / 4%));
+}
+
+.detailHeroMedia {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  opacity: 0.45;
+  pointer-events: none;
+}
+
+.detailHeroScrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(6, 26, 43, 0.62) 0%,
+    rgba(6, 26, 43, 0.72) 55%,
+    rgba(6, 26, 43, 0.92) 100%
+  );
+  pointer-events: none;
+}
+
+.detailHeroContent {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  gap: var(--space-5, 20px);
+}
+
+.detailHeroTop {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3, 12px);
+}
+
+.detailHeroBackBtn {
+  height: var(--ocevie-control-height-compact, 36px);
+  padding: 0 14px;
+  border-radius: var(--radius-sm, 6px);
+  border: 1px solid rgba(255, 255, 255, 0.38);
+  background: rgba(6, 26, 43, 0.55);
+  color: #ffffff;
+  font-family: var(--font-body);
+  font-size: var(--text-sm, 13px);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background-color var(--motion-fast, 150ms) var(--ease-standard), border-color var(--motion-fast, 150ms) var(--ease-standard);
+}
+
+.detailHeroBackBtn:hover {
+  background: rgba(6, 26, 43, 0.8);
+  border-color: rgba(212, 175, 55, 0.8);
+}
+
+.detailHeroBackBtn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.detailHeroHeadingBlock {
+  display: grid;
+  gap: var(--space-2, 8px);
+  max-width: 860px;
+}
+
+.detailHeroFacts {
+  display: grid;
+  gap: var(--space-3, 12px);
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  padding-top: var(--space-4, 16px);
+  border-top: 1px solid rgba(255, 255, 255, 0.18);
+}
+
+.detailHeroFact {
+  display: grid;
+  gap: 4px;
+  padding: var(--space-3, 12px) var(--space-4, 16px);
+  border-radius: var(--radius-md, 10px);
+  background: rgba(6, 26, 43, 0.48);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+}
+
+.detailHeroFactLabel {
+  font-size: var(--text-xs, 12px);
+  color: rgba(248, 246, 236, 0.82);
+}
+
+.detailHeroFactValue {
+  font-size: var(--text-base, 14px);
+  font-weight: 600;
+  color: #ffffff;
+  line-height: 1.4;
 }
 
 .heroContent {
@@ -187,11 +315,12 @@
 .cardVisual {
   position: relative;
   margin: calc(var(--space-5, 20px) * -1) calc(var(--space-5, 20px) * -1) 0;
-  height: 132px;
+  height: 196px;
   overflow: hidden;
   background: linear-gradient(135deg, #061a2b 0%, #0b2a4a 60%, #0e6b7a 100%);
   display: flex;
-  align-items: flex-end;
+  flex-direction: column;
+  justify-content: space-between;
   padding: var(--space-3, 12px) var(--space-4, 16px);
 }
 
@@ -201,13 +330,33 @@
   width: 100%;
   height: 100%;
   object-fit: cover;
-  opacity: 0.78;
+  opacity: 0.94;
+  transition: transform 320ms var(--ease-standard);
+}
+
+.cruiseCard:hover .cardVisualImg {
+  transform: scale(1.03);
 }
 
 .cardVisualScrim {
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, rgba(6, 26, 43, 0.1) 0%, rgba(6, 26, 43, 0.72) 100%);
+  background: linear-gradient(
+    180deg,
+    rgba(6, 26, 43, 0.28) 0%,
+    rgba(6, 26, 43, 0.08) 42%,
+    rgba(6, 26, 43, 0.82) 100%
+  );
+  pointer-events: none;
+}
+
+.cardVisualTop {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 8px;
 }
 
 .cardVisualCaption {
@@ -221,6 +370,20 @@
   align-items: center;
   width: 100%;
   gap: 8px;
+}
+
+.cardVisualShip {
+  text-shadow: 0 1px 3px rgba(6, 26, 43, 0.65);
+}
+
+.cardVisualDuration {
+  padding: 3px 10px;
+  border-radius: var(--radius-pill, 9999px);
+  background: rgba(6, 26, 43, 0.68);
+  border: 1px solid rgba(212, 175, 55, 0.45);
+  color: #ffffff;
+  font-size: var(--text-xs, 12px);
+  white-space: nowrap;
 }
 
 .priceEmphasis {
@@ -312,16 +475,57 @@
   text-align: left;
   border: 1.5px solid var(--border-soft, #d5e0e4);
   border-radius: var(--radius-md, 10px);
-  padding: var(--space-3, 12px);
+  padding: 0;
   background: var(--surface, #ffffff);
-  display: grid;
-  gap: 6px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   cursor: pointer;
   color: var(--fg, #0b2a4a);
+  transition: border-color var(--motion-fast, 150ms) var(--ease-standard), box-shadow var(--motion-fast, 150ms) var(--ease-standard);
+}
+
+.cabinTypeVisual {
+  position: relative;
+  width: 100%;
+  height: 118px;
+  overflow: hidden;
+  background: #0b2a4a;
+}
+
+.cabinTypeVisualImg {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 280ms var(--ease-standard);
+}
+
+.cabinTypeButton:hover .cabinTypeVisualImg {
+  transform: scale(1.03);
+}
+
+.cabinTypeVisualBadge {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  z-index: 1;
+}
+
+.cabinTypeBody {
+  padding: var(--space-3, 12px);
+  display: grid;
+  gap: 6px;
+}
+
+.cabinTypeName {
+  font-family: var(--font-display);
+  font-size: var(--text-base, 14px);
 }
 
 .cabinTypeButton:hover {
   border-color: var(--fg-2, #0e6b7a);
+  box-shadow: var(--elev-raised, 0 2px 8px rgba(6, 26, 43, 0.08));
 }
 
 .cabinTypeButton:focus-visible {
@@ -355,6 +559,173 @@
   overflow-y: auto;
   display: grid;
   gap: var(--space-3, 12px);
+}
+
+.saleScheduleLine {
+  color: var(--fg-2, #0e6b7a);
+  font-size: var(--text-sm, 13px);
+}
+
+.editorialSection {
+  display: grid;
+  gap: var(--space-4, 16px);
+  padding-top: var(--space-4, 16px);
+}
+
+.editorialSectionHead {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-3, 12px);
+}
+
+.sectionHeading {
+  margin: 4px 0 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.25rem, 2vw, 1.6rem);
+  line-height: 1.25;
+  color: var(--fg, #0b2a4a);
+}
+
+.editorialMoreLink {
+  color: var(--fg-2, #0e6b7a);
+  font-size: var(--text-sm, 13px);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.editorialMoreLink:hover {
+  text-decoration: underline;
+}
+
+.editorialMoreLink:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+  border-radius: 4px;
+}
+
+.destinationGrid {
+  display: grid;
+  gap: var(--space-4, 16px);
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+}
+
+.destinationCard {
+  position: relative;
+  min-height: 204px;
+  border-radius: var(--radius-lg, 16px);
+  overflow: hidden;
+  display: flex;
+  align-items: flex-end;
+  padding: var(--space-4, 16px);
+  text-decoration: none;
+  color: #ffffff;
+  background: #0b2a4a;
+  border: 1px solid rgba(6, 26, 43, 0.12);
+  transition: box-shadow var(--motion-fast, 150ms) var(--ease-standard), border-color var(--motion-fast, 150ms) var(--ease-standard);
+}
+
+.destinationCard:hover {
+  border-color: var(--ocevie-brand-gold, #d4af37);
+  box-shadow: var(--elev-raised, 0 2px 8px rgba(6, 26, 43, 0.08));
+}
+
+.destinationCard:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.destinationCardImg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  transition: transform 320ms var(--ease-standard);
+}
+
+.destinationCard:hover .destinationCardImg {
+  transform: scale(1.04);
+}
+
+.destinationCardScrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    180deg,
+    rgba(6, 26, 43, 0.12) 0%,
+    rgba(6, 26, 43, 0.35) 45%,
+    rgba(6, 26, 43, 0.88) 100%
+  );
+  pointer-events: none;
+}
+
+.destinationCardContent {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  gap: 4px;
+}
+
+.destinationCardTitle {
+  font-family: var(--font-display);
+  font-size: var(--text-lg, 16px);
+  line-height: 1.3;
+  color: #ffffff;
+}
+
+.destinationCardSub {
+  font-size: var(--text-xs, 12px);
+  line-height: 1.45;
+  color: rgba(248, 246, 236, 0.9);
+}
+
+.trustSection {
+  display: grid;
+  gap: var(--space-4, 16px);
+  padding: var(--space-6, 24px);
+  border-radius: var(--radius-lg, 16px);
+  background: var(--surface, #ffffff);
+  border: 1px solid var(--border-soft, #d5e0e4);
+}
+
+.stepGrid {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: var(--space-4, 16px);
+  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+}
+
+.stepCard {
+  padding: var(--space-4, 16px);
+  border-radius: var(--radius-md, 10px);
+  background: var(--bg, #f8f6ec);
+  border: 1px solid var(--border-soft, #d5e0e4);
+  display: grid;
+  gap: var(--space-2, 8px);
+  align-content: start;
+}
+
+.stepNumber {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: var(--radius-pill, 9999px);
+  background: var(--fg, #0b2a4a);
+  color: var(--ocevie-brand-gold, #d4af37);
+  font-size: var(--text-xs, 12px);
+  font-weight: 700;
+}
+
+.stepTitle {
+  font-family: var(--font-display);
+  font-size: var(--text-base, 14px);
+  color: var(--fg, #0b2a4a);
 }
 
 .metaList {
@@ -473,6 +844,27 @@
   gap: 6px;
 }
 
+.itineraryStopHeader {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2, 8px);
+}
+
+.itineraryStepBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 26px;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill, 9999px);
+  background: var(--fg, #0b2a4a);
+  color: #ffffff;
+  font-size: var(--text-xs, 12px);
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
 .allAboardHighlight {
   display: inline-flex;
   align-items: center;
@@ -500,6 +892,33 @@
   display: flex;
   flex-direction: column;
   gap: var(--space-3, 12px);
+  overflow: hidden;
+}
+
+.selectableCardVisual {
+  position: relative;
+  margin: calc(var(--space-4, 16px) * -1) calc(var(--space-4, 16px) * -1) 0;
+  height: 112px;
+  overflow: hidden;
+  background: #0b2a4a;
+  padding: var(--space-2, 8px) var(--space-3, 12px);
+  display: flex;
+  align-items: flex-start;
+}
+
+.selectableCardVisualImg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.selectableCardTitle {
+  font-family: var(--font-display);
+  font-size: var(--text-lg, 16px);
+  color: var(--fg, #0b2a4a);
 }
 
 .selectableCardFooter {
@@ -516,13 +935,56 @@
 .cabinGroup {
   display: grid;
   gap: var(--space-3, 12px);
-  padding-bottom: var(--space-4, 16px);
-  border-bottom: 1px solid var(--border-soft, #d5e0e4);
+  padding: var(--space-3, 12px);
+  border: 1px solid var(--border-soft, #d5e0e4);
+  border-radius: var(--radius-md, 10px);
+  background: var(--bg, #f8f6ec);
 }
 
-.cabinGroup:last-child {
-  border-bottom: 0;
-  padding-bottom: 0;
+.cabinGroupToggle {
+  width: 100%;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2, 8px);
+  padding: var(--space-2, 8px) var(--space-3, 12px);
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm, 6px);
+  background: var(--surface, #ffffff);
+  color: var(--fg, #0b2a4a);
+  text-align: left;
+  cursor: pointer;
+  min-height: var(--ocevie-control-height-default, 44px);
+}
+
+.cabinGroupToggle:hover {
+  border-color: var(--fg-2, #0e6b7a);
+}
+
+.cabinGroupToggle:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.cabinGroupToggleMain {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 12px;
+}
+
+.cabinGroupToggleMeta {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.cabinGroupToggleAction {
+  font-size: var(--text-xs, 12px);
+  font-weight: 700;
+  color: var(--fg-2, #0e6b7a);
+  white-space: nowrap;
 }
 
 .cabinList {
@@ -717,6 +1179,37 @@
     padding: var(--space-5, 20px);
   }
 
+  .detailHero {
+    padding: var(--space-4, 16px);
+  }
+
+  .detailHero .heroTitle {
+    font-size: 1.35rem;
+    line-height: 1.28;
+  }
+
+  .detailHeroContent {
+    gap: var(--space-3, 12px);
+  }
+
+  .detailHeroFacts {
+    grid-template-columns: 1fr;
+    gap: var(--space-2, 8px);
+    padding-top: var(--space-3, 12px);
+  }
+
+  .detailHeroFact {
+    padding: var(--space-2, 8px) var(--space-3, 12px);
+  }
+
+  .trustSection {
+    padding: var(--space-4, 16px);
+  }
+
+  .cardVisual {
+    height: 176px;
+  }
+
   .cardGrid,
   .cardGridCompact,
   .bookingSingleRow {
@@ -764,5 +1257,19 @@
     display: grid;
     gap: var(--space-2, 8px);
     margin-bottom: var(--space-4, 16px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cardVisualImg,
+  .cabinTypeVisualImg,
+  .destinationCardImg {
+    transition: none;
+  }
+
+  .cruiseCard:hover .cardVisualImg,
+  .cabinTypeButton:hover .cabinTypeVisualImg,
+  .destinationCard:hover .destinationCardImg {
+    transform: none;
   }
 }
