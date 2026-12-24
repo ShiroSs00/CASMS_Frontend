@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { useNavigate, useSearchParams } from 'react-router'
+import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import {
   Badge,
   Button,
@@ -15,6 +15,7 @@ import {
   Panel,
 } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
+import { registerCleanCoreCleanupHook } from '@/shared/api/clean-core-session'
 import {
   CRUISE_STATUS_LABELS,
   SALE_STATE_LABELS,
@@ -24,6 +25,13 @@ import {
   type CruiseStatus,
   type SaleState,
 } from './planning-api'
+import {
+  formatCruiseEffectiveCapacity,
+  getActiveReturnedPlanEvent,
+  isReturnedReviewDecision,
+  matchesVietnameseSearch,
+  returnUrlStorageKey,
+} from './planning-integrity'
 import styles from './PlanningWorkspace.module.css'
 
 const VALID_STATUS_FILTERS = new Set<string>(['ALL', 'DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'])
@@ -37,18 +45,12 @@ function statusTone(status: CruiseStatus): 'success' | 'warning' | 'error' | 'ne
 }
 
 function formatCapacityCell(c: CruiseDetail): string {
-  const val = c.effectiveMaxPassengersRaw !== undefined && c.effectiveMaxPassengersRaw !== null
-    ? c.effectiveMaxPassengersRaw
-    : c.maxPassengersRaw !== undefined && c.maxPassengersRaw !== null
-      ? c.maxPassengersRaw
-      : null
-  if (val === null) return 'Chưa có dữ liệu'
-  return `${val} khách`
+  return formatCruiseEffectiveCapacity(c)
 }
 
 function formatReviewNote(c: CruiseDetail): string {
   const ev = c.latestReviewEvent
-  if ((ev?.decision === 'RETURNED' || ev?.decision === 'REJECTED') && ev.reason) {
+  if (c.status === 'DRAFT' && isReturnedReviewDecision(ev?.decision) && ev?.reason) {
     return `Trả về: ${ev.reason}`
   }
   if (c.blockers.length > 0) {
@@ -61,12 +63,24 @@ function focusStorageKey(actorMode: 'cm' | 'asm' | 'ops'): string {
   return `casms.ui.cruisesList.lastId.${actorMode}`
 }
 
+registerCleanCoreCleanupHook(() => {
+  try {
+    for (const mode of ['cm', 'asm', 'ops'] as const) {
+      window.sessionStorage.removeItem(focusStorageKey(mode))
+      window.sessionStorage.removeItem(returnUrlStorageKey(mode))
+    }
+  } catch {
+    // ignore storage errors
+  }
+})
+
 export function CruisesListPage({
   actorMode,
 }: {
   actorMode: 'cm' | 'asm' | 'ops'
 }) {
   const navigate = useNavigate()
+  const location = useLocation()
   const basePath = actorMode === 'cm' ? '/cm/cruises' : actorMode === 'asm' ? '/asm/cruises' : '/ops/cruises'
   const [cruises, setCruises] = useState<readonly CruiseDetail[]>([])
   const [loadedActor, setLoadedActor] = useState<'cm' | 'asm' | 'ops' | null>(null)
@@ -129,8 +143,7 @@ export function CruisesListPage({
 
   const filtered = visibleCruises.filter(c => {
     const matchesStatus = (statusFilter === 'ALL' || c.status === statusFilter) && (sale === 'ALL' || c.saleState === (sale as SaleState))
-    const q = query.trim().toLowerCase()
-    const matchesQuery = !q || c.code.toLowerCase().includes(q) || c.title.toLowerCase().includes(q)
+    const matchesQuery = !query.trim() || matchesVietnameseSearch(c.code, query) || matchesVietnameseSearch(c.title, query)
     return matchesStatus && matchesQuery
   })
 
@@ -145,7 +158,8 @@ export function CruisesListPage({
     try {
       const lastId = window.sessionStorage.getItem(focusStorageKey(actorMode))
       if (!lastId) return
-      const btn = document.querySelector<HTMLButtonElement>(`[data-cruise-open-id="${lastId}"]`)
+      const btns = Array.from(document.querySelectorAll<HTMLButtonElement>(`[data-cruise-open-id="${lastId}"]`))
+      const btn = btns.find(el => el.offsetParent !== null) ?? btns[0] ?? null
       if (btn) {
         btn.focus()
         window.sessionStorage.removeItem(focusStorageKey(actorMode))
@@ -156,12 +170,14 @@ export function CruisesListPage({
   }, [loading, pageRows.length, actorMode])
 
   function openCruise(cruiseId: string) {
+    const returnTo = `${basePath}${location.search}`
     try {
       window.sessionStorage.setItem(focusStorageKey(actorMode), cruiseId)
+      window.sessionStorage.setItem(returnUrlStorageKey(actorMode), returnTo)
     } catch {
       // ignore storage errors
     }
-    navigate(`${basePath}/${cruiseId}`)
+    navigate(`${basePath}/${cruiseId}`, { state: { returnTo } })
   }
 
   const title =
@@ -189,7 +205,12 @@ export function CruisesListPage({
         description={description}
         actions={
           actorMode === 'cm' ? (
-            <Button type="button" tone="primary" autoWidth onClick={() => navigate('/cm/cruises/new')}>
+            <Button
+              type="button"
+              tone="primary"
+              autoWidth
+              onClick={() => navigate('/cm/cruises/new', { state: { returnTo: `${basePath}${location.search}` } })}
+            >
               Lập chuyến mới
             </Button>
           ) : undefined
@@ -278,6 +299,16 @@ export function CruisesListPage({
             </Field>
           </ListFilters>
 
+          {hasFilters && (
+            <div className={styles.metaText} role="status" aria-live="polite">
+              Đang lọc:
+              {query.trim() ? ` Từ khóa "${query.trim()}"` : ''}
+              {statusFilter !== 'ALL' ? ` · Kế hoạch: ${CRUISE_STATUS_LABELS[statusFilter as CruiseStatus]}` : ''}
+              {sale !== 'ALL' ? ` · Bán: ${SALE_STATE_LABELS[sale as SaleState]}` : ''}
+              {' '}({filtered.length} / {visibleCruises.length} chuyến)
+            </div>
+          )}
+
           {error ? null : loading ? (
             <Loading label="Đang tải danh sách chuyến du thuyền…" />
           ) : filtered.length === 0 ? (
@@ -294,7 +325,10 @@ export function CruisesListPage({
                   headers={['Chuyến du thuyền', 'Khởi hành → Trở về', 'Sức chứa khai thác', 'Trạng thái kế hoạch', 'Trạng thái bán', 'Ghi chú rà soát', 'Thao tác']}
                   numericColumns={[2]}
                 >
-                  {pageRows.map(c => (
+                  {pageRows.map(c => {
+                    const returnedEv = getActiveReturnedPlanEvent(c)
+                    const noteText = formatReviewNote(c)
+                    return (
                     <tr key={c.id}>
                       <td>
                         <EntityIdentity name={c.title} code={c.code} />
@@ -304,16 +338,21 @@ export function CruisesListPage({
                       </td>
                       <td className={styles.numericCell}>{formatCapacityCell(c)}</td>
                       <td className={styles.nowrap}>
-                        <Badge label={CRUISE_STATUS_LABELS[c.status]} tone={statusTone(c.status)} />
+                        <div className={styles.actionRow} style={{ gap: 4 }}>
+                          <Badge label={CRUISE_STATUS_LABELS[c.status]} tone={statusTone(c.status)} />
+                          {returnedEv && <Badge label="Cần chỉnh sửa" tone="warning" />}
+                        </div>
                       </td>
                       <td className={styles.nowrap}>
                         <Badge label={SALE_STATE_LABELS[c.saleState]} tone={c.saleState === 'OPEN' ? 'success' : 'neutral'} />
                       </td>
-                      <td>{formatReviewNote(c)}</td>
+                      <td title={noteText !== '—' ? noteText : undefined} style={{ maxWidth: 260 }}>
+                        {noteText.length > 72 ? `${noteText.slice(0, 72)}…` : noteText}
+                      </td>
                       <td className={styles.nowrap}>
                         <Button
                           type="button"
-                          tone="primary"
+                          tone="secondary"
                           size="compact"
                           autoWidth
                           data-cruise-open-id={c.id}
@@ -323,20 +362,32 @@ export function CruisesListPage({
                         </Button>
                       </td>
                     </tr>
-                  ))}
+                    )
+                  })}
                 </DataTable>
               </div>
 
               <div className={styles.mobileCardList} aria-label="Danh sách chuyến du thuyền (giao diện di động)">
-                {pageRows.map(c => (
+                {pageRows.map(c => {
+                  const returnedEv = getActiveReturnedPlanEvent(c)
+                  const noteText = formatReviewNote(c)
+                  return (
                   <div key={c.id} className={styles.readinessCard}>
                     <div className={styles.cardHeaderRow}>
                       <EntityIdentity name={c.title} code={c.code} />
-                      <Badge label={CRUISE_STATUS_LABELS[c.status]} tone={statusTone(c.status)} />
+                      <div className={styles.actionRow} style={{ gap: 4 }}>
+                        <Badge label={CRUISE_STATUS_LABELS[c.status]} tone={statusTone(c.status)} />
+                        {returnedEv && <Badge label="Cần chỉnh sửa" tone="warning" />}
+                      </div>
                     </div>
                     <div className={styles.metaText} style={{ marginTop: 6 }}>
                       {formatVnDateTime(c.departureAt)} → {formatVnDateTime(c.returnAt)}
                     </div>
+                    {noteText !== '—' && (
+                      <div className={styles.metaText} style={{ marginTop: 4 }}>
+                        <strong>Ghi chú rà soát:</strong> {noteText.length > 96 ? `${noteText.slice(0, 96)}…` : noteText}
+                      </div>
+                    )}
                     <div className={styles.actionRow} style={{ marginTop: 8, justifyContent: 'space-between' }}>
                       <div className={styles.actionRow}>
                         <Badge label={`Bán: ${SALE_STATE_LABELS[c.saleState]}`} tone={c.saleState === 'OPEN' ? 'success' : 'neutral'} />
@@ -347,13 +398,15 @@ export function CruisesListPage({
                         tone="primary"
                         size="compact"
                         autoWidth
+                        data-cruise-open-id={c.id}
                         onClick={() => openCruise(c.id)}
                       >
                         {actionLabel}
                       </Button>
                     </div>
                   </div>
-                ))}
+                  )
+                })}
               </div>
 
               <ListFooter summary={<>Hiển thị {start + 1}–{Math.min(start + 20, filtered.length)} / {filtered.length} chuyến</>}>

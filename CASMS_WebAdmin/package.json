@@ -14,7 +14,7 @@
     "dev:clean-core": "vite --mode backend-clean-core --port 5174 --strictPort",
     "build": "tsc -b && vite build --mode backend-clean-core",
     "build:clean-core": "npm run build",
-    "test:clean-core": "node --test ./tests/clean-core-runtime.test.mjs && node --import ./tests/helpers/import-loader.mjs --test ./tests/clean-core-foundation.test.mjs ./tests/clean-core-p01.test.mjs ./tests/clean-core-p02.test.mjs ./tests/clean-core-p03.test.mjs ./tests/clean-core-v37.test.mjs ./tests/clean-core-sc-fe.test.mjs ./tests/clean-core-sc-fe-r1.test.mjs",
+    "test:clean-core": "node --test ./tests/clean-core-runtime.test.mjs && node --import ./tests/helpers/import-loader.mjs --test ./tests/clean-core-foundation.test.mjs ./tests/clean-core-p01.test.mjs ./tests/clean-core-p02.test.mjs ./tests/clean-core-p03.test.mjs ./tests/clean-core-p03-capacity-preview.test.mjs ./tests/clean-core-p03-navigation.test.mjs ./tests/clean-core-p03-ux02.test.mjs ./tests/clean-core-p03-ux03.test.mjs ./tests/clean-core-p03-ux04.test.mjs ./tests/clean-core-p03-workspace-integrity.test.mjs ./tests/clean-core-v37.test.mjs ./tests/clean-core-sc-fe.test.mjs ./tests/clean-core-sc-fe-r1.test.mjs",
     "typecheck": "tsc -b",
     "test:ship-import": "node --import ./tests/helpers/import-loader.mjs --test ./tests/ship-import.test.mjs",
     "test:pricing": "node --import ./tests/helpers/import-loader.mjs --test ./tests/pricing-authorization.test.mjs",

@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useLocation } from 'react-router'
 import {
   Badge,
@@ -9,6 +9,7 @@ import {
   Modal,
   Notice,
   Panel,
+  useUnsavedFormGuard,
 } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import {
@@ -35,7 +36,16 @@ import {
   formatIctArrivalReference,
   formatStrictKnots,
   formatStrictMinutes,
+  toIctDateTimeLocal,
+  toIctOffsetTimestamp,
 } from './draft-leg-preview-helpers'
+import {
+  formatAffectedEntityTypeVi,
+  formatImpactKindVi,
+  formatVietnamDateTimeConfirmation,
+  verifyCommittedItineraryMatchesSnapshot,
+  type ItineraryCommitSnapshot,
+} from './planning-integrity'
 import type { PlanningPortOption } from './RouteLegsPage'
 import styles from './PlanningWorkspace.module.css'
 
@@ -56,6 +66,12 @@ function feasibilityLabel(status: string): string {
 export function StudioItineraryTab({
   cruise,
   itinerary,
+  itineraryError = null,
+  actorKey = 'cm',
+  uncertainSnapshot = null,
+  onSetUncertainSnapshot,
+  onClearFeedback,
+  onReloadItinerary,
   windows,
   ports,
   routeLegs,
@@ -66,6 +82,12 @@ export function StudioItineraryTab({
 }: {
   cruise: CruiseDetail
   itinerary: CruiseItineraryView | null
+  itineraryError?: string | null
+  actorKey?: string
+  uncertainSnapshot?: ItineraryCommitSnapshot | null
+  onSetUncertainSnapshot?: (snapshot: ItineraryCommitSnapshot | null) => void
+  onClearFeedback?: () => void
+  onReloadItinerary?: () => Promise<CruiseItineraryView | null> | void
   windows: readonly OfferingWindowView[]
   ports: readonly PlanningPortOption[]
   routeLegs: readonly RouteLegView[]
@@ -99,6 +121,36 @@ export function StudioItineraryTab({
   const [removeWindowIds, setRemoveWindowIds] = useState<readonly string[]>([])
   const [changeReason, setChangeReason] = useState('')
   const [commitError, setCommitError] = useState<string | null>(null)
+  const [commitInfo, setCommitInfo] = useState<string | null>(null)
+  const [localUncertain, setLocalUncertain] = useState<ItineraryCommitSnapshot | null>(null)
+  const [verifyingSync, setVerifyingSync] = useState(false)
+  const commitLockRef = useRef(false)
+  const verifySeqRef = useRef(0)
+  const previewHeadingRef = useRef<HTMLDivElement | null>(null)
+  const timelineHeadingRef = useRef<HTMLDivElement | null>(null)
+
+  const activeUncertain = uncertainSnapshot ?? localUncertain
+  const commitUncertain = Boolean(activeUncertain)
+
+  function updateUncertain(next: ItineraryCommitSnapshot | null) {
+    setLocalUncertain(next)
+    onSetUncertainSnapshot?.(next)
+  }
+
+  useEffect(() => {
+    if (impactPreview && previewHeadingRef.current) {
+      previewHeadingRef.current.focus()
+    }
+  }, [impactPreview])
+
+  // U409/U412: Direct stop time adjustment modal (produces previewItineraryMutation -> commit)
+  const [editStopId, setEditStopId] = useState<string | null>(null)
+  const [editArrivalLocal, setEditArrivalLocal] = useState('')
+  const [editDepartureLocal, setEditDepartureLocal] = useState('')
+  const [editStopError, setEditStopError] = useState<string | null>(null)
+
+  const isDirtyItinerary = Boolean(pendingCandidate || impactPreview || editStopId)
+  const { prompt: unsavedPrompt } = useUnsavedFormGuard(isDirtyItinerary, busy)
 
   const location = useLocation()
   const carriedState = (location.state as { pendingDraftStops?: readonly { seq: number; portId: string; arrivalAt: string; departureAt: string }[] } | null) ?? null
@@ -307,37 +359,192 @@ export function StudioItineraryTab({
     }
   }
 
+  async function handleVerifyItinerarySync() {
+    if (!onReloadItinerary || verifyingSync) return
+    const seq = ++verifySeqRef.current
+    const snap = activeUncertain
+    setVerifyingSync(true)
+    setCommitError(null)
+    setCommitInfo(null)
+    try {
+      const canonical = await onReloadItinerary()
+      if (seq !== verifySeqRef.current) return
+      if (!snap) return
+      if (!canonical || typeof canonical !== 'object' || !Array.isArray(canonical.stops)) {
+        setCommitError('Chưa nhận được dữ liệu hải trình chính thức hợp lệ để đối chiếu. Vui lòng thử lại.')
+        return
+      }
+      const outcome = verifyCommittedItineraryMatchesSnapshot(canonical, snap)
+      if (outcome === 'confirmed') {
+        updateUncertain(null)
+        setPendingCandidate(null)
+        setImpactPreview(null)
+        setRemapByWindowId({})
+        setRemoveWindowIds([])
+        setCommitInfo('Đã đối chiếu dữ liệu chính thức: thay đổi hải trình đã được lưu.')
+      } else if (outcome === 'not-applied') {
+        updateUncertain(null)
+        setCommitError('Dữ liệu chính thức chưa ghi nhận thay đổi vừa gửi. Vui lòng rà soát lại trước khi thực hiện thao tác mới.')
+      } else if (outcome === 'diverged') {
+        updateUncertain(null)
+        setImpactPreview(null)
+        setCommitError('Hải trình chính thức đã được cập nhật ở phiên khác với nội dung khác bản bạn gửi. Hãy đánh giá lại trước khi lưu.')
+      } else {
+        setCommitError('Dữ liệu trả về không khớp chuyến hiện tại. Chưa thể xác nhận kết quả lưu.')
+      }
+    } catch {
+      if (seq !== verifySeqRef.current) return
+      setCommitError('Chưa thể tải lại hải trình để xác minh do lỗi kết nối. Trạng thái lưu vẫn chưa được xác nhận — vui lòng thử lại.')
+    } finally {
+      if (seq === verifySeqRef.current) setVerifyingSync(false)
+    }
+  }
+
   async function handleCommitItinerary() {
-    if (!pendingCandidate || !impactPreview || busy) return
+    if (
+      commitLockRef.current
+      || !pendingCandidate
+      || !impactPreview
+      || impactPreview.overallStatus === 'BLOCKED'
+      || !effectiveCanEdit
+      || busy
+      || commitUncertain
+    ) {
+      return
+    }
+    commitLockRef.current = true
     setBusy(true)
     setCommitError(null)
+    setCommitInfo(null)
+    onClearFeedback?.()
+    const snapshot: ItineraryCommitSnapshot = {
+      cruiseId: cruise.id,
+      actorKey,
+      submittedRevision: pendingCandidate.revision,
+      stops: pendingCandidate.stops.map(s => ({
+        portId: s.portId,
+        arrivalAt: s.arrivalAt,
+        departureAt: s.departureAt,
+      })),
+    }
+    let committed = false
     try {
       await commitItineraryMutation({ cruiseId: cruise.id, body: pendingCandidate })
+      committed = true
+      updateUncertain(null)
       setPendingCandidate(null)
       setImpactPreview(null)
       setRemapByWindowId({})
       setRemoveWindowIds([])
-      await onMutated('Đã lưu thay đổi hải trình và cập nhật đồng bộ chi phí cảng, đội ngũ và khung dịch vụ.')
     } catch (err) {
       if (err instanceof CleanCoreApiError && err.status === 409) {
         setImpactPreview(null)
-        setCommitError('Kế hoạch đã thay đổi ở phiên bản mới hơn (409). Vui lòng bấm Đánh giá lại trước khi lưu.')
-        await onMutated('Đã tải lại hải trình phiên bản mới nhất. Cần đánh giá lại tác động trước khi lưu.')
+        setPendingCandidate(null)
+        setCommitError('Kế hoạch đã được cập nhật ở phiên khác. Hãy tải lại và đánh giá thay đổi.')
+        try {
+          await onReloadItinerary?.()
+        } catch {
+          // Keep 409 error visible even if background refresh fails
+        }
+      } else if (err instanceof CleanCoreApiError && (err.kind === 'timeout' || err.kind === 'network')) {
+        updateUncertain(snapshot)
+        setCommitError('Chưa xác nhận được kết quả lưu hải trình do gián đoạn kết nối. Vui lòng tải lại hải trình để kiểm tra trước khi gửi lại.')
       } else {
         setCommitError(err instanceof CleanCoreApiError ? err.message : 'Không thể lưu thay đổi hải trình.')
       }
+    }
+
+    if (committed) {
+      try {
+        await onMutated('Đã lưu thay đổi hải trình và cập nhật đồng bộ chi phí cảng, đội ngũ và khung dịch vụ.')
+      } catch {
+        updateUncertain(snapshot)
+        setCommitError('Đã ghi nhận lệnh lưu hải trình nhưng chưa tải lại được dữ liệu mới nhất. Vui lòng bấm "Tải lại hải trình để kiểm tra" (chỉ đọc lại, không gửi lại lệnh lưu).')
+      }
+    }
+    commitLockRef.current = false
+    setBusy(false)
+  }
+
+  async function handlePreviewStopTimeEdit(e: FormEvent) {
+    e.preventDefault()
+    if (!itinerary || !editStopId || busy || !effectiveCanEdit) return
+    const arrIso = toIctOffsetTimestamp(editArrivalLocal)
+    const depIso = toIctOffsetTimestamp(editDepartureLocal)
+    if (!arrIso || !depIso) {
+      setEditStopError('Vui lòng nhập đầy đủ giờ đến và giờ rời hợp lệ theo giờ Việt Nam.')
+      return
+    }
+    if (Date.parse(depIso) < Date.parse(arrIso)) {
+      setEditStopError('Giờ rời cảng phải sau hoặc bằng giờ đến cảng.')
+      return
+    }
+    const nextStops = stops.map(s => ({
+      stopId: s.id,
+      seq: s.seq,
+      portId: s.portId,
+      arrivalAt: s.id === editStopId ? arrIso : s.arrivalAt,
+      earliestDisembarkAt: s.id === editStopId ? null : s.earliestDisembarkAt,
+      allAboardDeadlineAt: s.id === editStopId ? null : s.allAboardDeadlineAt,
+      departureAt: s.id === editStopId ? depIso : s.departureAt,
+      shipPortFeeVnd: s.shipPortFeeVnd,
+    }))
+    const nextLegs = legs.map((l, idx) => ({
+      seq: idx + 1,
+      fromStopSeq: idx + 1,
+      toStopSeq: idx + 2,
+      routeLegVersionId: l.routeLegVersionId ?? null,
+    }))
+    const candidate: ItineraryMutationRequest = {
+      revision: itinerary.revision,
+      newDepartureAt: nextStops[0]?.departureAt ?? cruise.departureAt,
+      newReturnAt: nextStops[nextStops.length - 1]?.arrivalAt ?? cruise.returnAt,
+      stops: nextStops,
+      legs: nextLegs,
+      reason: 'Điều chỉnh thời gian điểm dừng',
+    }
+    setBusy(true)
+    setEditStopError(null)
+    setCommitError(null)
+    setCommitInfo(null)
+    onClearFeedback?.()
+    try {
+      const preview = await previewItineraryMutation({ cruiseId: cruise.id, body: candidate })
+      setPendingCandidate(candidate)
+      setImpactPreview(preview)
+      setEditStopId(null)
+    } catch (err) {
+      setEditStopError(err instanceof CleanCoreApiError ? err.message : 'Không thể xem trước tác động điều chỉnh giờ.')
     } finally {
       setBusy(false)
     }
   }
 
   if (!itinerary) {
+    if (itineraryError) {
+      return (
+        <Panel title="Hải trình chuyến du thuyền">
+          <Notice tone="error" title="Không thể tải dữ liệu hải trình">
+            <div>{itineraryError}</div>
+            {onReloadItinerary && (
+              <div style={{ marginTop: 8 }}>
+                <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => void onReloadItinerary()}>
+                  Thử tải lại
+                </Button>
+              </div>
+            )}
+          </Notice>
+        </Panel>
+      )
+    }
     return <Panel><Empty title="Chưa có dữ liệu hải trình cho chuyến du thuyền này" /></Panel>
   }
 
   return (
     <div className={styles.stack}>
-      <div className={styles.actionRow}>
+      {unsavedPrompt}
+      <div ref={timelineHeadingRef} tabIndex={-1} className={styles.actionRow}>
+        <strong>Hải trình đang áp dụng</strong>
         <Badge label={`Hải trình: ${feasibilityLabel(itinerary.overallStatus)}`} tone={feasibilityTone(itinerary.overallStatus)} />
         <span className={styles.metaText}>
           {stops.length} điểm dừng · {legs.length} chặng di chuyển
@@ -346,11 +553,28 @@ export function StudioItineraryTab({
           {showSchematic ? 'Thu gọn sơ đồ' : 'Hiện sơ đồ tuyến'}
         </Button>
         {effectiveCanEdit && stops.length >= 2 && (
-          <Button type="button" tone="primary" size="compact" autoWidth onClick={openInsertStopModal}>
+          <Button type="button" tone="primary" size="compact" autoWidth disabled={commitUncertain} onClick={() => { onClearFeedback?.(); openInsertStopModal() }}>
             Chèn điểm dừng
           </Button>
         )}
       </div>
+
+      {commitInfo && !impactPreview && (
+        <Notice tone="success" title="Đã xác minh hải trình">{commitInfo}</Notice>
+      )}
+
+      {(commitError || commitUncertain) && !impactPreview && (
+        <Notice tone={commitUncertain ? 'warning' : 'error'} title={commitUncertain ? 'Chưa xác nhận được kết quả lưu hải trình' : 'Không thể lưu hải trình'}>
+          <div>{commitError ?? 'Trạng thái lưu hải trình trước đó chưa được xác nhận. Vui lòng tải lại để đối chiếu dữ liệu chính thức trước khi thao tác tiếp.'}</div>
+          {commitUncertain && onReloadItinerary && (
+            <div style={{ marginTop: 8 }}>
+              <Button type="button" tone="secondary" size="compact" autoWidth busy={verifyingSync} onClick={() => void handleVerifyItinerarySync()}>
+                Tải lại hải trình để kiểm tra
+              </Button>
+            </div>
+          )}
+        </Notice>
+      )}
 
       {effectiveCanEdit && carriedDraftStops && carriedDraftStops.length >= 2 && !impactPreview && (
         <Notice tone="info" title="Có giờ đến đã chọn từ bước tạo chuyến">
@@ -592,8 +816,24 @@ export function StudioItineraryTab({
               <div className={styles.metaText}>
                 Hoạt động đã gắn với điểm dừng này: <strong>{windows.filter(w => w.cruisePortId === activeStop.id).length} khung phục vụ</strong>
               </div>
-              {canPlanActivities && activeStop.shoreAccessApplicable && onPlanStopActivities && (
-                <div className={styles.actionRow}>
+              <div className={styles.actionRow}>
+                {effectiveCanEdit && (
+                  <Button
+                    type="button"
+                    tone="secondary"
+                    size="compact"
+                    autoWidth
+                    onClick={() => {
+                      setEditStopId(activeStop.id)
+                      setEditArrivalLocal(toIctDateTimeLocal(activeStop.arrivalAt))
+                      setEditDepartureLocal(toIctDateTimeLocal(activeStop.departureAt))
+                      setEditStopError(null)
+                    }}
+                  >
+                    Điều chỉnh giờ điểm dừng
+                  </Button>
+                )}
+                {canPlanActivities && activeStop.shoreAccessApplicable && onPlanStopActivities && (
                   <Button
                     type="button"
                     tone="primary"
@@ -603,8 +843,8 @@ export function StudioItineraryTab({
                   >
                     Bố trí hoạt động tại {portLabel(activeStop.portId, activeStop.portCode)} →
                   </Button>
-                </div>
-              )}
+                )}
+              </div>
             </div>
           ) : (
             <Empty title="Chọn một điểm dừng hoặc chặng trên timeline để xem chi tiết" />
@@ -615,13 +855,22 @@ export function StudioItineraryTab({
       {/* Impact Preview & Explicit KEEP / REMAP / REMOVE Panel */}
       {impactPreview && pendingCandidate && (
         <Panel
-          title="Đánh giá tác động thay đổi hải trình (chưa lưu)"
+          title="Thay đổi chưa lưu (xem trước tác động hải trình)"
           actions={
             <div className={styles.actionRow}>
-              <Button type="button" tone="secondary" size="compact" autoWidth disabled={busy} onClick={() => { setImpactPreview(null); setPendingCandidate(null) }}>
+              <Button
+                type="button"
+                tone="text"
+                size="compact"
+                autoWidth
+                onClick={() => timelineHeadingRef.current?.focus()}
+              >
+                ↑ Quay lại hải trình
+              </Button>
+              <Button type="button" tone="secondary" size="compact" autoWidth disabled={busy || commitUncertain} onClick={() => { setImpactPreview(null); setPendingCandidate(null); timelineHeadingRef.current?.focus() }}>
                 Hủy thay đổi
               </Button>
-              <Button type="button" tone="secondary" size="compact" autoWidth disabled={busy} onClick={() => void handleRePreviewCurrentCandidate()}>
+              <Button type="button" tone="secondary" size="compact" autoWidth disabled={busy || commitUncertain} onClick={() => void handleRePreviewCurrentCandidate()}>
                 Đánh giá lại
               </Button>
               <Button
@@ -630,7 +879,7 @@ export function StudioItineraryTab({
                 size="compact"
                 autoWidth
                 busy={busy}
-                disabled={impactPreview.overallStatus === 'BLOCKED'}
+                disabled={impactPreview.overallStatus === 'BLOCKED' || commitUncertain}
                 onClick={() => void handleCommitItinerary()}
               >
                 Lưu hải trình
@@ -639,7 +888,38 @@ export function StudioItineraryTab({
           }
         >
           <div className={styles.stack}>
-            {commitError && <Notice tone="error" title="Không thể lưu hải trình">{commitError}</Notice>}
+            <div ref={previewHeadingRef} tabIndex={-1} className={styles.metaText}>
+              <strong>Thay đổi chưa lưu:</strong> Đang xem trước tác động so với hải trình đang áp dụng. Bấm <em>Lưu hải trình</em> để ghi nhận chính thức.
+            </div>
+            {(commitError || commitUncertain) && (
+              <Notice tone={commitUncertain ? 'warning' : 'error'} title={commitUncertain ? 'Chưa xác nhận được kết quả lưu hải trình' : 'Không thể lưu hải trình'}>
+                <div>{commitError ?? 'Chưa xác nhận được kết quả lưu hải trình. Vui lòng tải lại để đối chiếu dữ liệu chính thức.'}</div>
+                {commitUncertain && onReloadItinerary && (
+                  <div style={{ marginTop: 8 }}>
+                    <Button type="button" tone="secondary" size="compact" autoWidth busy={verifyingSync} onClick={() => void handleVerifyItinerarySync()}>
+                      Tải lại hải trình để kiểm tra
+                    </Button>
+                  </div>
+                )}
+              </Notice>
+            )}
+            {impactPreview.issues.length > 0 && (
+              <Notice
+                tone={impactPreview.overallStatus === 'BLOCKED' ? 'error' : 'warning'}
+                title={
+                  impactPreview.overallStatus === 'BLOCKED'
+                    ? `Hải trình dự kiến không khả thi (${impactPreview.issues.length} điểm chặn)`
+                    : `Lưu ý khi điều chỉnh hải trình (${impactPreview.issues.length})`
+                }
+              >
+                <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+                  {impactPreview.issues.map((iss, idx) => (
+                    <li key={`${iss.code}-${idx}`}>{formatFeasibilityIssueVi(iss)}</li>
+                  ))}
+                </ul>
+              </Notice>
+            )}
+
             <div className={styles.kpiGrid}>
               <div className={styles.kpiCard}>
                 <span className={styles.kpiLabel}>Phí cảng trước → sau</span>
@@ -664,11 +944,11 @@ export function StudioItineraryTab({
             </div>
 
             {impactPreview.affectedEntities.length > 0 && (
-              <DataTable label="Các đối tượng chịu tác động" headers={['Nhóm đối tượng', 'Loại tác động', 'Chi tiết']}>
+              <DataTable label="Hoạt động bị ảnh hưởng" headers={['Nhóm đối tượng', 'Loại tác động', 'Chi tiết']}>
                 {impactPreview.affectedEntities.map((ae, idx) => (
                   <tr key={`${ae.entityType}-${idx}`}>
-                    <td className={styles.nowrap}><strong>{ae.entityType}</strong></td>
-                    <td className={styles.nowrap}>{ae.impactKind}</td>
+                    <td className={styles.nowrap}><strong>{formatAffectedEntityTypeVi(ae.entityType)}</strong></td>
+                    <td className={styles.nowrap}>{formatImpactKindVi(ae.impactKind)}</td>
                     <td>{ae.detail}</td>
                   </tr>
                 ))}
@@ -691,12 +971,13 @@ export function StudioItineraryTab({
                             value={isRemoved ? 'REMOVE' : mappedStop ? 'REMAP' : 'KEEP'}
                             onChange={e => {
                               const mode = e.target.value
+                              const remapStops = impactPreview.candidateStops.length > 0 ? impactPreview.candidateStops : stops
                               if (mode === 'REMOVE') {
                                 setRemoveWindowIds(prev => (prev.includes(w.id) ? prev : [...prev, w.id]))
                                 setRemapByWindowId(prev => { const next = { ...prev }; delete next[w.id]; return next })
                               } else if (mode === 'REMAP') {
                                 setRemoveWindowIds(prev => prev.filter(id => id !== w.id))
-                                setRemapByWindowId(prev => ({ ...prev, [w.id]: stops[0]?.id ?? '' }))
+                                setRemapByWindowId(prev => ({ ...prev, [w.id]: remapStops[0]?.id ?? '' }))
                               } else {
                                 setRemoveWindowIds(prev => prev.filter(id => id !== w.id))
                                 setRemapByWindowId(prev => { const next = { ...prev }; delete next[w.id]; return next })
@@ -715,7 +996,9 @@ export function StudioItineraryTab({
                               value={mappedStop}
                               onChange={e => setRemapByWindowId(prev => ({ ...prev, [w.id]: e.target.value }))}
                             >
-                              {stops.map(s => <option key={s.id} value={s.id}>#{s.seq} {s.portCode}</option>)}
+                              {(impactPreview.candidateStops.length > 0 ? impactPreview.candidateStops : stops).map(s => (
+                                <option key={s.id} value={s.id}>#{s.seq} {portLabel(s.portId, s.portCode)}</option>
+                              ))}
                             </select>
                           ) : '—'}
                         </td>
@@ -734,6 +1017,48 @@ export function StudioItineraryTab({
       )}
 
       {/* UXF-11 & TASK 03: Progressive 3-Step Insert-Stop Modal (selectable comparison cards + single Xem ảnh hưởng CTA) */}
+      {editStopId && (() => {
+        const targetStop = stops.find(s => s.id === editStopId)
+        if (!targetStop) return null
+        const affectedWinCount = windows.filter(w => w.cruisePortId === targetStop.id).length
+        return (
+          <Modal
+            title={`Điều chỉnh giờ điểm dừng #${targetStop.seq} — ${portLabel(targetStop.portId, targetStop.portCode)}`}
+            onClose={() => { if (!busy) setEditStopId(null) }}
+            busy={busy}
+            footer={
+              <div className={styles.modalFooter}>
+                <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => setEditStopId(null)}>Hủy</Button>
+                <Button type="submit" form="cc-edit-stop-time-form" tone="primary" autoWidth busy={busy}>Xem trước tác động</Button>
+              </div>
+            }
+          >
+            <form id="cc-edit-stop-time-form" className={styles.formStack} onSubmit={handlePreviewStopTimeEdit} noValidate>
+              {editStopError && <Notice tone="error" title="Chưa thể xem trước điều chỉnh">{editStopError}</Notice>}
+              {affectedWinCount > 0 && (
+                <Notice tone="warning" title="Điểm dừng có hoạt động phụ thuộc">
+                  Điểm dừng này đang gắn <strong>{affectedWinCount} khung phục vụ</strong>. Hệ thống sẽ không tự xóa hoạt động; bạn sẽ xem trước tác động trước khi lưu.
+                </Notice>
+              )}
+              <Field
+                htmlFor="edit-stop-arrival"
+                label="Giờ đến cảng *"
+                hint={formatVietnamDateTimeConfirmation(editArrivalLocal) ?? 'Giờ Việt Nam (24h).'}
+              >
+                <input id="edit-stop-arrival" type="datetime-local" value={editArrivalLocal} onChange={e => setEditArrivalLocal(e.target.value)} disabled={busy} />
+              </Field>
+              <Field
+                htmlFor="edit-stop-departure"
+                label="Giờ rời cảng *"
+                hint={formatVietnamDateTimeConfirmation(editDepartureLocal) ?? 'Giờ Việt Nam (24h).'}
+              >
+                <input id="edit-stop-departure" type="datetime-local" value={editDepartureLocal} onChange={e => setEditDepartureLocal(e.target.value)} disabled={busy} />
+              </Field>
+            </form>
+          </Modal>
+        )
+      })()}
+
       {openInsert && (() => {
         const afterStop = stops.find(s => s.id === afterStopId) ?? stops[0]
         const beforeStop = stops.find(s => s.id === beforeStopId) ?? stops[1]

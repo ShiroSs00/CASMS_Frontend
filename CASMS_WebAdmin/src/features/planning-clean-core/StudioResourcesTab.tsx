@@ -50,7 +50,10 @@ import {
   type TeamRole,
   type WeatherReferenceView,
   type WeatherReviewView,
+  formatWeatherDecisionVi,
 } from './planning-api'
+import { resolveDiscoveryDefaultHeadcount } from './planning-integrity'
+import { toIctOffsetTimestamp } from './draft-leg-preview-helpers'
 import styles from './PlanningWorkspace.module.css'
 
 export type PlanningCandidatePickerRenderer = (props: {
@@ -121,6 +124,10 @@ export function StudioResourcesTab({
   canEditTeamsAndAssign,
   canEditCommercial,
   programError,
+  assignmentsError,
+  crewTeamsError,
+  shoreConfirmationsError,
+  shoreCandidatesError,
   onReloadSection,
   renderAsmPicker,
   renderOpsManagerPicker,
@@ -143,6 +150,10 @@ export function StudioResourcesTab({
   canEditTeamsAndAssign: boolean
   canEditCommercial: boolean
   programError?: string | null
+  assignmentsError?: string | null
+  crewTeamsError?: string | null
+  shoreConfirmationsError?: string | null
+  shoreCandidatesError?: string | null
   onReloadSection?: () => void
   renderAsmPicker?: PlanningCandidatePickerRenderer
   renderOpsManagerPicker?: OpsManagerPickerRenderer
@@ -197,7 +208,7 @@ export function StudioResourcesTab({
   const [discoveryStopId, setDiscoveryStopId] = useState(initialStopId || stops[0]?.id || '')
   const activeDiscoveryStopId = stops.some(s => s.id === discoveryStopId) ? discoveryStopId : (stops[0]?.id ?? '')
   const [proposedStartLocal, setProposedStartLocal] = useState('')
-  const [requestedHeadcount, setRequestedHeadcount] = useState(String(cruise.effectiveMaxPassengers || cruise.maxPassengers || 20))
+  const [requestedHeadcount, setRequestedHeadcount] = useState(() => resolveDiscoveryDefaultHeadcount(cruise))
   const [discoveryResult, setDiscoveryResult] = useState<EligibleActivitiesResponse | null>(null)
   const [discoveryContextKey, setDiscoveryContextKey] = useState<string>('')
   const [discovering, setDiscovering] = useState(false)
@@ -238,11 +249,13 @@ export function StudioResourcesTab({
     discoveryAbortRef.current?.abort()
     discoveryAbortRef.current = controller
     const seq = ++discoverySeqRef.current
-    const requestKey = `${cruise.id}|${initialStopId}||${cruise.effectiveMaxPassengers || cruise.maxPassengers || 20}`
+    const defaultHeadcountStr = resolveDiscoveryDefaultHeadcount(cruise)
+    const defaultHeadcountNum = defaultHeadcountStr ? Number(defaultHeadcountStr) : undefined
+    const requestKey = `${cruise.id}|${initialStopId}||${defaultHeadcountStr}`
     listStopEligibleActivities({
       cruiseId: cruise.id,
       stopId: initialStopId,
-      requestedHeadcount: cruise.effectiveMaxPassengers || cruise.maxPassengers || 20,
+      requestedHeadcount: defaultHeadcountNum,
       signal: controller.signal,
     })
       .then(res => {
@@ -280,7 +293,7 @@ export function StudioResourcesTab({
   const [winStopId, setWinStopId] = useState('')
   const [winStartsLocal, setWinStartsLocal] = useState('')
   const [winEndsLocal, setWinEndsLocal] = useState('')
-  const [winCapacity, setWinCapacity] = useState(String(cruise.effectiveMaxPassengers || cruise.maxPassengers || 20))
+  const [winCapacity, setWinCapacity] = useState(() => resolveDiscoveryDefaultHeadcount(cruise))
   const [winPreview, setWinPreview] = useState<OfferingWindowPreviewResponse | null>(null)
 
   // Weather review modal
@@ -393,7 +406,7 @@ export function StudioResourcesTab({
       const res = await listStopEligibleActivities({
         cruiseId: cruise.id,
         stopId: targetStopId,
-        proposedStartAt: proposedStartLocal ? new Date(proposedStartLocal).toISOString() : undefined,
+        proposedStartAt: proposedStartLocal ? (toIctOffsetTimestamp(proposedStartLocal) ?? undefined) : undefined,
         requestedHeadcount: effectiveHeadcount ? Number(effectiveHeadcount) : undefined,
         signal: controller.signal,
       })
@@ -473,8 +486,8 @@ export function StudioResourcesTab({
         cruiseOfferingId: savedOffering.id,
         cruisePortId: activeDiscoveryStopId || null,
         seq: 1,
-        startsAt: new Date(tourWinStart).toISOString(),
-        endsAt: new Date(tourWinEnd).toISOString(),
+        startsAt: toIctOffsetTimestamp(tourWinStart) ?? tourWinStart,
+        endsAt: toIctOffsetTimestamp(tourWinEnd) ?? tourWinEnd,
         capacity: Number(tourWinCap) || 20,
         revision: authoritativeRev,
       })
@@ -569,8 +582,8 @@ export function StudioResourcesTab({
         body: {
           cruisePortId: confStopId,
           offeringId: confOfferingId,
-          confirmedStartsAt: new Date(confStartsLocal).toISOString(),
-          confirmedEndsAt: new Date(confEndsLocal).toISOString(),
+          confirmedStartsAt: toIctOffsetTimestamp(confStartsLocal) ?? confStartsLocal,
+          confirmedEndsAt: toIctOffsetTimestamp(confEndsLocal) ?? confEndsLocal,
           confirmedCapacity: cap,
           sourceReference: confSourceRef.trim() || undefined,
         },
@@ -649,8 +662,8 @@ export function StudioResourcesTab({
         cruiseId: cruise.id,
         cruiseOfferingId: windowModalOffering.id,
         cruisePortId: winStopId || null,
-        startsAt: new Date(winStartsLocal).toISOString(),
-        endsAt: new Date(winEndsLocal).toISOString(),
+        startsAt: toIctOffsetTimestamp(winStartsLocal) ?? winStartsLocal,
+        endsAt: toIctOffsetTimestamp(winEndsLocal) ?? winEndsLocal,
         capacity: Number(winCapacity) || 20,
       })
       setWinPreview(res)
@@ -763,6 +776,54 @@ export function StudioResourcesTab({
   return (
     <div className={styles.stack}>
       {error && <Notice tone="error" title="Thao tác chưa hoàn tất">{error}</Notice>}
+      {mode === 'resources' && assignmentsError && (
+        <Notice tone="error" title="Không thể tải danh sách phân công phụ trách">
+          <div className={styles.cardHeaderRow}>
+            <span>{assignmentsError}</span>
+            {onReloadSection && (
+              <Button type="button" tone="secondary" size="compact" autoWidth onClick={onReloadSection}>
+                Thử tải lại
+              </Button>
+            )}
+          </div>
+        </Notice>
+      )}
+      {mode === 'resources' && crewTeamsError && (
+        <Notice tone="error" title="Không thể tải danh sách đội nhân sự">
+          <div className={styles.cardHeaderRow}>
+            <span>{crewTeamsError}</span>
+            {onReloadSection && (
+              <Button type="button" tone="secondary" size="compact" autoWidth onClick={onReloadSection}>
+                Thử tải lại
+              </Button>
+            )}
+          </div>
+        </Notice>
+      )}
+      {mode === 'program' && shoreConfirmationsError && (
+        <Notice tone="error" title="Không thể tải xác nhận cung ứng trên bờ">
+          <div className={styles.cardHeaderRow}>
+            <span>{shoreConfirmationsError}</span>
+            {onReloadSection && (
+              <Button type="button" tone="secondary" size="compact" autoWidth onClick={onReloadSection}>
+                Thử tải lại
+              </Button>
+            )}
+          </div>
+        </Notice>
+      )}
+      {mode === 'program' && shoreCandidatesError && (
+        <Notice tone="error" title="Không thể tải danh mục hoạt động trên bờ">
+          <div className={styles.cardHeaderRow}>
+            <span>{shoreCandidatesError}</span>
+            {onReloadSection && (
+              <Button type="button" tone="secondary" size="compact" autoWidth onClick={onReloadSection}>
+                Thử tải lại
+              </Button>
+            )}
+          </div>
+        </Notice>
+      )}
 
       {/* PL-08: Assignment & Rental Teams (Resources workspace only) */}
       {mode === 'resources' && (() => {
@@ -772,9 +833,34 @@ export function StudioResourcesTab({
         const canOpsAssignStaff = actorMode === 'ops' && cruise.status !== 'CANCELLED' && cruise.status !== 'COMPLETED'
         const effectiveOpsRole: 'CRUISE_MANAGER' | 'STAFF_MANAGER' =
           opsAssignRole === 'CRUISE_MANAGER' && !canOpsAssignCm ? 'STAFF_MANAGER' : opsAssignRole
+        const assignedTeamCount = cruise.teams.length
 
         return (
-      <Panel title="Phân công phụ trách & đội ngũ thuê ngoài">
+      <>
+      <div className={styles.readinessCard} aria-label="Tóm tắt nhanh nhóm nguồn lực">
+        <div className={styles.cardHeaderRow}>
+          <div className={styles.actionRow} style={{ flexWrap: 'wrap', gap: 8 }}>
+            <a href="#res-assignments" className={styles.metaText} style={{ fontWeight: 600, textDecoration: 'none' }}>
+              1. Phụ trách ({[activeCmAssignment, activeAsmAssignment, activeStaffAssignment].filter(Boolean).length}/3)
+            </a>
+            <span className={styles.metaText}>·</span>
+            <a href="#res-crew-teams" className={styles.metaText} style={{ fontWeight: 600, textDecoration: 'none' }}>
+              2. Đội ngũ thuê ngoài ({assignedTeamCount}/2)
+            </a>
+            <span className={styles.metaText}>·</span>
+            <a href="#res-weather" className={styles.metaText} style={{ fontWeight: 600, textDecoration: 'none' }}>
+              3. Thời tiết ({weatherRefs.length} điểm · {weatherReviews.length} đánh giá)
+            </a>
+          </div>
+          <Badge
+            label={assignedTeamCount >= 2 && Boolean(activeAsmAssignment) ? 'Cơ bản đầy đủ' : 'Cần bổ sung nguồn lực'}
+            tone={assignedTeamCount >= 2 && Boolean(activeAsmAssignment) ? 'success' : 'warning'}
+          />
+        </div>
+      </div>
+
+      <div id="res-assignments">
+      <Panel title="Phân công phụ trách chuyến">
         <div className={styles.stack}>
           <div className={styles.actionRow} style={{ flexWrap: 'wrap', gap: 10 }}>
             <span>
@@ -965,7 +1051,16 @@ export function StudioResourcesTab({
               </Modal>
             )
           })()}
+        </div>
+      </Panel>
+      </div>
 
+      <div id="res-crew-teams">
+      <Panel
+        title={`Đội ngũ thuê ngoài (${cruise.teams.length}/2 vai trò)`}
+        subtitle="Đội thuyền viên vận hành và đội buồng phòng cần bao phủ toàn bộ thời gian chuyến."
+      >
+        <div className={styles.stack}>
           {cruise.teams.length > 0 && (
             <DataTable
               label="Đội ngũ thuê ngoài đã gán"
@@ -1025,6 +1120,8 @@ export function StudioResourcesTab({
           )}
         </div>
       </Panel>
+      </div>
+      </>
         )
       })()}
 
@@ -1376,6 +1473,7 @@ export function StudioResourcesTab({
 
       {/* PL-10: Weather Reference & Human Review (Resources workspace only) */}
       {mode === 'resources' && (
+      <div id="res-weather">
       <Panel
         title={`Tham chiếu thời tiết & đánh giá (${weatherRefs.length} điểm tham chiếu · ${weatherReviews.length} đánh giá)`}
         actions={
@@ -1450,7 +1548,7 @@ export function StudioResourcesTab({
                 <tr key={rev.id}>
                   <td className={styles.nowrap}>{formatVnDateTime(rev.reviewedAt)}</td>
                   <td>{rev.observedImpact}</td>
-                  <td className={styles.nowrap}><strong>{rev.decision}</strong></td>
+                  <td className={styles.nowrap}><strong>{formatWeatherDecisionVi(rev.decision)}</strong></td>
                   <td>{rev.reason}</td>
                   <td className={styles.nowrap}>
                     <Badge
@@ -1464,6 +1562,7 @@ export function StudioResourcesTab({
           )}
         </div>
       </Panel>
+      </div>
       )}
 
       {/* Integrated Contextual Tour + Window Modal (Sub-prompt D with partial-failure recovery) */}
@@ -1844,7 +1943,7 @@ export function StudioResourcesTab({
             )}
             {shorePickerOptions.length === 0 ? (
               <Notice tone="warning" title="Chưa có danh sách hoạt động trên bờ trong phạm vi đọc">
-                Cần dữ liệu ứng viên hoạt động trên bờ từ nhà cung cấp (SC-BE03) trước khi ghi nhận xác nhận cung ứng.
+                Chưa có dữ liệu ứng viên hoạt động trên bờ từ nhà cung cấp trước khi ghi nhận xác nhận cung ứng.
               </Notice>
             ) : (
               <ReferencePicker

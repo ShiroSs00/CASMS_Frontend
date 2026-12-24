@@ -9,6 +9,7 @@ import {
   Modal,
   Notice,
   Panel,
+  useUnsavedFormGuard,
 } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import {
@@ -78,20 +79,26 @@ export function StudioCommercialTab({
   cruise,
   offerings,
   packages,
+  packagesError,
   costs,
+  costsError,
   canEditPackages,
   canEditPricingAndCosts,
   onReloadDetail,
+  onReloadSection,
   onMutated,
 }: {
   mode: 'packages' | 'pricing-economics'
   cruise: CruiseDetail
   offerings: readonly CruiseOfferingView[]
   packages: readonly ServicePackageView[]
+  packagesError?: string | null
   costs: readonly CruiseCostView[]
+  costsError?: string | null
   canEditPackages: boolean
   canEditPricingAndCosts: boolean
   onReloadDetail?: () => Promise<CruiseDetail | null>
+  onReloadSection?: () => void
   onMutated: (feedback: string) => Promise<void>
 }) {
   const [busy, setBusy] = useState(false)
@@ -102,6 +109,7 @@ export function StudioCommercialTab({
   const [pkgCode, setPkgCode] = useState('')
   const [pkgName, setPkgName] = useState('')
   const [pkgOfferingIds, setPkgOfferingIds] = useState<readonly string[]>([])
+  const [pkgModalError, setPkgModalError] = useState<string | null>(null)
 
   // Cabin prices state
   const [cabinPriceInputs, setCabinPriceInputs] = useState<Record<string, string>>(() => {
@@ -118,6 +126,7 @@ export function StudioCommercialTab({
   const [costType, setCostType] = useState<CostType>('FUEL')
   const [costDesc, setCostDesc] = useState('')
   const [costEst, setCostEst] = useState('')
+  const [costModalError, setCostModalError] = useState<string | null>(null)
 
   // Economics simulation state (BE canonical calculation, never local formula)
   const [targetProfitVnd, setTargetProfitVnd] = useState('0')
@@ -142,6 +151,18 @@ export function StudioCommercialTab({
   const activePriceSyncPending = priceSyncPending?.cruiseId === cruise.id ? priceSyncPending : null
   const priceWritesLocked = Boolean(activePriceSyncPending && !activePriceSyncPending.reconciled)
 
+  const hasUnsavedCabinPrices =
+    mode === 'pricing-economics'
+    && canEditPricingAndCosts
+    && cruise.status === 'DRAFT'
+    && cruise.cabinTypes.some(ct => {
+      if (ct.frozen) return false
+      const orig = ct.roomPriceVnd !== null ? String(ct.roomPriceVnd) : ''
+      const curr = (cabinPriceInputs[ct.cabinTypeId] ?? '').trim()
+      return curr !== orig
+    })
+  const { prompt: unsavedPricesPrompt } = useUnsavedFormGuard(hasUnsavedCabinPrices, savingPricesState)
+
   useEffect(() => {
     return () => {
       priceAbortRef.current?.abort()
@@ -160,18 +181,18 @@ export function StudioCommercialTab({
     e.preventDefault()
     if (busy || !pkgModal) return
     if (!pkgName.trim() || pkgOfferingIds.length === 0) {
-      setError('Vui lòng nhập tên gói và chọn tối thiểu 1 dịch vụ/hoạt động thương mại.')
+      setPkgModalError('Vui lòng nhập tên gói và chọn tối thiểu 1 dịch vụ/hoạt động thương mại.')
+      return
+    }
+    if (pkgModal === 'create' && !pkgCode.trim()) {
+      setPkgModalError('Vui lòng nhập mã gói dịch vụ.')
       return
     }
     setBusy(true)
+    setPkgModalError(null)
     setError(null)
     try {
       if (pkgModal === 'create') {
-        if (!pkgCode.trim()) {
-          setError('Vui lòng nhập mã gói dịch vụ.')
-          setBusy(false)
-          return
-        }
         await createCruisePackage({
           cruiseId: cruise.id,
           code: pkgCode,
@@ -180,6 +201,7 @@ export function StudioCommercialTab({
           revision: cruise.revision,
         })
         setPkgModal(null)
+        setPkgModalError(null)
         setEconStale(true)
         await onMutated('Đã tạo gói dịch vụ mới. Giá gói, hoa hồng và phần trả đối tác được tính tự động từ đơn giá đã duyệt.')
       } else {
@@ -192,11 +214,12 @@ export function StudioCommercialTab({
           cruiseRevision: cruise.revision,
         })
         setPkgModal(null)
+        setPkgModalError(null)
         setEconStale(true)
         await onMutated(`Đã cập nhật gói dịch vụ ${pkgModal.code}.`)
       }
     } catch (err) {
-      setError(err instanceof CleanCoreApiError ? err.message : 'Không thể lưu gói dịch vụ.')
+      setPkgModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể lưu gói dịch vụ.')
     } finally {
       setBusy(false)
     }
@@ -259,7 +282,19 @@ export function StudioCommercialTab({
       })
       if (controller.signal.aborted) return
       setPriceSyncPending(null)
-      await onMutated('Đã lưu bảng giá phòng theo hạng phòng (VND / phòng / chuyến).')
+      try {
+        await onMutated('Đã lưu bảng giá phòng theo hạng phòng (VND / phòng / chuyến).')
+      } catch {
+        const verifiedAll: Record<string, 'VERIFIED' | 'UNKNOWN' | 'REJECTED' | 'NOT_SENT'> = {}
+        for (const item of payload) verifiedAll[item.cabinTypeId] = 'VERIFIED'
+        setPriceSyncPending({
+          cruiseId: cruise.id,
+          message: 'Đã lưu bảng giá phòng trên máy chủ nhưng chưa tải lại được toàn bộ hồ sơ. Bấm "Tải lại để đối chiếu" (chỉ đọc lại).',
+          statuses: verifiedAll,
+          originalPrices,
+          reconciled: true,
+        })
+      }
     } catch (err) {
       if (controller.signal.aborted) return
       const statuses: Record<string, 'VERIFIED' | 'UNKNOWN' | 'REJECTED' | 'NOT_SENT'> = {}
@@ -373,10 +408,11 @@ export function StudioCommercialTab({
     const val = costEst && !quantityError(costEst) ? Number(costEst) : Number.NaN
     const descTrimmed = costDesc.trim()
     if (!descTrimmed || descTrimmed.length > 300 || !Number.isSafeInteger(val) || val < 0) {
-      setError('Vui lòng nhập mô tả (tối đa 300 ký tự) và số tiền dự toán VND không âm hợp lệ.')
+      setCostModalError('Vui lòng nhập mô tả (tối đa 300 ký tự) và số tiền dự toán VND không âm hợp lệ.')
       return
     }
     setBusy(true)
+    setCostModalError(null)
     setError(null)
     try {
       if (costModal === 'create') {
@@ -389,6 +425,7 @@ export function StudioCommercialTab({
           revision: cruise.revision,
         })
         setCostModal(null)
+        setCostModalError(null)
         setEconStale(true)
         await onMutated('Đã thêm khoản mục chi phí dự toán.')
       } else {
@@ -400,11 +437,12 @@ export function StudioCommercialTab({
           revision: cruise.revision,
         })
         setCostModal(null)
+        setCostModalError(null)
         setEconStale(true)
         await onMutated('Đã cập nhật khoản mục chi phí dự toán.')
       }
     } catch (err) {
-      setError(err instanceof CleanCoreApiError ? err.message : 'Không thể lưu khoản chi phí.')
+      setCostModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể lưu khoản chi phí.')
     } finally {
       setBusy(false)
     }
@@ -504,6 +542,7 @@ export function StudioCommercialTab({
 
   return (
     <div className={styles.stack}>
+      {unsavedPricesPrompt}
       {error && <Notice tone="error" title="Thao tác chưa hoàn tất">{error}</Notice>}
 
       {/* PL-11: Service Packages & Benefit Comparison Matrix (Packages workspace only) */}
@@ -534,7 +573,18 @@ export function StudioCommercialTab({
           <p className={styles.metaText} style={{ margin: 0 }}>
             Đơn giá gói (VND/khách/chuyến), hoa hồng doanh nghiệp và phần thanh toán đối tác được hệ thống tổng hợp tự động từ đơn giá đã phê duyệt (hoa hồng nằm trong giá bán gói). Hoạt động chung của tàu không cộng vào giá gói.
           </p>
-          {packages.length === 0 ? (
+          {packagesError ? (
+            <Notice tone="error" title="Không thể tải danh sách gói dịch vụ">
+              <div className={styles.cardHeaderRow}>
+                <span>{packagesError}</span>
+                {onReloadDetail && (
+                  <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => void onReloadDetail()}>
+                    Thử tải lại
+                  </Button>
+                )}
+              </div>
+            </Notice>
+          ) : packages.length === 0 ? (
             <Empty title="Chưa cấu hình gói dịch vụ nào cho chuyến" />
           ) : (
             <DataTable
@@ -644,11 +694,74 @@ export function StudioCommercialTab({
           <Empty title="Chưa có dữ liệu hạng phòng khả dụng cho tàu này" />
         ) : (
           <form className={styles.stack} onSubmit={handleSaveCabinPrices} noValidate>
-            <DataTable
-              label="Bảng giá phòng theo hạng phòng"
-              headers={['Hạng phòng', 'Số khách / phòng', 'Số phòng mở bán', 'Giá phòng / chuyến (VND)', 'Trạng thái', '']}
-              numericColumns={[2, 3]}
-            >
+            <div className={styles.desktopTableOnly}>
+              <DataTable
+                label="Bảng giá phòng theo hạng phòng"
+                headers={['Hạng phòng', 'Số khách / phòng', 'Số phòng mở bán', 'Giá phòng / chuyến (VND)', 'Trạng thái', '']}
+                numericColumns={[2, 3]}
+              >
+                {cruise.cabinTypes.map(ct => {
+                  const syncStatus = activePriceSyncPending?.statuses[ct.cabinTypeId]
+                  const syncBadge =
+                    syncStatus === 'VERIFIED'
+                      ? { label: 'Đã xác minh', tone: 'success' as const }
+                      : syncStatus === 'UNKNOWN'
+                        ? { label: 'Chưa xác định', tone: 'warning' as const }
+                        : syncStatus === 'REJECTED'
+                          ? { label: 'Bị từ chối', tone: 'error' as const }
+                          : syncStatus === 'NOT_SENT'
+                            ? { label: 'Chưa gửi', tone: 'neutral' as const }
+                            : null
+                  return (
+                    <tr key={ct.cabinTypeId}>
+                      <td className={styles.nowrap}><EntityIdentity name={ct.cabinTypeName} code={ct.cabinTypeCode} /></td>
+                      <td className={styles.nowrap}>{ct.minOccupancy}–{ct.maxOccupancy} khách</td>
+                      <td className={styles.numericCell}>{ct.totalInventory} phòng</td>
+                      <td className={styles.numericCell}>
+                        {canEditPricingAndCosts && !ct.frozen ? (
+                          <input
+                            type="text"
+                            aria-label={`Giá phòng ${ct.cabinTypeName}`}
+                            disabled={busy || savingPricesState || priceWritesLocked}
+                            inputMode="numeric"
+                            value={cabinPriceInputs[ct.cabinTypeId] ?? ''}
+                            onChange={e => {
+                              setCabinPriceInputs(prev => ({ ...prev, [ct.cabinTypeId]: e.target.value }))
+                              setEconStale(true)
+                            }}
+                            style={{ width: 150, textAlign: 'right' }}
+                          />
+                        ) : (
+                          <strong>{formatVndAmount(ct.roomPriceVnd)}</strong>
+                        )}
+                      </td>
+                      <td className={styles.nowrap}>
+                        <div className={styles.actionRow}>
+                          <Badge label={ct.priceConfigured ? 'Đã cấu hình' : 'Chưa đặt giá'} tone={ct.priceConfigured ? 'success' : 'warning'} />
+                          {syncBadge && <Badge label={syncBadge.label} tone={syncBadge.tone} />}
+                        </div>
+                      </td>
+                      <td className={styles.nowrap}>
+                        {canEditPricingAndCosts && !ct.frozen && ct.priceConfigured && (
+                          <Button
+                            type="button"
+                            tone="text"
+                            size="compact"
+                            autoWidth
+                            disabled={busy || savingPricesState || priceWritesLocked}
+                            onClick={() => setDeletePriceTarget({ cabinTypeId: ct.cabinTypeId, cabinTypeName: ct.cabinTypeName })}
+                          >
+                            Gỡ giá
+                          </Button>
+                        )}
+                      </td>
+                    </tr>
+                  )
+                })}
+              </DataTable>
+            </div>
+
+            <div className={styles.mobileCardList} aria-label="Bảng giá phòng theo hạng phòng (giao diện di động)">
               {cruise.cabinTypes.map(ct => {
                 const syncStatus = activePriceSyncPending?.statuses[ct.cabinTypeId]
                 const syncBadge =
@@ -661,53 +774,66 @@ export function StudioCommercialTab({
                         : syncStatus === 'NOT_SENT'
                           ? { label: 'Chưa gửi', tone: 'neutral' as const }
                           : null
+                const draftRaw = (cabinPriceInputs[ct.cabinTypeId] ?? '').trim()
+                const draftPreview = /^\d+$/.test(draftRaw) && Number(draftRaw) > 0
+                  ? formatVndAmount(Number(draftRaw))
+                  : null
                 return (
-                <tr key={ct.cabinTypeId}>
-                  <td className={styles.nowrap}><EntityIdentity name={ct.cabinTypeName} code={ct.cabinTypeCode} /></td>
-                  <td className={styles.nowrap}>{ct.minOccupancy}–{ct.maxOccupancy} khách</td>
-                  <td className={styles.numericCell}>{ct.totalInventory} phòng</td>
-                  <td className={styles.numericCell}>
-                    {canEditPricingAndCosts && !ct.frozen ? (
-                      <input
-                        type="text"
-                        aria-label={`Giá phòng ${ct.cabinTypeName}`}
-                        disabled={busy || savingPricesState || priceWritesLocked}
-                        inputMode="numeric"
-                        value={cabinPriceInputs[ct.cabinTypeId] ?? ''}
-                        onChange={e => {
-                          setCabinPriceInputs(prev => ({ ...prev, [ct.cabinTypeId]: e.target.value }))
-                          setEconStale(true)
-                        }}
-                        style={{ width: 150, textAlign: 'right' }}
-                      />
-                    ) : (
-                      <strong>{formatVndAmount(ct.roomPriceVnd)}</strong>
-                    )}
-                  </td>
-                  <td className={styles.nowrap}>
-                    <div className={styles.actionRow}>
-                      <Badge label={ct.priceConfigured ? 'Đã cấu hình' : 'Chưa đặt giá'} tone={ct.priceConfigured ? 'success' : 'warning'} />
-                      {syncBadge && <Badge label={syncBadge.label} tone={syncBadge.tone} />}
+                  <div key={ct.cabinTypeId} className={styles.readinessCard}>
+                    <div className={styles.cardHeaderRow}>
+                      <EntityIdentity name={ct.cabinTypeName} code={ct.cabinTypeCode} />
+                      <div className={styles.actionRow}>
+                        <Badge label={ct.priceConfigured ? 'Đã cấu hình' : 'Chưa đặt giá'} tone={ct.priceConfigured ? 'success' : 'warning'} />
+                        {syncBadge && <Badge label={syncBadge.label} tone={syncBadge.tone} />}
+                      </div>
                     </div>
-                  </td>
-                  <td className={styles.nowrap}>
-                    {canEditPricingAndCosts && !ct.frozen && ct.priceConfigured && (
-                      <Button
-                        type="button"
-                        tone="text"
-                        size="compact"
-                        autoWidth
-                        disabled={busy || savingPricesState || priceWritesLocked}
-                        onClick={() => setDeletePriceTarget({ cabinTypeId: ct.cabinTypeId, cabinTypeName: ct.cabinTypeName })}
-                      >
-                        Gỡ giá
-                      </Button>
+                    <div className={styles.metaText}>
+                      {ct.minOccupancy}–{ct.maxOccupancy} khách / phòng · {ct.totalInventory} phòng mở bán · Hiện hành: <strong>{formatVndAmount(ct.roomPriceVnd)}</strong>
+                    </div>
+                    {canEditPricingAndCosts && !ct.frozen ? (
+                      <div className={styles.formStack} style={{ gap: 8, marginTop: 6 }}>
+                        <Field
+                          htmlFor={`mobile-cabin-price-${ct.cabinTypeId}`}
+                          label={`Giá phòng / chuyến (VND) — ${ct.cabinTypeName}`}
+                          hint={draftPreview ? `Hiển thị: ${draftPreview}` : 'Nhập số nguyên VND (không dùng dấu phân cách).'}
+                        >
+                          <input
+                            id={`mobile-cabin-price-${ct.cabinTypeId}`}
+                            type="text"
+                            aria-label={`Giá phòng ${ct.cabinTypeName} (di động)`}
+                            disabled={busy || savingPricesState || priceWritesLocked}
+                            inputMode="numeric"
+                            value={cabinPriceInputs[ct.cabinTypeId] ?? ''}
+                            onChange={e => {
+                              setCabinPriceInputs(prev => ({ ...prev, [ct.cabinTypeId]: e.target.value }))
+                              setEconStale(true)
+                            }}
+                          />
+                        </Field>
+                        {ct.priceConfigured && (
+                          <div className={styles.actionRow}>
+                            <Button
+                              type="button"
+                              tone="text"
+                              size="compact"
+                              autoWidth
+                              disabled={busy || savingPricesState || priceWritesLocked}
+                              onClick={() => setDeletePriceTarget({ cabinTypeId: ct.cabinTypeId, cabinTypeName: ct.cabinTypeName })}
+                            >
+                              Gỡ giá
+                            </Button>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className={styles.metaText} style={{ marginTop: 4 }}>
+                        Giá phòng: <strong>{formatVndAmount(ct.roomPriceVnd)}</strong>
+                      </div>
                     )}
-                  </td>
-                </tr>
+                  </div>
                 )
               })}
-            </DataTable>
+            </div>
             {canEditPricingAndCosts && (
               <div className={styles.actionRow}>
                 <Button
@@ -751,7 +877,18 @@ export function StudioCommercialTab({
           ) : undefined
         }
       >
-        {costs.length === 0 ? (
+        {costsError ? (
+          <Notice tone="error" title="Không thể tải chi phí chuyến">
+            <div className={styles.cardHeaderRow}>
+              <span>{costsError} Dữ liệu chi phí chưa được đồng bộ — không coi là 0 VND.</span>
+              {onReloadSection && (
+                <Button type="button" tone="secondary" size="compact" autoWidth onClick={onReloadSection}>
+                  Thử tải lại
+                </Button>
+              )}
+            </div>
+          </Notice>
+        ) : costs.length === 0 ? (
           <Empty title="Chưa có khoản mục chi phí nào" />
         ) : (
           <DataTable
@@ -1039,16 +1176,21 @@ export function StudioCommercialTab({
       {pkgModal && (
         <Modal
           title={pkgModal === 'create' ? 'Tạo gói dịch vụ mới' : `Chỉnh sửa gói ${pkgModal.code}`}
-          onClose={() => { if (!busy) setPkgModal(null) }}
+          onClose={() => { if (!busy) { setPkgModal(null); setPkgModalError(null) } }}
           busy={busy}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => setPkgModal(null)}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => { setPkgModal(null); setPkgModalError(null) }}>Hủy</Button>
               <Button type="submit" form="cc-pkg-form" tone="primary" autoWidth busy={busy}>Lưu gói dịch vụ</Button>
             </div>
           }
         >
           <form id="cc-pkg-form" className={styles.formStack} onSubmit={handleSavePackage} noValidate>
+            {pkgModalError && (
+              <Notice tone="error" title="Không thể lưu gói dịch vụ">
+                {pkgModalError}
+              </Notice>
+            )}
             {pkgModal === 'create' && (
               <Field htmlFor="pkg-code" label="Mã gói *">
                 <input id="pkg-code" type="text" value={pkgCode} onChange={e => setPkgCode(e.target.value)} />
@@ -1081,16 +1223,21 @@ export function StudioCommercialTab({
       {costModal && (
         <Modal
           title={costModal === 'create' ? 'Thêm khoản chi phí thủ công' : 'Cập nhật chi phí thủ công'}
-          onClose={() => { if (!busy) setCostModal(null) }}
+          onClose={() => { if (!busy) { setCostModal(null); setCostModalError(null) } }}
           busy={busy}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => setCostModal(null)}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => { setCostModal(null); setCostModalError(null) }}>Hủy</Button>
               <Button type="submit" form="cc-cost-form" tone="primary" autoWidth busy={busy}>Lưu chi phí</Button>
             </div>
           }
         >
           <form id="cc-cost-form" className={styles.formStack} onSubmit={handleSaveCost} noValidate>
+            {costModalError && (
+              <Notice tone="error" title="Không thể lưu khoản chi phí">
+                {costModalError}
+              </Notice>
+            )}
             {costModal === 'create' && (
               <div className={styles.formGrid}>
                 <Field htmlFor="cost-grp" label="Nhóm chi phí *">

@@ -172,7 +172,7 @@ export function AssignmentCandidatePicker({
           <Field htmlFor="cc-candidate-role-readonly" label="Vai trò cần tìm">
             <input
               id="cc-candidate-role-readonly"
-              style={{ minWidth: 'min(260px, 100%)' }}
+              style={{ minWidth: 'min(290px, 100%)' }}
               type="text"
               readOnly
               value={CLEAN_CORE_ROLE_LABELS[activeRole]}

@@ -7,7 +7,7 @@ import {
   CabinTypesPage,
   listAllAuthorizedDestinations,
   listAllAuthorizedPorts,
-  listShips,
+  listAllAuthorizedShips,
   listShipsAvailability,
   OnboardPlacementsPage,
   PortsPage,
@@ -253,7 +253,7 @@ export function CleanCoreCruisesListRoute({ actorMode }: { actorMode: 'cm' | 'as
 }
 
 export function CleanCoreCreateCruiseRoute() {
-  const loadShipsFn = useCallback(async (signal?: AbortSignal) => (await listShips({ page: 0, size: 50, signal })).items, [])
+  const loadShipsFn = useCallback((signal?: AbortSignal) => listAllAuthorizedShips({ signal }), [])
   const loadAvailFn = useCallback(
     async (departureAt: string, returnAt: string, signal?: AbortSignal) =>
       listShipsAvailability({ departureAt, returnAt, signal }),
@@ -280,7 +280,7 @@ export function CleanCoreCruiseStudioRoute({ actorMode }: { actorMode: 'cm' | 'a
   const role = actorMode === 'cm' ? 'CRUISE_MANAGER' : actorMode === 'asm' ? 'ACTIVITY_SERVICE_MANAGER' : 'OPERATIONS_MANAGER'
   const [contextualNav, setContextualNav] = useState<CleanCoreContextualNav | null>(null)
   const loadPortsFn = useCallback((signal?: AbortSignal) => listAllAuthorizedPorts({ signal }), [])
-  const loadShipsFn = useCallback(async (signal?: AbortSignal) => (await listShips({ page: 0, size: 50, signal })).items, [])
+  const loadShipsFn = useCallback((signal?: AbortSignal) => listAllAuthorizedShips({ signal }), [])
   const loadShoreCandidatesFn = useCallback(async (signal?: AbortSignal) => {
     const allSuppliers = await listAllSuppliers({ signal })
     const activeServiceSuppliers = allSuppliers.filter(s => s.status === 'ACTIVE' && s.kind === 'SERVICE_ACTIVITY')

@@ -24,6 +24,7 @@ import {
   type CruiseReviewEventView,
   type DepartureReadinessView,
 } from './planning-api'
+import { deriveStudioReadinessPresentation } from './planning-integrity'
 import styles from './PlanningWorkspace.module.css'
 
 export type StudioSectionKey =
@@ -75,6 +76,7 @@ export function StudioReviewTab({
   regulations = [],
   regulationsError,
   reviewHistory,
+  reviewHistoryError,
   actorMode,
   actorUserId = null,
   syncPending = null,
@@ -92,6 +94,7 @@ export function StudioReviewTab({
   regulations?: readonly CruiseRegulationView[]
   regulationsError?: string | null
   reviewHistory: readonly CruiseReviewEventView[]
+  reviewHistoryError?: string | null
   actorMode: 'cm' | 'asm' | 'ops'
   actorUserId?: string | null
   syncPending?: StudioSyncPendingState | null
@@ -256,7 +259,12 @@ export function StudioReviewTab({
 
   const openSaleLabel = cruise.saleControl === 'SUSPENDED' ? 'Tiếp tục bán' : 'Mở bán chuyến'
   const canOpenSale = canControlSale && cruise.saleControl !== 'OPEN' && cruise.saleControl !== 'CLOSED'
-  const saleOpenBlockedByReadiness = !readiness || !readiness.approvalReady
+  const readinessPresentation = deriveStudioReadinessPresentation({
+    readiness,
+    loading: !readiness && !readinessError,
+    error: readinessError ?? null,
+  })
+  const saleOpenBlockedByReadiness = !readiness || !readiness.approvalReady || readinessPresentation.state === 'inconsistent'
 
   return (
     <div className={styles.stack}>
@@ -303,7 +311,7 @@ export function StudioReviewTab({
                 </span>
                 <span className={styles.metaText}>
                   {readiness
-                    ? `${readiness.blockers.length} điểm chặn · ${warningCount} lưu ý (không tự chặn duyệt) · ${unknownCount} mục chưa có thông tin`
+                    ? `${readinessPresentation.blockerCount} điểm chặn · ${warningCount} lưu ý (không tự chặn duyệt) · ${unknownCount} mục chưa có thông tin`
                     : readinessError
                       ? 'Chưa xác minh được danh sách điều kiện do lỗi tải dữ liệu.'
                       : 'Đang tổng hợp trạng thái sẵn sàng…'}
@@ -342,7 +350,7 @@ export function StudioReviewTab({
                         tone="primary"
                         autoWidth
                         busy={busy}
-                        disabled={isSyncLocked || !readiness || !readiness.approvalReady || Boolean(approveBlockedReason)}
+                        disabled={isSyncLocked || !readiness || !readiness.approvalReady || readinessPresentation.state === 'inconsistent' || Boolean(approveBlockedReason)}
                         onClick={() => { if (!isSyncLocked) { setError(null); setApproveModalRev(cruise.revision) } }}
                       >
                         Phê duyệt kế hoạch
@@ -479,9 +487,13 @@ export function StudioReviewTab({
               <div className={styles.stack} style={{ gap: 4 }}>
                 <strong>
                   {readiness
-                    ? (readiness.planningReady
-                        ? 'Hồ sơ đã đạt đủ điều kiện lập kế hoạch để gửi phê duyệt'
-                        : `Còn ${readiness.blockers.length} điểm cần hoàn thiện trước khi gửi duyệt`)
+                    ? (readinessPresentation.state === 'inconsistent'
+                        ? 'Dữ liệu rà soát chưa nhất quán — vui lòng tải lại trước khi gửi duyệt'
+                        : readinessPresentation.state === 'ready' || readinessPresentation.state === 'ready-with-warnings'
+                          ? 'Hồ sơ đã đạt đủ điều kiện lập kế hoạch để gửi phê duyệt'
+                          : readinessPresentation.blockerCount > 0
+                            ? `Còn ${readinessPresentation.blockerCount} điểm cần hoàn thiện trước khi gửi duyệt`
+                            : 'Hồ sơ chưa đạt điều kiện lập kế hoạch để gửi phê duyệt')
                     : readinessError
                       ? 'Chưa thể xác minh điều kiện gửi duyệt do lỗi tải dữ liệu'
                       : 'Đang kiểm tra điều kiện gửi duyệt…'}
@@ -497,7 +509,7 @@ export function StudioReviewTab({
                   tone="primary"
                   autoWidth
                   busy={busy}
-                  disabled={isSyncLocked || !readiness || !readiness.planningReady}
+                  disabled={isSyncLocked || !readiness || !readiness.planningReady || readinessPresentation.state === 'inconsistent' || readinessPresentation.blockerCount > 0}
                   onClick={() => void executeTransition('submit', 'Đã gửi hồ sơ kế hoạch chuyến du thuyền sang Quản lý vận hành phê duyệt.')}
                 >
                   Gửi phê duyệt kế hoạch
@@ -601,11 +613,11 @@ export function StudioReviewTab({
               </Notice>
             )}
 
-            {readiness.blockers.length > 0 && (
-              <Notice tone="error" title={`Còn ${readiness.blockers.length} điểm chặn cần xử lý`}>
+            {readinessPresentation.blockers.length > 0 && (
+              <Notice tone="error" title={`Còn ${readinessPresentation.blockers.length} điểm chặn cần xử lý`}>
                 <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
-                  {readiness.blockers.map((b, idx) => (
-                    <li key={`${b.code}-${idx}`}>{b.message}</li>
+                  {readinessPresentation.blockers.map((b, idx) => (
+                    <li key={`${b.code}-${b.entityId ?? idx}`}>{formatFeasibilityIssueVi(b)}</li>
                   ))}
                 </ul>
               </Notice>
@@ -692,7 +704,18 @@ export function StudioReviewTab({
 
       {/* Chronological Review History Timeline */}
       <Panel title={`Lịch sử gửi duyệt & phản hồi (${reviewHistory.length})`}>
-        {reviewHistory.length === 0 ? (
+        {reviewHistoryError ? (
+          <Notice tone="error" title="Không thể tải lịch sử rà soát kế hoạch">
+            <div className={styles.cardHeaderRow}>
+              <span>{reviewHistoryError} Dữ liệu lịch sử chưa được đồng bộ.</span>
+              {onReload && (
+                <Button type="button" tone="secondary" size="compact" autoWidth onClick={onReload}>
+                  Thử tải lại
+                </Button>
+              )}
+            </div>
+          </Notice>
+        ) : reviewHistory.length === 0 ? (
           <Empty title="Chưa có lịch sử gửi duyệt hoặc phê duyệt nào" />
         ) : (
           <div className={styles.timelineEventList}>

@@ -1,5 +1,5 @@
-import { useEffect, useState, type FormEvent } from 'react'
-import { useNavigate, useParams } from 'react-router'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import {
   Badge,
   Button,
@@ -7,6 +7,7 @@ import {
   Empty,
   EntityIdentity,
   Field,
+  ListFooter,
   Loading,
   Modal,
   Notice,
@@ -14,6 +15,7 @@ import {
   Panel,
 } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
+import { matchesVietnameseSearch, sanitizeInternalReturnPath } from './planning-integrity'
 import {
   dayHourMinToOffsetMinutes,
   formatDurationHmVi,
@@ -88,10 +90,17 @@ export function TemplatesPage({
   loadPorts: (signal?: AbortSignal) => Promise<readonly PlanningPortOption[]>
 }) {
   const navigate = useNavigate()
+  const location = useLocation()
   const { templateId: routeTemplateId } = useParams<{ templateId?: string }>()
+  const [searchParams, setSearchParams] = useSearchParams()
   const [reloadTick, setReloadTick] = useState(0)
   const [templates, setTemplates] = useState<readonly CruiseTemplateSummary[]>([])
-  const [versions, setVersions] = useState<readonly TemplateVersionView[]>([])
+  const [versionsState, setVersionsState] = useState<{ templateId: string; items: readonly TemplateVersionView[]; error: string | null }>({
+    templateId: '',
+    items: [],
+    error: null,
+  })
+  const [settledVersionsKey, setSettledVersionsKey] = useState('')
   const [ports, setPorts] = useState<readonly PlanningPortOption[]>([])
   const [routeLegs, setRouteLegs] = useState<readonly RouteLegView[]>([])
   const [regulations, setRegulations] = useState<readonly CruiseRegulationView[]>([])
@@ -100,11 +109,38 @@ export function TemplatesPage({
   const [feedback, setFeedback] = useState<string | null>(null)
 
   const [modal, setModal] = useState<'create-template' | 'edit-template' | 'create-version' | null>(null)
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'ACTIVE' | 'RETIRED'>('ALL')
-  const [searchQuery, setSearchQuery] = useState('')
+  const rawStatusParam = searchParams.get('status') || 'ALL'
+  const statusFilter: 'ALL' | 'ACTIVE' | 'RETIRED' =
+    rawStatusParam === 'ACTIVE' || rawStatusParam === 'RETIRED' ? rawStatusParam : 'ALL'
+  const searchQuery = searchParams.get('q') ?? ''
+  const parsedPage = Number.parseInt(searchParams.get('page') ?? '0', 10)
+  const pageIndex = Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 0
+  const templatesReturnTo = sanitizeInternalReturnPath(
+    (location.state as { returnTo?: string } | null)?.returnTo,
+    '/cm/templates',
+  )
   const [showRawOffsets, setShowRawOffsets] = useState(false)
   const [saving, setSaving] = useState(false)
+  const saveLockRef = useRef(false)
   const [formError, setFormError] = useState<string | null>(null)
+
+  function updateTemplateFilters(values: Record<string, string>) {
+    const next = new URLSearchParams(searchParams)
+    next.delete('page')
+    for (const [key, value] of Object.entries(values)) {
+      if (!value || value === 'ALL') next.delete(key)
+      else next.set(key, value)
+    }
+    setSearchParams(next, { replace: true })
+  }
+
+  function setTemplatePage(index: number) {
+    const next = new URLSearchParams(searchParams)
+    const safe = Math.max(0, index)
+    if (safe === 0) next.delete('page')
+    else next.set('page', String(safe))
+    setSearchParams(next, { replace: true })
+  }
 
   // Template create form
   const [tplCode, setTplCode] = useState('')
@@ -126,7 +162,7 @@ export function TemplatesPage({
   useEffect(() => {
     const controller = new AbortController()
     Promise.all([
-      listCruiseTemplates({ status: statusFilter, q: searchQuery, signal: controller.signal }),
+      listCruiseTemplates({ status: statusFilter, signal: controller.signal }),
       loadPorts(controller.signal).catch(() => [] as readonly PlanningPortOption[]),
       listRouteLegs({ signal: controller.signal }).catch(() => [] as readonly RouteLegView[]),
       listRegulations({ signal: controller.signal }).catch(() => [] as readonly CruiseRegulationView[]),
@@ -148,29 +184,49 @@ export function TemplatesPage({
         setSettledTick(reloadTick)
       })
     return () => controller.abort()
-  }, [reloadTick, statusFilter, searchQuery, loadPorts])
+  }, [reloadTick, statusFilter, loadPorts])
+
+  const filteredTemplates = templates.filter(
+    t => !searchQuery.trim() || matchesVietnameseSearch(t.code, searchQuery) || matchesVietnameseSearch(t.name, searchQuery),
+  )
+
+  const versions = routeTemplateId && versionsState.templateId === routeTemplateId ? versionsState.items : []
+  const versionsError = routeTemplateId && versionsState.templateId === routeTemplateId ? versionsState.error : null
+  const versionsLoading = Boolean(routeTemplateId) && settledVersionsKey !== `${routeTemplateId}|${reloadTick}`
 
   useEffect(() => {
     if (!routeTemplateId) return
     const controller = new AbortController()
+    const reqKey = `${routeTemplateId}|${reloadTick}`
     listTemplateVersions({ templateId: routeTemplateId, signal: controller.signal })
       .then(v => {
-        if (!controller.signal.aborted) setVersions(v)
+        if (!controller.signal.aborted) {
+          setVersionsState({ templateId: routeTemplateId, items: v, error: null })
+          setSettledVersionsKey(reqKey)
+        }
       })
-      .catch(() => {
-        if (!controller.signal.aborted) setVersions([])
+      .catch(err => {
+        if (controller.signal.aborted) return
+        if (err instanceof CleanCoreApiError && err.kind === 'abort') return
+        setVersionsState({
+          templateId: routeTemplateId,
+          items: [],
+          error: err instanceof CleanCoreApiError ? err.message : 'Không thể tải danh sách phiên bản khung chuyến.',
+        })
+        setSettledVersionsKey(reqKey)
       })
     return () => controller.abort()
   }, [routeTemplateId, reloadTick])
 
   async function handleCreateTemplate(e: FormEvent) {
     e.preventDefault()
-    if (saving) return
+    if (saveLockRef.current || saving) return
     const days = Number(tplDays)
     if (!tplCode.trim() || !tplName.trim() || !Number.isInteger(days) || days < 1) {
       setFormError('Vui lòng nhập mã khung chuyến, tên khung chuyến và số ngày hợp lệ.')
       return
     }
+    saveLockRef.current = true
     setSaving(true)
     setFormError(null)
     try {
@@ -182,6 +238,7 @@ export function TemplatesPage({
     } catch (err) {
       setFormError(err instanceof CleanCoreApiError ? err.message : 'Không thể tạo khung chuyến.')
     } finally {
+      saveLockRef.current = false
       setSaving(false)
     }
   }
@@ -297,14 +354,14 @@ export function TemplatesPage({
           {feedback && <Notice tone="success" title="Đã cập nhật">{feedback}</Notice>}
           {error && <Notice tone="error" title="Không thể tải dữ liệu">{error}</Notice>}
 
-          <Panel title={`Khung chuyến hiện có (${templates.length})`}>
+          <Panel title={`Khung chuyến hiện có (${filteredTemplates.length})`}>
             <div className={styles.formGrid} style={{ marginBottom: 12 }}>
               <Field htmlFor="tpl-search" label="Tìm theo mã hoặc tên khung">
                 <input
                   id="tpl-search"
-                  type="text"
+                  type="search"
                   value={searchQuery}
-                  onChange={e => setSearchQuery(e.target.value)}
+                  onChange={e => updateTemplateFilters({ q: e.target.value })}
                   placeholder="VD: TPL-HL hoặc Hạ Long…"
                 />
               </Field>
@@ -312,42 +369,104 @@ export function TemplatesPage({
                 <select
                   id="tpl-status-filter"
                   value={statusFilter}
-                  onChange={e => setStatusFilter(e.target.value as 'ALL' | 'ACTIVE' | 'RETIRED')}
+                  onChange={e => updateTemplateFilters({ status: e.target.value })}
                 >
                   <option value="ALL">Tất cả trạng thái</option>
                   <option value="ACTIVE">Đang áp dụng</option>
                   <option value="RETIRED">Đã ngừng áp dụng</option>
                 </select>
               </Field>
+              <div className={styles.actionRow} style={{ alignSelf: 'end' }}>
+                <Button
+                  type="button"
+                  tone="secondary"
+                  size="compact"
+                  autoWidth
+                  disabled={!searchQuery.trim() && statusFilter === 'ALL'}
+                  onClick={() => updateTemplateFilters({ q: '', status: 'ALL' })}
+                >
+                  Đặt lại
+                </Button>
+              </div>
             </div>
             {loading && templates.length === 0 ? (
               <Loading label="Đang tải thư viện khung chuyến…" />
-            ) : templates.length === 0 ? (
-              <Empty title="Chưa có khung chuyến nào">
-                <p style={{ margin: '8px 0 0' }}>Hãy tạo khung chuyến đầu tiên và phát hành phiên bản lịch trình chuẩn để lập chuyến du thuyền.</p>
+            ) : filteredTemplates.length === 0 ? (
+              <Empty title={templates.length > 0 ? 'Không có khung chuyến phù hợp bộ lọc' : 'Chưa có khung chuyến nào'}>
+                <p style={{ margin: '8px 0 0' }}>
+                  {templates.length > 0
+                    ? 'Hãy xóa từ khóa hoặc chọn "Đặt lại" để xem toàn bộ thư viện khung chuyến.'
+                    : 'Hãy tạo khung chuyến đầu tiên và phát hành phiên bản lịch trình chuẩn để lập chuyến du thuyền.'}
+                </p>
               </Empty>
-            ) : (
-              <DataTable label="Danh sách khung chuyến" headers={['Khung chuyến', 'Thời lượng', 'Trạng thái', '']} numericColumns={[1]}>
-                {templates.map(t => (
-                  <tr key={t.id}>
-                    <td className={styles.nowrap}>
-                      <EntityIdentity name={t.name} code={t.code} />
-                    </td>
-                    <td className={styles.numericCell}>{t.durationDays} ngày {Math.max(0, t.durationDays - 1)} đêm</td>
-                    <td className={styles.nowrap}>
-                      <Badge label={t.status === 'ACTIVE' ? 'Đang áp dụng' : 'Ngừng áp dụng'} tone={t.status === 'ACTIVE' ? 'success' : 'neutral'} />
-                    </td>
-                    <td>
-                      <div className={styles.actionRow}>
-                        <Button type="button" tone="primary" size="compact" autoWidth onClick={() => navigate(`/cm/templates/${t.id}`)}>
-                          Mở chi tiết
-                        </Button>
+            ) : (() => {
+              const tplPageCount = Math.max(1, Math.ceil(filteredTemplates.length / 20))
+              const tplCurrentPage = Math.min(pageIndex, tplPageCount - 1)
+              const tplStart = tplCurrentPage * 20
+              const tplPageRows = filteredTemplates.slice(tplStart, tplStart + 20)
+              return (
+                <>
+                  <div className={styles.desktopTableOnly}>
+                    <DataTable label="Danh sách khung chuyến" headers={['Khung chuyến', 'Thời lượng', 'Trạng thái', '']} numericColumns={[1]}>
+                      {tplPageRows.map(t => (
+                        <tr key={t.id}>
+                          <td className={styles.nowrap}>
+                            <EntityIdentity name={t.name} code={t.code} />
+                          </td>
+                          <td className={styles.numericCell}>{t.durationDays} ngày {Math.max(0, t.durationDays - 1)} đêm</td>
+                          <td className={styles.nowrap}>
+                            <Badge label={t.status === 'ACTIVE' ? 'Đang áp dụng' : 'Ngừng áp dụng'} tone={t.status === 'ACTIVE' ? 'success' : 'neutral'} />
+                          </td>
+                          <td>
+                            <div className={styles.actionRow}>
+                              <Button
+                                type="button"
+                                tone="primary"
+                                size="compact"
+                                autoWidth
+                                onClick={() => navigate(`/cm/templates/${t.id}`, { state: { returnTo: `/cm/templates${location.search}` } })}
+                              >
+                                Mở chi tiết
+                              </Button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </DataTable>
+                  </div>
+
+                  <div className={styles.mobileCardList} aria-label="Danh sách khung chuyến (giao diện di động)">
+                    {tplPageRows.map(t => (
+                      <div key={t.id} className={styles.readinessCard}>
+                        <div className={styles.cardHeaderRow}>
+                          <EntityIdentity name={t.name} code={t.code} />
+                          <Badge label={t.status === 'ACTIVE' ? 'Đang áp dụng' : 'Ngừng áp dụng'} tone={t.status === 'ACTIVE' ? 'success' : 'neutral'} />
+                        </div>
+                        <div className={styles.actionRow} style={{ marginTop: 8, justifyContent: 'space-between' }}>
+                          <span className={styles.metaText}>
+                            Thời lượng: <strong>{t.durationDays} ngày {Math.max(0, t.durationDays - 1)} đêm</strong>
+                          </span>
+                          <Button
+                            type="button"
+                            tone="primary"
+                            size="compact"
+                            autoWidth
+                            onClick={() => navigate(`/cm/templates/${t.id}`, { state: { returnTo: `/cm/templates${location.search}` } })}
+                          >
+                            Mở chi tiết
+                          </Button>
+                        </div>
                       </div>
-                    </td>
-                  </tr>
-                ))}
-              </DataTable>
-            )}
+                    ))}
+                  </div>
+                  <ListFooter summary={<>Hiển thị {tplStart + 1}–{Math.min(tplStart + 20, filteredTemplates.length)} / {filteredTemplates.length} khung chuyến</>}>
+                    <Button type="button" tone="secondary" size="compact" autoWidth disabled={tplCurrentPage === 0} onClick={() => setTemplatePage(tplCurrentPage - 1)}>Trang trước</Button>
+                    <span>Trang {tplCurrentPage + 1} / {tplPageCount}</span>
+                    <Button type="button" tone="secondary" size="compact" autoWidth disabled={tplCurrentPage + 1 >= tplPageCount} onClick={() => setTemplatePage(tplCurrentPage + 1)}>Trang sau</Button>
+                  </ListFooter>
+                </>
+              )
+            })()}
           </Panel>
         </>
       ) : (
@@ -355,10 +474,10 @@ export function TemplatesPage({
           <PageHeader
             title={selectedTemplate ? `${selectedTemplate.name} (${selectedTemplate.code})` : 'Chi tiết khung chuyến'}
             description="Xem chi tiết các phiên bản lịch trình chuẩn, mốc thời gian tương đối theo ngày/giờ, chặng kết nối và khởi tạo chuyến mới từ phiên bản cụ thể."
-            breadcrumbItems={[{ label: 'Thư viện khung chuyến', to: '/cm/templates' }]}
+            breadcrumbItems={[{ label: 'Thư viện khung chuyến', to: templatesReturnTo }]}
             actions={
               <div className={styles.actionRow}>
-                <Button type="button" tone="text" autoWidth onClick={() => navigate('/cm/templates')}>
+                <Button type="button" tone="text" autoWidth onClick={() => navigate(templatesReturnTo)}>
                   Quay lại danh sách
                 </Button>
                 {selectedTemplate && (
@@ -420,7 +539,18 @@ export function TemplatesPage({
             <Panel><Empty title="Không tìm thấy khung chuyến yêu cầu" /></Panel>
           ) : (
             <Panel title={`Phiên bản lịch trình (${versions.length})`}>
-              {versions.length === 0 ? (
+              {versionsError ? (
+                <Notice tone="error" title="Không thể tải danh sách phiên bản">
+                  <div>{versionsError}</div>
+                  <div style={{ marginTop: 8 }}>
+                    <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setReloadTick(t => t + 1)}>
+                      Thử tải lại
+                    </Button>
+                  </div>
+                </Notice>
+              ) : versionsLoading && versions.length === 0 ? (
+                <Loading label="Đang tải danh sách phiên bản…" />
+              ) : versions.length === 0 ? (
                 <Empty title="Khung chuyến chưa có phiên bản lịch trình chuẩn nào" />
               ) : (
                 <div className={styles.stack}>
@@ -465,7 +595,11 @@ export function TemplatesPage({
                                 tone="primary"
                                 size="compact"
                                 autoWidth
-                                onClick={() => navigate(`/cm/cruises/new?templateId=${selectedTemplate.id}&versionId=${ver.id}`)}
+                                onClick={() =>
+                                  navigate(`/cm/cruises/new?templateId=${selectedTemplate.id}&versionId=${ver.id}`, {
+                                    state: { returnTo: `/cm/templates/${selectedTemplate.id}` },
+                                  })
+                                }
                               >
                                 Lập chuyến từ phiên bản này
                               </Button>

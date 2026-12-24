@@ -826,7 +826,9 @@ export function formatUnavailabilityReason(reason: string): string {
     case 'SHIP_NOT_ACTIVE':
       return 'Tàu hiện không ở trạng thái đang khai thác'
     default:
-      return reason
+      return /^[A-Z0-9_]+$/.test(reason.trim())
+        ? 'Tàu tạm thời chưa đủ điều kiện khai thác trong khung thời gian này'
+        : reason
   }
 }
 
@@ -1033,7 +1035,37 @@ export function formatPlanningSourceVi(raw: string | null | undefined): { label:
       isSimulated: true,
     }
   }
-  return { label: trimmed, isSimulated: false }
+  switch (upper) {
+    case 'CONFIRMED_ROUTE':
+    case 'CONFIRMED_ROUTE_LEG':
+      return { label: 'Tuyến hàng hải đã xác nhận', isSimulated: false }
+    case 'SHIP_CRUISING_SPEED':
+    case 'SHIP_PLANNING_SPEED':
+      return { label: 'Tốc độ hành trình khai báo của tàu', isSimulated: false }
+    case 'SHIP_MAX_SPEED':
+      return { label: 'Tốc độ tối đa theo hồ sơ đăng kiểm', isSimulated: false }
+    case 'MODEL_DEFAULT':
+      return { label: 'Thông số chuẩn theo mẫu tàu', isSimulated: false }
+    case 'MANUAL_OVERRIDE':
+      return { label: 'Điều chỉnh thủ công trong kế hoạch', isSimulated: false }
+    default:
+      if (/^[A-Z0-9_]+$/.test(trimmed)) {
+        return { label: 'Nguồn dữ liệu vận hành đã ghi nhận', isSimulated: false }
+      }
+      return { label: trimmed, isSimulated: false }
+  }
+}
+
+export const WEATHER_DECISION_LABELS: Readonly<Record<string, string>> = {
+  MONITOR: 'Theo dõi thêm',
+  PROCEED: 'Giữ nguyên kế hoạch',
+  ADJUST_SCHEDULE: 'Cần điều chỉnh lịch trình',
+}
+
+export function formatWeatherDecisionVi(decision: string | null | undefined): string {
+  const key = (decision ?? '').trim().toUpperCase()
+  if (!key) return 'Chưa xác định'
+  return WEATHER_DECISION_LABELS[key] ?? (/^[A-Z0-9_]+$/.test(key) ? 'Đang theo dõi' : decision!.trim())
 }
 
 function reqRouteStr(raw: Record<string, unknown>, key: string, code: string): string {
