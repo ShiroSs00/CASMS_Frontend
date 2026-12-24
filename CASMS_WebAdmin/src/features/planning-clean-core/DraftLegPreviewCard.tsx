@@ -3,6 +3,7 @@ import { AlertCircle, AlertTriangle, CheckCircle2, Clock } from 'lucide-react'
 import { Badge, Button } from '@/shared/ui'
 import {
   formatFeasibilityIssueVi,
+  formatPlanningSourceVi,
   type DraftLegPreviewView,
   type FeasibilityStatus,
 } from './planning-api'
@@ -151,7 +152,7 @@ export function DraftLegPreviewCard({
           <div>
             Tốc độ tối đa tàu: <strong>{formatStrictKnots(leg.vesselMaxSpeedKnots)}</strong> ·{' '}
             Tốc độ hành trình tàu: <strong>{formatStrictKnots(leg.vesselCruisingSpeedKnots)}</strong>
-            {leg.cruisingSpeedSource ? ` (${leg.cruisingSpeedSource})` : ''} ·{' '}
+            {leg.cruisingSpeedSource ? ` (${formatPlanningSourceVi(leg.cruisingSpeedSource).label})` : ''} ·{' '}
             Tốc độ trung bình yêu cầu: <strong>{formatStrictKnots(leg.requiredAverageSpeedKnots)}</strong>
           </div>
         </div>

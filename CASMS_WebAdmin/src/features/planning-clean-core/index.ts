@@ -1,4 +1,5 @@
 export * from './planning-api'
+export * from './planning-integrity'
 export { RouteLegsPage, type PlanningPortOption } from './RouteLegsPage'
 export { TemplatesPage } from './TemplatesPage'
 export { CruisesListPage } from './CruisesListPage'

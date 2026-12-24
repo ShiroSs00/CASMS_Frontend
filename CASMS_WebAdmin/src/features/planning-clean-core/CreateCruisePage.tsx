@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react'
-import { useNavigate, useSearchParams } from 'react-router'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
+import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import {
   Badge,
   Button,
@@ -10,6 +10,7 @@ import {
   Notice,
   PageHeader,
   Panel,
+  useUnsavedFormGuard,
 } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import {
@@ -26,6 +27,16 @@ import {
   type TemplateMaterializePreview,
   type TemplateVersionView,
 } from './planning-api'
+import {
+  buildCreateCruisePreviewKey,
+  detectAvailabilityCapacityContradiction,
+  evaluateCreateCruiseEligibility,
+  formatVietnamDateTimeConfirmation,
+  isCreatePreviewCurrent,
+  matchesVietnameseSearch,
+  resolveSuggestedMaxPassengers,
+  sanitizeInternalReturnPath,
+} from './planning-integrity'
 import type { PlanningPortOption } from './RouteLegsPage'
 import {
   extractContiguousPreviewStops,
@@ -84,14 +95,29 @@ export function CreateCruisePage({
   loadPorts?: (signal?: AbortSignal) => Promise<readonly PlanningPortOption[]>
 }) {
   const navigate = useNavigate()
+  const location = useLocation()
   const [searchParams] = useSearchParams()
+  const returnTo = sanitizeInternalReturnPath(
+    (location.state as { returnTo?: string } | null)?.returnTo,
+    '/cm/cruises',
+    ['/cm/templates'],
+  )
 
   const [templates, setTemplates] = useState<readonly CruiseTemplateSummary[]>([])
-  const [versions, setVersions] = useState<readonly TemplateVersionView[]>([])
+  const [versionsState, setVersionsState] = useState<{ templateId: string; items: readonly TemplateVersionView[]; error: string | null }>({
+    templateId: '',
+    items: [],
+    error: null,
+  })
+  const [settledVersionsKey, setSettledVersionsKey] = useState('')
   const [ships, setShips] = useState<readonly PlanningShipOption[]>([])
+  const [shipsError, setShipsError] = useState<string | null>(null)
+  const [shipSearch, setShipSearch] = useState('')
   const [ports, setPorts] = useState<readonly PlanningPortOption[]>([])
-  const [loadingInit, setLoadingInit] = useState(true)
+  const [settledInitTick, setSettledInitTick] = useState(-1)
   const [initError, setInitError] = useState<string | null>(null)
+  const [initReloadTick, setInitReloadTick] = useState(0)
+  const loadingInit = settledInitTick !== initReloadTick
 
   const hasPreselectedTemplate = Boolean(searchParams.get('templateId') && searchParams.get('versionId'))
   const [editingTemplateChoice, setEditingTemplateChoice] = useState(!hasPreselectedTemplate)
@@ -107,11 +133,16 @@ export function CreateCruisePage({
     { seq: 2, portId: '', arrivalLocal: '', departureLocal: '' },
   ])
 
-  // Coupled preview + availability (invalidated whenever template/version/ship/departure changes)
+  // Coupled preview + availability with race & stale protection (B03)
   const [preview, setPreview] = useState<TemplateMaterializePreview | null>(null)
+  const [previewSelectionKey, setPreviewSelectionKey] = useState('')
   const [availabilityList, setAvailabilityList] = useState<readonly PlanningShipAvailability[]>([])
+  const [availabilityError, setAvailabilityError] = useState<string | null>(null)
   const [previewing, setPreviewing] = useState(false)
   const [previewError, setPreviewError] = useState<string | null>(null)
+  const previewSeqRef = useRef(0)
+  const previewAbortRef = useRef<AbortController | null>(null)
+  const createLockRef = useRef(false)
 
   // Cruise metadata for POST /api/cruises
   const [code, setCode] = useState('')
@@ -119,86 +150,172 @@ export function CreateCruisePage({
   const [saleOpenLocal, setSaleOpenLocal] = useState('')
   const [saleCloseLocal, setSaleCloseLocal] = useState('')
   const [maxPassengers, setMaxPassengers] = useState('')
+  const [maxPassengersTouched, setMaxPassengersTouched] = useState(false)
   const [creating, setCreating] = useState(false)
   const [createError, setCreateError] = useState<string | null>(null)
+  const [createUncertain, setCreateUncertain] = useState(false)
+
+  const isDirty = Boolean(
+    code.trim()
+    || title.trim()
+    || departureLocal
+    || saleOpenLocal
+    || saleCloseLocal
+    || maxPassengersTouched,
+  )
+  const { prompt: unsavedPrompt, allowLeave } = useUnsavedFormGuard(isDirty, creating)
+
+  const versions = versionsState.templateId === templateId ? versionsState.items : []
+  const versionsError = versionsState.templateId === templateId ? versionsState.error : null
+  const versionsKey = `${templateId}|${initReloadTick}`
+  const versionsLoading = Boolean(templateId) && settledVersionsKey !== versionsKey
 
   useEffect(() => {
     const controller = new AbortController()
-    Promise.all([
+    Promise.allSettled([
       listCruiseTemplates({ signal: controller.signal }),
       loadShips(controller.signal),
-      loadPorts ? loadPorts(controller.signal).catch(() => [] as readonly PlanningPortOption[]) : Promise.resolve([] as readonly PlanningPortOption[]),
+      loadPorts ? loadPorts(controller.signal) : Promise.resolve([] as readonly PlanningPortOption[]),
     ])
-      .then(([tpls, shipList, portList]) => {
-        if (!controller.signal.aborted) {
-          const activeTpls = tpls.filter(t => t.status === 'ACTIVE')
+      .then(([tplsRes, shipsRes, portsRes]) => {
+        if (controller.signal.aborted) return
+        if (tplsRes.status === 'fulfilled') {
+          const activeTpls = tplsRes.value.filter(t => t.status === 'ACTIVE')
           setTemplates(activeTpls)
-          setShips(shipList)
-          setPorts(portList)
           setTemplateId(prev => (prev && activeTpls.some(t => t.id === prev) ? prev : activeTpls[0]?.id ?? ''))
-          setShipId(prev => (prev && shipList.some(s => s.id === prev) ? prev : shipList[0]?.id ?? ''))
           setInitError(null)
-          setLoadingInit(false)
+        } else {
+          const err = tplsRes.reason
+          if (!(err instanceof CleanCoreApiError && err.kind === 'abort')) {
+            setInitError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải danh mục khung chuyến.')
+          }
+        }
+        if (shipsRes.status === 'fulfilled') {
+          const shipList = shipsRes.value
+          setShips(shipList)
+          setShipsError(null)
+          setShipId(prev => (prev && shipList.some(s => s.id === prev) ? prev : shipList[0]?.id ?? ''))
+        } else {
+          const err = shipsRes.reason
+          if (!(err instanceof CleanCoreApiError && err.kind === 'abort')) {
+            setShips([])
+            setShipId('')
+            setShipsError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải danh sách đội tàu.')
+          }
+        }
+        if (portsRes.status === 'fulfilled') {
+          setPorts(portsRes.value)
+        }
+        setSettledInitTick(initReloadTick)
+      })
+    return () => controller.abort()
+  }, [loadShips, loadPorts, initReloadTick])
+
+  useEffect(() => {
+    if (!templateId) return
+    const controller = new AbortController()
+    const reqKey = `${templateId}|${initReloadTick}`
+    listTemplateVersions({ templateId, signal: controller.signal })
+      .then(vers => {
+        if (!controller.signal.aborted) {
+          const activeVers = vers.filter(v => v.status === 'ACTIVE')
+          setVersionsState({ templateId, items: activeVers, error: null })
+          setTemplateVersionId(prev => (prev && activeVers.some(v => v.id === prev) ? prev : activeVers[0]?.id ?? ''))
+          setSettledVersionsKey(reqKey)
         }
       })
       .catch(err => {
         if (controller.signal.aborted) return
         if (err instanceof CleanCoreApiError && err.kind === 'abort') return
-        setInitError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải danh mục khung chuyến và đội tàu.')
-        setLoadingInit(false)
+        setVersionsState({
+          templateId,
+          items: [],
+          error: err instanceof CleanCoreApiError ? err.message : 'Không thể tải danh sách phiên bản khung chuyến.',
+        })
+        setTemplateVersionId('')
+        setSettledVersionsKey(reqKey)
       })
     return () => controller.abort()
-  }, [loadShips, loadPorts])
+  }, [templateId, initReloadTick])
 
   useEffect(() => {
-    if (!templateId) return
-    const controller = new AbortController()
-    listTemplateVersions({ templateId, signal: controller.signal })
-      .then(vers => {
-        if (!controller.signal.aborted) {
-          const activeVers = vers.filter(v => v.status === 'ACTIVE')
-          setVersions(activeVers)
-          setTemplateVersionId(prev => (prev && activeVers.some(v => v.id === prev) ? prev : activeVers[0]?.id ?? ''))
-        }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setVersions([])
-      })
-    return () => controller.abort()
-  }, [templateId])
+    return () => {
+      previewAbortRef.current?.abort()
+    }
+  }, [])
 
   function invalidatePreview() {
+    previewAbortRef.current?.abort()
+    previewSeqRef.current += 1
+    setPreviewing(false)
     setPreview(null)
+    setPreviewSelectionKey('')
     setAvailabilityList([])
+    setAvailabilityError(null)
     setPreviewError(null)
     setCreateError(null)
+    // U203: Never silently clear createUncertain on unrelated input changes; require explicit user confirmation.
   }
 
+  const departureIso = useMemo(() => (departureLocal ? toIctOffsetTimestamp(departureLocal) : null), [departureLocal])
+  const currentPreviewSelection = useMemo(
+    () => ({ templateId, templateVersionId, shipId, departureIso, scopeCountry }),
+    [templateId, templateVersionId, shipId, departureIso, scopeCountry],
+  )
+
+  const filteredShips = useMemo(() => {
+    const q = shipSearch.trim()
+    if (!q) return ships
+    const matches = ships.filter(
+      s => matchesVietnameseSearch(s.name, q) || matchesVietnameseSearch(s.code, q),
+    )
+    if (shipId && !matches.some(s => s.id === shipId)) {
+      const selected = ships.find(s => s.id === shipId)
+      if (selected) return [selected, ...matches]
+    }
+    return matches
+  }, [ships, shipSearch, shipId])
+
+  const selectedShipOption = useMemo(() => ships.find(s => s.id === shipId) ?? null, [ships, shipId])
+
   async function handleRunPreview() {
-    if (previewing) return
     if (!templateId || !templateVersionId || !shipId || !departureLocal) {
       setPreviewError('Vui lòng chọn đầy đủ khung chuyến, phiên bản đang áp dụng, tàu và thời điểm khởi hành.')
       return
     }
-    const departureIso = toIctOffsetTimestamp(departureLocal)
     if (!departureIso) {
       setPreviewError('Thời điểm khởi hành không hợp lệ.')
       return
     }
+    previewAbortRef.current?.abort()
+    const controller = new AbortController()
+    previewAbortRef.current = controller
+    const seq = ++previewSeqRef.current
+    const snapshot = {
+      templateId,
+      templateVersionId,
+      shipId,
+      departureIso,
+      scopeCountry,
+    }
+    const reqKey = buildCreateCruisePreviewKey(snapshot)
+
     setPreviewing(true)
     setPreviewError(null)
+    setAvailabilityError(null)
     setCreateError(null)
     try {
       const mat = await previewTemplateMaterialize({
-        templateId,
-        templateVersionId,
-        shipId,
-        departureAt: departureIso,
-        scopeCountry,
+        templateId: snapshot.templateId,
+        templateVersionId: snapshot.templateVersionId,
+        shipId: snapshot.shipId,
+        departureAt: snapshot.departureIso,
+        scopeCountry: snapshot.scopeCountry,
+        signal: controller.signal,
       })
-      const avail = await loadShipsAvailability(departureIso, mat.computedReturnAt)
+      if (controller.signal.aborted || seq !== previewSeqRef.current) return
       setPreview(mat)
-      setAvailabilityList(avail)
+      setPreviewSelectionKey(reqKey)
       if (mat.stops.length >= 2) {
         setDraftStops(
           mat.stops.map(s => ({
@@ -209,16 +326,38 @@ export function CreateCruisePage({
           })),
         )
       }
-      const selectedAvail = avail.find(a => a.shipId === shipId)
-      if (selectedAvail && !maxPassengers) {
-        setMaxPassengers(String(selectedAvail.feasibleGuestUpperBound || selectedAvail.shipOperatingCapacity))
+      try {
+        const avail = await loadShipsAvailability(snapshot.departureIso, mat.computedReturnAt, controller.signal)
+        if (controller.signal.aborted || seq !== previewSeqRef.current) return
+        setAvailabilityList(avail)
+        setAvailabilityError(null)
+        const selectedAvail = avail.find(a => a.shipId === snapshot.shipId) ?? null
+        if (!maxPassengersTouched) {
+          const suggested = resolveSuggestedMaxPassengers(selectedAvail)
+          setMaxPassengers(suggested ?? '')
+        }
+      } catch (availErr) {
+        if (controller.signal.aborted || seq !== previewSeqRef.current) return
+        if (availErr instanceof CleanCoreApiError && availErr.kind === 'abort') return
+        setAvailabilityList([])
+        setAvailabilityError(
+          availErr instanceof CleanCoreApiError
+            ? availErr.message
+            : 'Không thể kiểm tra sức chứa của tàu.',
+        )
       }
     } catch (err) {
+      if (controller.signal.aborted || seq !== previewSeqRef.current) return
+      if (err instanceof CleanCoreApiError && err.kind === 'abort') return
       setPreview(null)
+      setPreviewSelectionKey('')
       setAvailabilityList([])
+      setAvailabilityError(null)
       setPreviewError(err instanceof CleanCoreApiError ? err.message : 'Không thể xem trước lịch trình từ khung chuyến.')
     } finally {
-      setPreviewing(false)
+      if (seq === previewSeqRef.current) {
+        setPreviewing(false)
+      }
     }
   }
 
@@ -253,19 +392,82 @@ export function CreateCruisePage({
     el?.focus()
   }
 
-  const selectedAvailability = availabilityList.find(a => a.shipId === shipId) ?? null
-  const hasStructuralBlocker = preview ? preview.overallStatus === 'BLOCKED' : false
+  const previewCurrent = isCreatePreviewCurrent(preview, previewSelectionKey, currentPreviewSelection)
+  const selectedAvailability = previewCurrent ? (availabilityList.find(a => a.shipId === shipId) ?? null) : null
+  const capacityContradiction = useMemo(
+    () => detectAvailabilityCapacityContradiction(selectedAvailability),
+    [selectedAvailability],
+  )
+  const saleOpenIso = useMemo(() => (saleOpenLocal ? toIctOffsetTimestamp(saleOpenLocal) : null), [saleOpenLocal])
+  const saleCloseIso = useMemo(() => (saleCloseLocal ? toIctOffsetTimestamp(saleCloseLocal) : null), [saleCloseLocal])
+  const hasValidActiveVersion = versions.some(v => v.id === templateVersionId && v.status === 'ACTIVE')
+
+  const createEligibility = useMemo(
+    () =>
+      evaluateCreateCruiseEligibility({
+        templateId,
+        templateVersionId,
+        hasValidActiveVersion,
+        shipId,
+        departureIso,
+        scopeCountry,
+        preview,
+        previewSelectionKey,
+        availabilityError,
+        selectedAvailability,
+        code,
+        title,
+        maxPassengersRaw: maxPassengers,
+        saleOpenIso,
+        saleCloseIso,
+        creating,
+        createUncertain,
+      }),
+    [
+      templateId,
+      templateVersionId,
+      hasValidActiveVersion,
+      shipId,
+      departureIso,
+      scopeCountry,
+      preview,
+      previewSelectionKey,
+      availabilityError,
+      selectedAvailability,
+      code,
+      title,
+      maxPassengers,
+      saleOpenIso,
+      saleCloseIso,
+      creating,
+      createUncertain,
+    ],
+  )
+
+  const manualMaxExceedsNewLimit = Boolean(
+    maxPassengersTouched
+    && selectedAvailability
+    && /^\d+$/.test(maxPassengers.trim())
+    && Number(maxPassengers.trim()) > selectedAvailability.feasibleGuestUpperBound,
+  )
 
   async function handleCreateCruise(e: FormEvent) {
     e.preventDefault()
-    if (creating || !preview) return
-    const maxPax = Number(maxPassengers)
-    if (!code.trim() || !title.trim() || !saleOpenLocal || !saleCloseLocal || !Number.isInteger(maxPax) || maxPax < 1) {
-      setCreateError('Vui lòng nhập đầy đủ mã chuyến, tên chuyến, thời gian mở/đóng bán và sức chứa tối đa hợp lệ.')
+    if (createLockRef.current || creating || createUncertain || !preview) return
+    if (!createEligibility.canSubmit) {
+      setCreateError(createEligibility.blockingReasons[0] ?? 'Chưa đủ điều kiện khởi tạo chuyến du thuyền.')
+      if (!code.trim()) document.getElementById('cr-code')?.focus()
+      else if (!title.trim()) document.getElementById('cr-title')?.focus()
+      else if (!/^\d+$/.test(maxPassengers.trim()) || Number(maxPassengers.trim()) < 1) document.getElementById('cr-maxpax')?.focus()
+      else if (!saleOpenIso) document.getElementById('cr-sale-open')?.focus()
+      else if (!saleCloseIso) document.getElementById('cr-sale-close')?.focus()
       return
     }
+    const maxPax = Number(maxPassengers.trim())
+    createLockRef.current = true
     setCreating(true)
     setCreateError(null)
+    setCreateUncertain(false)
     try {
       const created = await createCruise({
         code,
@@ -275,8 +477,8 @@ export function CreateCruisePage({
         templateVersionId,
         departureAt: preview.departureAt,
         returnAt: preview.computedReturnAt,
-        saleOpenAt: toIctOffsetTimestamp(saleOpenLocal) ?? new Date(saleOpenLocal).toISOString(),
-        saleCloseAt: toIctOffsetTimestamp(saleCloseLocal) ?? new Date(saleCloseLocal).toISOString(),
+        saleOpenAt: saleOpenIso!,
+        saleCloseAt: saleCloseIso!,
         scopeCountry,
         maxPassengers: maxPax,
       })
@@ -295,38 +497,80 @@ export function CreateCruisePage({
           return !orig || orig.portId !== s.portId || orig.plannedArrivalAt !== s.arrivalAt || orig.plannedDepartureAt !== s.departureAt
         })
       )
+      allowLeave()
       navigate(
         hasCustomTiming ? `/cm/cruises/${created.id}?section=itinerary` : `/cm/cruises/${created.id}`,
         {
           replace: true,
-          state: hasCustomTiming ? { pendingDraftStops: carriedStops } : undefined,
+          state: {
+            returnTo,
+            ...(hasCustomTiming ? { pendingDraftStops: carriedStops } : {}),
+          },
         },
       )
     } catch (err) {
-      setCreateError(
-        err instanceof CleanCoreApiError
-          ? err.message
-          : 'Không thể khởi tạo chuyến du thuyền. Nếu gặp lỗi kết nối, hãy kiểm tra danh sách chuyến trước khi thử lại.',
-      )
+      if (err instanceof CleanCoreApiError && (err.kind === 'timeout' || err.kind === 'network')) {
+        setCreateUncertain(true)
+        setCreateError(
+          'Chưa xác nhận được kết quả tạo chuyến. Hãy kiểm tra danh sách chuyến trước khi tạo lại.',
+        )
+      } else {
+        setCreateError(
+          err instanceof CleanCoreApiError
+            ? err.message
+            : 'Không thể khởi tạo chuyến du thuyền. Hãy kiểm tra lại thông tin trước khi thử lại.',
+        )
+      }
     } finally {
+      createLockRef.current = false
       setCreating(false)
     }
   }
 
   return (
     <div className={styles.stack}>
+      {unsavedPrompt}
       <PageHeader
         title="Lập chuyến du thuyền mới"
         description="Chọn khung chuyến, phiên bản cụ thể, tàu và ngày khởi hành để hệ thống tính toán ngày trở về, kiểm tra khả dụng tàu/phòng và khởi tạo bản nháp kế hoạch."
-        breadcrumbItems={[{ label: 'Chuyến du thuyền', to: '/cm/cruises' }]}
+        breadcrumbItems={[{ label: 'Chuyến du thuyền', to: returnTo }]}
         actions={
-          <Button type="button" tone="text" autoWidth onClick={() => navigate('/cm/cruises')}>
+          <Button type="button" tone="text" autoWidth onClick={() => navigate(returnTo)}>
             Quay lại danh sách
           </Button>
         }
       />
 
-      {initError && <Notice tone="error" title="Không thể tải dữ liệu khởi tạo">{initError}</Notice>}
+      {initError && (
+        <Notice tone="error" title="Không thể tải danh mục khung chuyến">
+          <div>{initError}</div>
+          <div style={{ marginTop: 8 }}>
+            <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setInitReloadTick(t => t + 1)}>
+              Thử tải lại
+            </Button>
+          </div>
+        </Notice>
+      )}
+      {shipsError && (
+        <Notice tone="error" title="Không thể tải đầy đủ danh sách đội tàu">
+          <div>{shipsError}</div>
+          <div style={{ marginTop: 8 }}>
+            <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setInitReloadTick(t => t + 1)}>
+              Thử tải lại đội tàu
+            </Button>
+          </div>
+        </Notice>
+      )}
+      {versionsError && (
+        <Notice tone="error" title="Không thể tải danh sách phiên bản khung chuyến">
+          <div>{versionsError}</div>
+          <div style={{ marginTop: 8 }}>
+            <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setInitReloadTick(t => t + 1)}>
+              Thử tải lại
+            </Button>
+          </div>
+        </Notice>
+      )}
 
       {loadingInit ? (
         <Panel><Loading label="Đang tải khung chuyến và danh sách tàu…" /></Panel>
@@ -375,13 +619,18 @@ export function CreateCruisePage({
                       ))}
                     </select>
                   </Field>
-                  <Field htmlFor="cc-ver" label="Phiên bản đang áp dụng *" hint="Ghim cố định phiên bản khi tạo chuyến.">
+                  <Field htmlFor="cc-ver" label="Phiên bản đang áp dụng *" hint="Chuyến mới sẽ sử dụng phiên bản này.">
                     <select
                       id="cc-ver"
                       value={templateVersionId}
+                      disabled={versionsLoading}
                       onChange={e => { setTemplateVersionId(e.target.value); invalidatePreview() }}
                     >
-                      {versions.length === 0 && <option value="">— Khung chuyến chưa có phiên bản khả dụng —</option>}
+                      {versions.length === 0 && (
+                        <option value="">
+                          {versionsLoading ? 'Đang tải phiên bản…' : versionsError ? '— Không tải được phiên bản —' : '— Khung chuyến chưa có phiên bản khả dụng —'}
+                        </option>
+                      )}
                       {versions.map(v => (
                         <option key={v.id} value={v.id}>Phiên bản v{v.version} ({v.durationDays}N{v.durationNights}Đ · {v.stops.length} điểm dừng)</option>
                       ))}
@@ -390,18 +639,47 @@ export function CreateCruisePage({
                 </div>
               )}
               <div className={styles.formGrid}>
-                <Field htmlFor="cc-ship" label="Tàu dự kiến *">
+                <Field
+                  htmlFor="cc-ship-search"
+                  label="Tìm tàu theo tên hoặc mã"
+                  hint={`Đã tải ${ships.length} tàu được phép khai thác${shipSearch.trim() ? ` · khớp ${filteredShips.length} tàu` : ''}`}
+                >
+                  <input
+                    id="cc-ship-search"
+                    type="search"
+                    placeholder="Nhập mã hoặc tên tàu…"
+                    value={shipSearch}
+                    onChange={e => setShipSearch(e.target.value)}
+                  />
+                </Field>
+                <Field
+                  htmlFor="cc-ship"
+                  label="Tàu dự kiến *"
+                  hint={
+                    selectedShipOption
+                      ? `Đang chọn: ${selectedShipOption.name} (${selectedShipOption.code}) · Khai thác tối đa ${selectedShipOption.operatingCapacity} khách`
+                      : undefined
+                  }
+                >
                   <select
                     id="cc-ship"
                     value={shipId}
+                    disabled={ships.length === 0}
                     onChange={e => { setShipId(e.target.value); invalidatePreview() }}
                   >
-                    {ships.map(s => (
-                      <option key={s.id} value={s.id}>{s.name} ({s.code} · sức chứa {s.operatingCapacity})</option>
+                    {ships.length === 0 && <option value="">— Chưa có tàu khả dụng trong phạm vi —</option>}
+                    {filteredShips.map(s => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.code} · sức chứa {s.operatingCapacity}{s.status !== 'ACTIVE' ? ` · ${s.status}` : ''})
+                      </option>
                     ))}
                   </select>
                 </Field>
-                <Field htmlFor="cc-dep" label="Thời điểm khởi hành *">
+                <Field
+                  htmlFor="cc-dep"
+                  label="Thời điểm khởi hành *"
+                  hint={formatVietnamDateTimeConfirmation(departureLocal) ?? 'Định dạng ngày/tháng/năm · giờ 24h (Giờ Việt Nam).'}
+                >
                   <input
                     id="cc-dep"
                     type="datetime-local"
@@ -409,7 +687,7 @@ export function CreateCruisePage({
                     onChange={e => { setDepartureLocal(e.target.value); invalidatePreview() }}
                   />
                 </Field>
-                <Field htmlFor="cc-country" label="Quốc gia phạm vi *" hint={`Đang chọn: ${formatCountryLabel(scopeCountry)}`}>
+                <Field htmlFor="cc-country" label="Quốc gia khai thác *" hint={`Đang chọn: ${formatCountryLabel(scopeCountry)}`}>
                   <select
                     id="cc-country"
                     value={scopeCountry}
@@ -546,10 +824,40 @@ export function CreateCruisePage({
             </Panel>
           )}
 
-          {preview && (
+          {preview && previewCurrent && (
             <>
               <Panel title="Kết quả xem trước hải trình & khả dụng tàu">
                 <div className={styles.stack}>
+                  {availabilityError && (
+                    <Notice tone="error" title="Không thể kiểm tra sức chứa của tàu">
+                      <div>{availabilityError}</div>
+                      <div style={{ marginTop: 8 }}>
+                        <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => void handleRunPreview()}>
+                          Thử tải lại
+                        </Button>
+                      </div>
+                    </Notice>
+                  )}
+                  {!availabilityError && !selectedAvailability && (
+                    <Notice tone="error" title="Chưa có dữ liệu khả dụng cho tàu đã chọn">
+                      Phản hồi kiểm tra khả dụng không bao gồm tàu đang chọn. Không thể khởi tạo bản nháp cho đến khi xác minh được sức chứa và lịch tàu.
+                    </Notice>
+                  )}
+                  {!availabilityError && selectedAvailability && capacityContradiction.contradictory && (
+                    <Notice tone="error" title="Dữ liệu sức chứa không nhất quán">
+                      <div>{capacityContradiction.reason}</div>
+                      <div style={{ marginTop: 8 }}>
+                        <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => void handleRunPreview()}>
+                          Tải lại kiểm tra khả dụng
+                        </Button>
+                      </div>
+                    </Notice>
+                  )}
+                  {createEligibility.warnings.length > 0 && (
+                    <Notice tone="warning" title="Lưu ý từ bước xem trước hải trình">
+                      {createEligibility.warnings.join(' ')}
+                    </Notice>
+                  )}
                   <div className={styles.kpiGrid}>
                     <div className={styles.kpiCard}>
                       <span className={styles.kpiLabel}>Thời điểm khởi hành</span>
@@ -647,7 +955,35 @@ export function CreateCruisePage({
 
               <Panel title="Bước 2 — Thông tin nhận diện chuyến & khởi tạo bản nháp">
                 <form className={styles.formStack} onSubmit={handleCreateCruise} noValidate>
-                  {createError && <Notice tone="error" title="Không thể tạo chuyến du thuyền">{createError}</Notice>}
+                  {createError && (
+                    <Notice
+                      tone={createUncertain ? 'warning' : 'error'}
+                      title={createUncertain ? 'Chưa xác nhận được kết quả tạo chuyến' : 'Không thể tạo chuyến du thuyền'}
+                    >
+                      <div>{createError}</div>
+                      {createUncertain && (
+                        <div className={styles.actionRow} style={{ marginTop: 8 }}>
+                          <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => { allowLeave(); navigate('/cm/cruises') }}>
+                            Kiểm tra danh sách chuyến
+                          </Button>
+                          <Button
+                            type="button"
+                            tone="text"
+                            size="compact"
+                            autoWidth
+                            onClick={() => { setCreateUncertain(false); setCreateError(null) }}
+                          >
+                            Tôi đã kiểm tra danh sách, cho phép tạo mới
+                          </Button>
+                        </div>
+                      )}
+                    </Notice>
+                  )}
+                  {manualMaxExceedsNewLimit && selectedAvailability && (
+                    <Notice tone="warning" title="Sức chứa đã nhập vượt trần tàu mới">
+                      Giá trị bạn đã nhập ({maxPassengers} khách) vượt quá trần khả thi của tàu hiện tại ({selectedAvailability.feasibleGuestUpperBound} khách). Vui lòng điều chỉnh lại trước khi khởi tạo.
+                    </Notice>
+                  )}
                   <div className={styles.formGrid}>
                     <Field htmlFor="cr-code" label="Mã chuyến du thuyền *" hint="Ví dụ: OV-HL-2026-01">
                       <input id="cr-code" type="text" value={code} onChange={e => setCode(e.target.value)} disabled={creating} />
@@ -655,25 +991,53 @@ export function CreateCruisePage({
                     <Field htmlFor="cr-title" label="Tên chuyến du thuyền *">
                       <input id="cr-title" type="text" value={title} onChange={e => setTitle(e.target.value)} disabled={creating} />
                     </Field>
-                    <Field htmlFor="cr-maxpax" label="Sức chứa khách tối đa *" hint="Không vượt quá trần khách khả thi của tàu.">
-                      <input id="cr-maxpax" type="number" min={1} value={maxPassengers} onChange={e => setMaxPassengers(e.target.value)} disabled={creating} />
+                    <Field
+                      htmlFor="cr-maxpax"
+                      label="Sức chứa khách tối đa *"
+                      hint={
+                        selectedAvailability
+                          ? `Sức chứa tối đa có thể khai thác: ${selectedAvailability.feasibleGuestUpperBound} khách.`
+                          : 'Chưa xác minh được sức chứa tối đa có thể khai thác của tàu.'
+                      }
+                    >
+                      <input
+                        id="cr-maxpax"
+                        type="number"
+                        min={1}
+                        value={maxPassengers}
+                        onChange={e => { setMaxPassengers(e.target.value); setMaxPassengersTouched(true) }}
+                        disabled={creating}
+                      />
                     </Field>
                   </div>
                   <div className={styles.formGrid}>
-                    <Field htmlFor="cr-sale-open" label="Thời điểm mở bán dự kiến *">
+                    <Field
+                      htmlFor="cr-sale-open"
+                      label="Thời điểm mở bán dự kiến *"
+                      hint={formatVietnamDateTimeConfirmation(saleOpenLocal) ?? 'Giờ Việt Nam (24h).'}
+                    >
                       <input id="cr-sale-open" type="datetime-local" value={saleOpenLocal} onChange={e => setSaleOpenLocal(e.target.value)} disabled={creating} />
                     </Field>
-                    <Field htmlFor="cr-sale-close" label="Thời điểm đóng bán dự kiến *" hint="Phải trước hoặc bằng thời điểm khởi hành.">
+                    <Field
+                      htmlFor="cr-sale-close"
+                      label="Thời điểm đóng bán dự kiến *"
+                      hint={formatVietnamDateTimeConfirmation(saleCloseLocal) ? `${formatVietnamDateTimeConfirmation(saleCloseLocal)} · Phải trước hoặc bằng khởi hành.` : 'Phải trước hoặc bằng thời điểm khởi hành.'}
+                    >
                       <input id="cr-sale-close" type="datetime-local" value={saleCloseLocal} onChange={e => setSaleCloseLocal(e.target.value)} disabled={creating} />
                     </Field>
                   </div>
+                  {!createEligibility.canSubmit && !creating && (
+                    <div className={styles.metaText} role="status">
+                      Điều kiện còn thiếu: {createEligibility.blockingReasons[0]}
+                    </div>
+                  )}
                   <div className={styles.actionRow}>
                     <Button
                       type="submit"
                       tone="primary"
                       autoWidth
                       busy={creating}
-                      disabled={hasStructuralBlocker || Boolean(selectedAvailability && !selectedAvailability.available)}
+                      disabled={!createEligibility.canSubmit}
                     >
                       {creating ? 'Đang khởi tạo bản nháp…' : 'Khởi tạo bản nháp chuyến du thuyền'}
                     </Button>

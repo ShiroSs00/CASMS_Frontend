@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { useNavigate, useParams, useSearchParams } from 'react-router'
+import { useLocation, useNavigate, useParams, useSearchParams } from 'react-router'
 import {
   Badge,
   Button,
@@ -14,8 +14,11 @@ import {
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import {
   CRUISE_STATUS_LABELS,
+  READINESS_GROUP_LABELS,
+  REVIEW_DECISION_LABELS,
   SALE_STATE_LABELS,
   formatCountryLabel,
+  formatFeasibilityIssueVi,
   formatVnDateTime,
   getCruiseDepartureReadiness,
   getCruiseDetail,
@@ -54,7 +57,20 @@ import {
   type WeatherReferenceView,
   type WeatherReviewView,
 } from './planning-api'
+import {
+  deriveStudioReadinessPresentation,
+  formatCruiseCapacitySummary,
+  formatCruiseEffectiveCapacity,
+  formatItineraryRouteSummary,
+  getActiveReturnedPlanEvent,
+  mapReadinessCheckStatusVi,
+  mapReadinessIssueToAction,
+  returnUrlStorageKey,
+  sanitizeInternalReturnPath,
+  type ItineraryCommitSnapshot,
+} from './planning-integrity'
 import type { PlanningPortOption } from './RouteLegsPage'
+import { toIctOffsetTimestamp } from './draft-leg-preview-helpers'
 import { StudioItineraryTab } from './StudioItineraryTab'
 import {
   StudioResourcesTab,
@@ -144,8 +160,19 @@ export function CruiseStudioPage({
 }) {
   const { cruiseId } = useParams<{ cruiseId: string }>()
   const navigate = useNavigate()
+  const location = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
   const basePath = actorMode === 'cm' ? '/cm/cruises' : actorMode === 'asm' ? '/asm/cruises' : '/ops/cruises'
+  const returnTo = (() => {
+    const stateReturn = (location.state as { returnTo?: string } | null)?.returnTo
+    if (stateReturn) return sanitizeInternalReturnPath(stateReturn, basePath)
+    try {
+      const stored = window.sessionStorage.getItem(returnUrlStorageKey(actorMode))
+      return sanitizeInternalReturnPath(stored, basePath)
+    } catch {
+      return basePath
+    }
+  })()
   const listLabel =
     actorMode === 'cm'
       ? 'Chuyến du thuyền'
@@ -162,6 +189,7 @@ export function CruiseStudioPage({
   const [feedback, setFeedback] = useState<string | null>(null)
   const [syncPending, setSyncPending] = useState<StudioSyncPendingState | null>(null)
   const [retryingSync, setRetryingSync] = useState(false)
+  const [itineraryUncertain, setItineraryUncertain] = useState<ItineraryCommitSnapshot | null>(null)
   const [settledContextKey, setSettledContextKey] = useState<string>('')
   const loadSeqRef = useRef(0)
   const studioAbortRef = useRef<AbortController | null>(null)
@@ -173,6 +201,7 @@ export function CruiseStudioPage({
       : null
 
   const [cruiseState, setCruise] = useState<CruiseDetail | null>(null)
+  const [loadErrorKind, setLoadErrorKind] = useState<'forbidden' | 'not-found' | 'transient' | 'malformed' | null>(null)
   const [itinerary, setItinerary] = useState<CruiseItineraryView | null>(null)
   const [assignments, setAssignments] = useState<readonly CruiseManagerView[]>([])
   const [offerings, setOfferings] = useState<readonly CruiseOfferingView[]>([])
@@ -193,13 +222,43 @@ export function CruiseStudioPage({
   const [shoreConfirmations, setShoreConfirmations] = useState<readonly ShoreTripConfirmationView[]>([])
   const [regulations, setRegulations] = useState<readonly CruiseRegulationView[]>([])
 
-  // Batch 01C: Section-scoped error states (never mask API failures as empty / 0 blockers)
+  // Batch 01C + B05: Independent resource-scoped error states (never mask API failures as empty / 0)
   const [sectionErrors, setSectionErrors] = useState<{
     itinerary: string | null
     program: string | null
     readiness: string | null
     regulations: string | null
-  }>({ itinerary: null, program: null, readiness: null, regulations: null })
+    costs: string | null
+    packages: string | null
+    reviewHistory: string | null
+    assignments: string | null
+    crewTeams: string | null
+    ships: string | null
+    shoreConfirmations: string | null
+    shoreCandidates: string | null
+  }>({
+    itinerary: null,
+    program: null,
+    readiness: null,
+    regulations: null,
+    costs: null,
+    packages: null,
+    reviewHistory: null,
+    assignments: null,
+    crewTeams: null,
+    ships: null,
+    shoreConfirmations: null,
+    shoreCandidates: null,
+  })
+  const [sectionReloadTick, setSectionReloadTick] = useState(0)
+  const [replaceShipSearch, setReplaceShipSearch] = useState('')
+  const loadedDirectoriesRef = useRef<{
+    contextKey: string
+    ships: boolean
+    crewTeams: boolean
+    shoreCandidates: boolean
+    routeLegs: boolean
+  }>({ contextKey: '', ships: false, crewTeams: false, shoreCandidates: false, routeLegs: false })
 
   // Batch 02E: Draft cruise editing modal
   const [draftEditOpen, setDraftEditOpen] = useState(false)
@@ -238,79 +297,56 @@ export function CruiseStudioPage({
     const signal = controller.signal
     const seq = ++loadSeqRef.current
     const reqContextKey = `${cruiseId}|${actorKey}`
+    if (loadedDirectoriesRef.current.contextKey !== reqContextKey) {
+      loadedDirectoriesRef.current = {
+        contextKey: reqContextKey,
+        ships: false,
+        crewTeams: false,
+        shoreCandidates: false,
+        routeLegs: false,
+      }
+    }
     try {
       const detail = await getCruiseDetail({ cruiseId, signal })
       if (signal.aborted || seq !== loadSeqRef.current) return null
+      if (!detail || detail.id !== cruiseId) {
+        setCruise(null)
+        setReadiness(null)
+        setLoadErrorKind('malformed')
+        setError('Phản hồi hồ sơ chuyến không khớp với mã chuyến đang mở. Vui lòng thử tải lại.')
+        setSettledContextKey(reqContextKey)
+        setLoading(false)
+        return null
+      }
+      // B09: Core load fetches only shared workspace essentials; section-specific & supplier fan-out directories load lazily per active section.
       const settled = await Promise.allSettled([
         getCruiseItinerary({ cruiseId, signal }),
-        listCruiseAssignments({ cruiseId, signal }),
         listCruiseOfferings({ cruiseId, signal }),
         listCruiseWindows({ cruiseId, signal }),
         listCruisePackages({ cruiseId, signal }),
-        listCruiseCosts({ cruiseId, signal }),
         getCruiseReadiness({ cruiseId, signal }),
-        listCruiseReviewHistory({ cruiseId, signal }),
-        listWeatherReferences({ cruiseId, signal }),
-        listWeatherReviews({ cruiseId, signal }),
         loadPorts(signal),
-        listRouteLegs({ status: 'CONFIRMED', signal }),
-        loadCrewTeamOptions ? loadCrewTeamOptions(signal) : Promise.resolve([] as readonly EligibleCrewTeamOption[]),
-        listShoreConfirmations({ cruiseId, signal }),
         listCruiseRegulations({ cruiseId, signal }),
-        loadShips ? loadShips(signal) : Promise.resolve([] as readonly { id: string; code: string; name: string }[]),
-        loadShoreOfferingCandidates
-          ? loadShoreOfferingCandidates(signal)
-          : Promise.resolve([] as readonly ShoreOfferingCandidateOption[]),
-        getCruiseDepartureReadiness({ cruiseId, signal }).catch(() => null),
       ])
       if (signal.aborted || seq !== loadSeqRef.current) return null
       const [
         itinRes,
-        asgnRes,
         offsRes,
         winsRes,
         pkgsRes,
-        costsRes,
         readyRes,
-        histRes,
-        wxRefsRes,
-        wxRevsRes,
         portsRes,
-        legsRes,
-        teamsRes,
-        shoreConfRes,
         regsRes,
-        shipsRes,
-        shoreCandRes,
-        depReadyRes,
       ] = settled
 
       setCruise(detail)
       setItinerary(itinRes.status === 'fulfilled' ? itinRes.value : null)
-      setAssignments(asgnRes.status === 'fulfilled' ? asgnRes.value : [])
       setOfferings(offsRes.status === 'fulfilled' ? offsRes.value : [])
       setWindows(winsRes.status === 'fulfilled' ? winsRes.value : [])
-      setPackages(pkgsRes.status === 'fulfilled' && pkgsRes.value.length > 0 ? pkgsRes.value : detail.packages)
-      setCosts(costsRes.status === 'fulfilled' ? costsRes.value : [])
+      setPackages(pkgsRes.status === 'fulfilled' ? pkgsRes.value : [])
       setReadiness(readyRes.status === 'fulfilled' ? readyRes.value : null)
-      setDepartureReadiness(depReadyRes.status === 'fulfilled' ? depReadyRes.value : null)
-      setReviewHistory(histRes.status === 'fulfilled' ? histRes.value : [])
-      setWeatherRefs(wxRefsRes.status === 'fulfilled' ? wxRefsRes.value : [])
-      setWeatherReviews(wxRevsRes.status === 'fulfilled' ? wxRevsRes.value : [])
-      setWeatherError(
-        wxRefsRes.status === 'rejected'
-          ? settledErrorMessage(wxRefsRes.reason, 'Không thể tải dữ liệu tham chiếu thời tiết.')
-          : wxRevsRes.status === 'rejected'
-            ? settledErrorMessage(wxRevsRes.reason, 'Không thể tải lịch sử đánh giá thời tiết.')
-            : null,
-      )
       setPorts(portsRes.status === 'fulfilled' ? portsRes.value : [])
-      setRouteLegs(legsRes.status === 'fulfilled' ? legsRes.value : [])
-      setCrewTeamOptions(teamsRes.status === 'fulfilled' ? teamsRes.value : [])
-      setShoreConfirmations(shoreConfRes.status === 'fulfilled' ? shoreConfRes.value : [])
       setRegulations(regsRes.status === 'fulfilled' ? regsRes.value : [])
-      setShips(shipsRes.status === 'fulfilled' ? shipsRes.value : [])
-      setShoreOfferingCandidates(shoreCandRes.status === 'fulfilled' ? shoreCandRes.value : [])
 
       const progErr =
         offsRes.status === 'rejected'
@@ -319,19 +355,23 @@ export function CruiseStudioPage({
             ? settledErrorMessage(winsRes.reason, 'Không thể tải danh sách khung giờ phục vụ.')
             : null
 
-      setSectionErrors({
+      setSectionErrors(prev => ({
+        ...prev,
         itinerary: itinRes.status === 'rejected' ? settledErrorMessage(itinRes.reason, 'Không thể tải dữ liệu hải trình.') : null,
         program: progErr,
-        readiness: readyRes.status === 'rejected' ? settledErrorMessage(readyRes.reason, 'Không thể tải trạng thái rà soát kế hoạch.') : null,
+        readiness: readyRes.status === 'rejected' ? settledErrorMessage(readyRes.reason, 'Chưa thể xác định điều kiện phê duyệt.') : null,
         regulations: regsRes.status === 'rejected' ? settledErrorMessage(regsRes.reason, 'Không thể tải quy định áp dụng.') : null,
-      })
+        packages: pkgsRes.status === 'rejected' ? settledErrorMessage(pkgsRes.reason, 'Không thể tải danh sách gói dịch vụ.') : null,
+      }))
       setSettledContextKey(reqContextKey)
       setSyncPending(prev => (prev && prev.cruiseId === cruiseId && prev.actorKey === actorKey ? null : prev))
       setError(null)
+      setLoadErrorKind(null)
       if (opts?.successMessage !== undefined) {
         setFeedback(opts.successMessage)
       }
       setLoading(false)
+      setSectionReloadTick(t => t + 1)
       return detail
     } catch (err) {
       if (signal.aborted || seq !== loadSeqRef.current) return null
@@ -344,14 +384,171 @@ export function CruiseStudioPage({
         setDepartureReadiness(null)
         setFeedback(null)
         setSyncPending(null)
-        setSettledContextKey(reqContextKey)
+        setLoadErrorKind('forbidden')
+      } else if (err instanceof CleanCoreApiError && err.status === 404) {
+        setCruise(null)
+        setReadiness(null)
+        setLoadErrorKind('not-found')
+      } else {
+        setLoadErrorKind('transient')
       }
+      setSettledContextKey(reqContextKey)
       setError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải hồ sơ kế hoạch chuyến du thuyền.')
       setLoading(false)
       if (opts?.throwOnFailure) throw err
       return null
     }
-  }, [cruiseId, actorKey, loadPorts, loadShips, loadCrewTeamOptions, loadShoreOfferingCandidates])
+  }, [cruiseId, actorKey, loadPorts])
+
+  // B09: Section-scoped lazy loader (avoids eager supplier/crew/shore/ships/costs/history fan-out on unrelated sections)
+  useEffect(() => {
+    if (!cruiseId || !cruiseState || cruiseState.id !== cruiseId || settledContextKey !== expectedContextKey) return
+    const controller = new AbortController()
+    const signal = controller.signal
+    const reqContextKey = `${cruiseId}|${actorKey}`
+    const dirCache = loadedDirectoriesRef.current
+
+    if (section === 'itinerary' && !dirCache.routeLegs) {
+      listRouteLegs({ status: 'CONFIRMED', signal })
+        .then(legs => {
+          if (signal.aborted) return
+          setRouteLegs(legs)
+          dirCache.routeLegs = true
+        })
+        .catch(() => {
+          // non-blocking for read-only itinerary display
+        })
+    }
+
+    if (section === 'ship-time' && actorMode === 'cm' && loadShips && !dirCache.ships) {
+      loadShips(signal)
+        .then(shipList => {
+          if (signal.aborted) return
+          setShips(shipList)
+          dirCache.ships = true
+          setSectionErrors(prev => ({ ...prev, ships: null }))
+        })
+        .catch(err => {
+          if (signal.aborted) return
+          setShips([])
+          setSectionErrors(prev => ({ ...prev, ships: settledErrorMessage(err, 'Không thể tải danh sách đội tàu.') }))
+        })
+    }
+
+    if (section === 'resources') {
+      const needsCrew = actorMode === 'cm' && cruiseState.status === 'DRAFT' && Boolean(loadCrewTeamOptions) && !dirCache.crewTeams
+      Promise.allSettled([
+        listCruiseAssignments({ cruiseId, signal }),
+        listWeatherReferences({ cruiseId, signal }),
+        listWeatherReviews({ cruiseId, signal }),
+        needsCrew && loadCrewTeamOptions ? loadCrewTeamOptions(signal) : Promise.resolve(null),
+      ]).then(([asgnRes, wxRefsRes, wxRevsRes, teamsRes]) => {
+        if (signal.aborted) return
+        setAssignments(asgnRes.status === 'fulfilled' ? asgnRes.value : [])
+        setWeatherRefs(wxRefsRes.status === 'fulfilled' ? wxRefsRes.value : [])
+        setWeatherReviews(wxRevsRes.status === 'fulfilled' ? wxRevsRes.value : [])
+        setWeatherError(
+          wxRefsRes.status === 'rejected'
+            ? settledErrorMessage(wxRefsRes.reason, 'Không thể tải dữ liệu tham chiếu thời tiết.')
+            : wxRevsRes.status === 'rejected'
+              ? settledErrorMessage(wxRevsRes.reason, 'Không thể tải lịch sử đánh giá thời tiết.')
+              : null,
+        )
+        if (needsCrew) {
+          if (teamsRes.status === 'fulfilled' && teamsRes.value !== null) {
+            setCrewTeamOptions(teamsRes.value)
+            dirCache.crewTeams = true
+            setSectionErrors(prev => ({ ...prev, crewTeams: null }))
+          } else if (teamsRes.status === 'rejected') {
+            setCrewTeamOptions([])
+            setSectionErrors(prev => ({
+              ...prev,
+              crewTeams: settledErrorMessage(teamsRes.reason, 'Không thể tải danh sách đội nhân sự.'),
+            }))
+          }
+        }
+        setSectionErrors(prev => ({
+          ...prev,
+          assignments: asgnRes.status === 'rejected' ? settledErrorMessage(asgnRes.reason, 'Không thể tải danh sách phân công phụ trách.') : null,
+        }))
+      })
+    }
+
+    if (section === 'program') {
+      const needsShoreCandidates =
+        actorMode === 'asm' && cruiseState.status === 'DRAFT' && Boolean(loadShoreOfferingCandidates) && !dirCache.shoreCandidates
+      Promise.allSettled([
+        listShoreConfirmations({ cruiseId, signal }),
+        needsShoreCandidates && loadShoreOfferingCandidates ? loadShoreOfferingCandidates(signal) : Promise.resolve(null),
+      ]).then(([shoreConfRes, shoreCandRes]) => {
+        if (signal.aborted) return
+        setShoreConfirmations(shoreConfRes.status === 'fulfilled' ? shoreConfRes.value : [])
+        if (needsShoreCandidates) {
+          if (shoreCandRes.status === 'fulfilled' && shoreCandRes.value !== null) {
+            setShoreOfferingCandidates(shoreCandRes.value)
+            dirCache.shoreCandidates = true
+            setSectionErrors(prev => ({ ...prev, shoreCandidates: null }))
+          } else if (shoreCandRes.status === 'rejected') {
+            setShoreOfferingCandidates([])
+            setSectionErrors(prev => ({
+              ...prev,
+              shoreCandidates: settledErrorMessage(shoreCandRes.reason, 'Không thể tải danh sách hoạt động trên bờ.'),
+            }))
+          }
+        }
+        setSectionErrors(prev => ({
+          ...prev,
+          shoreConfirmations: shoreConfRes.status === 'rejected' ? settledErrorMessage(shoreConfRes.reason, 'Không thể tải danh sách xác nhận cung ứng trên bờ.') : null,
+        }))
+      })
+    }
+
+    if (section === 'pricing-economics') {
+      listCruiseCosts({ cruiseId, signal })
+        .then(costList => {
+          if (signal.aborted) return
+          setCosts(costList)
+          setSectionErrors(prev => ({ ...prev, costs: null }))
+        })
+        .catch(err => {
+          if (signal.aborted) return
+          setCosts([])
+          setSectionErrors(prev => ({ ...prev, costs: settledErrorMessage(err, 'Không thể tải chi phí chuyến.') }))
+        })
+    }
+
+    if (section === 'review') {
+      Promise.allSettled([
+        listCruiseReviewHistory({ cruiseId, signal }),
+        getCruiseDepartureReadiness({ cruiseId, signal }),
+      ]).then(([histRes, depRes]) => {
+        if (signal.aborted) return
+        setReviewHistory(histRes.status === 'fulfilled' ? histRes.value : [])
+        setDepartureReadiness(depRes.status === 'fulfilled' ? depRes.value : null)
+        setSectionErrors(prev => ({
+          ...prev,
+          reviewHistory: histRes.status === 'rejected' ? settledErrorMessage(histRes.reason, 'Không thể tải lịch sử rà soát kế hoạch.') : null,
+        }))
+      })
+    }
+
+    if (reqContextKey !== dirCache.contextKey) {
+      dirCache.contextKey = reqContextKey
+    }
+    return () => controller.abort()
+  }, [
+    cruiseId,
+    cruiseState,
+    settledContextKey,
+    expectedContextKey,
+    section,
+    actorMode,
+    actorKey,
+    sectionReloadTick,
+    loadShips,
+    loadCrewTeamOptions,
+    loadShoreOfferingCandidates,
+  ])
 
   useEffect(() => {
     if (!cruiseId) return
@@ -373,9 +570,13 @@ export function CruiseStudioPage({
       return
     }
     const stopCount = itinerary?.stops.length ?? cruiseState.ports.length
-    const blockerCount = readiness?.blockers.length ?? 0
+    const navReadiness = deriveStudioReadinessPresentation({
+      readiness,
+      loading: !readiness && !sectionErrors.readiness,
+      error: sectionErrors.readiness,
+    })
     onContextualNavChange({
-      backTo: basePath,
+      backTo: returnTo,
       backLabel: listLabel,
       title: cruiseState.title,
       subtitle: `${cruiseState.code} · ${CRUISE_STATUS_LABELS[cruiseState.status]}`,
@@ -386,22 +587,22 @@ export function CruiseStudioPage({
           items: [
             { key: 'overview', label: 'Tổng quan' },
             { key: 'ship-time', label: 'Tàu và thời gian' },
-            { key: 'itinerary', label: 'Hải trình', badge: String(stopCount) },
+            { key: 'itinerary', label: 'Hải trình', badge: sectionErrors.itinerary ? '!' : String(stopCount) },
           ],
         },
         {
           title: 'Nguồn lực & sản phẩm',
           items: [
             { key: 'resources', label: 'Nguồn lực', badge: String(cruiseState.teams.length) },
-            { key: 'program', label: 'Chương trình', badge: String(offerings.length) },
-            { key: 'packages', label: 'Gói nghỉ dưỡng', badge: String(packages.length) },
+            { key: 'program', label: 'Chương trình', badge: sectionErrors.program ? '!' : String(offerings.length) },
+            { key: 'packages', label: 'Gói nghỉ dưỡng', badge: sectionErrors.packages ? '!' : String(packages.length) },
             { key: 'pricing-economics', label: 'Giá và dự toán' },
           ],
         },
         {
           title: 'Phê duyệt',
           items: [
-            { key: 'review', label: 'Rà soát kế hoạch', badge: blockerCount > 0 ? String(blockerCount) : undefined },
+            { key: 'review', label: 'Rà soát kế hoạch', badge: navReadiness.sidebarBadge },
           ],
         },
       ],
@@ -414,7 +615,7 @@ export function CruiseStudioPage({
       },
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cruiseState, itinerary?.stops.length, offerings.length, packages.length, readiness?.blockers.length, section, basePath, listLabel, onContextualNavChange])
+  }, [cruiseState, itinerary?.stops.length, offerings.length, packages.length, readiness, sectionErrors.itinerary, sectionErrors.program, sectionErrors.packages, sectionErrors.readiness, section, basePath, listLabel, onContextualNavChange])
 
   useEffect(() => {
     return () => {
@@ -450,21 +651,69 @@ export function CruiseStudioPage({
   if ((loading || settledContextKey !== expectedContextKey) && !cruise) {
     return (
       <div className={styles.stack}>
-        <PageHeader title="Không gian lập kế hoạch chuyến" breadcrumbItems={[{ label: listLabel, to: basePath }]} />
+        <PageHeader title="Không gian lập kế hoạch chuyến" breadcrumbItems={[{ label: listLabel, to: returnTo }]} />
         <Panel><Loading label="Đang tải hồ sơ chuyến du thuyền…" /></Panel>
       </div>
     )
   }
 
   if (!cruise) {
+    const canRetryLoad = loadErrorKind === 'transient' || loadErrorKind === 'malformed'
+    const pageTitle =
+      loadErrorKind === 'forbidden'
+        ? 'Không có quyền truy cập hồ sơ chuyến'
+        : canRetryLoad
+          ? 'Không thể tải hồ sơ chuyến du thuyền'
+          : 'Không tìm thấy chuyến du thuyền'
+    const emptyTitle =
+      loadErrorKind === 'forbidden'
+        ? 'Bạn không có quyền truy cập hoặc chuyến nằm ngoài phạm vi phân công'
+        : canRetryLoad
+          ? 'Chưa đọc được hồ sơ chuyến từ máy chủ'
+          : 'Hồ sơ chuyến không tồn tại hoặc nằm ngoài phạm vi phân công'
     return (
       <div className={styles.stack}>
-        <PageHeader title="Không tìm thấy chuyến du thuyền" breadcrumbItems={[{ label: listLabel, to: basePath }]} />
-        {error && <Notice tone="error" title="Không thể mở hồ sơ">{error}</Notice>}
+        <PageHeader title={pageTitle} breadcrumbItems={[{ label: listLabel, to: returnTo }]} />
+        {error && (
+          <Notice tone="error" title="Không thể mở hồ sơ">
+            <div>{error}</div>
+            {canRetryLoad && (
+              <div style={{ marginTop: 8 }}>
+                <Button
+                  type="button"
+                  tone="primary"
+                  size="compact"
+                  autoWidth
+                  onClick={() => {
+                    setLoading(true)
+                    setError(null)
+                    void reloadStudio()
+                  }}
+                >
+                  Thử tải lại
+                </Button>
+              </div>
+            )}
+          </Notice>
+        )}
         <Panel>
-          <Empty title="Hồ sơ chuyến không tồn tại hoặc nằm ngoài phạm vi phân công">
-            <div style={{ marginTop: 12 }}>
-              <Button type="button" tone="secondary" autoWidth onClick={() => navigate(basePath)}>
+          <Empty title={emptyTitle}>
+            <div className={styles.actionRow} style={{ marginTop: 12, justifyContent: 'center' }}>
+              {canRetryLoad && (
+                <Button
+                  type="button"
+                  tone="primary"
+                  autoWidth
+                  onClick={() => {
+                    setLoading(true)
+                    setError(null)
+                    void reloadStudio()
+                  }}
+                >
+                  Thử tải lại
+                </Button>
+              )}
+              <Button type="button" tone="secondary" autoWidth onClick={() => navigate(returnTo)}>
                 Quay lại danh sách
               </Button>
             </div>
@@ -510,7 +759,7 @@ export function CruiseStudioPage({
       <PageHeader
         title={sectionLabels[section]}
         breadcrumbItems={[
-          { label: `Quay lại ${listLabel}`, to: basePath },
+          { label: `Quay lại ${listLabel}`, to: returnTo },
         ]}
         meta={
           <div className={styles.actionRow}>
@@ -529,23 +778,27 @@ export function CruiseStudioPage({
         }
       />
 
-      {/* Compact Studio Meta Bar (full cruise identity inside page content, revision as subtle metadata) */}
-      <div className={styles.studioMetaBar}>
-        <div className={styles.studioMetaGroup}>
-          <span><strong>Chuyến:</strong> {activeCruise.code} · {activeCruise.title}</span>
-          <span><strong>Khởi hành:</strong> {formatVnDateTime(activeCruise.departureAt)} → {formatVnDateTime(activeCruise.returnAt)}</span>
-          <span><strong>Sức chứa khai thác:</strong> {activeCruise.effectiveMaxPassengers || activeCruise.maxPassengers} khách</span>
-          {readiness ? (
-            <span>
-              <strong>Rà soát:</strong>{' '}
-              {readiness.blockers.length === 0 ? 'Không còn điểm chặn' : `${readiness.blockers.length} điểm chặn`}
-            </span>
-          ) : sectionErrors.readiness ? (
-            <span><strong>Rà soát:</strong> Chưa tải được</span>
-          ) : null}
-        </div>
-        <span className={styles.studioMetaRevision}>Bản đồng bộ #{activeCruise.revision}</span>
-      </div>
+      {/* Compact Studio Meta Bar (U311 + U401: unified readiness presentation) */}
+      {(() => {
+        const studioReadiness = deriveStudioReadinessPresentation({
+          readiness,
+          loading: !readiness && !sectionErrors.readiness,
+          error: sectionErrors.readiness,
+        })
+        return (
+          <div className={styles.studioMetaBar}>
+            <div className={styles.studioMetaGroup}>
+              <span><strong>Chuyến:</strong> {activeCruise.code} · {activeCruise.title}</span>
+              <span><strong>Khởi hành:</strong> {formatVnDateTime(activeCruise.departureAt)} → {formatVnDateTime(activeCruise.returnAt)}</span>
+              <span><strong>Sức chứa khai thác:</strong> {formatCruiseEffectiveCapacity(activeCruise)}</span>
+              <span>
+                <strong>Rà soát:</strong>{' '}
+                {studioReadiness.shortLabel}
+              </span>
+            </div>
+          </div>
+        )
+      })()}
 
       {activeSyncPending && (
         <Notice
@@ -572,63 +825,291 @@ export function CruiseStudioPage({
         </Notice>
       )}
 
-      {!activeSyncPending && activeCruise.latestReviewEvent?.decision === 'REJECTED' && activeCruise.latestReviewEvent.reason && activeCruise.status === 'DRAFT' && section !== 'review' && (
-        <Notice tone="warning" title="Kế hoạch vừa được Quản lý vận hành trả lại để chỉnh sửa">
-          Lý do: {activeCruise.latestReviewEvent.reason}
-        </Notice>
-      )}
+      {!activeSyncPending && (() => {
+        const returnedEv = getActiveReturnedPlanEvent(activeCruise)
+        if (!returnedEv || section === 'review') return null
+        return (
+          <Notice tone="warning" title="Kế hoạch cần chỉnh sửa trước khi gửi lại">
+            <div className={styles.cardHeaderRow}>
+              <span><strong>Lý do trả về:</strong> {returnedEv.reason}</span>
+              <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => selectSection('review')}>
+                Xem chi tiết rà soát →
+              </Button>
+            </div>
+          </Notice>
+        )
+      })()}
 
       {!activeSyncPending && feedback && <Notice tone="success" title="Đã cập nhật">{feedback}</Notice>}
       {!activeSyncPending && error && <Notice tone="error" title="Có lỗi xảy ra">{error}</Notice>}
 
-      {section === 'overview' && (
-        <Panel title="Tổng quan hồ sơ chuyến du thuyền">
+      {section === 'overview' && (() => {
+        const stopsList = itinerary?.stops ?? []
+        const portByIdMap = new Map(ports.map(p => [p.id, p]))
+        const routePresentation = formatItineraryRouteSummary(
+          stopsList.length > 0 ? stopsList : cruise.ports,
+          portByIdMap,
+        )
+        const readinessPresentation = deriveStudioReadinessPresentation({
+          readiness,
+          loading: !readiness && !sectionErrors.readiness,
+          error: sectionErrors.readiness,
+        })
+        const blockerItems = readinessPresentation.blockers
+        const warningItems = readinessPresentation.warnings
+        const latestReview = cruise.latestReviewEvent
+
+        return (
           <div className={styles.stack}>
-            <div className={styles.kpiGrid}>
-              <div className={styles.kpiCard}>
-                <span className={styles.kpiLabel}>Hải trình</span>
-                <span className={styles.kpiValue}>{itinerary?.stops.length ?? cruise.ports.length} điểm dừng</span>
-                <Button type="button" tone="text" size="compact" autoWidth onClick={() => selectSection('itinerary')}>Mở hải trình →</Button>
+            {/* Khu vực B — Thông tin chính của chuyến */}
+            <Panel title="Thông tin chính của chuyến">
+              <div className={styles.kpiGrid}>
+                <div className={styles.kpiCard}>
+                  <span className={styles.kpiLabel}>Lịch trình vận hành</span>
+                  <span className={styles.kpiValue}>{formatVnDateTime(cruise.departureAt)}</span>
+                  <span className={styles.metaText}>Trở về: {formatVnDateTime(cruise.returnAt)}</span>
+                </div>
+                <div className={styles.kpiCard}>
+                  <span className={styles.kpiLabel}>Tuyến & điểm dừng</span>
+                  {sectionErrors.itinerary ? (
+                    <>
+                      <span className={styles.kpiValue}>Chưa tải được hải trình</span>
+                      <span className={styles.metaText}>{sectionErrors.itinerary}</span>
+                      <Button type="button" tone="text" size="compact" autoWidth onClick={() => void reloadStudio()}>Thử tải lại</Button>
+                    </>
+                  ) : (
+                    <>
+                      <span className={styles.kpiValue}>{routePresentation.headline}</span>
+                      {routePresentation.detail && (
+                        <span className={styles.metaText}>{routePresentation.detail}</span>
+                      )}
+                      <Button type="button" tone="text" size="compact" autoWidth onClick={() => selectSection('itinerary')}>Mở hải trình →</Button>
+                    </>
+                  )}
+                </div>
+                <div className={styles.kpiCard}>
+                  <span className={styles.kpiLabel}>Khả năng khai thác</span>
+                  <span className={styles.kpiValue}>{formatCruiseCapacitySummary(cruise)}</span>
+                  <span className={styles.metaText}>Quốc gia khai thác: {formatCountryLabel(cruise.scopeCountry)}</span>
+                </div>
+                <div className={styles.kpiCard}>
+                  <span className={styles.kpiLabel}>Sản phẩm & dịch vụ</span>
+                  {sectionErrors.program || sectionErrors.packages ? (
+                    <>
+                      <span className={styles.kpiValue}>Chưa tải được dữ liệu</span>
+                      <span className={styles.metaText}>{sectionErrors.program ?? sectionErrors.packages}</span>
+                      <Button type="button" tone="text" size="compact" autoWidth onClick={() => void reloadStudio()}>Thử tải lại</Button>
+                    </>
+                  ) : (
+                    <>
+                      <span className={styles.kpiValue}>{offerings.length} dịch vụ · {packages.length} gói</span>
+                      <span className={styles.metaText}>{windows.length} khung giờ phục vụ</span>
+                    </>
+                  )}
+                </div>
               </div>
-              <div className={styles.kpiCard}>
-                <span className={styles.kpiLabel}>Chương trình dịch vụ</span>
-                <span className={styles.kpiValue}>{offerings.length} dịch vụ · {windows.length} khung giờ</span>
-                <Button type="button" tone="text" size="compact" autoWidth onClick={() => selectSection('program')}>Mở chương trình →</Button>
-              </div>
-              <div className={styles.kpiCard}>
-                <span className={styles.kpiLabel}>Gói nghỉ dưỡng</span>
-                <span className={styles.kpiValue}>{packages.length} gói</span>
-                <Button type="button" tone="text" size="compact" autoWidth onClick={() => selectSection('packages')}>Mở gói nghỉ dưỡng →</Button>
-              </div>
-              <div className={styles.kpiCard}>
-                <span className={styles.kpiLabel}>Rà soát & phê duyệt</span>
-                <span className={styles.kpiValue}>
-                  {readiness
-                    ? (readiness.blockers.length === 0 ? 'Đạt điều kiện' : `${readiness.blockers.length} điểm chặn`)
-                    : sectionErrors.readiness
-                      ? 'Chưa tải được'
-                      : 'Đang kiểm tra…'}
-                </span>
-                <Button type="button" tone="text" size="compact" autoWidth onClick={() => selectSection('review')}>Mở rà soát →</Button>
-              </div>
-            </div>
-            {regulations.length > 0 && (
-              <div className={styles.stack} style={{ gap: 6 }}>
-                <strong>Quy định áp dụng cho chuyến ({regulations.length})</strong>
-                {regulations.map(reg => (
-                  <div key={reg.regulationId} className={styles.readinessCard}>
-                    <div className={styles.cardHeaderRow}>
-                      <strong>{reg.title}</strong>
-                      <Badge label={`${reg.code} · v${reg.version}`} tone="neutral" />
+            </Panel>
+
+            {/* Khu vực C — Việc cần xử lý & Điều kiện hoàn thiện */}
+            <Panel
+              title="Việc cần xử lý & điều kiện hoàn thiện"
+              actions={
+                sectionErrors.readiness ? (
+                  <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => void reloadStudio()}>
+                    Thử tải lại điều kiện
+                  </Button>
+                ) : (
+                  <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => selectSection('review')}>
+                    Mở rà soát kế hoạch →
+                  </Button>
+                )
+              }
+            >
+              <div className={styles.stack}>
+                {sectionErrors.readiness ? (
+                  <Notice tone="error" title="Chưa thể tải điều kiện phê duyệt">
+                    <div>{sectionErrors.readiness}</div>
+                    <div style={{ marginTop: 8 }}>
+                      <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => void reloadStudio()}>
+                        Thử tải lại
+                      </Button>
                     </div>
-                    <p className={styles.metaText} style={{ margin: '4px 0 0' }}>{reg.body}</p>
-                  </div>
-                ))}
+                  </Notice>
+                ) : !readiness ? (
+                  <Loading label="Đang kiểm tra điều kiện hoàn thiện kế hoạch…" />
+                ) : (
+                  <>
+                    {readinessPresentation.state === 'inconsistent' && (
+                      <Notice tone="warning" title="Dữ liệu rà soát chưa nhất quán — cần kiểm tra trước khi gửi duyệt">
+                        <div>Hệ thống ghi nhận trạng thái sẵn sàng nhưng vẫn còn {readinessPresentation.blockerCount} điểm chặn cần xác minh. Vui lòng tải lại trước khi gửi duyệt.</div>
+                        <div style={{ marginTop: 8 }}>
+                          <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => void reloadStudio()}>
+                            Tải lại dữ liệu rà soát
+                          </Button>
+                        </div>
+                      </Notice>
+                    )}
+
+                    {blockerItems.length > 0 ? (
+                      <div className={styles.stack} style={{ gap: 8 }}>
+                        <strong>Điều kiện ngăn gửi duyệt / phê duyệt ({blockerItems.length})</strong>
+                        {blockerItems.map((item, idx) => {
+                          const target = mapReadinessIssueToAction(`${item.code} ${item.message}`, actorMode, cruise.status)
+                          const messageText = formatFeasibilityIssueVi(item)
+                          return (
+                            <div key={`${item.code}-${item.entityId ?? idx}`} className={styles.readinessCard}>
+                              <div className={styles.cardHeaderRow}>
+                                <div className={styles.stack} style={{ gap: 2 }}>
+                                  <div className={styles.actionRow}>
+                                    <Badge label="Cần bổ sung" tone="error" />
+                                    <strong>{target.groupLabel}</strong>
+                                  </div>
+                                  <span>{messageText}</span>
+                                  {target.coordinationNote && (
+                                    <span className={styles.metaText}>{target.coordinationNote}</span>
+                                  )}
+                                </div>
+                                {target.canAct && (
+                                  <Button
+                                    type="button"
+                                    tone="secondary"
+                                    size="compact"
+                                    autoWidth
+                                    onClick={() => selectSection(target.section)}
+                                  >
+                                    {target.actionLabel}
+                                  </Button>
+                                )}
+                              </div>
+                            </div>
+                          )
+                        })}
+                      </div>
+                    ) : readinessPresentation.state === 'needs-attention' ? (
+                      <Notice tone="warning" title="Chưa đạt điều kiện gửi duyệt">
+                        <div className={styles.cardHeaderRow}>
+                          <span>
+                            Hệ thống ghi nhận kế hoạch chưa đủ điều kiện hoàn thiện nhưng chưa trả chi tiết mục chặn. Vui lòng kiểm tra mục Rà soát kế hoạch hoặc tải lại.
+                          </span>
+                          <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => selectSection('review')}>
+                            Mở rà soát kế hoạch
+                          </Button>
+                        </div>
+                      </Notice>
+                    ) : (
+                      <Notice tone="success" title="Không còn điểm chặn lập kế hoạch">
+                        <div className={styles.cardHeaderRow}>
+                          <span>
+                            {cruise.status === 'DRAFT'
+                              ? 'Các điều kiện bắt buộc đã được xác minh đạt yêu cầu. Bạn có thể chuyển sang bước rà soát và gửi phê duyệt.'
+                              : cruise.status === 'PENDING_APPROVAL'
+                                ? 'Hồ sơ đang chờ Quản lý vận hành rà soát và quyết định phê duyệt.'
+                                : 'Hồ sơ đã hoàn tất phê duyệt theo quy trình.'}
+                          </span>
+                          <Button type="button" tone="primary" size="compact" autoWidth onClick={() => selectSection('review')}>
+                            {actorMode === 'cm' && cruise.status === 'DRAFT'
+                              ? 'Rà soát & gửi duyệt'
+                              : actorMode === 'ops' && cruise.status === 'PENDING_APPROVAL'
+                                ? 'Rà soát & phê duyệt'
+                                : 'Xem rà soát kế hoạch'}
+                          </Button>
+                        </div>
+                      </Notice>
+                    )}
+
+                    {warningItems.length > 0 && (
+                      <div className={styles.stack} style={{ gap: 6 }}>
+                        <strong>Lưu ý tham khảo ({warningItems.length})</strong>
+                        {warningItems.map((w, idx) => (
+                          <div key={`warn-${w.code}-${idx}`} className={styles.readinessCard}>
+                            <div className={styles.actionRow}>
+                              <Badge label="Cần kiểm tra" tone="warning" />
+                              <span>{formatFeasibilityIssueVi(w)}</span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {/* Khu vực D — Tình trạng chuẩn bị theo nhóm nghiệp vụ */}
+                    {readiness.checks.length > 0 && (
+                      <div className={styles.stack} style={{ gap: 6 }}>
+                        <strong>Tình trạng chuẩn bị theo nhóm nghiệp vụ</strong>
+                        <div className={styles.kpiGrid}>
+                          {readiness.checks.map(chk => {
+                            const st = mapReadinessCheckStatusVi(chk.status)
+                            const target = mapReadinessIssueToAction(chk.group, actorMode, cruise.status)
+                            const badgeTone = st.tone === 'danger' ? 'error' : st.tone
+                            return (
+                              <div key={chk.group} className={styles.kpiCard}>
+                                <div className={styles.cardHeaderRow}>
+                                  <span className={styles.kpiLabel}>{READINESS_GROUP_LABELS[chk.group] ?? target.groupLabel}</span>
+                                  <Badge label={st.label} tone={badgeTone} />
+                                </div>
+                                <span className={styles.metaText}>
+                                  {chk.blockerCount > 0 ? `${chk.blockerCount} điểm chặn` : '0 điểm chặn'}
+                                  {chk.warningCount > 0 ? ` · ${chk.warningCount} lưu ý` : ''}
+                                  {chk.unknownCount > 0 ? ` · ${chk.unknownCount} chưa xác định` : ''}
+                                </span>
+                                {target.canAct && (
+                                  <Button type="button" tone="text" size="compact" autoWidth onClick={() => selectSection(target.section)}>
+                                    {target.actionLabel} →
+                                  </Button>
+                                )}
+                              </div>
+                            )
+                          })}
+                        </div>
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
+            </Panel>
+
+            {/* Khu vực E — Phê duyệt & Lịch sử phản hồi gần nhất */}
+            {latestReview && (
+              <Panel
+                title="Phản hồi rà soát gần nhất"
+                actions={
+                  <Button type="button" tone="text" size="compact" autoWidth onClick={() => selectSection('review')}>
+                    Xem đầy đủ lịch sử →
+                  </Button>
+                }
+              >
+                <div className={styles.readinessCard}>
+                  <div className={styles.cardHeaderRow}>
+                    <Badge
+                      label={REVIEW_DECISION_LABELS[latestReview.decision] ?? latestReview.decision}
+                      tone={latestReview.decision === 'APPROVED' ? 'success' : latestReview.decision === 'SUBMITTED' ? 'neutral' : 'warning'}
+                    />
+                    <span className={styles.metaText}>{formatVnDateTime(latestReview.createdAt)}</span>
+                  </div>
+                  {latestReview.reason && (
+                    <p style={{ margin: '8px 0 0', whiteSpace: 'pre-wrap' }}>{latestReview.reason}</p>
+                  )}
+                </div>
+              </Panel>
+            )}
+
+            {regulations.length > 0 && (
+              <Panel title={`Quy định áp dụng cho chuyến (${regulations.length})`}>
+                <div className={styles.stack} style={{ gap: 6 }}>
+                  {regulations.map(reg => (
+                    <div key={reg.regulationId} className={styles.readinessCard}>
+                      <div className={styles.cardHeaderRow}>
+                        <strong>{reg.title}</strong>
+                        <Badge label={`${reg.code} · v${reg.version}`} tone="neutral" />
+                      </div>
+                      <p className={styles.metaText} style={{ margin: '4px 0 0' }}>{reg.body}</p>
+                    </div>
+                  ))}
+                </div>
+              </Panel>
             )}
           </div>
-        </Panel>
-      )}
+        )
+      })()}
 
       {section === 'ship-time' && (
         <Panel
@@ -759,6 +1240,22 @@ export function CruiseStudioPage({
         <StudioItineraryTab
           cruise={cruise}
           itinerary={itinerary}
+          itineraryError={sectionErrors.itinerary}
+          actorKey={actorKey}
+          uncertainSnapshot={
+            itineraryUncertain
+            && itineraryUncertain.cruiseId === cruise.id
+            && itineraryUncertain.actorKey === actorKey
+              ? itineraryUncertain
+              : null
+          }
+          onSetUncertainSnapshot={setItineraryUncertain}
+          onClearFeedback={() => setFeedback(null)}
+          onReloadItinerary={async () => {
+            const canonical = await getCruiseItinerary({ cruiseId: cruise.id })
+            await reloadStudio({ throwOnFailure: true })
+            return canonical
+          }}
           windows={windows}
           ports={ports}
           routeLegs={routeLegs}
@@ -788,7 +1285,15 @@ export function CruiseStudioPage({
           canEditTeamsAndAssign={canEditItineraryAndTeams}
           canEditCommercial={canEditCommercial}
           programError={sectionErrors.program}
-          onReloadSection={() => { void reloadStudio() }}
+          assignmentsError={sectionErrors.assignments}
+          crewTeamsError={sectionErrors.crewTeams}
+          shoreConfirmationsError={sectionErrors.shoreConfirmations}
+          shoreCandidatesError={sectionErrors.shoreCandidates}
+          onReloadSection={() => {
+            loadedDirectoriesRef.current.crewTeams = false
+            loadedDirectoriesRef.current.shoreCandidates = false
+            setSectionReloadTick(t => t + 1)
+          }}
           renderAsmPicker={renderAsmPicker}
           renderOpsManagerPicker={renderOpsManagerPicker}
           onMutated={handleMutated}
@@ -801,10 +1306,13 @@ export function CruiseStudioPage({
           cruise={activeCruise}
           offerings={offerings}
           packages={packages}
+          packagesError={sectionErrors.packages}
           costs={costs}
+          costsError={sectionErrors.costs}
           canEditPackages={canEditCommercial}
           canEditPricingAndCosts={canEditItineraryAndTeams}
           onReloadDetail={() => reloadStudio()}
+          onReloadSection={() => setSectionReloadTick(t => t + 1)}
           onMutated={handleMutated}
         />
       )}
@@ -818,6 +1326,7 @@ export function CruiseStudioPage({
           regulations={regulations}
           regulationsError={sectionErrors.regulations}
           reviewHistory={reviewHistory}
+          reviewHistoryError={sectionErrors.reviewHistory}
           actorMode={actorMode}
           actorUserId={actorUserId}
           syncPending={activeSyncPending}
@@ -862,6 +1371,18 @@ export function CruiseStudioPage({
               setDraftBusy(true)
               setDraftError(null)
               try {
+                const openIso = draftSaleOpen ? toIctOffsetTimestamp(draftSaleOpen) : null
+                const closeIso = draftSaleClose ? toIctOffsetTimestamp(draftSaleClose) : null
+                if ((draftSaleOpen && !openIso) || (draftSaleClose && !closeIso)) {
+                  setDraftError('Mốc thời gian mở/đóng bán không hợp lệ theo giờ Việt Nam.')
+                  setDraftBusy(false)
+                  return
+                }
+                if (openIso && closeIso && Date.parse(closeIso) <= Date.parse(openIso)) {
+                  setDraftError('Thời điểm đóng bán phải sau thời điểm mở bán.')
+                  setDraftBusy(false)
+                  return
+                }
                 await patchCruiseDraft({
                   cruiseId: cruise.id,
                   revision: cruise.revision,
@@ -869,8 +1390,8 @@ export function CruiseStudioPage({
                     title: draftTitle.trim(),
                     scopeCountry: draftScopeCountry,
                     maxPassengers: maxPaxNum,
-                    ...(draftSaleOpen ? { saleOpenAt: new Date(draftSaleOpen).toISOString() } : {}),
-                    ...(draftSaleClose ? { saleCloseAt: new Date(draftSaleClose).toISOString() } : {}),
+                    ...(openIso ? { saleOpenAt: openIso } : {}),
+                    ...(closeIso ? { saleCloseAt: closeIso } : {}),
                   },
                 })
                 setDraftEditOpen(false)
@@ -902,7 +1423,7 @@ export function CruiseStudioPage({
                 <Field
                   htmlFor="draft-maxpax"
                   label="Số khách tối đa dự kiến khai thác *"
-                  hint={`Sức chứa khả dụng hiệu lực hiện tại: ${cruise.effectiveMaxPassengers || cruise.maxPassengers} khách. Giới hạn thương mại bạn chọn sẽ được hệ thống đối chiếu với sức chứa tàu và quỹ phòng thực tế.`}
+                  hint={`Sức chứa khả dụng hiệu lực hiện tại: ${formatCruiseCapacitySummary(cruise)}. Giới hạn thương mại bạn chọn sẽ được hệ thống đối chiếu với sức chứa tàu và quỹ phòng thực tế.`}
                 >
                   <input id="draft-maxpax" type="number" min={1} value={draftMaxPax} onChange={e => setDraftMaxPax(e.target.value)} />
                 </Field>
@@ -994,6 +1515,38 @@ export function CruiseStudioPage({
           >
             <div className={styles.stack}>
               {replaceError && <Notice tone="error" title="Không thể thực hiện thay tàu">{replaceError}</Notice>}
+              {sectionErrors.ships && (
+                <Notice tone="error" title="Không thể tải đầy đủ danh sách tàu thay thế">
+                  <div>{sectionErrors.ships}</div>
+                  <div style={{ marginTop: 8 }}>
+                    <Button
+                      type="button"
+                      tone="secondary"
+                      size="compact"
+                      autoWidth
+                      onClick={() => {
+                        loadedDirectoriesRef.current.ships = false
+                        setSectionReloadTick(t => t + 1)
+                      }}
+                    >
+                      Thử tải lại đội tàu
+                    </Button>
+                  </div>
+                </Notice>
+              )}
+              <Field
+                htmlFor="replace-ship-search"
+                label="Tìm tàu thay thế theo tên hoặc mã"
+                hint={`Đã tải ${ships.filter(s => s.id !== cruise.shipId).length} tàu khác trong phạm vi`}
+              >
+                <input
+                  id="replace-ship-search"
+                  type="search"
+                  placeholder="Nhập mã hoặc tên tàu…"
+                  value={replaceShipSearch}
+                  onChange={e => setReplaceShipSearch(e.target.value)}
+                />
+              </Field>
               <Field htmlFor="replace-ship-select" label="Chọn tàu thay thế *">
                 <select
                   id="replace-ship-select"
@@ -1006,9 +1559,16 @@ export function CruiseStudioPage({
                   }}
                 >
                   <option value="">— Chọn tàu thay thế —</option>
-                  {ships.filter(s => s.id !== cruise.shipId).map(s => (
-                    <option key={s.id} value={s.id}>{s.name} ({s.code})</option>
-                  ))}
+                  {ships
+                    .filter(s => s.id !== cruise.shipId)
+                    .filter(s => {
+                      const q = replaceShipSearch.trim().toLowerCase()
+                      if (!q) return true
+                      return s.id === candidateShipId || s.name.toLowerCase().includes(q) || s.code.toLowerCase().includes(q)
+                    })
+                    .map(s => (
+                      <option key={s.id} value={s.id}>{s.name} ({s.code})</option>
+                    ))}
                 </select>
               </Field>
 
@@ -1059,7 +1619,7 @@ export function CruiseStudioPage({
                             {currentShipInfo?.name ?? replacePreview.previousShipCode}
                           </span>
                           <span className={styles.metaText}>
-                            {replacePreview.previousShipCode} · Trần hiện tại: {cruise.effectiveMaxPassengers || cruise.maxPassengers} khách
+                            {replacePreview.previousShipCode} · Trần hiện tại: {formatCruiseEffectiveCapacity(cruise)}
                           </span>
                         </div>
                         <div className={styles.kpiCard}>
