@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react'
+import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Navigate, useNavigate, useParams } from 'react-router'
 import { Badge, Button, Empty, Loading, Notice, Panel } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
@@ -6,9 +6,13 @@ import {
   evaluatePassengerQrEligibility,
   getPersonalTripDetail,
   getPersonalTripShipMap,
+  issuePassengerQr,
+  revokePassengerQr,
   type PersonalTripDetailView,
+  type QrIssueResponse,
   type ShipMapView,
 } from '../api/clean-core-passenger-api'
+import { LocalQrSvg } from '../components/LocalQrSvg'
 import { BENEFIT_CATEGORY_LABELS } from '../api/clean-core-public-booking-api'
 import {
   formatCheckinStatusLabel,
@@ -49,6 +53,47 @@ export function CleanCorePersonalTripPage({
   const [show3DForBooking, setShow3DForBooking] = useState<string | null>(null)
   const [selectedDeck, setSelectedDeck] = useState('')
   const [selectedAreaCode, setSelectedAreaCode] = useState('')
+
+  // Personal boarding QR state (explicit click-only issuance, memory-only, cleared on unmount or bookingId change)
+  const [issuedQrState, setIssuedQrState] = useState<{ bookingId: string; data: QrIssueResponse } | null>(null)
+  const [qrBusy, setQrBusy] = useState(false)
+  const [qrError, setQrError] = useState<string | null>(null)
+
+  const activeIssuedQr = issuedQrState && issuedQrState.bookingId === bookingId ? issuedQrState.data : null
+
+  async function handleIssuePersonalQr() {
+    if (!trip || !trip.myBookingPassengerId || qrBusy) return
+    setQrBusy(true)
+    setQrError(null)
+    try {
+      const issued = await issuePassengerQr({
+        bookingId: trip.bookingId,
+        passengerId: trip.myBookingPassengerId,
+      })
+      setIssuedQrState({ bookingId: trip.bookingId, data: issued })
+    } catch (err) {
+      setQrError(err instanceof CleanCoreApiError ? err.message : 'Chưa thể cấp mã lên tàu lúc này.')
+    } finally {
+      setQrBusy(false)
+    }
+  }
+
+  async function handleRevokePersonalQr() {
+    if (!trip || !trip.myBookingPassengerId || qrBusy) return
+    setQrBusy(true)
+    setQrError(null)
+    try {
+      await revokePassengerQr({
+        bookingId: trip.bookingId,
+        passengerId: trip.myBookingPassengerId,
+      })
+      setIssuedQrState(null)
+    } catch (err) {
+      setQrError(err instanceof CleanCoreApiError ? err.message : 'Chưa thể thu hồi mã lên tàu lúc này.')
+    } finally {
+      setQrBusy(false)
+    }
+  }
 
   const tripRequestKey = `${bookingId ?? ''}|${reloadTick}`
   const loading = Boolean(bookingId && isAuthenticated) && tripSettledKey !== tripRequestKey
@@ -127,7 +172,7 @@ export function CleanCorePersonalTripPage({
           <p style={{ margin: '0 0 12px' }}>{error ?? 'Không tìm thấy chuyến đi.'}</p>
           <div className={styles.actionRow}>
             <Button type="button" tone="secondary" autoWidth onClick={() => navigate('/my-trips')}>
-              Quay lại Chuyến của tôi
+              Quay lại Chuyến tôi tham gia
             </Button>
             {!forbidden && (
               <Button type="button" tone="primary" autoWidth onClick={() => setReloadTick(t => t + 1)}>
@@ -300,14 +345,30 @@ export function CleanCorePersonalTripPage({
                   Lượt dịch vụ đã ghi nhận: <strong>{trip.usageHistory.validUsageCount}</strong> · Hoạt động đã điểm danh: <strong>{trip.usageHistory.attendanceCount}</strong>
                 </div>
                 {trip.usageHistory.usageEvents.length > 0 && (
-                  <ul className={styles.benefitList}>
-                    {trip.usageHistory.usageEvents.map(u => (
-                      <li key={u.usageEventId}>
-                        <strong>{u.offeringName}</strong> · <span className={styles.tabular}>{formatDateTimeIct(u.occurredAt)}</span>
-                        {u.locationSummary ? ` · ${u.locationSummary}` : ''}
-                      </li>
-                    ))}
-                  </ul>
+                  <div>
+                    <strong style={{ fontSize: '0.9rem' }}>Lượt sử dụng dịch vụ</strong>
+                    <ul className={styles.benefitList} style={{ marginTop: 6 }}>
+                      {trip.usageHistory.usageEvents.map(u => (
+                        <li key={u.usageEventId}>
+                          <strong>{u.offeringName}</strong> · <span className={styles.tabular}>{formatDateTimeIct(u.occurredAt)}</span>
+                          {u.locationSummary ? ` · ${u.locationSummary}` : ''}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {trip.usageHistory.attendanceEvents.length > 0 && (
+                  <div>
+                    <strong style={{ fontSize: '0.9rem' }}>Lượt điểm danh hoạt động</strong>
+                    <ul className={styles.benefitList} style={{ marginTop: 6 }}>
+                      {trip.usageHistory.attendanceEvents.map(a => (
+                        <li key={a.attendanceId}>
+                          <strong>{a.offeringName}</strong> · <span className={styles.tabular}>{formatDateTimeIct(a.occurredAt)}</span>
+                          {a.locationContext ? ` · ${a.locationContext}` : ''}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
                 )}
               </div>
             </Panel>
@@ -367,26 +428,46 @@ export function CleanCorePersonalTripPage({
                   </div>
                 )}
 
-                {shipMap.decks.length > 0 && (
+                {shipMap.decks.length > 0 && (() => {
+                  const deckTabKeys = ['', ...shipMap.decks.map(d => d.deckCode)]
+                  const handleDeckTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, currentIdx: number) => {
+                    let nextIdx = -1
+                    if (e.key === 'ArrowRight') nextIdx = (currentIdx + 1) % deckTabKeys.length
+                    else if (e.key === 'ArrowLeft') nextIdx = (currentIdx - 1 + deckTabKeys.length) % deckTabKeys.length
+                    else if (e.key === 'Home') nextIdx = 0
+                    else if (e.key === 'End') nextIdx = deckTabKeys.length - 1
+                    if (nextIdx >= 0) {
+                      e.preventDefault()
+                      setSelectedDeck(deckTabKeys[nextIdx])
+                      const tablist = e.currentTarget.closest('[role="tablist"]')
+                      const tabs = tablist?.querySelectorAll<HTMLButtonElement>('[role="tab"]')
+                      tabs?.[nextIdx]?.focus()
+                    }
+                  }
+                  return (
                   <div style={{ display: 'grid', gap: 10 }}>
                     <div className={styles.tabBar} role="tablist" aria-label="Chọn boong tàu">
                       <button
                         type="button"
                         role="tab"
                         aria-selected={selectedDeck === ''}
+                        tabIndex={selectedDeck === '' ? 0 : -1}
                         className={`${styles.tabBtn} ${selectedDeck === '' ? styles.tabBtnActive : ''}`}
                         onClick={() => setSelectedDeck('')}
+                        onKeyDown={e => handleDeckTabKeyDown(e, 0)}
                       >
                         Tất cả boong ({shipMap.decks.length})
                       </button>
-                      {shipMap.decks.map(d => (
+                      {shipMap.decks.map((d, idx) => (
                         <button
                           key={d.deckCode}
                           type="button"
                           role="tab"
                           aria-selected={selectedDeck === d.deckCode}
+                          tabIndex={selectedDeck === d.deckCode ? 0 : -1}
                           className={`${styles.tabBtn} ${selectedDeck === d.deckCode ? styles.tabBtnActive : ''}`}
                           onClick={() => setSelectedDeck(d.deckCode)}
+                          onKeyDown={e => handleDeckTabKeyDown(e, idx + 1)}
                         >
                           {d.displayName} ({d.deckCode})
                         </button>
@@ -411,7 +492,8 @@ export function CleanCorePersonalTripPage({
                       </div>
                     ))}
                   </div>
-                )}
+                  )
+                })()}
 
                 {shipMap.onboardServices.length > 0 && (
                   <div>
@@ -423,6 +505,21 @@ export function CleanCorePersonalTripPage({
                           {s.deckCode ? ` · Boong ${s.deckCode}` : ''}
                           {s.locationSummary ? ` · ${s.locationSummary}` : ''}{' '}
                           <Badge label={s.hasEntitlement ? 'Có quyền lợi' : 'Tham khảo'} tone={s.hasEntitlement ? 'success' : 'neutral'} />
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+
+                {shipMap.shoreActivities.length > 0 && (
+                  <div>
+                    <strong>Hoạt động trên bờ theo điểm dừng</strong>
+                    <ul className={styles.benefitList} style={{ marginTop: 6 }}>
+                      {shipMap.shoreActivities.map((sa, idx) => (
+                        <li key={`${sa.cruiseOfferingId}-${idx}`}>
+                          <strong>{sa.offeringName}</strong>
+                          {sa.locationSummary ? ` · ${sa.locationSummary}` : ''}{' '}
+                          <Badge label={sa.hasEntitlement ? 'Có quyền lợi' : 'Tham khảo'} tone={sa.hasEntitlement ? 'success' : 'neutral'} />
                         </li>
                       ))}
                     </ul>
@@ -464,10 +561,58 @@ export function CleanCorePersonalTripPage({
               <Notice tone="info" title="Chưa thể hiển thị mã lên tàu">
                 {qrGuard.reason}
               </Notice>
-            ) : (
+            ) : !qrGuard.canRenderScannableQr ? (
               <Notice tone="info" title="Hiện chưa thể hiển thị mã lên tàu">
-                Hiện chưa thể hiển thị mã lên tàu. Vui lòng liên hệ bộ phận hỗ trợ trước giờ khởi hành.
+                {qrGuard.reason}
               </Notice>
+            ) : (
+              <div style={{ display: 'grid', gap: 12 }}>
+                <p className={styles.mutedText} style={{ margin: 0 }}>
+                  {qrGuard.reason} Bấm nút bên dưới để tạo mã QR lên tàu cá nhân ngay trên thiết bị.
+                </p>
+                {qrError && (
+                  <Notice tone="error" title="Không thể tạo mã lên tàu">
+                    {qrError}
+                  </Notice>
+                )}
+                {activeIssuedQr && (
+                  <div style={{ display: 'grid', gap: 8, justifyItems: 'center', padding: '12px 8px', background: 'var(--surface-muted, #f6f4ef)', borderRadius: 10 }}>
+                    <LocalQrSvg
+                      value={activeIssuedQr.qrToken}
+                      label={`Mã QR lên tàu cá nhân cho đơn ${trip.bookingCode}`}
+                      sizePx={204}
+                    />
+                    <div className={styles.mutedText} style={{ textAlign: 'center', fontSize: '0.84rem' }}>
+                      Xuất trình trực tiếp mã này tại quầy làm thủ tục lên tàu.
+                      {activeIssuedQr.expiresAt ? ` Hiệu lực đến ${formatDateTimeIct(activeIssuedQr.expiresAt)}.` : ''}
+                    </div>
+                  </div>
+                )}
+                <div className={styles.actionRow}>
+                  <Button
+                    type="button"
+                    tone={activeIssuedQr ? 'secondary' : 'primary'}
+                    size="compact"
+                    autoWidth
+                    busy={qrBusy}
+                    onClick={() => void handleIssuePersonalQr()}
+                  >
+                    {activeIssuedQr ? 'Đổi mã lên tàu mới' : 'Hiển thị mã lên tàu'}
+                  </Button>
+                  {activeIssuedQr && (
+                    <Button
+                      type="button"
+                      tone="text"
+                      size="compact"
+                      autoWidth
+                      disabled={qrBusy}
+                      onClick={() => void handleRevokePersonalQr()}
+                    >
+                      Thu hồi mã
+                    </Button>
+                  )}
+                </div>
+              </div>
             )}
           </Panel>
 

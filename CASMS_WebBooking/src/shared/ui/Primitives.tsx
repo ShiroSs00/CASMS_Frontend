@@ -66,7 +66,9 @@ function connectFieldControls(nodes: ReactNode, htmlFor: string, label: string, 
     if (child.type === Fragment || (typeof child.type === 'string' && !['input', 'select', 'textarea'].includes(child.type) && child.props.children !== undefined)) {
       return cloneElement(child, undefined, connectFieldControls(child.props.children, htmlFor, label, hint, error, state))
     }
-    if (typeof child.type !== 'string' || !['input', 'select', 'textarea'].includes(child.type)) return child
+    const isNativeControl = typeof child.type === 'string' && ['input', 'select', 'textarea'].includes(child.type)
+    const isCustomFieldControl = typeof child.type === 'function' && Boolean((child.type as { acceptsFieldAria?: boolean }).acceptsFieldAria)
+    if (!isNativeControl && !isCustomFieldControl) return child
     const describedBy = new Set((child.props['aria-describedby'] ?? '').split(/\s+/).filter(Boolean))
     if (hint) describedBy.add(`${htmlFor}-hint`)
     else describedBy.delete(`${htmlFor}-hint`)

@@ -22,8 +22,12 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
 
   const [home, setHome] = useState<PassengerHomeView | null>(null)
   const [trips, setTrips] = useState<readonly PersonalTripView[]>([])
+  const [page, setPage] = useState(0)
+  const [hasMore, setHasMore] = useState(false)
+  const [loadingMore, setLoadingMore] = useState(false)
   const [phase, setPhase] = useState('')
   const [q, setQ] = useState('')
+  const [debouncedQ, setDebouncedQ] = useState('')
   const [settledKey, setSettledKey] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [reloadTick, setReloadTick] = useState(0)
@@ -36,7 +40,12 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
   const [claimError, setClaimError] = useState<string | null>(null)
   const [claimSuccess, setClaimSuccess] = useState<string | null>(null)
 
-  const requestKey = `${phase}|${q.trim()}|${reloadTick}`
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedQ(q), 300)
+    return () => window.clearTimeout(timer)
+  }, [q])
+
+  const requestKey = `${phase}|${debouncedQ.trim()}|${reloadTick}`
   const loading = isAuthenticated && settledKey !== requestKey
 
   useEffect(() => {
@@ -47,7 +56,7 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
       getPassengerHome({ signal: controller.signal }).catch(() => null),
       listMyPersonalTrips({
         phase: (phase || undefined) as PersonalTripPhase | undefined,
-        q: q.trim() || undefined,
+        q: debouncedQ.trim() || undefined,
         page: 0,
         size: PAGE_SIZE,
         signal: controller.signal,
@@ -57,6 +66,8 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
         if (controller.signal.aborted) return
         setHome(homeData)
         setTrips(tripList)
+        setPage(0)
+        setHasMore(tripList.length >= PAGE_SIZE)
         setError(null)
         setSettledKey(requestKey)
       })
@@ -68,10 +79,44 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
       })
 
     return () => controller.abort()
-  }, [isAuthenticated, phase, q, requestKey])
+  }, [debouncedQ, isAuthenticated, phase, requestKey])
 
   if (!isAuthenticated) {
     return <Navigate to="/login?next=%2Fmy-trips" replace />
+  }
+
+  async function handleLoadMore() {
+    if (loadingMore || !hasMore) return
+    const nextPage = page + 1
+    setLoadingMore(true)
+    try {
+      const nextTrips = await listMyPersonalTrips({
+        phase: (phase || undefined) as PersonalTripPhase | undefined,
+        q: debouncedQ.trim() || undefined,
+        page: nextPage,
+        size: PAGE_SIZE,
+      })
+      setTrips(prev => {
+        const seen = new Set(prev.map(t => `${t.bookingId}:${t.myBookingPassengerId ?? ''}`))
+        const merged = [...prev]
+        for (const item of nextTrips) {
+          const key = `${item.bookingId}:${item.myBookingPassengerId ?? ''}`
+          if (!seen.has(key)) {
+            seen.add(key)
+            merged.push(item)
+          }
+        }
+        return merged
+      })
+      setPage(nextPage)
+      setHasMore(nextTrips.length >= PAGE_SIZE)
+    } catch (err) {
+      if (err instanceof CleanCoreApiError && err.kind !== 'abort') {
+        setError(err.message)
+      }
+    } finally {
+      setLoadingMore(false)
+    }
   }
 
   async function handleRequestClaimOtp() {
@@ -288,6 +333,14 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
               </article>
             )
           })}
+        </div>
+      )}
+
+      {!loading && hasMore && (
+        <div style={{ display: 'flex', justifyContent: 'center', marginTop: 12 }}>
+          <Button type="button" tone="secondary" autoWidth busy={loadingMore} onClick={() => void handleLoadMore()}>
+            {loadingMore ? 'Đang tải thêm…' : 'Tải thêm chuyến đi'}
+          </Button>
         </div>
       )}
 

@@ -714,7 +714,7 @@ export function getPersonalTripDetail(params: {
                   displayName: str(i, 'displayName'),
                   portionDescription: optStr(i, 'portionDescription'),
                   sortOrder: num(i, 'sortOrder', 0),
-                  enabled: i.enabled !== false,
+                  enabled: i.enabled === true,
                 }))
               : [],
           }))
@@ -1066,34 +1066,55 @@ export function revokePassengerQr(params: {
   })
 }
 
+const ACTIVE_QR_VOYAGE_STATUSES = new Set(['APPROVED', 'IN_PROGRESS'])
+
 /**
- * Evaluates whether a passenger is eligible to issue a personal QR from trip metadata.
- * Blocks when flags conflict or participant identity is missing.
+ * Approved local QR encoder availability flag.
+ * Powered by pure zero-dependency ISO/IEC 18004 SVG renderer in lib/local-qr-svg.ts (memory-only, zero external calls).
+ */
+export const LOCAL_QR_ENCODER_AVAILABLE = true
+
+/**
+ * Evaluates whether a passenger is eligible to issue/rotate a personal QR from PersonalTripDetailView.
+ * Enforces active operational voyage (APPROVED / IN_PROGRESS), participant link, and consistent BE metadata.
+ * Never grants personal QR to proxy bookers or unlinked companions, and never infers from seeing companions.
  */
 export function evaluatePassengerQrEligibility(trip: PersonalTripDetailView): {
   canIssueByBackend: boolean
+  canRenderScannableQr: boolean
   isConflict: boolean
   reason: string
 } {
   if (!trip.isParticipant || !trip.myBookingPassengerId) {
     return {
       canIssueByBackend: false,
+      canRenderScannableQr: false,
       isConflict: false,
       reason: 'Chỉ hành khách tham gia chuyến đi đã liên kết tài khoản mới có mã QR cá nhân.',
+    }
+  }
+  if (!ACTIVE_QR_VOYAGE_STATUSES.has(trip.cruiseStatus)) {
+    return {
+      canIssueByBackend: false,
+      canRenderScannableQr: false,
+      isConflict: false,
+      reason: 'Chuyến đi đã kết thúc, đã hủy hoặc chưa ở trạng thái vận hành nên không thể cấp mã QR hành khách.',
     }
   }
   const meta = trip.qrMetadata
   if (!meta) {
     return {
       canIssueByBackend: false,
+      canRenderScannableQr: false,
       isConflict: false,
       reason: 'Chưa có thông tin đủ điều kiện cấp mã QR cho chuyến này.',
     }
   }
-  const allowsIssue = meta.allowedActions.includes('ISSUE_QR')
-  if (meta.qrIssuanceEligible !== allowsIssue) {
+  const allowsIssueOrRotate = meta.allowedActions.includes('ISSUE_QR') || meta.allowedActions.includes('ROTATE_QR')
+  if (meta.qrIssuanceEligible !== allowsIssueOrRotate) {
     return {
       canIssueByBackend: false,
+      canRenderScannableQr: false,
       isConflict: true,
       reason: 'Trạng thái cấp mã QR chưa đồng nhất. Vui lòng tải lại trang để kiểm tra lại.',
     }
@@ -1101,13 +1122,73 @@ export function evaluatePassengerQrEligibility(trip: PersonalTripDetailView): {
   if (!meta.qrIssuanceEligible) {
     return {
       canIssueByBackend: false,
+      canRenderScannableQr: false,
       isConflict: false,
       reason: 'Chuyến đi hiện chưa mở cấp mã QR hành khách.',
     }
   }
   return {
     canIssueByBackend: true,
+    canRenderScannableQr: LOCAL_QR_ENCODER_AVAILABLE,
     isConflict: false,
-    reason: 'Tài khoản đủ điều kiện cấp mã QR hành khách theo máy chủ.',
+    reason: LOCAL_QR_ENCODER_AVAILABLE
+      ? 'Hành khách đủ điều kiện hiển thị mã lên tàu.'
+      : 'Hành khách đủ điều kiện lên tàu. Tính năng hiển thị mã QR trực tuyến hiện tạm bảo trì — vui lòng xuất trình giấy tờ tùy thân cùng mã đặt chỗ tại quầy làm thủ tục.',
+  }
+}
+
+/**
+ * Evaluates whether the booker (on /my-bookings/:bookingId) may manage a specific passenger's QR credential.
+ * Strictly requires: booking CONFIRMED + PAID, cruise APPROVED/IN_PROGRESS, BE ISSUE_QR permission, and passenger CONFIRMED.
+ * Separate from personal trip QR; never transfers booker ISSUE_QR into personal passenger privileges.
+ */
+export function evaluateBookerPassengerQrEligibility(
+  booking: {
+    bookingStatus: string
+    paymentStatus: string
+    cruiseStatus: string
+    qrIssuanceAvailable: boolean
+    allowedActions: readonly string[]
+  },
+  passenger: { passengerStatus: string },
+): {
+  canManageByBackend: boolean
+  canRenderScannableQr: boolean
+  reason: string
+} {
+  if (booking.bookingStatus !== 'CONFIRMED' || booking.paymentStatus !== 'PAID') {
+    return {
+      canManageByBackend: false,
+      canRenderScannableQr: false,
+      reason: 'Chỉ quản lý mã lên tàu khi đơn đã xác nhận và thanh toán đầy đủ.',
+    }
+  }
+  if (!ACTIVE_QR_VOYAGE_STATUSES.has(booking.cruiseStatus)) {
+    return {
+      canManageByBackend: false,
+      canRenderScannableQr: false,
+      reason: 'Chuyến đi đã kết thúc, đã hủy hoặc chưa ở trạng thái vận hành nên không cấp mã QR.',
+    }
+  }
+  if (!booking.qrIssuanceAvailable || !booking.allowedActions.includes('ISSUE_QR')) {
+    return {
+      canManageByBackend: false,
+      canRenderScannableQr: false,
+      reason: 'Đơn đặt chỗ hiện chưa được máy chủ mở quyền quản lý mã lên tàu.',
+    }
+  }
+  if (passenger.passengerStatus !== 'CONFIRMED') {
+    return {
+      canManageByBackend: false,
+      canRenderScannableQr: false,
+      reason: 'Hành khách chưa ở trạng thái đã xác nhận nên chưa đủ điều kiện cấp mã.',
+    }
+  }
+  return {
+    canManageByBackend: true,
+    canRenderScannableQr: LOCAL_QR_ENCODER_AVAILABLE,
+    reason: LOCAL_QR_ENCODER_AVAILABLE
+      ? 'Hành khách đủ điều kiện cấp mã lên tàu.'
+      : 'Hành khách đã đủ điều kiện lên tàu. Tính năng tạo mã QR trực tuyến hiện tạm bảo trì — hành khách có thể làm thủ tục bằng mã đặt chỗ tại bến cảng.',
   }
 }

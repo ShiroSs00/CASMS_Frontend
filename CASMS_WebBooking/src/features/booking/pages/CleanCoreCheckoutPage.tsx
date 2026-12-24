@@ -4,6 +4,7 @@ import { Badge, Button, CleanCoreDateInput, Field, Loading, Notice, Panel } from
 import { CLEAN_CORE_COUNTRIES, getCleanCoreCountryLabel } from '@/shared/lib/clean-core-countries'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import {
+  getPublicCruiseAvailableCabins,
   getPublicCruiseDetail,
   requestPublicCruiseQuote,
   type PublicCruiseDetail,
@@ -15,10 +16,12 @@ import {
 } from '../api/clean-core-bookings-api'
 import { getPassengerProfile, type PassengerProfileView } from '../api/clean-core-passenger-api'
 import {
-  buildBookingCreateRequestFromState,
+  buildBookingCreateSubmissionFromState,
+  resolveBookingApiFieldTarget,
   validateCheckoutForm,
   validatePassengerSlot,
   type PassengerFieldErrors,
+  type SubmittedBookingSnapshot,
 } from '../lib/booking-selection'
 import {
   createBookingSubmitOrchestrator,
@@ -61,9 +64,12 @@ export function CleanCoreCheckoutPage({
 
   const [submitting, setSubmitting] = useState(false)
   const [submitError, setSubmitError] = useState<string | null>(null)
+  const [submitErrorCode, setSubmitErrorCode] = useState<string | null>(null)
+  const [unavailableCabinNotice, setUnavailableCabinNotice] = useState<string | null>(null)
   const [ambiguousSubmit, setAmbiguousSubmit] = useState<AmbiguousBookingSubmit | null>(null)
   const [createdPendingReadback, setCreatedPendingReadback] = useState<PendingBookingReadback | null>(null)
 
+  const submitAbortRef = useRef<AbortController | null>(null)
   const submitOrchestratorRef = useRef(
     createBookingSubmitOrchestrator({
       recheckQuote: requestPublicCruiseQuote,
@@ -71,6 +77,24 @@ export function CleanCoreCheckoutPage({
       readbackBooking: getCleanCoreBookingDetail,
     }),
   )
+
+  useEffect(() => {
+    let cancelled = false
+    submitOrchestratorRef.current.clearAmbiguousSubmit()
+    queueMicrotask(() => {
+      if (cancelled) return
+      setAmbiguousSubmit(null)
+      setCreatedPendingReadback(null)
+      setSubmitError(null)
+      setSubmitErrorCode(null)
+      setReviewedQuote(null)
+      setStep('passengers')
+    })
+    return () => {
+      cancelled = true
+      submitAbortRef.current?.abort()
+    }
+  }, [cruiseId, isAuthenticated])
 
   // Ensure passenger slots exist
   useEffect(() => {
@@ -139,6 +163,15 @@ export function CleanCoreCheckoutPage({
         if (errs.nationality) {
           items.push({ id: `${slot.slotId}-nat`, targetId: `${slot.slotId}-nat`, text: `${prefix} · Quốc tịch: ${errs.nationality}` })
         }
+        if (errs.identityDocumentType) {
+          items.push({ id: `${slot.slotId}-doc-type`, targetId: `${slot.slotId}-doc-type`, text: `${prefix} · Loại giấy tờ: ${errs.identityDocumentType}` })
+        }
+        if (errs.identityDocumentNumber) {
+          items.push({ id: `${slot.slotId}-doc-num`, targetId: `${slot.slotId}-doc-num`, text: `${prefix} · Số giấy tờ: ${errs.identityDocumentNumber}` })
+        }
+        if (errs.contactPhone) {
+          items.push({ id: `${slot.slotId}-phone`, targetId: `${slot.slotId}-phone`, text: `${prefix} · Số điện thoại: ${errs.contactPhone}` })
+        }
       })
     }
     return items
@@ -174,6 +207,25 @@ export function CleanCoreCheckoutPage({
   }
 
   if (state.cruiseId !== cruiseId || state.rooms.length === 0 || !state.servicePackageId) {
+    if (unavailableCabinNotice || state.unassignedPassengers.length > 0) {
+      return (
+        <div className={styles.container}>
+          <Notice tone="warning" title="Phòng bạn chọn vừa không còn trống">
+            <p style={{ margin: '0 0 10px' }}>
+              {unavailableCabinNotice ?? 'Phòng trong lựa chọn hiện tại vừa được đặt hết.'}
+            </p>
+            {state.unassignedPassengers.length > 0 && (
+              <p className={styles.mutedText} style={{ margin: '0 0 12px' }}>
+                Hệ thống đã giữ nguyên thông tin của {state.unassignedPassengers.length} hành khách để bạn chọn phòng thay thế mà không cần nhập lại.
+              </p>
+            )}
+            <Button type="button" tone="primary" autoWidth onClick={() => navigate(`/cruises/${cruiseId}`)}>
+              Chọn phòng thay thế
+            </Button>
+          </Notice>
+        </div>
+      )
+    }
     return (
       <div className={styles.container}>
         <Notice tone="warning" title="Phiên chọn phòng chưa có dữ liệu">
@@ -188,6 +240,108 @@ export function CleanCoreCheckoutPage({
     )
   }
 
+  function handleStructuredBookingError(params: {
+    code?: string
+    field?: string
+    message: string
+    snapshot?: SubmittedBookingSnapshot | null
+  }) {
+    const { code, field, message, snapshot = null } = params
+    setSubmitErrorCode(code ?? null)
+
+    if (code === 'PASSENGER_INVALID') {
+      const target = resolveBookingApiFieldTarget(field, snapshot)
+      setStep('passengers')
+      setReviewedQuote(null)
+      dispatch({ type: 'INVALIDATE_QUOTE' })
+
+      if (target.kind === 'booker_email') {
+        setBookerEmailError('Email liên hệ người đặt chỗ chưa hợp lệ. Vui lòng kiểm tra lại.')
+        setFormSummaryError(null)
+        window.setTimeout(() => focusErrorTarget(target.targetId), 40)
+        return
+      }
+      if (target.kind === 'passenger_field') {
+        setPassengerErrors(prev => ({
+          ...prev,
+          [target.slotId]: {
+            ...prev[target.slotId],
+            [target.fieldName]: message,
+          },
+        }))
+        setFormSummaryError(null)
+        setCollapsedSlots(prev => {
+          const next = new Set(prev)
+          next.delete(target.slotId)
+          return next
+        })
+        window.setTimeout(() => focusErrorTarget(target.targetId), 40)
+        return
+      }
+      setFormSummaryError(message)
+      return
+    }
+
+    if (code === 'BOOKING_ROOMS_INVALID' || code === 'ROOM_OCCUPANCY_INVALID') {
+      const target = resolveBookingApiFieldTarget(field, snapshot)
+      setReviewedQuote(null)
+      dispatch({ type: 'INVALIDATE_QUOTE' })
+      const roomNote =
+        target.kind === 'room'
+          ? `Phòng ${target.cabinCode}: ${message}`
+          : message
+      setSubmitError(roomNote)
+      setFormSummaryError(roomNote)
+      return
+    }
+
+    if (code === 'CABIN_UNAVAILABLE' && cruiseId) {
+      const target = resolveBookingApiFieldTarget(field, snapshot)
+      setReviewedQuote(null)
+      dispatch({ type: 'INVALIDATE_QUOTE' })
+      const cabinNote =
+        target.kind === 'room'
+          ? `Phòng ${target.cabinCode} vừa không còn trống. Hệ thống đang cập nhật danh sách phòng trống và giữ lại thông tin hành khách đã nhập.`
+          : message
+      setUnavailableCabinNotice(cabinNote)
+      setSubmitError(cabinNote)
+      setFormSummaryError(cabinNote)
+      void getPublicCruiseAvailableCabins({ cruiseId })
+        .then(res => {
+          dispatch({ type: 'RECONCILE_INVENTORY', availableCabins: res.cabins })
+        })
+        .catch(() => {
+          // Keep warning notice even if refresh fails
+        })
+      return
+    }
+
+    if (code === 'SALE_UNAVAILABLE' && cruiseId) {
+      setReviewedQuote(null)
+      dispatch({ type: 'INVALIDATE_QUOTE' })
+      setSubmitError(message)
+      setFormSummaryError(message)
+      void getPublicCruiseDetail({ cruiseId })
+        .then(fresh => setDetail(fresh))
+        .catch(() => {
+          // Keep stop message even if detail refresh fails
+        })
+      return
+    }
+
+    if (code === 'CRUISE_CAPACITY_EXCEEDED' || code === 'OFFERING_CAPACITY_EXCEEDED') {
+      setReviewedQuote(null)
+      dispatch({ type: 'INVALIDATE_QUOTE' })
+      setSubmitError(message)
+      setFormSummaryError(message)
+      return
+    }
+
+    // 503 PAYMENT_UNAVAILABLE & fallback: keep selection & reference price intact
+    setSubmitError(message)
+    setFormSummaryError(message)
+  }
+
   async function handleGoToReview(event: FormEvent) {
     event.preventDefault()
     if (!cruiseId || !state.servicePackageId) return
@@ -196,9 +350,11 @@ export function CleanCoreCheckoutPage({
     setBookerEmailError(result.bookerEmailError)
     setFormSummaryError(result.summaryError ?? null)
     setSubmitError(null)
+    setSubmitErrorCode(null)
+    setUnavailableCabinNotice(null)
     setPriceChangedNotice(null)
     if (!result.valid) {
-      // Automatically expand any passenger cards that have validation errors
+      // Automatically expand any passenger cards that have validation errors and focus the first invalid control
       setCollapsedSlots(prev => {
         const next = new Set(prev)
         for (const slotId of Object.keys(result.passengerErrors)) {
@@ -206,9 +362,33 @@ export function CleanCoreCheckoutPage({
         }
         return next
       })
+      const fieldSuffixMap: Record<string, string> = {
+        fullName: 'name',
+        dateOfBirth: 'dob',
+        nationality: 'nat',
+        identityDocumentType: 'doc-type',
+        identityDocumentNumber: 'doc-num',
+        contactPhone: 'phone',
+      }
+      let firstTargetId: string | undefined = result.bookerEmailError ? 'cc-booker-email' : undefined
+      if (!firstTargetId) {
+        for (const slot of state.passengers) {
+          const slotErrs = result.passengerErrors[slot.slotId]
+          if (!slotErrs) continue
+          const firstKey = Object.keys(fieldSuffixMap).find(k => Boolean(slotErrs[k as keyof typeof slotErrs]))
+          if (firstKey) {
+            firstTargetId = `${slot.slotId}-${fieldSuffixMap[firstKey]}`
+            break
+          }
+        }
+      }
+      if (firstTargetId) {
+        window.setTimeout(() => focusErrorTarget(firstTargetId), 40)
+      }
       return
     }
 
+    const submission = buildBookingCreateSubmissionFromState(state)
     setRefreshingQuote(true)
     try {
       const freshQuote = await requestPublicCruiseQuote({
@@ -222,7 +402,16 @@ export function CleanCoreCheckoutPage({
       setReviewedQuote(freshQuote)
       setStep('review')
     } catch (err) {
-      setFormSummaryError(err instanceof CleanCoreApiError ? err.message : 'Không thể kiểm tra lại báo giá trước khi xem lại.')
+      if (err instanceof CleanCoreApiError) {
+        handleStructuredBookingError({
+          code: err.code,
+          field: err.field,
+          message: err.message,
+          snapshot: submission?.snapshot ?? null,
+        })
+      } else {
+        setFormSummaryError('Không thể kiểm tra lại báo giá trước khi xem lại.')
+      }
     } finally {
       setRefreshingQuote(false)
     }
@@ -231,10 +420,12 @@ export function CleanCoreCheckoutPage({
   function applySubmitOutcome(result: BookingSubmitOutcome) {
     switch (result.outcome) {
       case 'ignored_in_flight':
+      case 'aborted':
         return
       case 'completed':
         setAmbiguousSubmit(null)
         setCreatedPendingReadback(null)
+        setSubmitErrorCode(null)
         dispatch({ type: 'RESET_ALL' })
         navigate(`/my-bookings/${result.bookingId}`, {
           replace: true,
@@ -263,10 +454,22 @@ export function CleanCoreCheckoutPage({
         setAmbiguousSubmit(result.ambiguousSubmit)
         setSubmitError(result.message)
         return
-      case 'quote_missing':
+      case 'idempotency_conflict':
+        setAmbiguousSubmit(result.ambiguousSubmit)
+        setSubmitErrorCode('IDEMPOTENCY_CONFLICT')
+        setSubmitError(result.message)
+        return
       case 'quote_failed':
-      case 'payload_changed':
       case 'post_failed':
+        handleStructuredBookingError({
+          code: result.code,
+          field: result.field,
+          message: result.message,
+          snapshot: result.snapshot ?? null,
+        })
+        return
+      case 'quote_missing':
+      case 'payload_changed':
         setSubmitError(result.message)
         return
     }
@@ -274,48 +477,66 @@ export function CleanCoreCheckoutPage({
 
   async function handleConfirmBooking() {
     if (!cruiseId || submitting) return
-    const requestBody = buildBookingCreateRequestFromState(state)
-    if (!requestBody) {
+    const submission = buildBookingCreateSubmissionFromState(state)
+    if (!submission) {
       setSubmitError('Dữ liệu đặt chỗ chưa đầy đủ. Vui lòng quay lại kiểm tra.')
       return
     }
+    submitAbortRef.current?.abort()
+    const controller = new AbortController()
+    submitAbortRef.current = controller
+
     setSubmitting(true)
     setSubmitError(null)
+    setSubmitErrorCode(null)
     setPriceChangedNotice(null)
     try {
       const result = await submitOrchestratorRef.current.submitFresh({
         cruiseId,
-        requestBody,
+        requestBody: submission.requestBody,
+        snapshot: submission.snapshot,
         reviewedQuote,
+        signal: controller.signal,
       })
-      applySubmitOutcome(result)
+      if (!controller.signal.aborted) applySubmitOutcome(result)
     } finally {
-      setSubmitting(false)
+      if (!controller.signal.aborted) setSubmitting(false)
     }
   }
 
   async function handleRetryAmbiguousPost() {
     if (submitting) return
+    submitAbortRef.current?.abort()
+    const controller = new AbortController()
+    submitAbortRef.current = controller
+
     setSubmitting(true)
     setSubmitError(null)
     setPriceChangedNotice(null)
     try {
-      const result = await submitOrchestratorRef.current.retryAmbiguousPost({ reviewedQuote })
-      applySubmitOutcome(result)
+      const result = await submitOrchestratorRef.current.retryAmbiguousPost({
+        reviewedQuote,
+        signal: controller.signal,
+      })
+      if (!controller.signal.aborted) applySubmitOutcome(result)
     } finally {
-      setSubmitting(false)
+      if (!controller.signal.aborted) setSubmitting(false)
     }
   }
 
   async function handleRetryReadback() {
     if (!createdPendingReadback || submitting) return
+    submitAbortRef.current?.abort()
+    const controller = new AbortController()
+    submitAbortRef.current = controller
+
     setSubmitting(true)
     setSubmitError(null)
     try {
-      const result = await submitOrchestratorRef.current.retryReadbackOnly()
-      applySubmitOutcome(result)
+      const result = await submitOrchestratorRef.current.retryReadbackOnly({ signal: controller.signal })
+      if (!controller.signal.aborted) applySubmitOutcome(result)
     } finally {
-      setSubmitting(false)
+      if (!controller.signal.aborted) setSubmitting(false)
     }
   }
 
@@ -483,7 +704,7 @@ export function CleanCoreCheckoutPage({
                     {roomPassengers.map((slot, idx) => {
                       const errs = passengerErrors[slot.slotId] ?? {}
                       const slotCheck = validatePassengerSlot(slot)
-                      const isComplete = !slotCheck.fullName && !slotCheck.dateOfBirth && !slotCheck.nationality
+                      const isComplete = Object.keys(slotCheck).length === 0
                       const isCollapsed = isComplete && collapsedSlots.has(slot.slotId)
                       const canMoveTargets = state.rooms.filter(other => {
                         if (other.cruiseCabinId === room.cruiseCabinId) return false
@@ -582,7 +803,7 @@ export function CleanCoreCheckoutPage({
                                 </select>
                               </Field>
 
-                              <Field htmlFor={`${slot.slotId}-doc-type`} label="Loại giấy tờ (không bắt buộc)">
+                              <Field htmlFor={`${slot.slotId}-doc-type`} label="Loại giấy tờ (không bắt buộc)" error={errs.identityDocumentType}>
                                 <select
                                   id={`${slot.slotId}-doc-type`}
                                   value={slot.identityDocumentType}
@@ -594,7 +815,7 @@ export function CleanCoreCheckoutPage({
                                 </select>
                               </Field>
 
-                              <Field htmlFor={`${slot.slotId}-doc-num`} label="Số giấy tờ (không bắt buộc)">
+                              <Field htmlFor={`${slot.slotId}-doc-num`} label="Số giấy tờ (không bắt buộc)" error={errs.identityDocumentNumber}>
                                 <input
                                   id={`${slot.slotId}-doc-num`}
                                   type="text"
@@ -603,7 +824,7 @@ export function CleanCoreCheckoutPage({
                                 />
                               </Field>
 
-                              <Field htmlFor={`${slot.slotId}-phone`} label="Số điện thoại hành khách (không bắt buộc)">
+                              <Field htmlFor={`${slot.slotId}-phone`} label="Số điện thoại hành khách (không bắt buộc)" error={errs.contactPhone}>
                                 <input
                                   id={`${slot.slotId}-phone`}
                                   type="tel"
@@ -673,40 +894,66 @@ export function CleanCoreCheckoutPage({
               </Notice>
             )}
 
-            {submitError && (
-              <Notice tone="error" title="Chưa thể hoàn tất giữ chỗ">
-                <p style={{ margin: '0 0 10px' }}>{submitError}</p>
-                {ambiguousSubmit && (
-                  <div className={styles.actionRow}>
-                    <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/my-bookings')}>
-                      Kiểm tra đơn của tôi
-                    </Button>
-                    <Button
-                      type="button"
-                      tone="primary"
-                      size="compact"
-                      autoWidth
-                      disabled={submitting}
-                      onClick={() => void handleRetryAmbiguousPost()}
-                    >
-                      Thử gửi lại đúng yêu cầu này
-                    </Button>
-                    <Button
-                      type="button"
-                      tone="text"
-                      size="compact"
-                      autoWidth
-                      disabled={submitting}
-                      onClick={() => {
-                        submitOrchestratorRef.current.clearAmbiguousSubmit()
-                        setAmbiguousSubmit(null)
-                        setSubmitError(null)
-                      }}
-                    >
-                      Đã kiểm tra, tạo yêu cầu mới
-                    </Button>
-                  </div>
+            {(submitError || ambiguousSubmit) && (
+              <Notice tone={ambiguousSubmit ? 'warning' : 'error'} title={ambiguousSubmit ? 'Chưa xác nhận được kết quả đặt chỗ' : 'Chưa thể hoàn tất giữ chỗ'}>
+                <p style={{ margin: '0 0 10px' }}>
+                  {submitError ?? 'Yêu cầu đặt chỗ trước đó chưa rõ kết quả do gián đoạn kết nối. Vui lòng kiểm tra "Đơn tôi đặt" trước khi tạo yêu cầu mới.'}
+                </p>
+                {unavailableCabinNotice && state.unassignedPassengers.length > 0 && (
+                  <p className={styles.mutedText} style={{ margin: '0 0 10px' }}>
+                    Đã giữ nguyên thông tin của {state.unassignedPassengers.length} hành khách chưa xếp phòng để bạn chọn phòng thay thế.
+                  </p>
                 )}
+                <div className={styles.actionRow}>
+                  {ambiguousSubmit && (
+                    <>
+                      <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/my-bookings')}>
+                        Kiểm tra đơn tôi đặt
+                      </Button>
+                      {!ambiguousSubmit.conflictFromServer && (
+                        <Button
+                          type="button"
+                          tone="primary"
+                          size="compact"
+                          autoWidth
+                          disabled={submitting}
+                          onClick={() => void handleRetryAmbiguousPost()}
+                        >
+                          Thử gửi lại đúng yêu cầu này
+                        </Button>
+                      )}
+                      <Button
+                        type="button"
+                        tone="text"
+                        size="compact"
+                        autoWidth
+                        disabled={submitting}
+                        onClick={() => {
+                          submitOrchestratorRef.current.clearAmbiguousSubmit()
+                          setAmbiguousSubmit(null)
+                          setSubmitError(null)
+                          setSubmitErrorCode(null)
+                        }}
+                      >
+                        Đã kiểm tra, tạo yêu cầu mới
+                      </Button>
+                    </>
+                  )}
+                  {(submitErrorCode === 'BOOKING_ROOMS_INVALID'
+                    || submitErrorCode === 'ROOM_OCCUPANCY_INVALID'
+                    || submitErrorCode === 'CABIN_UNAVAILABLE'
+                    || submitErrorCode === 'CRUISE_CAPACITY_EXCEEDED'
+                    || submitErrorCode === 'OFFERING_CAPACITY_EXCEEDED') && (
+                    <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate(`/cruises/${cruiseId}`)}>
+                      Quay lại chọn phòng / gói
+                    </Button>
+                  )}
+                  {(submitErrorCode === 'SALE_UNAVAILABLE' || submitErrorCode === 'CRUISE_CAPACITY_EXCEEDED') && (
+                    <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/cruises')}>
+                      Xem chuyến khác
+                    </Button>
+                  )}
+                </div>
               </Notice>
             )}
 
@@ -752,7 +999,7 @@ export function CleanCoreCheckoutPage({
                   )
                 })}
                 <div>
-                  <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setStep('passengers')}>
+                  <Button type="button" tone="secondary" size="compact" autoWidth disabled={submitting || Boolean(ambiguousSubmit)} onClick={() => setStep('passengers')}>
                     Chỉnh sửa thông tin hành khách
                   </Button>
                 </div>
@@ -789,7 +1036,7 @@ export function CleanCoreCheckoutPage({
                 >
                   {submitting ? 'Đang tạo đơn giữ chỗ…' : 'Xác nhận giữ chỗ'}
                 </Button>
-                <Button type="button" tone="secondary" disabled={submitting} onClick={() => setStep('passengers')}>
+                <Button type="button" tone="secondary" disabled={submitting || Boolean(ambiguousSubmit)} onClick={() => setStep('passengers')}>
                   Quay lại chỉnh sửa
                 </Button>
               </div>

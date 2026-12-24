@@ -4,6 +4,7 @@ import { Badge, Button, Empty, Field, Loading, Notice } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import {
   BOOKING_STATUS_LABELS,
+  evaluatePaymentActionGuard,
   listMyCleanCoreBookings,
   PAYMENT_STATUS_LABELS,
   type BookingCruisePhase,
@@ -33,6 +34,7 @@ export function CleanCoreMyBookingsPage({ isAuthenticated }: { isAuthenticated: 
   const navigate = useNavigate()
 
   const [q, setQ] = useState('')
+  const [debouncedQ, setDebouncedQ] = useState('')
   const [bookingStatus, setBookingStatus] = useState('')
   const [paymentStatus, setPaymentStatus] = useState('')
   const [cruisePhase, setCruisePhase] = useState('')
@@ -45,7 +47,12 @@ export function CleanCoreMyBookingsPage({ isAuthenticated }: { isAuthenticated: 
   const [error, setError] = useState<string | null>(null)
   const [reloadTick, setReloadTick] = useState(0)
 
-  const requestKey = `${bookingStatus}|${paymentStatus}|${cruisePhase}|${q.trim()}|${reloadTick}`
+  useEffect(() => {
+    const timer = window.setTimeout(() => setDebouncedQ(q), 300)
+    return () => window.clearTimeout(timer)
+  }, [q])
+
+  const requestKey = `${bookingStatus}|${paymentStatus}|${cruisePhase}|${debouncedQ.trim()}|${reloadTick}`
   const loading = isAuthenticated && settledKey !== requestKey
 
   useEffect(() => {
@@ -56,7 +63,7 @@ export function CleanCoreMyBookingsPage({ isAuthenticated }: { isAuthenticated: 
       bookingStatus: (bookingStatus || undefined) as BookingStatus | undefined,
       paymentStatus: (paymentStatus || undefined) as PaymentStatus | undefined,
       cruisePhase: (cruisePhase || undefined) as BookingCruisePhase | undefined,
-      q: q.trim() || undefined,
+      q: debouncedQ.trim() || undefined,
       page: 0,
       size: PAGE_SIZE,
       signal: controller.signal,
@@ -77,7 +84,19 @@ export function CleanCoreMyBookingsPage({ isAuthenticated }: { isAuthenticated: 
       })
 
     return () => controller.abort()
-  }, [bookingStatus, cruisePhase, isAuthenticated, paymentStatus, q, requestKey])
+  }, [bookingStatus, cruisePhase, debouncedQ, isAuthenticated, paymentStatus, requestKey])
+
+  // Sync booking list when returning to the tab (bounded: triggers only on hidden -> visible transition)
+  useEffect(() => {
+    if (!isAuthenticated) return
+    const onVisibilityChange = () => {
+      if (!document.hidden) {
+        setReloadTick(t => t + 1)
+      }
+    }
+    document.addEventListener('visibilitychange', onVisibilityChange)
+    return () => document.removeEventListener('visibilitychange', onVisibilityChange)
+  }, [isAuthenticated])
 
   if (!isAuthenticated) {
     return <Navigate to="/login?next=%2Fmy-bookings" replace />
@@ -92,7 +111,7 @@ export function CleanCoreMyBookingsPage({ isAuthenticated }: { isAuthenticated: 
         bookingStatus: (bookingStatus || undefined) as BookingStatus | undefined,
         paymentStatus: (paymentStatus || undefined) as PaymentStatus | undefined,
         cruisePhase: (cruisePhase || undefined) as BookingCruisePhase | undefined,
-        q: q.trim() || undefined,
+        q: debouncedQ.trim() || undefined,
         page: nextPage,
         size: PAGE_SIZE,
       })
@@ -197,7 +216,7 @@ export function CleanCoreMyBookingsPage({ isAuthenticated }: { isAuthenticated: 
         <>
           <div className={bookings.length === 1 ? undefined : styles.cardGrid}>
             {bookings.map(b => {
-              const needsPay = b.bookingStatus === 'PENDING_PAYMENT' && b.paymentStatus === 'UNPAID'
+              const canShowPaymentCta = evaluatePaymentActionGuard(b).canPay
               const showSeparatePaymentBadge = !(b.bookingStatus === 'PENDING_PAYMENT' && b.paymentStatus === 'UNPAID')
               if (bookings.length === 1) {
                 return (
@@ -224,17 +243,17 @@ export function CleanCoreMyBookingsPage({ isAuthenticated }: { isAuthenticated: 
                         <span className={styles.mutedText}>Tổng đơn</span>
                         <span className={styles.priceHighlight}>{formatVnd(b.totalAmountVnd)}</span>
                       </div>
-                      {needsPay && b.holdExpiresAt && (
+                      {b.bookingStatus === 'PENDING_PAYMENT' && b.holdExpiresAt && (
                         <div className={styles.mutedText}>
                           Hạn giữ chỗ: <strong className={styles.tabular}>{formatDateTimeIct(b.holdExpiresAt)}</strong>
                         </div>
                       )}
                       <Button
                         type="button"
-                        tone={needsPay ? 'primary' : 'secondary'}
+                        tone={canShowPaymentCta ? 'primary' : 'secondary'}
                         onClick={() => navigate(`/my-bookings/${b.id}`)}
                       >
-                        {needsPay ? 'Xem hướng dẫn thanh toán' : 'Xem chi tiết đơn'}
+                        {canShowPaymentCta ? 'Xem hướng dẫn thanh toán' : 'Xem chi tiết đơn'}
                       </Button>
                     </div>
                   </article>
@@ -260,7 +279,7 @@ export function CleanCoreMyBookingsPage({ isAuthenticated }: { isAuthenticated: 
                       <span>{b.rooms.length} phòng · {b.passengerCount} hành khách</span>
                       <span className={styles.priceHighlight}>{formatVnd(b.totalAmountVnd)}</span>
                     </div>
-                    {needsPay && b.holdExpiresAt && (
+                    {b.bookingStatus === 'PENDING_PAYMENT' && b.holdExpiresAt && (
                       <div className={styles.mutedText}>
                         Hạn giữ chỗ: <strong className={styles.tabular}>{formatDateTimeIct(b.holdExpiresAt)}</strong>
                       </div>
@@ -269,10 +288,10 @@ export function CleanCoreMyBookingsPage({ isAuthenticated }: { isAuthenticated: 
 
                   <Button
                     type="button"
-                    tone={needsPay ? 'primary' : 'secondary'}
+                    tone={canShowPaymentCta ? 'primary' : 'secondary'}
                     onClick={() => navigate(`/my-bookings/${b.id}`)}
                   >
-                    {needsPay ? 'Xem hướng dẫn thanh toán' : 'Xem chi tiết đơn'}
+                    {canShowPaymentCta ? 'Xem hướng dẫn thanh toán' : 'Xem chi tiết đơn'}
                   </Button>
                 </article>
               )

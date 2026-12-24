@@ -332,7 +332,12 @@ function normalizeSaleState(raw: unknown): PublicCruiseSaleState {
     case 'SOLD_OUT':
       return raw
     default:
-      return 'NOT_OPEN'
+      throw new CleanCoreApiError({
+        message: 'Trạng thái mở bán chuyến du thuyền từ máy chủ không hợp lệ.',
+        status: 502,
+        kind: 'malformed',
+        code: 'INVALID_SALE_STATE',
+      })
   }
 }
 
@@ -691,6 +696,16 @@ export function decodePublicCruiseQuote(
     }
   })
 
+  const rawCurrency = typeof raw.currency === 'string' ? raw.currency.trim().toUpperCase() : ''
+  if (rawCurrency !== 'VND') {
+    throw new CleanCoreApiError({
+      message: 'Đơn vị tiền tệ báo giá không được hỗ trợ hoặc thiếu thông tin. Vui lòng thử lại.',
+      status: 502,
+      kind: 'malformed',
+      code: 'INVALID_QUOTE_CURRENCY',
+    })
+  }
+
   return {
     cruiseId,
     servicePackageId,
@@ -701,7 +716,7 @@ export function decodePublicCruiseQuote(
     packageUnitPriceVnd,
     packageTotalVnd,
     totalAmountVnd,
-    currency: str(raw, 'currency', 'VND'),
+    currency: rawCurrency,
     sellable,
     transactionReady,
     rooms,

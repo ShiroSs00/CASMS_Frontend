@@ -232,3 +232,19 @@ test('T07 & T08: Quote positive fixture returns 3.959.000 ₫; negative missing/
     err => err instanceof CleanCoreApiError && err.code === 'DUPLICATE_CRUISE_CABIN_ID',
   )
 })
+
+test('UX-P04-4: Unknown or missing saleState fails closed with INVALID_SALE_STATE instead of coercing to NOT_OPEN', async () => {
+  await assert.rejects(
+    () =>
+      listPublicCruises({
+        fetchImpl: async () =>
+          jsonResponse([
+            {
+              ...fixtures.cases.catalog.response[0],
+              saleState: 'UNKNOWN_FUTURE_STATE',
+            },
+          ]),
+      }),
+    err => err instanceof CleanCoreApiError && err.code === 'INVALID_SALE_STATE' && err.kind === 'malformed',
+  )
+})

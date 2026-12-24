@@ -30,6 +30,8 @@ export function useBookingQuote() {
   const [quotingForVersion, setQuotingForVersion] = useState<number | null>(null)
   const [quoteError, setQuoteError] = useState<string | null>(null)
   const [quoteErrorStatus, setQuoteErrorStatus] = useState<number | null>(null)
+  const [quoteErrorCode, setQuoteErrorCode] = useState<string | null>(null)
+  const [quoteErrorField, setQuoteErrorField] = useState<string | null>(null)
   const controllerRef = useRef<AbortController | null>(null)
 
   // Abort any in-flight quote whenever selectionVersion changes
@@ -47,10 +49,12 @@ export function useBookingQuote() {
   const requestQuote = useCallback(async (): Promise<{
     quote: PublicCruiseQuoteResponse | null
     errorStatus: number | null
+    errorCode: string | null
+    errorField: string | null
   }> => {
     if (!state.cruiseId || !state.servicePackageId || state.rooms.length === 0) {
       setQuoteError('Vui lòng chọn gói dịch vụ và ít nhất một phòng trước khi lấy báo giá.')
-      return { quote: null, errorStatus: 400 }
+      return { quote: null, errorStatus: 400, errorCode: null, errorField: null }
     }
     controllerRef.current?.abort()
     const controller = new AbortController()
@@ -60,6 +64,8 @@ export function useBookingQuote() {
     setQuotingForVersion(forVersion)
     setQuoteError(null)
     setQuoteErrorStatus(null)
+    setQuoteErrorCode(null)
+    setQuoteErrorField(null)
 
     try {
       const response = await requestPublicCruiseQuote({
@@ -73,21 +79,25 @@ export function useBookingQuote() {
         },
         signal: controller.signal,
       })
-      if (controller.signal.aborted) return { quote: null, errorStatus: null }
+      if (controller.signal.aborted) return { quote: null, errorStatus: null, errorCode: null, errorField: null }
       dispatch({ type: 'SET_QUOTE', quote: response, forVersion })
-      return { quote: response, errorStatus: null }
+      return { quote: response, errorStatus: null, errorCode: null, errorField: null }
     } catch (err) {
-      if (controller.signal.aborted) return { quote: null, errorStatus: null }
-      if (err instanceof CleanCoreApiError && err.kind === 'abort') return { quote: null, errorStatus: null }
+      if (controller.signal.aborted) return { quote: null, errorStatus: null, errorCode: null, errorField: null }
+      if (err instanceof CleanCoreApiError && err.kind === 'abort') {
+        return { quote: null, errorStatus: null, errorCode: null, errorField: null }
+      }
       dispatch({ type: 'INVALIDATE_QUOTE' })
       if (err instanceof CleanCoreApiError) {
         setQuoteError(err.message)
         setQuoteErrorStatus(err.status)
-        return { quote: null, errorStatus: err.status }
+        setQuoteErrorCode(err.code ?? null)
+        setQuoteErrorField(err.field ?? null)
+        return { quote: null, errorStatus: err.status, errorCode: err.code ?? null, errorField: err.field ?? null }
       }
       setQuoteError('Không thể lấy báo giá lúc này. Vui lòng thử lại.')
       setQuoteErrorStatus(0)
-      return { quote: null, errorStatus: 0 }
+      return { quote: null, errorStatus: 0, errorCode: null, errorField: null }
     } finally {
       if (controllerRef.current === controller) {
         controllerRef.current = null
@@ -99,6 +109,8 @@ export function useBookingQuote() {
   const clearQuoteError = useCallback(() => {
     setQuoteError(null)
     setQuoteErrorStatus(null)
+    setQuoteErrorCode(null)
+    setQuoteErrorField(null)
   }, [])
 
   const isQuoteFresh = state.quote !== null && state.quoteForVersion === state.selectionVersion
@@ -110,6 +122,8 @@ export function useBookingQuote() {
     quoting,
     quoteError,
     quoteErrorStatus,
+    quoteErrorCode,
+    quoteErrorField,
     requestQuote,
     clearQuoteError,
   }

@@ -195,7 +195,13 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
 
   async function handleRequestQuoteClick() {
     const res = await requestQuote()
-    if (res.errorStatus === 409 || res.errorStatus === 422) {
+    if (
+      res.errorCode === 'CABIN_UNAVAILABLE'
+      || res.errorCode === 'SALE_UNAVAILABLE'
+      || res.errorCode === 'ROOM_OCCUPANCY_INVALID'
+      || res.errorStatus === 409
+      || res.errorStatus === 422
+    ) {
       setReloadTick(t => t + 1)
     }
   }
@@ -899,6 +905,23 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
       </div>
 
       {/* Mobile expandable summary sheet + single sticky bar */}
+      {availView.canRequestQuote && (quoteError || quoteFlagMismatch) && !mobileSheetOpen && (
+        <div className={styles.mobileInlineNotice}>
+          {quoteError && (
+            <Notice tone="error" title="Không thể lấy báo giá">
+              {quoteError}
+            </Notice>
+          )}
+          {quoteFlagMismatch && (
+            <Notice tone="warning" title="Trạng thái mở bán cần kiểm tra lại">
+              <p style={{ margin: '0 0 8px' }}>Trạng thái chuyến vừa thay đổi. Vui lòng tải lại trước khi tiếp tục.</p>
+              <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setReloadTick(t => t + 1)}>
+                Tải lại trạng thái chuyến
+              </Button>
+            </Notice>
+          )}
+        </div>
+      )}
       {availView.canRequestQuote && mobileSheetOpen && (
         <div className={styles.mobileSheet} role="region" aria-label="Chi tiết báo giá nhanh">
           <div className={styles.filterToolbar}>
@@ -907,6 +930,24 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
               Đóng
             </Button>
           </div>
+          {quoteError && (
+            <Notice tone="error" title="Không thể lấy báo giá">
+              {quoteError}
+            </Notice>
+          )}
+          {quoteFlagMismatch && (
+            <Notice tone="warning" title="Trạng thái mở bán cần kiểm tra lại">
+              <p style={{ margin: '0 0 8px' }}>Trạng thái chuyến vừa thay đổi. Vui lòng tải lại trước khi tiếp tục.</p>
+              <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setReloadTick(t => t + 1)}>
+                Tải lại trạng thái chuyến
+              </Button>
+            </Notice>
+          )}
+          {isQuoteFresh && quote && !quoteFlagMismatch && !canProceedToBooking && (
+            <Notice tone="info" title="Chỉ xem giá · Chưa nhận đặt chỗ">
+              Bạn có thể chọn thử và xem giá. Chuyến này hiện chưa nhận đặt chỗ.
+            </Notice>
+          )}
           {quote && isQuoteFresh ? (
             <ul className={styles.summaryList}>
               <li className={styles.summaryRow}>
@@ -931,7 +972,7 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
       )}
 
       {availView.canRequestQuote && (
-        <div className={styles.mobileStickyBar} aria-label="Thanh thao tác nhanh">
+        <div className={styles.mobileStickyBar} data-mobile-sticky-bar="true" aria-label="Thanh thao tác nhanh">
           <button
             type="button"
             onClick={() => setMobileSheetOpen(v => !v)}

@@ -591,6 +591,13 @@ export type PassengerFieldErrors = {
   fullName?: string
   dateOfBirth?: string
   nationality?: string
+  identityDocumentType?: string
+  identityDocumentNumber?: string
+  contactPhone?: string
+}
+
+function codePointLength(value: string): number {
+  return Array.from(value).length
 }
 
 export function isValidRealCalendarDate(isoDate: string): boolean {
@@ -618,13 +625,17 @@ export function todayIctIsoDate(now: Date = new Date()): string {
 }
 
 export function validatePassengerSlot(
-  slot: Pick<CheckoutPassengerSlot, 'fullName' | 'dateOfBirth' | 'nationality'>,
+  slot: Pick<
+    CheckoutPassengerSlot,
+    'fullName' | 'dateOfBirth' | 'nationality' | 'identityDocumentType' | 'identityDocumentNumber' | 'contactPhone'
+  >,
   todayIso: string = todayIctIsoDate(),
 ): PassengerFieldErrors {
   const errors: PassengerFieldErrors = {}
-  if (!slot.fullName.trim()) {
+  const fullName = slot.fullName.trim()
+  if (!fullName) {
     errors.fullName = 'Vui lòng nhập họ và tên hành khách.'
-  } else if (slot.fullName.trim().length > 200) {
+  } else if (codePointLength(fullName) > 200) {
     errors.fullName = 'Họ và tên không vượt quá 200 ký tự.'
   }
 
@@ -642,6 +653,19 @@ export function validatePassengerSlot(
     errors.nationality = 'Vui lòng nhập mã quốc tịch (2 chữ cái, ví dụ VN).'
   } else if (!/^[A-Z]{2}$/.test(nat)) {
     errors.nationality = 'Mã quốc tịch phải gồm đúng 2 chữ cái in hoa theo chuẩn ISO (ví dụ VN, US, JP).'
+  }
+
+  const docType = (slot.identityDocumentType ?? '').trim()
+  if (docType && codePointLength(docType) > 32) {
+    errors.identityDocumentType = 'Loại giấy tờ không vượt quá 32 ký tự.'
+  }
+  const docNum = (slot.identityDocumentNumber ?? '').trim()
+  if (docNum && codePointLength(docNum) > 80) {
+    errors.identityDocumentNumber = 'Số giấy tờ không vượt quá 80 ký tự.'
+  }
+  const phone = (slot.contactPhone ?? '').trim()
+  if (phone && codePointLength(phone) > 40) {
+    errors.contactPhone = 'Số điện thoại không vượt quá 40 ký tự.'
   }
   return errors
 }
@@ -692,7 +716,14 @@ export function validateCheckoutForm(
 
   for (const slot of state.passengers) {
     const errs = validatePassengerSlot(slot, todayIso)
-    if (errs.fullName || errs.dateOfBirth || errs.nationality) {
+    if (
+      errs.fullName
+      || errs.dateOfBirth
+      || errs.nationality
+      || errs.identityDocumentType
+      || errs.identityDocumentNumber
+      || errs.contactPhone
+    ) {
       passengerErrors[slot.slotId] = errs
       valid = false
     }
@@ -701,24 +732,163 @@ export function validateCheckoutForm(
   return { valid, bookerEmailError, passengerErrors }
 }
 
-export function buildBookingCreateRequestFromState(state: BookingSelectionState): BookingCreateRequest | null {
+export type SubmittedBookingRoomSnapshot = {
+  cruiseCabinId: string
+  cabinCode: string
+  passengerSlotIds: readonly string[]
+}
+
+export type SubmittedBookingSnapshot = {
+  rooms: readonly SubmittedBookingRoomSnapshot[]
+}
+
+export function buildBookingCreateSubmissionFromState(state: BookingSelectionState): {
+  requestBody: BookingCreateRequest
+  snapshot: SubmittedBookingSnapshot
+} | null {
   if (!state.cruiseId || !state.servicePackageId || state.rooms.length === 0) return null
-  return {
-    cruiseId: state.cruiseId,
-    servicePackageId: state.servicePackageId,
-    rooms: state.rooms.map(room => ({
+  const snapshotRooms: SubmittedBookingRoomSnapshot[] = []
+  const requestRooms = state.rooms.map(room => {
+    const roomSlots = state.passengers.filter(p => p.cruiseCabinId === room.cruiseCabinId)
+    snapshotRooms.push({
       cruiseCabinId: room.cruiseCabinId,
-      passengers: state.passengers
-        .filter(p => p.cruiseCabinId === room.cruiseCabinId)
-        .map(p => ({
-          fullName: p.fullName.trim(),
-          dateOfBirth: p.dateOfBirth.trim(),
-          nationality: p.nationality.trim().toUpperCase(),
-          identityDocumentType: p.identityDocumentType.trim() || null,
-          identityDocumentNumber: p.identityDocumentNumber.trim() || null,
-          contactPhone: p.contactPhone.trim() || null,
-        })),
-    })),
-    bookerContactEmail: state.bookerContactEmail.trim() || null,
+      cabinCode: room.cabinCode,
+      passengerSlotIds: roomSlots.map(s => s.slotId),
+    })
+    return {
+      cruiseCabinId: room.cruiseCabinId,
+      passengers: roomSlots.map(p => ({
+        fullName: p.fullName.trim(),
+        dateOfBirth: p.dateOfBirth.trim(),
+        nationality: p.nationality.trim().toUpperCase(),
+        identityDocumentType: p.identityDocumentType.trim() || null,
+        identityDocumentNumber: p.identityDocumentNumber.trim() || null,
+        contactPhone: p.contactPhone.trim() || null,
+      })),
+    }
+  })
+  return {
+    requestBody: {
+      cruiseId: state.cruiseId,
+      servicePackageId: state.servicePackageId,
+      rooms: requestRooms,
+      bookerContactEmail: state.bookerContactEmail.trim() || null,
+    },
+    snapshot: { rooms: snapshotRooms },
   }
+}
+
+export function buildBookingCreateRequestFromState(state: BookingSelectionState): BookingCreateRequest | null {
+  return buildBookingCreateSubmissionFromState(state)?.requestBody ?? null
+}
+
+export type PassengerDtoFieldName =
+  | 'fullName'
+  | 'dateOfBirth'
+  | 'nationality'
+  | 'identityDocumentType'
+  | 'identityDocumentNumber'
+  | 'contactPhone'
+
+export type ResolvedBookingFieldTarget =
+  | { kind: 'booker_email'; targetId: 'cc-booker-email' }
+  | {
+      kind: 'passenger_field'
+      cruiseCabinId: string
+      cabinCode: string
+      slotId: string
+      passengerIndexInRoom: number
+      fieldName: PassengerDtoFieldName
+      targetId: string
+    }
+  | {
+      kind: 'room'
+      cruiseCabinId: string
+      cabinCode: string
+      roomIndex: number
+    }
+  | { kind: 'form_level' }
+
+const PASSENGER_FIELD_INPUT_SUFFIX: Record<PassengerDtoFieldName, string> = {
+  fullName: 'name',
+  dateOfBirth: 'dob',
+  nationality: 'nat',
+  identityDocumentType: 'doc-type',
+  identityDocumentNumber: 'doc-num',
+  contactPhone: 'phone',
+}
+
+const PASSENGER_FIELD_REGEX = /^rooms\[(\d+)\]\.passengers\[(\d+)\]\.(fullName|dateOfBirth|nationality|identityDocumentType|identityDocumentNumber|contactPhone)$/
+const PASSENGER_OBJECT_REGEX = /^rooms\[(\d+)\]\.passengers\[(\d+)\]$/
+const ROOM_FIELD_REGEX = /^rooms\[(\d+)\](?:\.(cruiseCabinId|passengerCount|passengers))?$/
+
+/**
+ * Safely maps a BE BookingRuleViolation `field` string (e.g. `rooms[0].passengers[1].dateOfBirth`)
+ * to stable DOM target IDs using the EXACT submitted snapshot (never UI card index, never raw selector interpolation).
+ */
+export function resolveBookingApiFieldTarget(
+  field: string | undefined,
+  snapshot: SubmittedBookingSnapshot | null,
+): ResolvedBookingFieldTarget {
+  if (!field || typeof field !== 'string') return { kind: 'form_level' }
+  const trimmed = field.trim()
+  if (!trimmed) return { kind: 'form_level' }
+
+  if (trimmed === 'bookerContactEmail') {
+    return { kind: 'booker_email', targetId: 'cc-booker-email' }
+  }
+
+  if (!snapshot) return { kind: 'form_level' }
+
+  const paxFieldMatch = PASSENGER_FIELD_REGEX.exec(trimmed)
+  if (paxFieldMatch) {
+    const roomIdx = Number(paxFieldMatch[1])
+    const paxIdx = Number(paxFieldMatch[2])
+    const fieldName = paxFieldMatch[3] as PassengerDtoFieldName
+    const room = snapshot.rooms[roomIdx]
+    const slotId = room?.passengerSlotIds[paxIdx]
+    if (!room || !slotId) return { kind: 'form_level' }
+    return {
+      kind: 'passenger_field',
+      cruiseCabinId: room.cruiseCabinId,
+      cabinCode: room.cabinCode,
+      slotId,
+      passengerIndexInRoom: paxIdx,
+      fieldName,
+      targetId: `${slotId}-${PASSENGER_FIELD_INPUT_SUFFIX[fieldName]}`,
+    }
+  }
+
+  const paxObjMatch = PASSENGER_OBJECT_REGEX.exec(trimmed)
+  if (paxObjMatch) {
+    const roomIdx = Number(paxObjMatch[1])
+    const paxIdx = Number(paxObjMatch[2])
+    const room = snapshot.rooms[roomIdx]
+    const slotId = room?.passengerSlotIds[paxIdx]
+    if (!room || !slotId) return { kind: 'form_level' }
+    return {
+      kind: 'passenger_field',
+      cruiseCabinId: room.cruiseCabinId,
+      cabinCode: room.cabinCode,
+      slotId,
+      passengerIndexInRoom: paxIdx,
+      fieldName: 'fullName',
+      targetId: `${slotId}-name`,
+    }
+  }
+
+  const roomMatch = ROOM_FIELD_REGEX.exec(trimmed)
+  if (roomMatch) {
+    const roomIdx = Number(roomMatch[1])
+    const room = snapshot.rooms[roomIdx]
+    if (!room) return { kind: 'form_level' }
+    return {
+      kind: 'room',
+      cruiseCabinId: room.cruiseCabinId,
+      cabinCode: room.cabinCode,
+      roomIndex: roomIdx,
+    }
+  }
+
+  return { kind: 'form_level' }
 }

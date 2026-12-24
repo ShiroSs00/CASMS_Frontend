@@ -5,8 +5,9 @@ import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import {
   BOOKING_STATUS_LABELS,
   cancelCleanCoreBooking,
-  canCancelBookingUi,
-  computeEarliestHoldDeadlineMs,
+  computePaymentDeadlineMs,
+  evaluateCancelActionGuard,
+  getBookingHoldDeadlineMs,
   getCleanCoreBookingDetail,
   getCleanCoreBookingProvisioningStatus,
   listCleanCoreBookingEntitlements,
@@ -16,6 +17,14 @@ import {
   type BookingEntitlementView,
   type BookingProvisioningStatusView,
 } from '../api/clean-core-bookings-api'
+import {
+  evaluateBookerPassengerQrEligibility,
+  issuePassengerQr,
+  revokePassengerQr,
+  type QrIssueResponse,
+} from '../api/clean-core-passenger-api'
+import { LocalQrSvg } from '../components/LocalQrSvg'
+import { getCleanCoreCountryLabel } from '@/shared/lib/clean-core-countries'
 import { formatCountdownMs, formatDateTimeIct, formatLocalDateVn, formatOperationalStatusLabel, formatVnd } from '../lib/clean-core-format'
 import styles from './CleanCoreBooking.module.css'
 
@@ -46,6 +55,10 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
   const [cancelReason, setCancelReason] = useState('')
   const [cancelling, setCancelling] = useState(false)
   const [cancelError, setCancelError] = useState<string | null>(null)
+  const [passengerQrById, setPassengerQrById] = useState<Record<string, QrIssueResponse>>({})
+  const [qrBusyPassengerId, setQrBusyPassengerId] = useState<string | null>(null)
+  const [qrErrorByPassengerId, setQrErrorByPassengerId] = useState<Record<string, string>>({})
+  const [refreshError, setRefreshError] = useState<string | null>(null)
 
   const pollCountRef = useRef(0)
   const inFlightRef = useRef(false)
@@ -53,15 +66,26 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
   const requestKey = `${bookingId ?? ''}|${reloadTick}`
   const loading = Boolean(bookingId && isAuthenticated) && settledKey !== requestKey
 
-  const refreshBookingSilent = useCallback(async (signal?: AbortSignal) => {
+  const refreshBookingSilent = useCallback(async (signal?: AbortSignal, opts?: { background?: boolean }) => {
     if (!bookingId || inFlightRef.current) return
     inFlightRef.current = true
-    setCheckingPayment(true)
+    if (!opts?.background) setCheckingPayment(true)
     try {
       const data = await getCleanCoreBookingDetail({ bookingId, signal })
       if (signal?.aborted) return
-      setBooking(data)
+      setBooking(prev => {
+        if (prev && prev.bookingStatus !== 'CONFIRMED' && data.bookingStatus === 'CONFIRMED') {
+          listCleanCoreBookingEntitlements({ bookingId, signal })
+            .then(list => { if (!signal?.aborted) setEntitlements(list) })
+            .catch(() => {})
+          getCleanCoreBookingProvisioningStatus({ bookingId, signal })
+            .then(status => { if (!signal?.aborted) setProvisioning(status) })
+            .catch(() => {})
+        }
+        return data
+      })
       setError(null)
+      setRefreshError(null)
       setForbidden(false)
       setQrImgFailed(false)
       setNowMs(Date.now())
@@ -73,14 +97,15 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
           setForbidden(true)
           setError('Bạn không có quyền xem đơn đặt chỗ này.')
         } else {
-          setError(err.message)
+          // Keep existing booking & active QR mounted on transient poll failure
+          setRefreshError(err.message)
         }
       } else {
-        setError('Không thể tải chi tiết đơn đặt chỗ.')
+        setRefreshError('Không thể cập nhật trạng thái đơn lúc này. Thông tin hiện tại vẫn được giữ nguyên.')
       }
     } finally {
       inFlightRef.current = false
-      setCheckingPayment(false)
+      if (!opts?.background) setCheckingPayment(false)
     }
   }, [bookingId])
 
@@ -136,7 +161,8 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
   }, [bookingId, isAuthenticated, requestKey])
 
   // 1-second absolute clock ticker while pending payment
-  const deadlineMs = useMemo(() => (booking ? computeEarliestHoldDeadlineMs(booking) : null), [booking])
+  const paymentDeadlineMs = useMemo(() => (booking ? computePaymentDeadlineMs(booking) : null), [booking])
+  const holdDeadlineMs = useMemo(() => (booking ? getBookingHoldDeadlineMs(booking) : null), [booking])
   useEffect(() => {
     if (!booking || booking.bookingStatus !== 'PENDING_PAYMENT') return
     const interval = window.setInterval(() => {
@@ -158,7 +184,7 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
       timer = window.setTimeout(async () => {
         if (cancelled || document.hidden) return
         pollCountRef.current += 1
-        await refreshBookingSilent()
+        await refreshBookingSilent(undefined, { background: true })
         scheduleNext()
       }, delay)
     }
@@ -170,7 +196,7 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
           timer = null
         }
       } else if (!cancelled) {
-        void refreshBookingSilent().then(() => scheduleNext())
+        void refreshBookingSilent(undefined, { background: true }).then(() => scheduleNext())
       }
     }
 
@@ -183,18 +209,30 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
     }
   }, [booking?.bookingStatus, booking?.paymentStatus, refreshBookingSilent]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Trigger one readback when clock crosses hold deadline while server still says PENDING_PAYMENT
-  const expiredReadbackSentRef = useRef(false)
+  // Trigger ONE readback when clock crosses payment instruction deadline and ONE when crossing hold deadline
+  const payDeadlineReadbackKeyRef = useRef<string | null>(null)
+  const holdDeadlineReadbackKeyRef = useRef<string | null>(null)
   useEffect(() => {
-    if (!booking || booking.bookingStatus !== 'PENDING_PAYMENT' || deadlineMs === null) {
-      expiredReadbackSentRef.current = false
+    if (!booking || booking.bookingStatus !== 'PENDING_PAYMENT') {
+      payDeadlineReadbackKeyRef.current = null
+      holdDeadlineReadbackKeyRef.current = null
       return
     }
-    if (nowMs >= deadlineMs && !expiredReadbackSentRef.current) {
-      expiredReadbackSentRef.current = true
-      void refreshBookingSilent()
+    if (paymentDeadlineMs !== null && nowMs >= paymentDeadlineMs) {
+      const key = `${booking.id}|${booking.revision}|pay|${paymentDeadlineMs}`
+      if (payDeadlineReadbackKeyRef.current !== key) {
+        payDeadlineReadbackKeyRef.current = key
+        void refreshBookingSilent()
+      }
     }
-  }, [booking, deadlineMs, nowMs, refreshBookingSilent])
+    if (holdDeadlineMs !== null && nowMs >= holdDeadlineMs) {
+      const key = `${booking.id}|${booking.revision}|hold|${holdDeadlineMs}`
+      if (holdDeadlineReadbackKeyRef.current !== key) {
+        holdDeadlineReadbackKeyRef.current = key
+        void refreshBookingSilent()
+      }
+    }
+  }, [booking, holdDeadlineMs, nowMs, paymentDeadlineMs, refreshBookingSilent])
 
   if (!bookingId) return <Navigate to="/my-bookings" replace />
   if (!isAuthenticated) {
@@ -208,6 +246,44 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
       window.setTimeout(() => setCopiedField(prev => (prev === fieldKey ? null : prev)), 2500)
     } catch {
       // Clipboard API may be unavailable
+    }
+  }
+
+  async function handleIssueBookerPassengerQr(passengerId: string) {
+    if (!booking || qrBusyPassengerId) return
+    setQrBusyPassengerId(passengerId)
+    setQrErrorByPassengerId(prev => ({ ...prev, [passengerId]: '' }))
+    try {
+      const issued = await issuePassengerQr({ bookingId: booking.id, passengerId })
+      setPassengerQrById(prev => ({ ...prev, [passengerId]: issued }))
+    } catch (err) {
+      setQrErrorByPassengerId(prev => ({
+        ...prev,
+        [passengerId]: err instanceof CleanCoreApiError ? err.message : 'Chưa thể cấp mã lên tàu lúc này.',
+      }))
+    } finally {
+      setQrBusyPassengerId(null)
+    }
+  }
+
+  async function handleRevokeBookerPassengerQr(passengerId: string) {
+    if (!booking || qrBusyPassengerId) return
+    setQrBusyPassengerId(passengerId)
+    setQrErrorByPassengerId(prev => ({ ...prev, [passengerId]: '' }))
+    try {
+      await revokePassengerQr({ bookingId: booking.id, passengerId })
+      setPassengerQrById(prev => {
+        const next = { ...prev }
+        delete next[passengerId]
+        return next
+      })
+    } catch (err) {
+      setQrErrorByPassengerId(prev => ({
+        ...prev,
+        [passengerId]: err instanceof CleanCoreApiError ? err.message : 'Chưa thể thu hồi mã lên tàu lúc này.',
+      }))
+    } finally {
+      setQrBusyPassengerId(null)
     }
   }
 
@@ -227,8 +303,11 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
     } catch (err) {
       if (err instanceof CleanCoreApiError && err.status === 409) {
         setCancelError(err.message)
-        // Reload fresh booking detail immediately; never auto-increment revision
+        // Reload fresh booking detail immediately; NEVER auto-increment revision or auto-retry cancel
         await refreshBookingSilent()
+        if (err.code === 'HOLD_EXPIRED') {
+          setCancelOpen(false)
+        }
       } else {
         setCancelError(err instanceof CleanCoreApiError ? err.message : 'Không thể hủy đơn lúc này.')
       }
@@ -266,8 +345,11 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
   }
 
   const { mode: payMode, guard: payGuard, recoveryMessage } = resolvePaymentDisplayMode(booking, qrImgFailed, nowMs)
-  const canCancel = canCancelBookingUi(booking, nowMs)
-  const remainingMs = deadlineMs !== null ? Math.max(0, deadlineMs - nowMs) : null
+  const cancelGuard = evaluateCancelActionGuard(booking, nowMs)
+  const canCancel = cancelGuard.canCancel
+  const remainingPayMs = paymentDeadlineMs !== null ? Math.max(0, paymentDeadlineMs - nowMs) : null
+  const remainingHoldMs = holdDeadlineMs !== null ? Math.max(0, holdDeadlineMs - nowMs) : null
+  const remainingMs = remainingPayMs ?? remainingHoldMs
   const instruction = booking.paymentInstruction
 
   return (
@@ -294,6 +376,17 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
           Tàu: <strong>{booking.shipName}</strong> · Khởi hành: <strong className={styles.tabular}>{formatDateTimeIct(booking.departureAt)}</strong> → <strong className={styles.tabular}>{formatDateTimeIct(booking.returnAt)}</strong>
         </p>
       </header>
+
+      {refreshError && (
+        <Notice tone="warning" title="Tạm thời chưa đồng bộ được trạng thái mới nhất">
+          <div className={styles.actionRow} style={{ justifyContent: 'space-between' }}>
+            <span>{refreshError}</span>
+            <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => void refreshBookingSilent()}>
+              Kiểm tra lại
+            </Button>
+          </div>
+        </Notice>
+      )}
 
       {priceDiffNote && (
         <Notice tone="warning" title="Lưu ý chênh lệch số tiền khi tạo đơn">
@@ -344,8 +437,10 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
               <div style={{ display: 'grid', gap: 14 }}>
                 <div className={styles.actionRow}>
                   {remainingMs !== null && !payGuard.isExpiredByClock && (
-                    <span className={styles.countdownPill} aria-live="polite">
-                      Thời gian giữ chỗ còn lại: {formatCountdownMs(remainingMs)}
+                    <span className={styles.countdownPill}>
+                      {remainingPayMs !== null && holdDeadlineMs !== null && paymentDeadlineMs !== null && paymentDeadlineMs < holdDeadlineMs
+                        ? `Hiệu lực hướng dẫn thanh toán: ${formatCountdownMs(remainingPayMs)}`
+                        : `Thời gian giữ chỗ còn lại: ${formatCountdownMs(remainingMs)}`}
                     </span>
                   )}
                   {booking.holdExpiresAt && (
@@ -518,13 +613,71 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
                       <span className={styles.priceValue}>{formatVnd(room.roomPriceSnapshotVnd)}</span>
                     </div>
                     <ul className={styles.benefitList}>
-                      {roomPassengers.map(p => (
-                        <li key={p.id}>
-                          <strong>{p.fullName}</strong>
-                          {p.dateOfBirth ? ` · Sinh ngày ${formatLocalDateVn(p.dateOfBirth)}` : ''}
-                          {p.nationality ? ` · ${p.nationality}` : ''}
-                        </li>
-                      ))}
+                      {roomPassengers.map(p => {
+                        const bookerQr = evaluateBookerPassengerQrEligibility(booking, p)
+                        const issuedQr = passengerQrById[p.id] ?? null
+                        const qrErr = qrErrorByPassengerId[p.id] ?? ''
+                        const qrBusy = qrBusyPassengerId === p.id
+                        return (
+                          <li key={p.id}>
+                            <strong>{p.fullName}</strong>
+                            {p.dateOfBirth ? ` · Sinh ngày ${formatLocalDateVn(p.dateOfBirth)}` : ''}
+                            {p.nationality ? ` · Quốc tịch ${getCleanCoreCountryLabel(p.nationality)}` : ''}
+                            {booking.bookingStatus === 'CONFIRMED' && booking.paymentStatus === 'PAID' && (
+                              <div style={{ display: 'grid', gap: 8, marginTop: 6 }}>
+                                <div className={styles.mutedText}>
+                                  Vé lên tàu: {bookerQr.reason}
+                                </div>
+                                {bookerQr.canManageByBackend && bookerQr.canRenderScannableQr && (
+                                  <div className={styles.actionRow}>
+                                    <Button
+                                      type="button"
+                                      tone={issuedQr ? 'secondary' : 'primary'}
+                                      size="compact"
+                                      autoWidth
+                                      busy={qrBusy}
+                                      disabled={Boolean(qrBusyPassengerId)}
+                                      onClick={() => void handleIssueBookerPassengerQr(p.id)}
+                                    >
+                                      {issuedQr ? 'Cấp lại mã lên tàu' : 'Hiển thị mã lên tàu'}
+                                    </Button>
+                                    {issuedQr && (
+                                      <Button
+                                        type="button"
+                                        tone="text"
+                                        size="compact"
+                                        autoWidth
+                                        disabled={Boolean(qrBusyPassengerId)}
+                                        onClick={() => void handleRevokeBookerPassengerQr(p.id)}
+                                      >
+                                        Thu hồi mã
+                                      </Button>
+                                    )}
+                                  </div>
+                                )}
+                                {qrErr && (
+                                  <Notice tone="error" title="Không thể xử lý mã lên tàu">
+                                    {qrErr}
+                                  </Notice>
+                                )}
+                                {issuedQr && (
+                                  <div style={{ display: 'grid', gap: 6, justifyItems: 'start', paddingTop: 4 }}>
+                                    <LocalQrSvg
+                                      value={issuedQr.qrToken}
+                                      label={`Mã lên tàu của hành khách ${p.fullName}`}
+                                      sizePx={168}
+                                    />
+                                    <span className={styles.mutedText}>
+                                      Mã lên tàu riêng của hành khách (khác mã chuyển khoản ngân hàng)
+                                      {issuedQr.expiresAt ? ` · Hiệu lực đến ${formatDateTimeIct(issuedQr.expiresAt)}` : ''}.
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                          </li>
+                        )
+                      })}
                     </ul>
                   </div>
                 )
@@ -612,9 +765,14 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
           }}
         >
           <div style={{ display: 'grid', gap: 14 }}>
-            <Notice tone="warning" title="Phòng sẽ được giải phóng ngay sau khi hủy">
-              Đơn <strong>{booking.bookingCode}</strong> đang giữ {booking.rooms.length} phòng. Sau khi hủy, các phòng này sẽ được mở lại cho hành khách khác và bạn không thể khôi phục đơn đã hủy.
+            <Notice tone="warning" title="Lưu ý trước khi hủy giữ chỗ">
+              Đơn <strong>{booking.bookingCode}</strong> đang có {booking.rooms.length} phòng trong danh sách giữ chỗ. Sau khi xác nhận hủy, bạn không thể khôi phục đơn đã hủy.
             </Notice>
+            {cancelGuard.hasPaymentException && (
+              <Notice tone="error" title="Giao dịch đang trong diện đối soát">
+                Đơn này đang có ghi nhận thanh toán cần đối soát. Nếu bạn đã chuyển khoản, hãy liên hệ bộ phận hỗ trợ trước khi hủy để đảm bảo quyền lợi đối soát.
+              </Notice>
+            )}
             {cancelError && (
               <Notice tone="error" title="Không thể hủy đơn">
                 {cancelError}

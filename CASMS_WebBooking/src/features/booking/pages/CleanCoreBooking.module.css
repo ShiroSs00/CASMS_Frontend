@@ -750,3 +750,19 @@
     gap: var(--space-3, 12px);
   }
 }
+
+.mobileInlineNotice {
+  display: none;
+}
+
+@media (max-width: 720px) {
+  :global(body:has([data-mobile-sticky-bar="true"])) {
+    padding-bottom: 88px;
+  }
+
+  .mobileInlineNotice {
+    display: grid;
+    gap: var(--space-2, 8px);
+    margin-bottom: var(--space-4, 16px);
+  }
+}

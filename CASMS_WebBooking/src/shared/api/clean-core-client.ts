@@ -271,7 +271,7 @@ export async function cleanCoreRequest<T>(options: CleanCoreRequestOptions<T>): 
       })
     }
     throw new CleanCoreApiError({
-      message: 'Không thể kết nối tới máy chủ Clean Core. Vui lòng kiểm tra kết nối mạng.',
+      message: 'Không thể kết nối tới máy chủ. Vui lòng kiểm tra kết nối mạng và thử lại.',
       status: 0,
       kind: 'network',
       code: 'NETWORK_ERROR',

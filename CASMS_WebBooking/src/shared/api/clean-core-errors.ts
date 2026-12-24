@@ -31,6 +31,7 @@ export class CleanCoreApiError extends Error {
   readonly status: number
   readonly kind: CleanCoreErrorKind
   readonly code?: string
+  readonly field?: string
   readonly issues?: readonly CleanCoreStructuredIssue[]
   readonly retryableRead: boolean
 
@@ -39,6 +40,7 @@ export class CleanCoreApiError extends Error {
     status: number
     kind: CleanCoreErrorKind
     code?: string
+    field?: string
     issues?: readonly CleanCoreStructuredIssue[]
     retryableRead?: boolean
   }) {
@@ -47,6 +49,7 @@ export class CleanCoreApiError extends Error {
     this.status = params.status
     this.kind = params.kind
     this.code = params.code
+    this.field = params.field
     this.issues = params.issues
     this.retryableRead = params.retryableRead ?? false
   }
@@ -72,6 +75,36 @@ function extractSafeIssues(raw: unknown): readonly CleanCoreStructuredIssue[] | 
 }
 
 export function mapCleanCoreHttpMessage(status: number, context: CleanCoreErrorContext, code?: string): string {
+  // Explicit BE BookingRuleViolation / P04 error codes (never echo raw server strings)
+  switch (code) {
+    case 'PASSENGER_INVALID':
+      return 'Thông tin hành khách hoặc email liên hệ chưa hợp lệ. Vui lòng kiểm tra mục được đánh dấu.'
+    case 'BOOKING_ROOMS_INVALID':
+      return 'Danh sách phòng đã chọn chưa hợp lệ (phòng trống, trùng hoặc chưa phân bổ). Vui lòng quay lại kiểm tra phân bổ phòng.'
+    case 'ROOM_OCCUPANCY_INVALID':
+      return 'Số hành khách phân bổ cho phòng không nằm trong giới hạn cho phép của loại phòng. Dữ liệu đã nhập vẫn được giữ nguyên.'
+    case 'CABIN_UNAVAILABLE':
+      return 'Một hoặc nhiều phòng bạn chọn vừa hết chỗ. Hệ thống sẽ cập nhật phòng còn trống và giữ lại thông tin hành khách đã nhập.'
+    case 'CRUISE_CAPACITY_EXCEEDED':
+      return 'Số lượng hành khách vượt quá sức chứa còn lại của chuyến. Vui lòng điều chỉnh số khách hoặc chọn chuyến khác.'
+    case 'OFFERING_CAPACITY_EXCEEDED':
+      return 'Gói dịch vụ đã chọn hiện không đủ sức chứa cho số lượng hành khách này. Vui lòng xem gói khác hoặc điều chỉnh số khách.'
+    case 'SALE_UNAVAILABLE':
+      return 'Chuyến du thuyền này hiện đã ngừng nhận đặt chỗ mới. Vui lòng quay lại danh sách chuyến.'
+    case 'IDEMPOTENCY_CONFLICT':
+      return 'Yêu cầu đặt chỗ trước đó có thông tin khác với lần gửi này. Vui lòng kiểm tra mục Đơn tôi đặt trước khi tạo yêu cầu mới.'
+    case 'HOLD_EXPIRED':
+      return 'Thời hạn giữ chỗ của đơn đã kết thúc. Hệ thống đang cập nhật trạng thái mới nhất của đơn.'
+    case 'STALE_REVISION':
+      return 'Đơn đặt chỗ vừa được cập nhật ở nơi khác. Hệ thống đã tải lại thông tin mới nhất, vui lòng kiểm tra lại trước khi thao tác.'
+    case 'QR_UNAVAILABLE':
+      return 'Mã QR hành khách hiện không còn khả dụng cho chuyến hoặc hành khách này. Hệ thống sẽ tải lại trạng thái mới nhất.'
+    case 'PAYMENT_UNAVAILABLE':
+      return 'Hệ thống thanh toán hiện tạm gián đoạn nên chưa thể tạo đơn giữ chỗ mới. Lựa chọn và giá tham khảo của bạn vẫn được giữ nguyên, vui lòng thử lại sau.'
+    default:
+      break
+  }
+
   if (context === 'login' && status === 401) {
     return 'Tên đăng nhập hoặc mật khẩu không đúng, hoặc tài khoản chưa được kích hoạt.'
   }
@@ -131,6 +164,7 @@ export function parseCleanCoreHttpError(
   context: CleanCoreErrorContext = 'default',
 ): CleanCoreApiError {
   let code: string | undefined
+  let field: string | undefined
   let issues: readonly CleanCoreStructuredIssue[] | undefined
   const isJson = Boolean(contentType && contentType.toLowerCase().includes('application/json'))
 
@@ -140,6 +174,9 @@ export function parseCleanCoreHttpError(
       if (isRecord(parsed)) {
         if (typeof parsed.code === 'string' && parsed.code.trim()) {
           code = parsed.code.trim()
+        }
+        if (typeof parsed.field === 'string' && parsed.field.trim()) {
+          field = parsed.field.trim()
         }
         issues = extractSafeIssues(parsed.issues)
       }
@@ -153,6 +190,7 @@ export function parseCleanCoreHttpError(
     status,
     kind: 'http',
     code,
+    field,
     issues,
     retryableRead: status === 503 || status >= 500,
   })

@@ -253,52 +253,95 @@ export function isSafePaymentQrUrl(raw: string | null | undefined): boolean {
 }
 
 /**
- * Computes the earliest valid hold/instruction deadline in epoch milliseconds.
- * Fail-closed: returns null if no deadline exists OR if any provided deadline field is malformed.
+ * Strictly reads booking hold deadline (holdExpiresAt) ONLY. Used for CANCEL eligibility and hold expiry checks.
+ * Fail-closed: returns null when missing or malformed.
  */
-export function computeEarliestHoldDeadlineMs(booking: Pick<BookingDetail, 'holdExpiresAt' | 'paymentInstruction'>): number | null {
-  const candidates: number[] = []
-  if (booking.holdExpiresAt !== null && booking.holdExpiresAt !== undefined && booking.holdExpiresAt !== '') {
-    const ms = parseStrictDeadlineMs(booking.holdExpiresAt)
-    if (ms === null) return null
-    candidates.push(ms)
+export function getBookingHoldDeadlineMs(booking: Pick<BookingDetail, 'holdExpiresAt'>): number | null {
+  return parseStrictDeadlineMs(booking.holdExpiresAt)
+}
+
+/**
+ * Strictly reads payment instruction deadline (paymentInstruction.expiresAt) ONLY.
+ * Fail-closed: returns null when instruction or expiresAt is missing or malformed.
+ */
+export function getPaymentInstructionDeadlineMs(
+  booking: Pick<BookingDetail, 'paymentInstruction'>,
+): number | null {
+  return parseStrictDeadlineMs(booking.paymentInstruction?.expiresAt)
+}
+
+/**
+ * Computes the effective payment deadline as min(holdExpiresAt, paymentInstruction.expiresAt).
+ * Requires BOTH timestamps to be present and strictly valid; returns null if either is missing or malformed.
+ */
+export function computePaymentDeadlineMs(
+  booking: Pick<BookingDetail, 'holdExpiresAt' | 'paymentInstruction'>,
+): number | null {
+  const holdMs = getBookingHoldDeadlineMs(booking)
+  const piMs = getPaymentInstructionDeadlineMs(booking)
+  if (holdMs === null || piMs === null) return null
+  return Math.min(holdMs, piMs)
+}
+
+/**
+ * Computes the earliest valid deadline for the booking.
+ * - When paymentInstruction is present: requires both holdExpiresAt and paymentInstruction.expiresAt to be valid.
+ * - When paymentInstruction is null: falls back to strictly valid holdExpiresAt.
+ * Fail-closed: returns null if any required/present deadline is missing or malformed.
+ */
+export function computeEarliestHoldDeadlineMs(
+  booking: Pick<BookingDetail, 'holdExpiresAt' | 'paymentInstruction'>,
+): number | null {
+  if (booking.paymentInstruction) {
+    return computePaymentDeadlineMs(booking)
   }
-  const piExpiresAt = booking.paymentInstruction?.expiresAt
-  if (piExpiresAt !== null && piExpiresAt !== undefined && piExpiresAt !== '') {
-    const ms = parseStrictDeadlineMs(piExpiresAt)
-    if (ms === null) return null
-    candidates.push(ms)
-  }
-  if (candidates.length === 0) return null
-  return Math.min(...candidates)
+  return getBookingHoldDeadlineMs(booking)
+}
+
+export function isContradictoryBookingPaymentState(
+  booking: Pick<BookingDetail, 'bookingStatus' | 'paymentStatus'>,
+): boolean {
+  return booking.bookingStatus === 'PENDING_PAYMENT' && booking.paymentStatus === 'PAID'
 }
 
 export type PaymentActionGuard = {
   canPay: boolean
   isExpiredByClock: boolean
   isQrUrlTrusted: boolean
+  isContradictoryState: boolean
   blockReason: string | null
 }
 
 /**
  * Evaluates whether payment transfer instructions may be actively shown.
- * Fail-closed on missing/malformed deadlines, invalid/zero/unsafe/mismatched amounts, or non-VND currency.
+ * Fail-closed on missing/malformed deadlines, invalid/zero/unsafe/mismatched amounts, non-VND currency, or contradictory status.
  * Never infers EXPIRED or PAID on client side; shows "checking hold deadline" when clock passes deadline while server still says PENDING_PAYMENT.
  */
 export function evaluatePaymentActionGuard(booking: BookingDetail, nowMs: number = Date.now()): PaymentActionGuard {
-  const deadlineMs = computeEarliestHoldDeadlineMs(booking)
-  const isExpiredByClock = deadlineMs !== null && nowMs >= deadlineMs
+  const paymentDeadlineMs = computePaymentDeadlineMs(booking)
+  const isExpiredByClock = paymentDeadlineMs !== null && nowMs >= paymentDeadlineMs
   const instruction = booking.paymentInstruction
   const isQrUrlTrusted = isSafePaymentQrUrl(instruction?.qrUrl)
+  const isContradictoryState = isContradictoryBookingPaymentState(booking)
 
+  if (isContradictoryState) {
+    return {
+      canPay: false,
+      isExpiredByClock: false,
+      isQrUrlTrusted,
+      isContradictoryState: true,
+      blockReason: 'Trạng thái đơn và trạng thái thanh toán chưa đồng bộ. Đã tạm khóa thao tác, vui lòng tải lại thông tin mới nhất.',
+    }
+  }
   if (booking.bookingStatus !== 'PENDING_PAYMENT' || booking.paymentStatus !== 'UNPAID') {
-    return { canPay: false, isExpiredByClock, isQrUrlTrusted, blockReason: null }
+    return { canPay: false, isExpiredByClock, isQrUrlTrusted, isContradictoryState: false, blockReason: null }
   }
   if (!booking.allowedActions.includes('PAY')) {
     return {
       canPay: false,
       isExpiredByClock,
       isQrUrlTrusted,
+      isContradictoryState: false,
       blockReason: 'Đơn đặt chỗ hiện chưa cho phép thanh toán. Vui lòng tải lại trạng thái mới nhất.',
     }
   }
@@ -307,6 +350,7 @@ export function evaluatePaymentActionGuard(booking: BookingDetail, nowMs: number
       canPay: false,
       isExpiredByClock,
       isQrUrlTrusted,
+      isContradictoryState: false,
       blockReason: 'Hướng dẫn chuyển khoản hiện không còn hiệu lực. Vui lòng tải lại để cập nhật.',
     }
   }
@@ -315,6 +359,7 @@ export function evaluatePaymentActionGuard(booking: BookingDetail, nowMs: number
       canPay: false,
       isExpiredByClock: false,
       isQrUrlTrusted,
+      isContradictoryState: false,
       blockReason: 'Đơn vị tiền tệ của hướng dẫn thanh toán không hợp lệ. Đã tạm ẩn hướng dẫn chuyển khoản, vui lòng tải lại thông tin.',
     }
   }
@@ -323,6 +368,7 @@ export function evaluatePaymentActionGuard(booking: BookingDetail, nowMs: number
       canPay: false,
       isExpiredByClock: false,
       isQrUrlTrusted,
+      isContradictoryState: false,
       blockReason: 'Số tiền thanh toán không hợp lệ hoặc chưa đầy đủ. Đã tạm ẩn hướng dẫn chuyển khoản, vui lòng tải lại thông tin.',
     }
   }
@@ -331,16 +377,16 @@ export function evaluatePaymentActionGuard(booking: BookingDetail, nowMs: number
       canPay: false,
       isExpiredByClock: false,
       isQrUrlTrusted,
+      isContradictoryState: false,
       blockReason: 'Số tiền chuyển khoản và tổng tiền đơn hàng chưa khớp. Đã tạm khóa hướng dẫn, vui lòng tải lại.',
     }
   }
-  const holdDeadlineMs = parseStrictDeadlineMs(booking.holdExpiresAt)
-  const instructionDeadlineMs = parseStrictDeadlineMs(instruction.expiresAt)
-  if (holdDeadlineMs === null || instructionDeadlineMs === null || deadlineMs === null) {
+  if (paymentDeadlineMs === null) {
     return {
       canPay: false,
       isExpiredByClock: false,
       isQrUrlTrusted,
+      isContradictoryState: false,
       blockReason: 'Không xác định được thời hạn thanh toán hợp lệ. Đã tạm ẩn hướng dẫn chuyển khoản, vui lòng tải lại thông tin.',
     }
   }
@@ -349,10 +395,11 @@ export function evaluatePaymentActionGuard(booking: BookingDetail, nowMs: number
       canPay: false,
       isExpiredByClock: true,
       isQrUrlTrusted,
+      isContradictoryState: false,
       blockReason: 'Đang kiểm tra thời hạn giữ chỗ. Hướng dẫn chuyển khoản đã tạm ẩn để tránh chuyển khoản quá hạn.',
     }
   }
-  return { canPay: true, isExpiredByClock: false, isQrUrlTrusted, blockReason: null }
+  return { canPay: true, isExpiredByClock: false, isQrUrlTrusted, isContradictoryState: false, blockReason: null }
 }
 
 export type PaymentDisplayMode =
@@ -402,13 +449,92 @@ export function resolvePaymentDisplayMode(
       'Hiện chưa thể hiển thị đầy đủ thông tin chuyển khoản. Vui lòng tải lại hướng dẫn thanh toán hoặc liên hệ bộ phận hỗ trợ.',
   }
 }
+
+export type CancelActionGuard = {
+  canCancel: boolean
+  isHoldExpiredByClock: boolean
+  isContradictoryState: boolean
+  hasPaymentException: boolean
+  needsReload: boolean
+  blockReason: string | null
+}
+
+/**
+ * Evaluates whether a booking may be cancelled in UI based ONLY on bookingStatus, BE CANCEL action,
+ * and valid booking holdExpiresAt (NEVER uses paymentInstruction.expiresAt as cancel deadline).
+ * Mirrors BE BookingPaymentService.cancelBooking:
+ * - Locks when holdExpiresAt is missing/malformed or expired.
+ * - Locks contradictory PAID + PENDING_PAYMENT state and triggers reload.
+ * - Allows CANCEL on PENDING_PAYMENT + EXCEPTION when BE grants CANCEL & holdExpiresAt is valid,
+ *   while flagging hasPaymentException for explicit reconciliation notice.
+ */
+export function evaluateCancelActionGuard(booking: BookingDetail, nowMs: number = Date.now()): CancelActionGuard {
+  const isContradictoryState = isContradictoryBookingPaymentState(booking)
+  const hasPaymentException = booking.paymentStatus === 'EXCEPTION' || booking.paymentStatus === 'REFUND_REQUIRED'
+
+  if (isContradictoryState) {
+    return {
+      canCancel: false,
+      isHoldExpiredByClock: false,
+      isContradictoryState: true,
+      hasPaymentException,
+      needsReload: true,
+      blockReason: 'Trạng thái đơn và trạng thái thanh toán chưa đồng bộ. Đã tạm khóa hủy đơn, vui lòng tải lại.',
+    }
+  }
+  if (booking.bookingStatus !== 'PENDING_PAYMENT') {
+    return {
+      canCancel: false,
+      isHoldExpiredByClock: false,
+      isContradictoryState: false,
+      hasPaymentException,
+      needsReload: false,
+      blockReason: null,
+    }
+  }
+  if (!booking.allowedActions.includes('CANCEL')) {
+    return {
+      canCancel: false,
+      isHoldExpiredByClock: false,
+      isContradictoryState: false,
+      hasPaymentException,
+      needsReload: false,
+      blockReason: 'Đơn đặt chỗ hiện không còn quyền hủy giữ chỗ.',
+    }
+  }
+  const holdDeadlineMs = getBookingHoldDeadlineMs(booking)
+  if (holdDeadlineMs === null) {
+    return {
+      canCancel: false,
+      isHoldExpiredByClock: false,
+      isContradictoryState: false,
+      hasPaymentException,
+      needsReload: true,
+      blockReason: 'Không xác định được hạn giữ phòng hợp lệ. Đã tạm khóa hủy đơn, vui lòng tải lại thông tin.',
+    }
+  }
+  if (nowMs >= holdDeadlineMs) {
+    return {
+      canCancel: false,
+      isHoldExpiredByClock: true,
+      isContradictoryState: false,
+      hasPaymentException,
+      needsReload: true,
+      blockReason: 'Đã đến hạn giữ phòng. Hệ thống đang kiểm tra trạng thái mới nhất từ máy chủ.',
+    }
+  }
+  return {
+    canCancel: true,
+    isHoldExpiredByClock: false,
+    isContradictoryState: false,
+    hasPaymentException,
+    needsReload: false,
+    blockReason: null,
+  }
+}
+
 export function canCancelBookingUi(booking: BookingDetail, nowMs: number = Date.now()): boolean {
-  if (booking.bookingStatus !== 'PENDING_PAYMENT') return false
-  if (booking.paymentStatus !== 'UNPAID') return false
-  if (!booking.allowedActions.includes('CANCEL')) return false
-  const deadlineMs = computeEarliestHoldDeadlineMs(booking)
-  if (deadlineMs !== null && nowMs >= deadlineMs) return false
-  return true
+  return evaluateCancelActionGuard(booking, nowMs).canCancel
 }
 
 export function decodeBookingDetail(raw: unknown): BookingDetail {

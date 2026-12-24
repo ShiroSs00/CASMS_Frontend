@@ -117,6 +117,7 @@ export function CleanCorePublicCruisesPage({
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [reloadTick, setReloadTick] = useState(0)
+  const [filterResetTick, setFilterResetTick] = useState(0)
   const requestSeqRef = useRef(0)
 
   // Debounce text search input
@@ -330,6 +331,7 @@ export function CleanCorePublicCruisesPage({
   }
 
   function clearAllFilters() {
+    setFilterResetTick(t => t + 1)
     const empty: FilterState = {
       q: '',
       originPortCode: '',
@@ -470,6 +472,7 @@ export function CleanCorePublicCruisesPage({
 
           <Field htmlFor="cc-filter-from" label="Khởi hành từ ngày (dd/MM/yyyy)" error={filterErrors.departureRange}>
             <CleanCoreDateInput
+              key={`cc-from-${filterResetTick}`}
               id="cc-filter-from"
               value={draft.departureFrom}
               onChangeIso={nextIso => setDraft(d => ({ ...d, departureFrom: nextIso.startsWith('PARTIAL:') || nextIso.startsWith('INVALID:') ? '' : nextIso }))}
@@ -535,17 +538,18 @@ export function CleanCorePublicCruisesPage({
               <div className={styles.filterAdvancedRow}>
                 <Field htmlFor="cc-filter-to" label="Khởi hành đến ngày (dd/MM/yyyy)">
                   <CleanCoreDateInput
+                    key={`cc-to-${filterResetTick}`}
                     id="cc-filter-to"
                     value={draft.departureTo}
                     onChangeIso={nextIso => setDraft(d => ({ ...d, departureTo: nextIso.startsWith('PARTIAL:') || nextIso.startsWith('INVALID:') ? '' : nextIso }))}
                   />
                 </Field>
 
-                <Field htmlFor="cc-filter-dest" label="Mã điểm đến (nếu có)">
+                <Field htmlFor="cc-filter-dest" label="Mã cảng điểm đến (nếu có)">
                   <input
                     id="cc-filter-dest"
                     type="text"
-                    placeholder="Ví dụ: F1-HL-CV"
+                    placeholder="Ví dụ: VNHLG"
                     value={draft.destinationPortCode}
                     onChange={e => setDraft(d => ({ ...d, destinationPortCode: e.target.value }))}
                   />

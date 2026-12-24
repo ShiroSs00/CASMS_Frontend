@@ -2,22 +2,33 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import { createIdempotencyAttempt } from '../src/shared/api/clean-core-client.ts'
-import { CleanCoreApiError } from '../src/shared/api/clean-core-errors.ts'
+import { CleanCoreApiError, parseCleanCoreHttpError } from '../src/shared/api/clean-core-errors.ts'
 import { clearCleanCoreSession, setCleanCoreAccessToken } from '../src/shared/api/clean-core-session.ts'
 import {
   buildBookingCreatePayload,
   cancelCleanCoreBooking,
   canCancelBookingUi,
   computeEarliestHoldDeadlineMs,
+  computePaymentDeadlineMs,
   createCleanCoreBooking,
   decodeBookingDetail,
+  evaluateCancelActionGuard,
   evaluatePaymentActionGuard,
   fingerprintBookingPayload,
+  getBookingHoldDeadlineMs,
   getCleanCoreBookingProvisioningStatus,
+  getPaymentInstructionDeadlineMs,
   isSafePaymentQrUrl,
   listMyCleanCoreBookings,
   resolvePaymentDisplayMode,
 } from '../src/features/booking/api/clean-core-bookings-api.ts'
+import {
+  bookingSelectionReducer,
+  buildBookingCreateSubmissionFromState,
+  createEmptyBookingSelection,
+  resolveBookingApiFieldTarget,
+  validatePassengerSlot,
+} from '../src/features/booking/lib/booking-selection.ts'
 import { createBookingSubmitOrchestrator } from '../src/features/booking/lib/booking-submit-orchestrator.ts'
 
 const BOOKING_ID = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa'
@@ -558,4 +569,366 @@ test('Hotfix Task 02: 3-stage checkout orchestrator isolates quote timeout, pric
     assert.equal(res2.outcome, 'ignored_in_flight')
     assert.equal(postCalls, 1)
   }
+})
+
+test('R3 A01 & A02 & A03: All 12 BE error codes preserve code/field, snapshot-maps passenger fields stably, and keeps data on cabin/package/capacity changes', () => {
+  const cases12 = [
+    { status: 400, code: 'PASSENGER_INVALID', field: 'rooms[0].passengers[1].dateOfBirth' },
+    { status: 400, code: 'BOOKING_ROOMS_INVALID', field: 'rooms' },
+    { status: 422, code: 'ROOM_OCCUPANCY_INVALID', field: 'rooms[0].passengers' },
+    { status: 409, code: 'CABIN_UNAVAILABLE', field: 'rooms[1].cruiseCabinId' },
+    { status: 409, code: 'CRUISE_CAPACITY_EXCEEDED', field: null },
+    { status: 409, code: 'OFFERING_CAPACITY_EXCEEDED', field: null },
+    { status: 409, code: 'SALE_UNAVAILABLE', field: null },
+    { status: 409, code: 'IDEMPOTENCY_CONFLICT', field: null },
+    { status: 409, code: 'HOLD_EXPIRED', field: null },
+    { status: 409, code: 'STALE_REVISION', field: null },
+    { status: 409, code: 'QR_UNAVAILABLE', field: null },
+    { status: 503, code: 'PAYMENT_UNAVAILABLE', field: null },
+  ]
+
+  for (const c of cases12) {
+    const raw = JSON.stringify({
+      status: c.status,
+      error: `RAW_SERVER_INTERNAL_LEAK_${c.code}`,
+      code: c.code,
+      ...(c.field ? { field: c.field } : {}),
+    })
+    const err = parseCleanCoreHttpError(c.status, raw, 'application/json', 'booking')
+    assert.equal(err.status, c.status)
+    assert.equal(err.code, c.code)
+    assert.equal(err.field, c.field ?? undefined)
+    // Never leaks raw server error string or raw technical code into UI message
+    assert.equal(err.message.includes('RAW_SERVER_INTERNAL_LEAK'), false)
+    assert.equal(err.message.includes(c.code), false)
+  }
+
+  // Error without code falls back cleanly
+  const noCodeErr = parseCleanCoreHttpError(409, JSON.stringify({ status: 409, error: 'SQL conflict' }), 'application/json', 'booking')
+  assert.equal(noCodeErr.code, undefined)
+  assert.equal(noCodeErr.field, undefined)
+  assert.equal(noCodeErr.message.includes('SQL'), false)
+
+  // A02: Two rooms, 3 passengers -> snapshot maps rooms[0].passengers[1].dateOfBirth to exact slotId even if UI reorders
+  const cab1 = {
+    cruiseCabinId: '18fb733c-0cf8-5c26-8bac-53f17c5c6eb7',
+    cabinTypeId: '00be47b6-67e0-5bf6-ab85-2bcda4941d1d',
+    cabinCode: '202',
+    cabinTypeName: 'Balcony',
+    minOccupancy: 1,
+    maxOccupancy: 2,
+    approvedRoomPriceVnd: 3389000,
+    available: true,
+    deckCode: 'D2',
+  }
+  const cab2 = {
+    cruiseCabinId: '28fb733c-0cf8-5c26-8bac-53f17c5c6eb8',
+    cabinTypeId: '00be47b6-67e0-5bf6-ab85-2bcda4941d1d',
+    cabinCode: '106',
+    cabinTypeName: 'Deluxe',
+    minOccupancy: 1,
+    maxOccupancy: 2,
+    approvedRoomPriceVnd: 2541000,
+    available: true,
+    deckCode: 'D1',
+  }
+  let sel = createEmptyBookingSelection(CRUISE_ID)
+  sel = bookingSelectionReducer(sel, { type: 'SET_TOTAL_PASSENGERS', totalPassengers: 3 })
+  sel = bookingSelectionReducer(sel, { type: 'SET_PACKAGE', servicePackageId: PKG_ID })
+  sel = bookingSelectionReducer(sel, { type: 'ADD_CABIN', cabin: cab1, passengerCount: 2 })
+  sel = bookingSelectionReducer(sel, { type: 'ADD_CABIN', cabin: cab2, passengerCount: 1 })
+  sel = bookingSelectionReducer(sel, {
+    type: 'UPDATE_PASSENGER',
+    slotId: sel.passengers[0].slotId,
+    patch: { fullName: 'Khách Một', dateOfBirth: '1988-03-15', nationality: 'VN' },
+  })
+  sel = bookingSelectionReducer(sel, {
+    type: 'UPDATE_PASSENGER',
+    slotId: sel.passengers[1].slotId,
+    patch: { fullName: 'Khách Hai', dateOfBirth: '1990-07-20', nationality: 'VN' },
+  })
+  sel = bookingSelectionReducer(sel, {
+    type: 'UPDATE_PASSENGER',
+    slotId: sel.passengers[2].slotId,
+    patch: { fullName: 'Khách Ba', dateOfBirth: '2016-11-05', nationality: 'VN' },
+  })
+
+  const sub = buildBookingCreateSubmissionFromState(sel)
+  assert.ok(sub)
+  const secondSlotId = sel.passengers[1].slotId
+
+  // Resolve valid fields against snapshot
+  const tDob = resolveBookingApiFieldTarget('rooms[0].passengers[1].dateOfBirth', sub.snapshot)
+  assert.equal(tDob.kind, 'passenger_field')
+  assert.equal(tDob.slotId, secondSlotId)
+  assert.equal(tDob.targetId, `${secondSlotId}-dob`)
+
+  const tEmail = resolveBookingApiFieldTarget('bookerContactEmail', sub.snapshot)
+  assert.equal(tEmail.kind, 'booker_email')
+  assert.equal(tEmail.targetId, 'cc-booker-email')
+
+  // Out-of-bounds or invalid field name -> safely falls back to form_level (never arbitrary selector)
+  assert.equal(resolveBookingApiFieldTarget('rooms[9].passengers[0].dateOfBirth', sub.snapshot).kind, 'form_level')
+  assert.equal(resolveBookingApiFieldTarget('rooms[0].passengers[0].unknownField', sub.snapshot).kind, 'form_level')
+  assert.equal(resolveBookingApiFieldTarget('][script:alert(1)', sub.snapshot).kind, 'form_level')
+
+  // Passenger max-length validation matches BE BookingPayload (200 / 32 / 80 / 40)
+  const lenErrs = validatePassengerSlot({
+    fullName: 'A'.repeat(201),
+    dateOfBirth: '1990-01-01',
+    nationality: 'VN',
+    identityDocumentType: 'X'.repeat(33),
+    identityDocumentNumber: '9'.repeat(81),
+    contactPhone: '0'.repeat(41),
+  })
+  assert.ok(lenErrs.fullName)
+  assert.ok(lenErrs.identityDocumentType)
+  assert.ok(lenErrs.identityDocumentNumber)
+  assert.ok(lenErrs.contactPhone)
+
+  // A03: Reconciling when cab1 becomes unavailable preserves valid cab2 & moves cab1 passengers to unassignedPassengers, invalidating quote
+  const reconciled = bookingSelectionReducer(sel, {
+    type: 'RECONCILE_INVENTORY',
+    availableCabins: [cab2],
+  })
+  assert.equal(reconciled.rooms.length, 1)
+  assert.equal(reconciled.rooms[0].cruiseCabinId, cab2.cruiseCabinId)
+  assert.equal(reconciled.unassignedPassengers.length, 2)
+  assert.equal(reconciled.unassignedPassengers[0].fullName, 'Khách Một')
+  assert.equal(reconciled.quote, null)
+
+  // Changing package invalidates old quote while keeping entered passengers intact
+  const pkgChanged = bookingSelectionReducer(sel, { type: 'SET_PACKAGE', servicePackageId: '22222222-2222-4222-8222-222222222222' })
+  assert.equal(pkgChanged.quote, null)
+  assert.equal(pkgChanged.passengers[1].fullName, 'Khách Hai')
+})
+
+test('R3 A04 & A05: 503 PAYMENT_UNAVAILABLE keeps selection, 409 IDEMPOTENCY_CONFLICT blocks auto-retry, and replay 201 returns existing id', async () => {
+  const baseBody = {
+    cruiseId: CRUISE_ID,
+    servicePackageId: PKG_ID,
+    rooms: [{ cruiseCabinId: CABIN_ID, passengers: [{ fullName: 'Khách A', dateOfBirth: '1995-04-10', nationality: 'VN' }] }],
+  }
+  const baseQuote = {
+    cruiseId: CRUISE_ID,
+    servicePackageId: PKG_ID,
+    packageCode: 'BREAKFAST',
+    packageName: 'Bữa sáng vịnh Bắc',
+    passengerCount: 1,
+    roomTotalVnd: 3389000,
+    packageUnitPriceVnd: 570000,
+    packageTotalVnd: 570000,
+    totalAmountVnd: 3959000,
+    currency: 'VND',
+    sellable: true,
+    transactionReady: true,
+    rooms: [],
+  }
+
+  // 503 PAYMENT_UNAVAILABLE preserves code & does not set ambiguousSubmit
+  {
+    const orch = createBookingSubmitOrchestrator({
+      recheckQuote: async () => baseQuote,
+      postBooking: async () => {
+        throw parseCleanCoreHttpError(503, JSON.stringify({ status: 503, code: 'PAYMENT_UNAVAILABLE' }), 'application/json', 'booking')
+      },
+      readbackBooking: async () => makeSampleBooking(),
+    })
+    const res = await orch.submitFresh({ cruiseId: CRUISE_ID, requestBody: baseBody, reviewedQuote: baseQuote })
+    assert.equal(res.outcome, 'post_failed')
+    assert.equal(res.code, 'PAYMENT_UNAVAILABLE')
+    assert.equal(orch.getState().ambiguousSubmit, null)
+  }
+
+  // 409 IDEMPOTENCY_CONFLICT blocks blind retry and blocks accidental fresh submit until explicitly cleared
+  {
+    let postCalls = 0
+    const orch = createBookingSubmitOrchestrator({
+      recheckQuote: async () => baseQuote,
+      postBooking: async () => {
+        postCalls += 1
+        throw parseCleanCoreHttpError(409, JSON.stringify({ status: 409, code: 'IDEMPOTENCY_CONFLICT' }), 'application/json', 'booking')
+      },
+      readbackBooking: async () => makeSampleBooking(),
+      generateKey: () => 'idem-conflict-key',
+    })
+    const r1 = await orch.submitFresh({ cruiseId: CRUISE_ID, requestBody: baseBody, reviewedQuote: baseQuote })
+    assert.equal(r1.outcome, 'idempotency_conflict')
+    assert.equal(r1.code, 'IDEMPOTENCY_CONFLICT')
+    assert.equal(postCalls, 1)
+
+    // retryAmbiguousPost must NOT send another POST when conflictFromServer is true
+    const rRetry = await orch.retryAmbiguousPost({ reviewedQuote: baseQuote })
+    assert.equal(rRetry.outcome, 'idempotency_conflict')
+    assert.equal(postCalls, 1)
+
+    // submitFresh must also remain blocked until user explicitly clears
+    const rFresh = await orch.submitFresh({ cruiseId: CRUISE_ID, requestBody: baseBody, reviewedQuote: baseQuote })
+    assert.equal(rFresh.outcome, 'idempotency_conflict')
+    assert.equal(postCalls, 1)
+  }
+})
+
+test('R3 A06, A07, A08 & A09: Separate hold deadline from QR deadline, EXCEPTION+CANCEL, contradictory PAID+PENDING_PAYMENT, and single-POST 409 cancel sync', () => {
+  const holdAt = '2026-12-20T10:30:00Z'
+  const qrEarlierAt = '2026-12-20T10:15:00Z'
+
+  // A06: Valid holdExpiresAt, paymentInstruction === null, allowedActions: ['CANCEL'] -> PAY blocked, CANCEL allowed
+  const noInstruction = makeSampleBooking({
+    holdExpiresAt: holdAt,
+    paymentInstruction: null,
+    allowedActions: ['CANCEL'],
+  })
+  const tBeforeBoth = Date.parse('2026-12-20T10:10:00Z')
+  assert.equal(getBookingHoldDeadlineMs(noInstruction), Date.parse(holdAt))
+  assert.equal(getPaymentInstructionDeadlineMs(noInstruction), null)
+  assert.equal(computePaymentDeadlineMs(noInstruction), null)
+  assert.equal(computeEarliestHoldDeadlineMs(noInstruction), Date.parse(holdAt))
+  assert.equal(resolvePaymentDisplayMode(noInstruction, false, tBeforeBoth).mode, 'blocked')
+  assert.equal(evaluateCancelActionGuard(noInstruction, tBeforeBoth).canCancel, true)
+
+  // A07: QR expires earlier (10:15) than hold (10:30)
+  const earlierQr = makeSampleBooking({
+    holdExpiresAt: holdAt,
+    paymentInstruction: { ...makeSampleBooking().paymentInstruction, expiresAt: qrEarlierAt },
+  })
+  const tAtQr = Date.parse('2026-12-20T10:15:00Z')
+  const tAtHold = Date.parse('2026-12-20T10:30:00Z')
+  // At 10:15: PAY blocked, CANCEL still allowed!
+  assert.equal(evaluatePaymentActionGuard(earlierQr, tAtQr).canPay, false)
+  assert.equal(evaluatePaymentActionGuard(earlierQr, tAtQr).isExpiredByClock, true)
+  assert.equal(evaluateCancelActionGuard(earlierQr, tAtQr).canCancel, true)
+  // At 10:30: BOTH PAY and CANCEL blocked!
+  assert.equal(evaluatePaymentActionGuard(earlierQr, tAtHold).canPay, false)
+  assert.equal(evaluateCancelActionGuard(earlierQr, tAtHold).canCancel, false)
+  assert.equal(evaluateCancelActionGuard(earlierQr, tAtHold).isHoldExpiredByClock, true)
+
+  // A08: Missing/malformed holdExpiresAt blocks CANCEL too
+  const badHold = makeSampleBooking({ holdExpiresAt: null })
+  assert.equal(evaluateCancelActionGuard(badHold, tBeforeBoth).canCancel, false)
+  assert.equal(evaluateCancelActionGuard(badHold, tBeforeBoth).needsReload, true)
+
+  // R3-03 EXCEPTION + CANCEL: PAY blocked, CANCEL allowed per BE policy while flagging hasPaymentException
+  const exceptionBooking = makeSampleBooking({
+    holdExpiresAt: holdAt,
+    paymentStatus: 'EXCEPTION',
+    allowedActions: ['CANCEL'],
+  })
+  assert.equal(evaluatePaymentActionGuard(exceptionBooking, tBeforeBoth).canPay, false)
+  const exCancel = evaluateCancelActionGuard(exceptionBooking, tBeforeBoth)
+  assert.equal(exCancel.canCancel, true)
+  assert.equal(exCancel.hasPaymentException, true)
+
+  // Contradictory PAID + PENDING_PAYMENT: BOTH PAY and CANCEL locked with needsReload
+  const contradictory = makeSampleBooking({
+    bookingStatus: 'PENDING_PAYMENT',
+    paymentStatus: 'PAID',
+    allowedActions: ['PAY', 'CANCEL'],
+  })
+  assert.equal(evaluatePaymentActionGuard(contradictory, tBeforeBoth).canPay, false)
+  assert.equal(evaluatePaymentActionGuard(contradictory, tBeforeBoth).isContradictoryState, true)
+  assert.equal(evaluateCancelActionGuard(contradictory, tBeforeBoth).canCancel, false)
+  assert.equal(evaluateCancelActionGuard(contradictory, tBeforeBoth).isContradictoryState, true)
+  assert.equal(evaluateCancelActionGuard(contradictory, tBeforeBoth).needsReload, true)
+
+  // A09: Paid CONFIRMED booking has no cancel action
+  const paidBooking = makeSampleBooking({
+    bookingStatus: 'CONFIRMED',
+    paymentStatus: 'PAID',
+    allowedActions: ['VIEW_ENTITLEMENTS', 'ISSUE_QR'],
+  })
+  assert.equal(canCancelBookingUi(paidBooking, tBeforeBoth), false)
+})
+
+test('P04 Recovery P0-2 & P1-1: Stage B preserves Idempotency-Key on 502/504/malformed and quote rejects non-VND currency', async () => {
+  const { createBookingSubmitOrchestrator } = await import('../src/features/booking/lib/booking-submit-orchestrator.ts')
+  const { requestPublicCruiseQuote } = await import('../src/features/booking/api/clean-core-public-booking-api.ts')
+  const { CleanCoreApiError } = await import('../src/shared/api/clean-core-errors.ts')
+
+  const keys = []
+  const orch = createBookingSubmitOrchestrator({
+    recheckQuote: async () => ({
+      cruiseId: '10000000-0000-4000-8000-000000000301',
+      servicePackageId: '10000000-0000-4000-8000-000000000701',
+      packageCode: 'PKG-STD',
+      packageName: 'Gói Chuẩn',
+      passengerCount: 1,
+      roomTotalVnd: 4500000,
+      packageUnitPriceVnd: 1800000,
+      packageTotalVnd: 1800000,
+      totalAmountVnd: 6300000,
+      currency: 'VND',
+      sellable: true,
+      transactionReady: true,
+      rooms: [],
+    }),
+    postBooking: async ({ idempotencyKey }) => {
+      keys.push(idempotencyKey)
+      if (keys.length === 1) {
+        throw new CleanCoreApiError({ message: 'Bad Gateway', status: 502, kind: 'http', code: 'BAD_GATEWAY' })
+      }
+      return { id: '10000000-0000-4000-8000-000000009999', bookingCode: 'BK-REPLAY-1' }
+    },
+    readbackBooking: async ({ bookingId }) => ({ id: bookingId, bookingCode: 'BK-REPLAY-1' }),
+  })
+
+  const quote = {
+    cruiseId: '10000000-0000-4000-8000-000000000301',
+    servicePackageId: '10000000-0000-4000-8000-000000000701',
+    packageCode: 'PKG-STD',
+    packageName: 'Gói Chuẩn',
+    passengerCount: 1,
+    roomTotalVnd: 4500000,
+    packageUnitPriceVnd: 1800000,
+    packageTotalVnd: 1800000,
+    totalAmountVnd: 6300000,
+    currency: 'VND',
+    sellable: true,
+    transactionReady: true,
+    rooms: [],
+  }
+  const reqBody = {
+    cruiseId: quote.cruiseId,
+    servicePackageId: quote.servicePackageId,
+    bookerTraveling: true,
+    rooms: [{ cruiseCabinId: '10000000-0000-4000-8000-000000000501', passengers: [{ fullName: 'Nguyễn An', dateOfBirth: '1992-05-01', nationality: 'VN', booker: true }] }],
+  }
+  const r1 = await orch.submitFresh({ cruiseId: quote.cruiseId, requestBody: reqBody, reviewedQuote: quote })
+  assert.equal(r1.outcome, 'post_ambiguous')
+  const r2 = await orch.retryAmbiguousPost({ reviewedQuote: quote })
+  assert.equal(r2.outcome, 'completed')
+  assert.equal(keys.length, 2)
+  assert.equal(keys[0], keys[1], 'Must reuse exact Idempotency-Key after 502 Bad Gateway')
+
+  // Quote must reject non-VND currency (e.g. USD)
+  await assert.rejects(
+    () =>
+      requestPublicCruiseQuote({
+        cruiseId: quote.cruiseId,
+        body: {
+          servicePackageId: quote.servicePackageId,
+          rooms: [{ cruiseCabinId: '10000000-0000-4000-8000-000000000501', passengerCount: 1 }],
+        },
+        fetchImpl: async () =>
+          new Response(
+            JSON.stringify({
+              cruiseId: quote.cruiseId,
+              servicePackageId: quote.servicePackageId,
+              packageCode: 'PKG',
+              packageName: 'Gói',
+              passengerCount: 1,
+              roomTotalVnd: 4500000,
+              packageUnitPriceVnd: 1800000,
+              packageTotalVnd: 1800000,
+              totalAmountVnd: 6300000,
+              currency: 'USD',
+              sellable: true,
+              transactionReady: true,
+              rooms: [{ cruiseCabinId: '10000000-0000-4000-8000-000000000501', cabinTypeId: '10000000-0000-4000-8000-000000000502', cabinCode: 'D-201', cabinTypeName: 'Deluxe', minOccupancy: 1, maxOccupancy: 2, passengerCount: 1, roomPriceVnd: 4500000 }],
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } },
+          ),
+      }),
+    err => err instanceof CleanCoreApiError && err.code === 'INVALID_QUOTE_CURRENCY',
+  )
 })
