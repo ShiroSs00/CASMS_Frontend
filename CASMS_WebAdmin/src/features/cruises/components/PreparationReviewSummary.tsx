@@ -19,14 +19,17 @@ import {
   staffingShipStatusLabels,
   type Preparation,
 } from '../staffing/staffing-api'
+import { CLEAN_CORE_ROLE_LABELS } from '@/shared/api/clean-core-roles'
 import styles from './ManagerWorkspace.module.css'
 
 const roleLabels: Record<string, string> = {
-  OPERATIONS_MANAGER: 'Quản lý vận hành',
+  OPERATIONS_MANAGER: CLEAN_CORE_ROLE_LABELS.OPERATIONS_MANAGER,
   CAPTAIN: 'Thuyền trưởng',
-  SHIP_MANAGER: 'Quản lý tàu',
+  SHIP_MANAGER: CLEAN_CORE_ROLE_LABELS.SHIP_MANAGER,
   ONBOARD_STAFF: 'Nhân viên phục vụ trên tàu',
-  FINANCE_OFFICER: 'Nhân viên tài chính',
+  FINANCE_OFFICER: CLEAN_CORE_ROLE_LABELS.FINANCE_OFFICER,
+  CRUISE_MANAGER: CLEAN_CORE_ROLE_LABELS.CRUISE_MANAGER,
+  ACTIVITY_SERVICE_MANAGER: CLEAN_CORE_ROLE_LABELS.ACTIVITY_SERVICE_MANAGER,
 }
 
 function stateBadge(state: SourceLoadState): { label: string; tone: 'neutral' | 'warning' | 'error' } | null {
@@ -182,7 +185,7 @@ export function PreparationReviewSummary({
 
   const title = audience === 'ops'
     ? 'Tổng hợp hồ sơ chuẩn bị trước khi Quản lý vận hành phê duyệt'
-    : 'Tổng quan rà soát cuối của Quản lý lịch trình'
+    : `Tổng quan rà soát cuối của ${CLEAN_CORE_ROLE_LABELS.CRUISE_MANAGER}`
 
   const shipFactLabel = (() => {
     switch (model.cruise.shipAssignmentFact) {
@@ -213,7 +216,7 @@ export function PreparationReviewSummary({
 
   const stageCards = [
     {
-      label: 'Quản lý dịch vụ và hoạt động',
+      label: CLEAN_CORE_ROLE_LABELS.ACTIVITY_SERVICE_MANAGER,
       value: asmStateOverride
         ? asmStateOverride.label
         : model.asm.status === 'COMPLETED' ? 'Đã hoàn tất' : model.asm.status === 'PENDING' ? 'Đang chuẩn bị' : 'Chưa xác minh',
@@ -249,7 +252,7 @@ export function PreparationReviewSummary({
         : model.hr.status === 'OPS_APPROVED'
           ? 'Quản lý vận hành đã duyệt'
           : model.hr.stageCompleted
-            ? (model.hr.status === 'HR_SUBMITTED' ? 'Chờ Quản lý lịch trình rà soát' : 'Đã phân công')
+            ? (model.hr.status === 'HR_SUBMITTED' ? `Chờ ${CLEAN_CORE_ROLE_LABELS.CRUISE_MANAGER} rà soát` : 'Đã phân công')
             : 'Chưa hoàn tất',
       tone: hrStateOverride
         ? hrStateOverride.tone
@@ -399,8 +402,8 @@ export function PreparationReviewSummary({
       )}
 
       {model.hr.status === 'HR_SUBMITTED' && !model.ship.shipPlanStale && (
-        <Notice tone="info" title="Sẵn sàng cho Quản lý lịch trình rà soát và trình duyệt">
-          Quản lý nhân sự đã hoàn tất phân công và chuyển trực tiếp về Quản lý lịch trình rà soát trước khi trình Quản lý vận hành phê duyệt.
+        <Notice tone="info" title={`Sẵn sàng cho ${CLEAN_CORE_ROLE_LABELS.CRUISE_MANAGER} rà soát và trình duyệt`}>
+          Quản lý nhân sự đã hoàn tất phân công và chuyển trực tiếp về {CLEAN_CORE_ROLE_LABELS.CRUISE_MANAGER} rà soát trước khi trình {CLEAN_CORE_ROLE_LABELS.OPERATIONS_MANAGER} phê duyệt.
         </Notice>
       )}
 
@@ -474,13 +477,13 @@ export function PreparationReviewSummary({
       )}
 
       <details className={styles.preDepartureDisclosure} open={audience === 'ops'}>
-        <summary>Chi tiết bằng chứng chuẩn bị (Quản lý dịch vụ và hoạt động · Quản lý tàu · Quản lý nhân sự)</summary>
+        <summary>Chi tiết bằng chứng chuẩn bị ({CLEAN_CORE_ROLE_LABELS.ACTIVITY_SERVICE_MANAGER} · {CLEAN_CORE_ROLE_LABELS.SHIP_MANAGER} · Quản lý nhân sự)</summary>
         <div className={styles.preDepartureDisclosureBody} style={{ display: 'grid', gap: '12px' }}>
-          <section aria-label="Chi tiết chuẩn bị của Quản lý dịch vụ và hoạt động">
-            <h4>1. Chuẩn bị của Quản lý dịch vụ và hoạt động</h4>
+          <section aria-label={`Chi tiết chuẩn bị của ${CLEAN_CORE_ROLE_LABELS.ACTIVITY_SERVICE_MANAGER}`}>
+            <h4>1. Chuẩn bị của {CLEAN_CORE_ROLE_LABELS.ACTIVITY_SERVICE_MANAGER}</h4>
             <RecordFacts
               entries={[
-                ['Trạng thái bàn giao Quản lý dịch vụ và hoạt động', asmStateOverride ? asmStateOverride.label : (model.asm.status === 'COMPLETED' ? 'Đã hoàn tất' : model.asm.status === 'PENDING' ? 'Đang thực hiện' : 'Chưa xác minh')],
+                [`Trạng thái bàn giao ${CLEAN_CORE_ROLE_LABELS.ACTIVITY_SERVICE_MANAGER}`, asmStateOverride ? asmStateOverride.label : (model.asm.status === 'COMPLETED' ? 'Đã hoàn tất' : model.asm.status === 'PENDING' ? 'Đang thực hiện' : 'Chưa xác minh')],
                 ['Dịch vụ trong chương trình', shipStateOverride ? 'Chưa xác minh' : String(model.asm.plannedServiceCount)],
                 ['Hoạt động & tour bờ', shipStateOverride ? 'Chưa xác minh' : String(model.asm.activityCount)],
                 ['Độ phủ dịch vụ gói bắt buộc', effectiveCoverageState === 'loading' ? 'Đang tải…' : effectiveCoverageState === 'error' ? 'Lỗi tải dữ liệu phủ gói' : effectiveCoverageState === 'denied' ? 'Chưa có quyền xem phủ gói' : model.asm.coverageAvailable ? `${model.asm.plannedPackageServices}/${model.asm.requiredPackageServices} (Thiếu: ${model.asm.missingPackageServices})` : 'Không có dịch vụ gói bắt buộc'],

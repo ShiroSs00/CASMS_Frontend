@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 
-import { CleanCoreApiError } from '../src/shared/api/clean-core-errors.ts'
+import { CleanCoreApiError, parseCleanCoreHttpError } from '../src/shared/api/clean-core-errors.ts'
 import {
   bookingSelectionReducer,
   createEmptyBookingSelection,
@@ -244,4 +244,44 @@ test('T11: Passenger validation rejects future/non-existent DOB and bad national
   assert.equal(parseVnDisplayToIso('30/02/2024'), null)
   assert.equal(getCleanCoreCountryLabel('VN'), 'Việt Nam')
   assert.ok(CLEAN_CORE_COUNTRIES.length >= 10)
+})
+
+test('BE-H07 & BE-H03 sync: deckCode/deckName propagate through selection, suggestion, reconcile & shared conflict codes map cleanly', () => {
+  const withDeck = {
+    ...CABINS[0],
+    deckCode: 'D1',
+    deckName: 'Boong 1',
+  }
+  const s0 = createEmptyBookingSelection(CRUISE_ID)
+  const s1 = bookingSelectionReducer(s0, { type: 'ADD_CABIN', cabin: withDeck, passengerCount: 2 })
+  assert.equal(s1.rooms[0].deckCode, 'D1')
+  assert.equal(s1.rooms[0].deckName, 'Boong 1')
+
+  const suggested = suggestCabinAllocation([withDeck], 2, 10)
+  assert.ok(suggested && suggested.length === 1)
+  assert.equal(suggested[0].deckCode, 'D1')
+  assert.equal(suggested[0].deckName, 'Boong 1')
+
+  const s2 = bookingSelectionReducer(s1, {
+    type: 'RECONCILE_INVENTORY',
+    availableCabins: [{ ...withDeck, deckCode: 'D2', deckName: 'Boong 2', approvedRoomPriceVnd: withDeck.approvedRoomPriceVnd + 100000 }],
+  })
+  assert.equal(s2.rooms[0].deckCode, 'D2')
+  assert.equal(s2.rooms[0].deckName, 'Boong 2')
+
+  const revErr = parseCleanCoreHttpError(
+    409,
+    JSON.stringify({ status: 409, error: 'Conflict', code: 'REVISION_CONFLICT', field: 'revision' }),
+    'application/json',
+  )
+  assert.equal(revErr.code, 'REVISION_CONFLICT')
+  assert.match(revErr.message, /tải lại thông tin mới nhất/i)
+
+  const stateErr = parseCleanCoreHttpError(
+    409,
+    JSON.stringify({ status: 409, error: 'Conflict', code: 'INVALID_STATE_TRANSITION', field: 'status' }),
+    'application/json',
+  )
+  assert.equal(stateErr.code, 'INVALID_STATE_TRANSITION')
+  assert.match(stateErr.message, /trạng thái hiện tại không cho phép/i)
 })

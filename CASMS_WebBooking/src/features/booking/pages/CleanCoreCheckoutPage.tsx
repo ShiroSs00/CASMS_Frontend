@@ -694,10 +694,11 @@ export function CleanCoreCheckoutPage({
 
             {state.rooms.map(room => {
               const roomPassengers = state.passengers.filter(p => p.cruiseCabinId === room.cruiseCabinId)
+              const deckLabel = room.deckName || room.deckCode
               return (
                 <Panel
                   key={room.cruiseCabinId}
-                  title={`Phòng ${room.cabinCode} — ${room.cabinTypeName}`}
+                  title={`Phòng ${room.cabinCode} — ${room.cabinTypeName}${deckLabel ? ` · ${deckLabel}` : ''}`}
                   subtitle={`${room.passengerCount} hành khách · Sức chứa ${room.minOccupancy}–${room.maxOccupancy} khách · ${formatVnd(room.approvedRoomPriceVnd)}`}
                 >
                   <div style={{ display: 'grid', gap: 14 }}>
@@ -981,10 +982,11 @@ export function CleanCoreCheckoutPage({
               <div style={{ display: 'grid', gap: 12 }}>
                 {state.rooms.map(room => {
                   const pax = state.passengers.filter(p => p.cruiseCabinId === room.cruiseCabinId)
+                  const deckLabel = room.deckName || room.deckCode
                   return (
                     <div key={room.cruiseCabinId} className={styles.passengerCard}>
                       <div className={styles.metaRow}>
-                        <strong>Phòng {room.cabinCode} ({room.cabinTypeName})</strong>
+                        <strong>Phòng {room.cabinCode} ({room.cabinTypeName}{deckLabel ? ` · ${deckLabel}` : ''})</strong>
                         <span className={styles.priceValue}>{formatVnd(room.approvedRoomPriceVnd)}</span>
                       </div>
                       <ul className={styles.benefitList}>

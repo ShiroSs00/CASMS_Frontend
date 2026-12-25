@@ -26,6 +26,7 @@ import {
   COMMON_VN_DESTINATION_PORTS,
   FEATURED_VN_DESTINATIONS,
   resolveCabinTypeImage,
+  resolveCabinTypeVietnameseDescription,
   resolvePackageExperienceImage,
   resolveVoyageHeroImage,
 } from '../src/features/booking/lib/ocevie-media.ts'
@@ -302,15 +303,24 @@ test('OceVie luxury media resolver maps real VN ports, cabin types & packages to
   verifyExists(nhatrang)
 
   const condao = resolveVoyageHeroImage({ originPortCode: 'VNCDO', title: 'Côn Đảo Bình Minh' })
-  assert.equal(condao.src, '/images/experiences/sea-day.jpg')
+  assert.equal(condao.src, '/images/ports/con-dao-boutique-yacht.jpg')
   verifyExists(condao)
 
   const fallback = resolveVoyageHeroImage({ originPortCode: null, title: 'Hải trình đặc biệt' })
   verifyExists(fallback)
 
-  const suite = resolveCabinTypeImage({ code: 'SUITE_ROYAL', name: 'Suite Hoàng Gia' })
+  const premiumSuite = resolveCabinTypeImage({ code: 'PREMIUM_SUITE', name: 'Premium suite' })
+  assert.equal(premiumSuite.src, '/images/cabins/premium-suite.jpg')
+  verifyExists(premiumSuite)
+
+  const suite = resolveCabinTypeImage({ code: 'SUITE', name: 'Suite' })
   assert.equal(suite.src, '/images/cabins/suite.jpg')
+  assert.notEqual(premiumSuite.src, suite.src)
   verifyExists(suite)
+
+  const familyTwin = resolveCabinTypeImage({ code: 'FAMILY_TWIN', name: 'Family twin' })
+  assert.equal(familyTwin.src, '/images/cabins/family-twin.jpg')
+  verifyExists(familyTwin)
 
   const balcony = resolveCabinTypeImage({ code: 'F1-BALCONY', name: 'Phòng Ban Công' })
   assert.equal(balcony.src, '/images/cabins/balcony.jpg')
@@ -323,6 +333,13 @@ test('OceVie luxury media resolver maps real VN ports, cabin types & packages to
   const interior = resolveCabinTypeImage({ code: 'STD', name: 'Phòng Tiêu Chuẩn' })
   assert.equal(interior.src, '/images/cabins/interior.jpg')
   verifyExists(interior)
+
+  assert.equal(resolveCabinTypeVietnameseDescription({ name: 'Balcony' }), 'Phòng ban công riêng hướng biển')
+  assert.equal(resolveCabinTypeVietnameseDescription({ name: 'Deluxe' }), 'Phòng tiêu chuẩn cao cấp hướng biển')
+  assert.equal(resolveCabinTypeVietnameseDescription({ name: 'Family twin' }), 'Phòng gia đình 2 giường đơn')
+  assert.equal(resolveCabinTypeVietnameseDescription({ name: 'Suite' }), 'Phòng Suite rộng rãi hướng vịnh')
+  assert.equal(resolveCabinTypeVietnameseDescription({ name: 'Premium suite' }), 'Phòng Suite thượng hạng toàn cảnh vịnh')
+  assert.equal(resolveCabinTypeVietnameseDescription({ name: 'Phòng Ban Công' }), null)
 
   const dining = resolvePackageExperienceImage({ code: 'DINNER', name: 'Set ẩm thực duyên hải + Lớp cuốn nem' })
   assert.equal(dining.src, '/images/experiences/dining.jpg')

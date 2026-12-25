@@ -23,6 +23,7 @@ import {
 import {
   CLEAN_CORE_HUMAN_ROLES,
   CLEAN_CORE_ROLE_LABELS,
+  WEBADMIN_CLEAN_CORE_ROLES,
   type CleanCoreHumanRole,
 } from '@/shared/api/clean-core-roles'
 import {
@@ -298,6 +299,7 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
   }
 
   function openChangeRoleModal(user: AdminUserSummary) {
+    if (user.role === 'PASSENGER') return
     setTargetRole(user.role)
     setTargetSupplierId(user.supplierId ?? '')
     setRoleFieldErrors({})
@@ -415,6 +417,7 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
     const errors = validateChangeRoleInput({
       role: targetRole,
       supplierId: targetSupplierId,
+      currentRole: user.role,
     })
     setRoleFieldErrors(errors)
     setModalError(null)
@@ -503,8 +506,8 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
       },
       {
         id: 'change-role',
-        label: 'Đổi vai trò',
-        disabled: user.status === 'DISABLED',
+        label: user.role === 'PASSENGER' ? 'Đổi vai trò (khóa với Hành khách)' : 'Đổi vai trò',
+        disabled: user.status === 'DISABLED' || user.role === 'PASSENGER',
         onSelect: () => openChangeRoleModal(user),
       },
     ]
@@ -1012,7 +1015,7 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
                 }}
                 disabled={mutating}
               >
-                {CLEAN_CORE_HUMAN_ROLES.map(role => (
+                {WEBADMIN_CLEAN_CORE_ROLES.map(role => (
                   <option key={role} value={role}>
                     {CLEAN_CORE_ROLE_LABELS[role]}
                   </option>

@@ -690,7 +690,9 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
       setModal(null)
       setReloadTick(t => t + 1)
     } catch (err) {
-      if (err instanceof CleanCoreApiError && err.status === 409) {
+      if (err instanceof CleanCoreApiError && err.code) {
+        setModalError(err.message)
+      } else if (err instanceof CleanCoreApiError && err.status === 409) {
         setModalError('Hồ sơ đối tác vừa được cập nhật từ phiên khác. Vui lòng tải lại trước khi lưu để tránh ghi đè.')
       } else {
         setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể cập nhật hồ sơ đối tác.')
@@ -722,7 +724,9 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
       setModal(null)
       setReloadTick(t => t + 1)
     } catch (err) {
-      if (err instanceof CleanCoreApiError && err.status === 409) {
+      if (err instanceof CleanCoreApiError && err.code) {
+        setModalError(err.message)
+      } else if (err instanceof CleanCoreApiError && err.status === 409) {
         setModalError('Hồ sơ đối tác vừa thay đổi từ phiên khác. Vui lòng tải lại trước khi lưu năng lực.')
       } else {
         setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể cập nhật năng lực cung ứng.')
@@ -806,7 +810,9 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
       setEditingContract(null)
       setContractsTick(t => t + 1)
     } catch (err) {
-      if (err instanceof CleanCoreApiError && err.status === 409) {
+      if (err instanceof CleanCoreApiError && err.code) {
+        setModalError(err.message)
+      } else if (err instanceof CleanCoreApiError && err.status === 409) {
         setModalError('Hợp đồng vừa thay đổi từ phiên khác. Vui lòng tải lại trước khi lưu.')
       } else {
         setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể cập nhật hợp đồng.')
@@ -900,7 +906,9 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
         setTeamsTick(t => t + 1)
       }
     } catch (err) {
-      if (err instanceof CleanCoreApiError && err.status === 409) {
+      if (err instanceof CleanCoreApiError && err.code) {
+        setModalError(err.message)
+      } else if (err instanceof CleanCoreApiError && err.status === 409) {
         setModalError('Dữ liệu đã thay đổi bởi phiên làm việc khác hoặc đang có ràng buộc nghiệp vụ. Vui lòng tải lại và kiểm tra trước khi thực hiện lại.')
       } else {
         setModalError(err instanceof CleanCoreApiError ? err.message : 'Thao tác chưa hoàn tất. Vui lòng thử lại.')
