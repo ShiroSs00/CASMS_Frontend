@@ -27,6 +27,7 @@ import {
 } from '../lib/clean-core-format'
 import {
   resolveCabinTypeImage,
+  resolveCabinTypeVietnameseDescription,
   resolvePackageExperienceImage,
   resolveVoyageHeroImage,
 } from '../lib/ocevie-media'
@@ -494,8 +495,8 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
 
         <nav className={styles.jumpNav} aria-label="Lối tắt nội dung chuyến">
           <a className={styles.jumpLink} href="#sec-itinerary">Lịch trình</a>
-          <a className={styles.jumpLink} href="#sec-packages">Chọn gói</a>
-          <a className={styles.jumpLink} href="#sec-cabins">Chọn phòng</a>
+          <a className={styles.jumpLink} href="#sec-packages">{availView.canRequestQuote ? 'Chọn gói' : 'Gói dịch vụ'}</a>
+          <a className={styles.jumpLink} href="#sec-cabins">{availView.canRequestQuote ? 'Chọn phòng' : 'Hạng phòng'}</a>
           {availView.canRequestQuote && <a className={styles.jumpLink} href="#sec-quote">Báo giá</a>}
         </nav>
       </header>
@@ -523,7 +524,10 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
                 <Empty title="Chưa có lịch trình chi tiết công bố" />
               ) : (
                 <ol className={styles.itineraryList}>
-                  {detail.itinerary.map(stop => {
+                  {detail.itinerary.map((stop, idx) => {
+                    const isFirstStop = idx === 0
+                    const isLastStop = idx === detail.itinerary.length - 1 && detail.itinerary.length > 1
+                    const sameArrivalDeparture = Boolean(stop.arrivalAt && stop.departureAt && stop.arrivalAt === stop.departureAt)
                     const arrivalDateStr = stop.arrivalAt ? formatDateIct(stop.arrivalAt) : null
                     const departureDateStopStr = stop.departureAt ? formatDateIct(stop.departureAt) : null
                     const isOvernightStop = Boolean(arrivalDateStr && departureDateStopStr && arrivalDateStr !== departureDateStopStr)
@@ -544,15 +548,27 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
                           )}
                         </div>
                         <div className={styles.mutedText}>
-                          {stop.arrivalAt && (
-                            <span className={styles.tabular} style={{ marginRight: 16 }}>
-                              Đến dự kiến: <strong>{formatDateTimeIct(stop.arrivalAt)}</strong>
-                            </span>
-                          )}
-                          {stop.departureAt && (
+                          {isFirstStop && stop.departureAt && (!stop.arrivalAt || sameArrivalDeparture) ? (
                             <span className={styles.tabular}>
-                              Rời dự kiến: <strong>{formatDateTimeIct(stop.departureAt)}</strong>
+                              Giờ khởi hành: <strong>{formatDateTimeIct(stop.departureAt)}</strong>
                             </span>
+                          ) : isLastStop && stop.arrivalAt && (!stop.departureAt || sameArrivalDeparture) ? (
+                            <span className={styles.tabular}>
+                              Giờ cập bến kết thúc: <strong>{formatDateTimeIct(stop.arrivalAt)}</strong>
+                            </span>
+                          ) : (
+                            <>
+                              {stop.arrivalAt && (
+                                <span className={styles.tabular} style={{ marginRight: 16 }}>
+                                  Đến dự kiến: <strong>{formatDateTimeIct(stop.arrivalAt)}</strong>
+                                </span>
+                              )}
+                              {stop.departureAt && (
+                                <span className={styles.tabular}>
+                                  Rời dự kiến: <strong>{formatDateTimeIct(stop.departureAt)}</strong>
+                                </span>
+                              )}
+                            </>
                           )}
                         </div>
                         {(stop.earliestDisembarkAt || stop.allAboardDeadlineAt) && (
@@ -591,13 +607,13 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
           {/* 3. Package comparison & selection */}
           <div id="sec-packages" className={styles.anchorSection}>
             <Panel
-              title="Chọn 1 gói dịch vụ chung cho cả đoàn"
+              title={availView.canRequestQuote ? 'Chọn 1 gói dịch vụ chung cho cả đoàn' : 'Các gói dịch vụ công bố'}
               subtitle="Mọi hành khách trong cùng đơn sử dụng chung một gói dịch vụ đã chọn."
             >
               {detail.packages.length === 0 ? (
                 <Empty title="Chưa có gói dịch vụ nào được mở cho chuyến này" />
               ) : (
-                <div className={styles.packageGrid}>
+                <div className={`${styles.packageGrid} ${detail.packages.length === 3 ? styles.packageGridThree : ''}`}>
                   {detail.packages.map(pkg => {
                     const selected = state.servicePackageId === pkg.packageId
                     const pkgVisual = resolvePackageExperienceImage({
@@ -661,14 +677,18 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
           {/* 4. Cabin types overview & concrete cabin selection */}
           <div id="sec-cabins" className={styles.anchorSection}>
             <Panel
-              title="Hạng phòng & chọn phòng cụ thể"
-              subtitle="Giá hiển thị là giá trọn mỗi phòng. Bấm vào hạng phòng để lọc nhanh danh sách phòng trống bên dưới."
+              title={availView.canRequestQuote ? 'Hạng phòng & chọn phòng cụ thể' : 'Hạng phòng công bố'}
+              subtitle={
+                availView.canRequestQuote
+                  ? 'Giá hiển thị là giá trọn mỗi phòng. Bấm vào hạng phòng để lọc nhanh danh sách phòng trống bên dưới.'
+                  : 'Giá hiển thị là giá trọn mỗi phòng theo hạng phòng công bố.'
+              }
             >
               {detail.cabinTypes.length > 0 && (
                 <div style={{ display: 'grid', gap: 10, marginBottom: 16 }}>
                   <div className={styles.filterToolbar}>
                     <strong style={{ fontSize: '0.92rem' }}>Các hạng phòng trên chuyến</strong>
-                    {hasCabinFilter && (
+                    {availView.canRequestQuote && hasCabinFilter && (
                       <Button
                         type="button"
                         tone="text"
@@ -686,8 +706,39 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
                   </div>
                   <div className={styles.cabinList}>
                     {detail.cabinTypes.map(ct => {
-                      const active = filterCabinTypeId === ct.cabinTypeId
+                      const active = availView.canRequestQuote && filterCabinTypeId === ct.cabinTypeId
                       const cabinVisual = resolveCabinTypeImage({ code: ct.code, name: ct.name })
+                      const cabinViDesc = resolveCabinTypeVietnameseDescription({ code: ct.code, name: ct.name })
+                      const cardInner = (
+                        <>
+                          <div className={styles.cabinTypeVisual}>
+                            <img
+                              src={cabinVisual.src}
+                              alt=""
+                              aria-hidden="true"
+                              loading="lazy"
+                              className={styles.cabinTypeVisualImg}
+                            />
+                            <div className={styles.cardVisualScrim} aria-hidden="true" />
+                            <div className={styles.cabinTypeVisualBadge}>
+                              <Badge label={`Còn ${ct.availableCabins} phòng`} tone={active ? 'info' : 'neutral'} />
+                            </div>
+                          </div>
+                          <div className={styles.cabinTypeBody}>
+                            <strong className={styles.cabinTypeName}>{ct.name}</strong>
+                            {cabinViDesc && <span className={styles.cabinTypeSubtitle}>{cabinViDesc}</span>}
+                            <div className={styles.mutedText}>Sức chứa: {ct.minOccupancy}–{ct.maxOccupancy} khách/phòng</div>
+                            <div className={styles.priceHighlight}>{formatVnd(ct.roomPriceVnd)} / phòng</div>
+                          </div>
+                        </>
+                      )
+                      if (!availView.canRequestQuote) {
+                        return (
+                          <article key={ct.cabinTypeId} className={styles.cabinTypeCard}>
+                            {cardInner}
+                          </article>
+                        )
+                      }
                       return (
                         <button
                           key={ct.cabinTypeId}
@@ -706,24 +757,7 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
                             }
                           }}
                         >
-                          <div className={styles.cabinTypeVisual}>
-                            <img
-                              src={cabinVisual.src}
-                              alt=""
-                              aria-hidden="true"
-                              loading="lazy"
-                              className={styles.cabinTypeVisualImg}
-                            />
-                            <div className={styles.cardVisualScrim} aria-hidden="true" />
-                            <div className={styles.cabinTypeVisualBadge}>
-                              <Badge label={`Còn ${ct.availableCabins} phòng`} tone={active ? 'info' : 'neutral'} />
-                            </div>
-                          </div>
-                          <div className={styles.cabinTypeBody}>
-                            <strong className={styles.cabinTypeName}>{ct.name}</strong>
-                            <div className={styles.mutedText}>Sức chứa: {ct.minOccupancy}–{ct.maxOccupancy} khách/phòng</div>
-                            <div className={styles.priceHighlight}>{formatVnd(ct.roomPriceVnd)} / phòng</div>
-                          </div>
+                          {cardInner}
                         </button>
                       )
                     })}

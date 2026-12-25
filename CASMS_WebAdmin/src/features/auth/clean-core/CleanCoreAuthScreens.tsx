@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useState, type FormEvent } from 'react'
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router'
 import { Badge, Icon, BrandLogo, Button, Field, Notice, PageHeader, Panel } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
@@ -26,6 +26,12 @@ export function CleanCoreLoginPage() {
   const [fieldErrors, setFieldErrors] = useState<{ username?: string; password?: string }>({})
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+
+  useEffect(() => {
+    const prevTitle = document.title
+    document.title = 'Đăng nhập cổng vận hành — OceVie'
+    return () => { document.title = prevTitle }
+  }, [])
 
   if (status === 'authenticated' && session) {
     const dest = safeCleanCoreStaffReturnTo(searchParams.get('returnTo'), session.identity.role)
@@ -120,8 +126,13 @@ export function CleanCoreLoginPage() {
           </Button>
         </form>
 
-        <div style={{ marginTop: '16px', fontSize: '0.875rem' }}>
-          Có mã kích hoạt tài khoản? <Link to="/activate">Kích hoạt tài khoản</Link>
+        <div style={{ marginTop: '16px', display: 'grid', gap: '8px', fontSize: '0.875rem' }}>
+          <div>
+            Có mã kích hoạt tài khoản? <Link to="/activate">Kích hoạt tài khoản</Link>
+          </div>
+          <p style={{ margin: 0, color: 'var(--text-muted, #4a6173)' }}>
+            Quên mật khẩu? Liên hệ <strong>Quản trị hệ thống</strong> để được cấp mã đặt lại mật khẩu và nhập tại mục Kích hoạt tài khoản.
+          </p>
         </div>
       </Panel>
     </main>
@@ -134,9 +145,16 @@ export function CleanCoreActivatePage() {
   const [password, setPassword] = useState('')
   const [confirmation, setConfirmation] = useState('')
   const [showPassword, setShowPassword] = useState(false)
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<{ token?: string; password?: string; confirmation?: string }>({})
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+
+  useEffect(() => {
+    const prevTitle = document.title
+    document.title = 'Kích hoạt tài khoản — OceVie'
+    return () => { document.title = prevTitle }
+  }, [])
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
@@ -213,14 +231,27 @@ export function CleanCoreActivatePage() {
           </Field>
 
           <Field htmlFor="cc-activate-confirm" label="Xác nhận mật khẩu mới *" error={fieldErrors.confirmation}>
-            <input
-              id="cc-activate-confirm"
-              type={showPassword ? 'text' : 'password'}
-              autoComplete="new-password"
-              value={confirmation}
-              onChange={e => setConfirmation(e.target.value)}
-              disabled={submitting}
-            />
+            <div className={styles.passwordRow}>
+              <input
+                id="cc-activate-confirm"
+                type={showConfirmPassword ? 'text' : 'password'}
+                autoComplete="new-password"
+                value={confirmation}
+                onChange={e => setConfirmation(e.target.value)}
+                disabled={submitting}
+              />
+              <Button
+                type="button"
+                tone="text"
+                autoWidth
+                disabled={submitting}
+                aria-pressed={showConfirmPassword}
+                onClick={() => setShowConfirmPassword(v => !v)}
+                aria-label={showConfirmPassword ? 'Ẩn mật khẩu xác nhận' : 'Hiện mật khẩu xác nhận'}
+              >
+                <Icon name={showConfirmPassword ? 'eyeOff' : 'eye'} size={20} />
+              </Button>
+            </div>
           </Field>
 
           <Button type="submit" disabled={submitting} busy={submitting}>
