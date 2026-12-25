@@ -660,5 +660,59 @@ test('Hotfix Final HF02/HF03: putCruiseCabinPrices structured partial-save & str
   assert.throws(() => decodeEconomicsReport({ cruiseId: ID_1, effectiveMaxPassengers: 40, managementCostVnd: 12.5, operationCostVnd: 0, totalCostVnd: 12 }))
   assert.throws(() => decodeEconomicsReport({ cruiseId: ID_1, effectiveMaxPassengers: 40, managementCostVnd: 0, operationCostVnd: 0 }))
 
+  // Regression F04: infeasible statedScenario (e.g. PASSENGERS_BELOW_MIN_OCCUPANCY) returns null monetary fields from BE CruiseEconomicsEngine
+  const infeasibleReport = decodeEconomicsReport({
+    cruiseId: ID_1,
+    effectiveMaxPassengers: 40,
+    managementCostVnd: 16144000,
+    operationCostVnd: 14555000,
+    totalCostVnd: 30699000,
+    actualRevenueVnd: null,
+    actualCostVnd: null,
+    actualProfitVnd: null,
+    statedScenario: {
+      label: 'STATED_SCENARIO',
+      occupancyPercent: 0,
+      passengers: 9,
+      feasible: false,
+      roomAllocationByType: {},
+      packageAllocation: {},
+      projectedRoomRevenueVnd: null,
+      projectedGrossPackageVnd: null,
+      projectedCommissionVnd: null,
+      projectedSupplierPayableVnd: null,
+      projectedCompanyRevenueVnd: null,
+      totalCostVnd: 30699000,
+      projectedProfitVnd: null,
+      infeasibilityReason: 'PASSENGERS_BELOW_MIN_OCCUPANCY',
+    },
+    occupancyScenarios: [],
+    statedMixBreakEven: null,
+    optimisticBreakEven: null,
+    blockers: [],
+  })
+  assert.equal(infeasibleReport.statedScenario?.feasible, false)
+  assert.equal(infeasibleReport.statedScenario?.infeasibilityReason, 'PASSENGERS_BELOW_MIN_OCCUPANCY')
+  assert.equal(infeasibleReport.statedScenario?.projectedProfitVnd, null)
+
+  // Regression F04: missing cost blockers allow null totalCostVnd while still failing closed if blockers are absent
+  const incompleteCostReport = decodeEconomicsReport({
+    cruiseId: ID_1,
+    effectiveMaxPassengers: 40,
+    managementCostVnd: null,
+    operationCostVnd: 1000000,
+    totalCostVnd: null,
+    actualRevenueVnd: null,
+    actualCostVnd: null,
+    actualProfitVnd: null,
+    statedScenario: null,
+    occupancyScenarios: [],
+    statedMixBreakEven: null,
+    optimisticBreakEven: null,
+    blockers: ['MANAGEMENT_COST_MISSING'],
+  })
+  assert.equal(incompleteCostReport.managementCostVnd, null)
+  assert.equal(incompleteCostReport.totalCostVnd, null)
+
   clearCleanCoreSession()
 })

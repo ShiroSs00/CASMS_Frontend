@@ -75,7 +75,7 @@ export function getCleanCoreNavGroups(role: WebAdminCleanCoreRole): readonly Cle
       return [{
         title: 'Dịch vụ và đối tác',
         items: [
-          { to: '/asm/cruises', label: 'Chuyến được phân công', icon: 'calendarCheck' },
+          { to: '/asm/cruises', label: 'Chuyến phụ trách', icon: 'calendarCheck' },
           { to: '/asm/suppliers', label: 'Đối tác cung ứng', icon: 'building2' },
           { to: '/asm/ship-activities', label: 'Hoạt động trên tàu', icon: 'conciergeBell' },
           { to: '/asm/placements', label: 'Bố trí dịch vụ', icon: 'layers' },
@@ -93,7 +93,7 @@ export function getCleanCoreNavGroups(role: WebAdminCleanCoreRole): readonly Cle
     case 'STAFF_MANAGER':
       return [{
         title: 'Nhân sự chuyến',
-        items: [{ to: '/staff', label: 'Không gian làm việc', icon: 'usersRound' }],
+        items: [{ to: '/staff', label: 'Vận hành chuyến', icon: 'usersRound' }],
       }]
     case 'FINANCE_OFFICER':
       return [{

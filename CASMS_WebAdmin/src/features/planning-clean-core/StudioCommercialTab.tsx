@@ -6,6 +6,7 @@ import {
   Empty,
   EntityIdentity,
   Field,
+  Loading,
   Modal,
   Notice,
   Panel,
@@ -133,6 +134,9 @@ export function StudioCommercialTab({
   const [scenarioRooms, setScenarioRooms] = useState<Record<string, string>>({})
   const [scenarioPax, setScenarioPax] = useState<Record<string, string>>({})
   const [econReport, setEconReport] = useState<CruiseEconomicsReport | null>(null)
+  const [econBusy, setEconBusy] = useState(false)
+  const [econError, setEconError] = useState<string | null>(null)
+  const econResultRef = useRef<HTMLDivElement | null>(null)
   const [econStale, setEconStale] = useState(false)
   const [deletePriceTarget, setDeletePriceTarget] = useState<{ cabinTypeId: string; cabinTypeName: string } | null>(null)
   const [priceSyncPending, setPriceSyncPending] = useState<{
@@ -486,9 +490,10 @@ export function StudioCommercialTab({
 
   async function handleEvaluateEconomics(e: FormEvent) {
     e.preventDefault()
-    if (busy) return
+    if (busy || econBusy) return
     const invalidId = Object.keys(assumptionErrors).find(id => assumptionErrors[id])
     if (invalidId) {
+      setEconError(assumptionErrors[invalidId] ?? 'Vui lòng kiểm tra lại các trường giả định được đánh dấu.')
       document.getElementById(invalidId)?.focus()
       return
     }
@@ -507,8 +512,8 @@ export function StudioCommercialTab({
     const controller = new AbortController()
     econAbortRef.current = controller
     const seq = ++econSeqRef.current
-    setBusy(true)
-    setError(null)
+    setEconBusy(true)
+    setEconError(null)
     try {
       const report = await evaluateCruiseEconomics({
         cruiseId: cruise.id,
@@ -519,24 +524,30 @@ export function StudioCommercialTab({
       })
       if (controller.signal.aborted || seq !== econSeqRef.current) return
       if (report.cruiseId !== cruise.id) {
-        setError('Kết quả dự toán trả về không khớp chuyến đang mở. Vui lòng tính lại.')
+        setEconError('Kết quả dự đoán trả về không khớp chuyến đang mở. Vui lòng tính lại.')
         return
       }
       setEconReport(report)
       setEconStale(false)
+      requestAnimationFrame(() => {
+        econResultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+      })
     } catch (err) {
       if (controller.signal.aborted || seq !== econSeqRef.current) return
       if (err instanceof CleanCoreApiError && err.kind === 'abort') return
       setEconReport(null)
-      setError(
+      setEconError(
         err instanceof CleanCoreApiError && err.kind === 'malformed'
-          ? 'Dữ liệu dự toán trả về từ máy chủ không hợp lệ nên không thể kết luận lãi/lỗ. Vui lòng thử lại hoặc kiểm tra dữ liệu đầu vào.'
+          ? 'Dữ liệu dự đoán trả về từ máy chủ không hợp lệ nên không thể kết luận lãi/lỗ. Vui lòng thử lại hoặc kiểm tra dữ liệu đầu vào.'
           : err instanceof CleanCoreApiError
             ? err.message
-            : 'Không thể tính toán dự toán hiệu quả chuyến.',
+            : 'Không thể dự đoán kết quả kinh doanh của chuyến.',
       )
+      requestAnimationFrame(() => {
+        econResultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' })
+      })
     } finally {
-      if (seq === econSeqRef.current) setBusy(false)
+      if (seq === econSeqRef.current) setEconBusy(false)
     }
   }
 
@@ -854,9 +865,14 @@ export function StudioCommercialTab({
       )}
 
       {/* PL-12: Costs (Derived read-only vs MANUAL editable) */}
-      {mode === 'pricing-economics' && (
+      {mode === 'pricing-economics' && (() => {
+        const totalEstimatedCostVnd = costs.reduce((sum, c) => sum + c.estimatedVnd, 0)
+        const settledCosts = costs.filter(c => c.actualVnd !== null)
+        const totalActualCostVnd = settledCosts.reduce((sum, c) => sum + (c.actualVnd ?? 0), 0)
+        return (
       <Panel
         title={`Dự toán chi phí chuyến (${costs.length} khoản mục)`}
+        subtitle={!costsError && costs.length > 0 ? `Tổng chi phí dự toán hiện tại: ${formatVndAmount(totalEstimatedCostVnd)}` : undefined}
         actions={
           canEditPricingAndCosts ? (
             <Button
@@ -935,15 +951,28 @@ export function StudioCommercialTab({
                 </tr>
               )
             })}
+            <tr style={{ background: 'var(--surface-warm, #f3ebdd)', borderTop: '2px solid var(--border-soft, #d5e0e4)' }}>
+              <td colSpan={4}>
+                <strong>Tổng chi phí dự toán ({costs.length} khoản mục)</strong>
+              </td>
+              <td className={styles.numericCell}>
+                <strong>{formatVndAmount(totalEstimatedCostVnd)}</strong>
+              </td>
+              <td className={styles.numericCell}>
+                {settledCosts.length > 0 ? <strong>{formatVndAmount(totalActualCostVnd)}</strong> : 'Chưa quyết toán'}
+              </td>
+              <td />
+            </tr>
           </DataTable>
         )}
       </Panel>
-      )}
+        )
+      })()}
 
       {/* TASK 04: Responsive Economics Workspace — Side-by-side Assumptions + KPIs, Full-width Scenario Comparison below */}
       {mode === 'pricing-economics' && (() => {
         return (
-      <Panel title="Dự toán hiệu quả tài chính & điểm hòa vốn">
+      <Panel title="Dự đoán kết quả kinh doanh & điểm hòa vốn">
         <div className={styles.stack}>
         <div className={styles.itinerarySplit}>
           {/* Left: Scenario Assumptions */}
@@ -953,13 +982,13 @@ export function StudioCommercialTab({
               {econStale && <Badge label="Chưa cập nhật" tone="warning" />}
             </div>
             <p className={styles.metaText} style={{ margin: '0 0 8px' }}>
-              Để trống tất cả số phòng để xem các mức công suất tiêu chuẩn. Khi nhập số phòng, chỉ các hạng có số lượng lớn hơn 0 được tính.
+              Để trống tất cả số phòng để xem các mức công suất tiêu chuẩn. Khi nhập số phòng, chỉ các hạng có số lượng lớn hơn 0 được tính và tổng lượt khách chọn gói phải nằm trong sức chứa tối thiểu–tối đa của các phòng đã nhập.
             </p>
             <form className={styles.formStack} onSubmit={handleEvaluateEconomics} noValidate>
               <Field error={assumptionErrors['econ-profit']} htmlFor="econ-profit" label="Lợi nhuận mục tiêu (VND)">
                 <input
                   id="econ-profit"
-                  type="text" disabled={busy}
+                  type="text" disabled={busy || econBusy}
                   value={targetProfitVnd}
                   onChange={e => { setTargetProfitVnd(e.target.value); setEconStale(true) }}
                 />
@@ -968,7 +997,7 @@ export function StudioCommercialTab({
                 <Field error={assumptionErrors['sc-room-' + ct.cabinTypeId]} key={ct.cabinTypeId} htmlFor={`sc-room-${ct.cabinTypeId}`} label={`Số phòng ${ct.cabinTypeName} (tối đa ${ct.totalInventory})`}>
                   <input
                     id={`sc-room-${ct.cabinTypeId}`}
-                    type="text" inputMode="numeric" disabled={busy}
+                    type="text" inputMode="numeric" disabled={busy || econBusy}
                     placeholder={`Tối đa: ${ct.totalInventory} phòng`}
                     value={scenarioRooms[ct.cabinTypeId] ?? ''}
                     onChange={e => { setScenarioRooms(prev => ({ ...prev, [ct.cabinTypeId]: e.target.value })); setEconStale(true) }}
@@ -982,16 +1011,28 @@ export function StudioCommercialTab({
                   const n = raw ? Number(raw) : 0
                   return sum + (Number.isFinite(n) && n > 0 ? n : 0)
                 }, 0)
+                const minRoomPax = cruise.cabinTypes.reduce((sum, ct) => {
+                  const raw = scenarioRooms[ct.cabinTypeId]?.trim()
+                  const n = raw ? Number(raw) : 0
+                  return sum + (Number.isFinite(n) && n > 0 ? n * ct.minOccupancy : 0)
+                }, 0)
+                const maxRoomPax = cruise.cabinTypes.reduce((sum, ct) => {
+                  const raw = scenarioRooms[ct.cabinTypeId]?.trim()
+                  const n = raw ? Number(raw) : 0
+                  return sum + (Number.isFinite(n) && n > 0 ? n * ct.maxOccupancy : 0)
+                }, 0)
                 const enteredPkgPax = packages.reduce((sum, p) => {
                   const raw = scenarioPax[p.id]?.trim()
                   const n = raw ? Number(raw) : 0
                   return sum + (Number.isFinite(n) && n > 0 ? n : 0)
                 }, 0)
+                const belowMin = enteredPkgPax > 0 && enteredPkgPax < minRoomPax
+                const aboveMax = enteredPkgPax > 0 && enteredPkgPax > maxRoomPax
                 return (
                   <p className={styles.metaText} style={{ margin: 0 }}>
-                    Quy mô giả định: <strong>{enteredRooms}</strong> phòng
+                    Quy mô giả định: <strong>{enteredRooms}</strong> phòng (sức chứa {minRoomPax}–{maxRoomPax} khách)
                     {enteredPkgPax > 0 ? ` · ${enteredPkgPax} lượt khách chọn gói` : ''}
-                    {' '}(số khách và doanh thu chính thức sẽ do hệ thống tính).
+                    {belowMin ? ' — lưu ý số khách chọn gói đang thấp hơn mức tối thiểu theo số phòng.' : aboveMax ? ' — lưu ý số khách chọn gói vượt sức chứa tối đa của số phòng.' : ' (số khách và doanh thu chính thức sẽ do hệ thống tính).'}
                   </p>
                 )
               })()}
@@ -999,7 +1040,7 @@ export function StudioCommercialTab({
                 <Field error={assumptionErrors['sc-pkg-' + pkg.id]} key={pkg.id} htmlFor={`sc-pkg-${pkg.id}`} label={`Số khách chọn ${pkg.name}`}>
                   <input
                     id={`sc-pkg-${pkg.id}`}
-                    type="text" inputMode="numeric" disabled={busy}
+                    type="text" inputMode="numeric" disabled={busy || econBusy}
                     placeholder="Số khách"
                     value={scenarioPax[pkg.id] ?? ''}
                     onChange={e => { setScenarioPax(prev => ({ ...prev, [pkg.id]: e.target.value })); setEconStale(true) }}
@@ -1007,19 +1048,28 @@ export function StudioCommercialTab({
                 </Field>
               ))}
               <div className={styles.actionRow}>
-                <Button type="submit" tone="primary" autoWidth busy={busy}>
-                  {busy ? 'Đang tính dự toán…' : 'Tính dự toán hiệu quả'}
+                <Button type="submit" tone="primary" autoWidth busy={econBusy} disabled={busy}>
+                  {econBusy ? 'Đang dự đoán kết quả…' : 'Dự đoán kết quả'}
                 </Button>
               </div>
             </form>
           </div>
 
           {/* Right: Canonical Economics KPIs & Cashflow Details */}
-          <div className={styles.stack}>
-            {!econReport ? (
+          <div ref={econResultRef} className={styles.stack} style={{ scrollMarginTop: 84 }}>
+            {econError && (
+              <Notice tone="error" title="Không thể dự đoán kết quả">
+                {econError}
+              </Notice>
+            )}
+            {econBusy ? (
               <Panel>
-                <Empty title="Chưa có kết quả dự toán">
-                  <p style={{ margin: '8px 0 0' }}>Giữ mặc định hoặc nhập giả định kịch bản bên trái rồi bấm "Tính dự toán hiệu quả" để xem lợi nhuận, dòng tiền và điểm hòa vốn từ hệ thống.</p>
+                <Loading label="Đang tính dự đoán kết quả kinh doanh…" />
+              </Panel>
+            ) : !econReport ? (
+              <Panel>
+                <Empty title="Chưa có kết quả dự đoán">
+                  <p style={{ margin: '8px 0 0' }}>Giữ mặc định hoặc nhập giả định kịch bản bên trái rồi bấm "Dự đoán kết quả" để xem lợi nhuận, dòng tiền và điểm hòa vốn từ hệ thống.</p>
                 </Empty>
               </Panel>
             ) : (
@@ -1035,7 +1085,14 @@ export function StudioCommercialTab({
               </div>
               {econStale && (
                 <Notice tone="warning" title="Giả định hoặc bảng giá vừa thay đổi">
-                  Kết quả dưới đây là của lần tính trước. Hãy bấm "Tính dự toán hiệu quả" để cập nhật.
+                  Kết quả dưới đây là của lần tính trước. Hãy bấm "Dự đoán kết quả" để cập nhật.
+                </Notice>
+              )}
+              {econReport.statedScenario && !econReport.statedScenario.feasible && (
+                <Notice tone="warning" title="Kịch bản giả định hiện chưa khả thi">
+                  <p style={{ margin: 0 }}>
+                    {scenarioReason(econReport.statedScenario.infeasibilityReason, offeringById)}
+                  </p>
                 </Notice>
               )}
               <div className={styles.kpiGrid}>
@@ -1045,7 +1102,11 @@ export function StudioCommercialTab({
                     {econReport.statedScenario?.feasible ? formatVndAmount(econReport.statedScenario.projectedProfitVnd) : '—'}
                   </span>
                   <span className={styles.metaText}>
-                    {econReport.statedScenario ? `Theo giả định · ${econReport.statedScenario.passengers} khách` : '—'}
+                    {econReport.statedScenario
+                      ? econReport.statedScenario.feasible
+                        ? `Theo giả định · ${econReport.statedScenario.passengers} khách`
+                        : 'Kịch bản giả định chưa khả thi'
+                      : 'Xem bảng các mức công suất bên dưới'}
                   </span>
                 </div>
                 <div className={styles.kpiCard}>
@@ -1057,7 +1118,11 @@ export function StudioCommercialTab({
                 </div>
                 <div className={styles.kpiCard}>
                   <span className={styles.kpiLabel}>Tổng chi phí dự toán</span>
-                  <span className={styles.kpiValue}>{econReport.blockers.some(code => /^(MANAGEMENT|OPERATION)_COST_MISSING/.test(code)) ? 'Chưa đủ dữ liệu' : formatVndAmount(econReport.totalCostVnd)}</span>
+                  <span className={styles.kpiValue}>
+                    {econReport.totalCostVnd === null || econReport.blockers.some(code => /^(MANAGEMENT|OPERATION)_COST_MISSING/.test(code))
+                      ? 'Chưa đủ dữ liệu'
+                      : formatVndAmount(econReport.totalCostVnd)}
+                  </span>
                   <span className={styles.metaText}>Trần khách: {econReport.effectiveMaxPassengers}</span>
                 </div>
                 <div className={styles.kpiCard}>
@@ -1074,7 +1139,7 @@ export function StudioCommercialTab({
               </div>
 
               {econReport.blockers.length > 0 && (
-                <Notice tone="warning" title="Lưu ý dữ liệu đầu vào dự toán">
+                <Notice tone="warning" title="Lưu ý dữ liệu đầu vào dự đoán">
                   <ul>{econReport.blockers.map((reason, i) => <li key={i}>{scenarioReason(reason, offeringById)}</li>)}</ul>
                 </Notice>
               )}
@@ -1082,8 +1147,13 @@ export function StudioCommercialTab({
               {/* Explanatory cashflow & theoretical break-even details (no duplicated KPIs) */}
               {econReport.statedScenario?.feasible && (() => {
                 const sc = econReport.statedScenario
-                const grossTotal = sc.projectedRoomRevenueVnd + sc.projectedGrossPackageVnd
-                const maxVal = Math.max(grossTotal, sc.projectedCompanyRevenueVnd, sc.projectedSupplierPayableVnd, sc.totalCostVnd, 1)
+                const roomRev = sc.projectedRoomRevenueVnd ?? 0
+                const pkgGross = sc.projectedGrossPackageVnd ?? 0
+                const companyRev = sc.projectedCompanyRevenueVnd ?? 0
+                const supplierPayable = sc.projectedSupplierPayableVnd ?? 0
+                const totalCostVal = sc.totalCostVnd ?? 0
+                const grossTotal = roomRev + pkgGross
+                const maxVal = Math.max(grossTotal, companyRev, supplierPayable, totalCostVal, 1)
                 const pct = (v: number) => `${Math.max(2, Math.min(100, Math.round((Math.max(0, v) / maxVal) * 100)))}%`
                 return (
                   <details className={styles.readinessCard}>
@@ -1097,12 +1167,12 @@ export function StudioCommercialTab({
                           <div className={styles.barTrack}><div className={styles.barFill} style={{ width: pct(grossTotal) }} /></div>
                         </div>
                         <div className={styles.barRow}>
-                          <div className={styles.barRowHeader}><span>Khoản phải trả đối tác</span><strong>{formatVndAmount(sc.projectedSupplierPayableVnd)}</strong></div>
-                          <div className={styles.barTrack}><div className={`${styles.barFill} ${styles.barFillMuted}`} style={{ width: pct(sc.projectedSupplierPayableVnd) }} /></div>
+                          <div className={styles.barRowHeader}><span>Khoản phải trả đối tác</span><strong>{formatVndAmount(supplierPayable)}</strong></div>
+                          <div className={styles.barTrack}><div className={`${styles.barFill} ${styles.barFillMuted}`} style={{ width: pct(supplierPayable) }} /></div>
                         </div>
                         <div className={styles.barRow}>
-                          <div className={styles.barRowHeader}><span>Tổng chi phí (Quản lý {formatVndAmount(econReport.managementCostVnd)} + Vận hành {formatVndAmount(econReport.operationCostVnd)})</span><strong>{formatVndAmount(sc.totalCostVnd)}</strong></div>
-                          <div className={styles.barTrack}><div className={`${styles.barFill} ${styles.barFillWarning}`} style={{ width: pct(sc.totalCostVnd) }} /></div>
+                          <div className={styles.barRowHeader}><span>Tổng chi phí (Quản lý {formatVndAmount(econReport.managementCostVnd)} + Vận hành {formatVndAmount(econReport.operationCostVnd)})</span><strong>{formatVndAmount(totalCostVal)}</strong></div>
+                          <div className={styles.barTrack}><div className={`${styles.barFill} ${styles.barFillWarning}`} style={{ width: pct(totalCostVal) }} /></div>
                         </div>
                       </div>
                       {econReport.optimisticBreakEven && (
