@@ -62,6 +62,19 @@ export function PortsPage({ canManage = false }: { canManage?: boolean }) {
     }
   }, [appliedQuery])
 
+  // Live debounced search on ports list
+  useEffect(() => {
+    const trimmed = draftQuery.trim()
+    if (trimmed === appliedQuery) return
+    const timer = window.setTimeout(() => {
+      const next = new URLSearchParams()
+      if (trimmed) next.set('q', trimmed)
+      if (pageSize !== 20) next.set('size', String(pageSize))
+      setSearchParams(next, { replace: true })
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [draftQuery, appliedQuery, pageSize, setSearchParams])
+
   const [reloadTick, setReloadTick] = useState(0)
   const listKey = `${appliedQuery}|${page}|${pageSize}|${reloadTick}`
   const listSeqRef = useRef(0)
@@ -76,6 +89,18 @@ export function PortsPage({ canManage = false }: { canManage?: boolean }) {
   const [destDraftQuery, setDestDraftQuery] = useState('')
   const [destAppliedQuery, setDestAppliedQuery] = useState('')
   const [destPageIdx, setDestPageIdx] = useState(0)
+
+  // Live debounced search on port destinations list
+  useEffect(() => {
+    if (!selectedPort) return
+    const trimmed = destDraftQuery.trim()
+    if (trimmed === destAppliedQuery) return
+    const timer = window.setTimeout(() => {
+      setDestAppliedQuery(trimmed)
+      setDestPageIdx(0)
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [destDraftQuery, destAppliedQuery, selectedPort])
   const [destTick, setDestTick] = useState(0)
   const destSeqRef = useRef(0)
 

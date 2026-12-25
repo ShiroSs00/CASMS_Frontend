@@ -300,15 +300,6 @@ export function CleanCoreShell({
                       </ul>
                     </div>
                   ))}
-                  <div className={styles.contextDivider}>
-                    <Link
-                      to={ownHome}
-                      className={styles.contextBackLink}
-                      onClick={closeMobileMenu}
-                    >
-                      Danh mục chung
-                    </Link>
-                  </div>
                 </nav>
               )
             : undefined

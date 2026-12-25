@@ -162,6 +162,7 @@ export type CleanCoreRequestOptions<T> = {
   context?: CleanCoreErrorContext
   bearerOverride?: string
   expectedGeneration?: number
+  directUploadOrigin?: string
   onResponseMeta?: (meta: CleanCoreResponseMeta) => void
   decode: (raw: unknown, status: number) => T
   fetchImpl?: typeof fetch
@@ -216,10 +217,26 @@ function buildQueryString(query?: Record<string, string | number | boolean | und
   return str ? `?${str}` : ''
 }
 
+const APPROVED_LARGE_UPLOAD_PATHS: readonly RegExp[] = [
+  /^\/ship-models\/import-bundle$/,
+  new RegExp(`^/ship-models/${UUID_SEG}/versions/import-bundle$`, 'i'),
+]
+
+const APPROVED_DIRECT_UPLOAD_ORIGINS = new Set(['https://fcraft.io.vn'])
+
 export async function cleanCoreRequest<T>(options: CleanCoreRequestOptions<T>): Promise<T> {
   const safePath = validateCleanCoreRelativePath(options.path)
   const baseUrl = resolveCleanCoreApiBaseUrl('/api')
-  const url = `${baseUrl}${safePath}${buildQueryString(options.query)}`
+  const useDirectUpload = Boolean(
+    options.directUploadOrigin
+      && APPROVED_DIRECT_UPLOAD_ORIGINS.has(options.directUploadOrigin)
+      && typeof FormData !== 'undefined'
+      && options.body instanceof FormData
+      && APPROVED_LARGE_UPLOAD_PATHS.some(pattern => pattern.test(safePath)),
+  )
+  const url = useDirectUpload
+    ? `${options.directUploadOrigin}${baseUrl}${safePath}${buildQueryString(options.query)}`
+    : `${baseUrl}${safePath}${buildQueryString(options.query)}`
   const context = options.context ?? 'default'
 
   const generation = options.expectedGeneration ?? getCleanCoreSessionGeneration()
@@ -280,7 +297,7 @@ export async function cleanCoreRequest<T>(options: CleanCoreRequestOptions<T>): 
       headers,
       body,
       signal: controller.signal,
-      credentials: 'same-origin',
+      credentials: useDirectUpload ? 'omit' : 'same-origin',
       cache: 'no-store',
     })
 

@@ -349,6 +349,19 @@ export function OnboardPlacementsPage({
   const candError = candReqKey && candState.key === candReqKey ? candState.error : null
   const candSeqRef = useRef(0)
 
+  // Live debounced search for placement compatible offerings
+  useEffect(() => {
+    if (!selectedAreaId) return
+    const trimmed = offeringSearch.trim()
+    if (trimmed === appliedCandQ) return
+    const timer = window.setTimeout(() => {
+      setAppliedCandQ(trimmed)
+      setCandPageIdx(0)
+      setSelectedOfferingId('')
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [offeringSearch, appliedCandQ, selectedAreaId])
+
   // BE04: Load server-paginated placement candidates ONLY when modal is open with valid active ship + active area
   useEffect(() => {
     if (!candReqKey || !selectedShip || !chosenArea) return
@@ -370,9 +383,9 @@ export function OnboardPlacementsPage({
       .catch(err => {
         if (controller.signal.aborted || seq !== candSeqRef.current) return
         if (err instanceof CleanCoreApiError && err.kind === 'abort') return
-        let msg = 'Không thể tải danh mục dịch vụ ứng viên cho khu vực này.'
+        let msg = 'Không thể tải danh mục dịch vụ tương thích cho khu vực này.'
         if (err instanceof CleanCoreApiError) {
-          if (err.status === 403) msg = 'Bạn không có quyền truy cập danh mục ứng viên bố trí.'
+          if (err.status === 403) msg = 'Bạn không có quyền truy cập danh mục dịch vụ bố trí.'
           else if (err.status === 422 || err.code === 'ACTIVITY_AREA_MODEL_MISMATCH') {
             // Clearing the area invalidates candReqKey. Keep the recovery action at form level.
             setFormErrorCode('ACTIVITY_AREA_MODEL_MISMATCH')
@@ -755,7 +768,7 @@ export function OnboardPlacementsPage({
               <>
                 <div className={styles.actionRow} style={{ alignItems: 'flex-end' }}>
                   <div style={{ flex: 1 }}>
-                    <Field htmlFor="place-offering-search" label="Tìm dịch vụ / hoạt động ứng viên">
+                    <Field htmlFor="place-offering-search" label="Tìm dịch vụ / hoạt động phù hợp">
                       <input
                         id="place-offering-search"
                         type="search"
@@ -809,7 +822,7 @@ export function OnboardPlacementsPage({
                 </div>
 
                 {candError ? (
-                  <Notice tone="error" title="Không thể tải dịch vụ ứng viên">
+                  <Notice tone="error" title="Không thể tải dịch vụ tương thích">
                     <div>{candError}</div>
                     <div className={styles.inlineActions}>
                       <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setCandTick(t => t + 1)}>
@@ -820,7 +833,7 @@ export function OnboardPlacementsPage({
                 ) : candLoading ? (
                   <Loading label="Đang tải dịch vụ tương thích cho khu vực đã chọn…" />
                 ) : candidateItems.length === 0 ? (
-                  <Empty title={appliedCandQ ? 'Không tìm thấy dịch vụ ứng viên phù hợp.' : 'Không có dịch vụ hoặc hoạt động tương thích với khu vực này.'} />
+                  <Empty title={appliedCandQ ? 'Không tìm thấy dịch vụ hoặc hoạt động phù hợp với từ khóa.' : 'Không có dịch vụ hoặc hoạt động tương thích với khu vực này.'} />
                 ) : (
                   <>
                     <Field htmlFor="place-offering" label={`Dịch vụ / hoạt động tương thích * (${candPage?.total ?? candidateItems.length})`}>
@@ -843,8 +856,8 @@ export function OnboardPlacementsPage({
                         page={candPageIdx + 1}
                         pageSize={CANDIDATES_PAGE_SIZE}
                         totalItems={candPage.total}
-                        itemLabel="dịch vụ ứng viên"
-                        ariaLabel="Phân trang dịch vụ ứng viên"
+                        itemLabel="dịch vụ tương thích"
+                        ariaLabel="Phân trang dịch vụ tương thích"
                         onPageChange={next1Based => {
                           setCandPageIdx(Math.max(0, next1Based - 1))
                           setSelectedOfferingId('')

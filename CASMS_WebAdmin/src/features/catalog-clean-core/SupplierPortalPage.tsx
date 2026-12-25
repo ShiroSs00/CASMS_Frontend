@@ -157,6 +157,19 @@ export function SupplierPortalPage({
     }
   }, [appliedQuery])
 
+  // Live debounced search on supplier portal lists
+  useEffect(() => {
+    const trimmed = draftQuery.trim()
+    if (trimmed === appliedQuery) return
+    const timer = window.setTimeout(() => {
+      const next = new URLSearchParams()
+      if (trimmed) next.set('q', trimmed)
+      if (pageSize !== 20) next.set('size', String(pageSize))
+      setSearchParams(next, { replace: true })
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [draftQuery, appliedQuery, pageSize, setSearchParams])
+
   const [reloadTick, setReloadTick] = useState(0)
   const requestKey = `${section}|${appliedQuery}|${page}|${pageSize}|${reloadTick}`
   const [settledKey, setSettledKey] = useState('')
@@ -836,7 +849,9 @@ export function SupplierPortalPage({
       setModal(null)
       setReloadTick(t => t + 1)
     } catch (err) {
-      if (err instanceof CleanCoreApiError && err.status === 409) {
+      if (err instanceof CleanCoreApiError && err.code) {
+        setModalError(err.message)
+      } else if (err instanceof CleanCoreApiError && err.status === 409) {
         setModalError(
           `Không thể gửi đề xuất: mã gói đội "${normalizedCode}" đã tồn tại trong hệ thống, hoặc hợp đồng áp dụng đã hết hạn / không còn ở trạng thái cho phép đề xuất. Vui lòng đổi mã gói đội hoặc kiểm tra lại thời hạn hợp đồng.`,
         )
@@ -1126,10 +1141,14 @@ export function SupplierPortalPage({
                                   mutatingRef.current = true
                                   try {
                                     await transitionOffering({ offeringId: o.id, action: 'activate', revision: o.revision })
+                                    setActionError(null)
                                     setFeedback(`Đã kích hoạt ${o.name}.`)
                                     setReloadTick(t => t + 1)
                                   } catch (err) {
-                                    setError(err instanceof CleanCoreApiError ? err.message : 'Không thể kích hoạt.')
+                                    setActionError({
+                                      title: 'Không thể kích hoạt dịch vụ',
+                                      message: err instanceof CleanCoreApiError ? err.message : 'Không thể kích hoạt dịch vụ lúc này.',
+                                    })
                                   } finally {
                                     mutatingRef.current = false
                                   }
@@ -1180,10 +1199,14 @@ export function SupplierPortalPage({
                                 mutatingRef.current = true
                                 try {
                                   await transitionOffering({ offeringId: o.id, action: 'activate', revision: o.revision })
+                                  setActionError(null)
                                   setFeedback(`Đã kích hoạt ${o.name}.`)
                                   setReloadTick(t => t + 1)
                                 } catch (err) {
-                                  setError(err instanceof CleanCoreApiError ? err.message : 'Không thể kích hoạt.')
+                                  setActionError({
+                                    title: 'Không thể kích hoạt dịch vụ',
+                                    message: err instanceof CleanCoreApiError ? err.message : 'Không thể kích hoạt dịch vụ lúc này.',
+                                  })
                                 } finally {
                                   mutatingRef.current = false
                                 }
@@ -1295,11 +1318,13 @@ export function SupplierPortalPage({
                                         setReloadTick(t => t + 1)
                                       } catch (err) {
                                         const msg =
-                                          err instanceof CleanCoreApiError && err.status === 409
-                                            ? `Không thể áp dụng thực đơn "${m.name}": thực đơn cần ở trạng thái Bản nháp và kỳ hiệu lực (${formatVnDateOnly(m.effectiveFrom)} → ${formatVnDateOnly(m.effectiveTo)}) phải bao gồm ngày hiện tại của máy chủ, hoặc dữ liệu vừa thay đổi ở phiên khác.`
-                                            : err instanceof CleanCoreApiError
-                                              ? err.message
-                                              : 'Không thể áp dụng thực đơn.'
+                                          err instanceof CleanCoreApiError && err.code
+                                            ? err.message
+                                            : err instanceof CleanCoreApiError && err.status === 409
+                                              ? `Không thể áp dụng thực đơn "${m.name}": thực đơn cần ở trạng thái Bản nháp và kỳ hiệu lực (${formatVnDateOnly(m.effectiveFrom)} → ${formatVnDateOnly(m.effectiveTo)}) phải bao gồm ngày hiện tại của máy chủ, hoặc dữ liệu vừa thay đổi ở phiên khác.`
+                                              : err instanceof CleanCoreApiError
+                                                ? err.message
+                                                : 'Không thể áp dụng thực đơn.'
                                         setActionError({ title: 'Không thể áp dụng thực đơn', message: msg })
                                       } finally {
                                         mutatingRef.current = false
@@ -1386,11 +1411,13 @@ export function SupplierPortalPage({
                                       setReloadTick(t => t + 1)
                                     } catch (err) {
                                       const msg =
-                                        err instanceof CleanCoreApiError && err.status === 409
-                                          ? `Không thể áp dụng thực đơn "${m.name}": thực đơn cần ở trạng thái Bản nháp và kỳ hiệu lực (${formatVnDateOnly(m.effectiveFrom)} → ${formatVnDateOnly(m.effectiveTo)}) phải bao gồm ngày hiện tại của máy chủ, hoặc dữ liệu vừa thay đổi ở phiên khác.`
-                                          : err instanceof CleanCoreApiError
-                                            ? err.message
-                                            : 'Không thể áp dụng thực đơn.'
+                                        err instanceof CleanCoreApiError && err.code
+                                          ? err.message
+                                          : err instanceof CleanCoreApiError && err.status === 409
+                                            ? `Không thể áp dụng thực đơn "${m.name}": thực đơn cần ở trạng thái Bản nháp và kỳ hiệu lực (${formatVnDateOnly(m.effectiveFrom)} → ${formatVnDateOnly(m.effectiveTo)}) phải bao gồm ngày hiện tại của máy chủ, hoặc dữ liệu vừa thay đổi ở phiên khác.`
+                                            : err instanceof CleanCoreApiError
+                                              ? err.message
+                                              : 'Không thể áp dụng thực đơn.'
                                       setActionError({ title: 'Không thể áp dụng thực đơn', message: msg })
                                     } finally {
                                       mutatingRef.current = false
@@ -1412,10 +1439,14 @@ export function SupplierPortalPage({
                                   mutatingRef.current = true
                                   try {
                                     const nextVer = await transitionMenu({ menuId: m.id, action: 'versions', revision: m.revision })
+                                    setActionError(null)
                                     setFeedback(`Đã tạo phiên bản nháp mới (${nextVer.version !== null ? `v${nextVer.version}` : 'mới'}) từ thực đơn ${m.name}.`)
                                     setReloadTick(t => t + 1)
                                   } catch (err) {
-                                    setError(err instanceof CleanCoreApiError ? err.message : 'Không thể tạo phiên bản thực đơn mới.')
+                                    setActionError({
+                                      title: 'Không thể tạo phiên bản mới',
+                                      message: err instanceof CleanCoreApiError ? err.message : 'Không thể tạo phiên bản thực đơn mới.',
+                                    })
                                   } finally {
                                     mutatingRef.current = false
                                   }
