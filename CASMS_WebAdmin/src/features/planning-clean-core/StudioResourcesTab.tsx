@@ -310,7 +310,7 @@ export function StudioResourcesTab({
     if (!confirmAssign || assignLockRef.current || busy || activeAssignSyncPending) return
     const { assignmentType, candidate, openedRev } = confirmAssign
     if (!candidate.id?.trim() || openedRev !== cruise.revision) {
-      setError('Hồ sơ hoặc lựa chọn ứng viên đã thay đổi. Vui lòng chọn lại ứng viên hợp lệ.')
+      setError('Hồ sơ hoặc lựa chọn nhân viên đã thay đổi. Vui lòng chọn lại nhân viên hợp lệ.')
       setConfirmAssignState(null)
       return
     }
@@ -1943,7 +1943,7 @@ export function StudioResourcesTab({
             )}
             {shorePickerOptions.length === 0 ? (
               <Notice tone="warning" title="Chưa có danh sách hoạt động trên bờ trong phạm vi đọc">
-                Chưa có dữ liệu ứng viên hoạt động trên bờ từ nhà cung cấp trước khi ghi nhận xác nhận cung ứng.
+                Chưa có danh sách hoạt động trên bờ tương thích từ nhà cung cấp trước khi ghi nhận xác nhận cung ứng.
               </Notice>
             ) : (
               <ReferencePicker

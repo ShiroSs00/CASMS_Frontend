@@ -176,6 +176,8 @@ export type PublicAvailableCabin = {
   maxOccupancy: number
   approvedRoomPriceVnd: number
   available: boolean
+  deckCode?: string | null
+  deckName?: string | null
 }
 
 export type PublicAvailableCabinsResponse = {
@@ -613,6 +615,8 @@ export function decodePublicAvailableCabins(raw: unknown, expectedCruiseId: stri
         maxOccupancy: requireNonNegativeSafeInt(c, 'maxOccupancy', 'INVALID_CABIN_OCCUPANCY'),
         approvedRoomPriceVnd: requireNonNegativeSafeInt(c, 'approvedRoomPriceVnd', 'INVALID_CABIN_PRICE'),
         available: requireStrictBoolean(c, 'available', 'INVALID_CABIN_AVAILABLE_FLAG'),
+        deckCode: optStr(c, 'deckCode'),
+        deckName: optStr(c, 'deckName'),
       }))
     : []
 

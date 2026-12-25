@@ -37,6 +37,8 @@ export class CleanCoreApiError extends Error {
   readonly status: number
   readonly kind: CleanCoreErrorKind
   readonly code?: string
+  readonly field?: string
+  readonly serverToday?: string
   readonly issues?: readonly CleanCoreStructuredIssue[]
   readonly blockers?: readonly CleanCoreOperationalBlocker[]
   readonly retryableRead: boolean
@@ -46,6 +48,8 @@ export class CleanCoreApiError extends Error {
     status: number
     kind: CleanCoreErrorKind
     code?: string
+    field?: string
+    serverToday?: string
     issues?: readonly CleanCoreStructuredIssue[]
     blockers?: readonly CleanCoreOperationalBlocker[]
     retryableRead?: boolean
@@ -55,10 +59,19 @@ export class CleanCoreApiError extends Error {
     this.status = params.status
     this.kind = params.kind
     this.code = params.code
+    this.field = params.field
+    this.serverToday = params.serverToday
     this.issues = params.issues
     this.blockers = params.blockers
     this.retryableRead = params.retryableRead ?? false
   }
+}
+
+function formatServerDateVi(isoDate?: string): string | null {
+  if (!isoDate) return null
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(isoDate.trim())
+  if (!m) return null
+  return `${m[3]}/${m[2]}/${m[1]}`
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -106,9 +119,17 @@ function extractSafeBlockers(raw: unknown): readonly CleanCoreOperationalBlocker
   return out.length > 0 ? out : undefined
 }
 
-export function mapCleanCoreHttpMessage(status: number, context: CleanCoreErrorContext, code?: string): string {
-  if (status === 409 && code) {
+export function mapCleanCoreHttpMessage(
+  status: number,
+  context: CleanCoreErrorContext,
+  code?: string,
+  meta?: { field?: string; serverToday?: string },
+): string {
+  if (code) {
+    const safeField = meta?.field?.trim()
+    const todayVi = formatServerDateVi(meta?.serverToday)
     switch (code) {
+      // IAM 409 codes
       case 'LAST_ACTIVE_ADMIN':
         return 'Không thể thực hiện vì đây là tài khoản Quản trị hệ thống đang hoạt động duy nhất.'
       case 'OPERATIONAL_BLOCKER':
@@ -121,6 +142,69 @@ export function mapCleanCoreHttpMessage(status: number, context: CleanCoreErrorC
         return 'Không thể kích hoạt lại tài khoản chưa thiết lập mật khẩu hợp lệ.'
       case 'SUPPLIER_INACTIVE':
         return 'Không thể kích hoạt lại tài khoản Đối tác cung ứng khi đơn vị cung ứng liên kết không ở trạng thái hoạt động.'
+      // BE-H03: Ship Model 3D Bundle Import
+      case 'ZIP_EMPTY_OR_TOO_LARGE':
+        return 'Tệp nén .zip đang rỗng hoặc vượt quá giới hạn giải nén 64 MiB.'
+      case 'ZIP_TOO_MANY_ENTRIES':
+        return 'Tệp nén .zip chứa quá nhiều tệp con (giới hạn tối đa 100 tệp).'
+      case 'ZIP_DUPLICATE_ENTRY':
+        return 'Tệp nén .zip có đường dẫn tệp bên trong bị trùng lặp.'
+      case 'MANIFEST_MISSING':
+        return 'Không tìm thấy tệp manifest.json ở thư mục gốc của gói .zip.'
+      case 'MANIFEST_INVALID_JSON':
+        return 'Tệp manifest.json không đúng định dạng JSON hợp lệ hoặc thiếu trường bắt buộc.'
+      case 'GLB_MISSING_OR_INVALID':
+        return 'Tệp mô hình 3D (.glb) bị thiếu hoặc không đạt chuẩn glTF 2.0 nhị phân.'
+      case 'GLB_SHA256_MISMATCH':
+        return 'Mã kiểm tra SHA-256 của tệp .glb không khớp với giá trị khai báo trong manifest.json.'
+      case 'SCENE_NODE_UNREACHABLE':
+        return safeField
+          ? `Node cảnh 3D "${safeField}" trong manifest.json không tồn tại trong cảnh hoạt động của tệp .glb.`
+          : 'Có node boong/khu vực/phòng trong manifest.json không tồn tại trong cảnh hoạt động của tệp .glb.'
+      // BE-H03 / BE-H05: Fleet Models & Ships
+      case 'MODEL_CODE_ALREADY_EXISTS':
+        return 'Mã mô hình tàu đã tồn tại trong thư viện. Vui lòng chọn mã khác hoặc nhập phiên bản mới cho mô hình hiện có.'
+      case 'MODEL_RETIRED':
+        return 'Mô hình tàu đã ngừng sử dụng nên không thể thực hiện thao tác này.'
+      case 'MODEL_IN_USE_BY_ACTIVE_SHIPS':
+        return 'Không thể ngừng mô hình vì vẫn còn tàu đang khai thác gắn với mô hình này.'
+      case 'MODEL_IN_USE_BY_ACTIVE_CRUISES':
+        return 'Không thể ngừng mô hình vì vẫn còn chuyến du thuyền liên kết.'
+      case 'SHIP_CODE_ALREADY_EXISTS':
+        return 'Mã tàu đã tồn tại. Vui lòng nhập mã tàu khác.'
+      case 'REGISTRATION_NUMBER_ALREADY_EXISTS':
+        return 'Số đăng ký tàu này đã tồn tại trong cùng quốc gia đăng ký.'
+      case 'INVALID_REGISTRATION_NUMBER':
+        return 'Số đăng ký tàu phải gồm 2–60 ký tự in hoa (A–Z, 0–9, _, ., -), không chứa khoảng trắng.'
+      case 'INVALID_REGISTRATION_COUNTRY':
+        return 'Mã quốc gia đăng ký tàu không hợp lệ (cần mã ISO 2 ký tự hợp lệ, ví dụ: VN, SG).'
+      // BE-H03 / BE-H04: Commercial Catalog & Supplier Content
+      case 'TEAM_CODE_ALREADY_EXISTS':
+        return 'Mã gói đội nhân sự này đã tồn tại. Vui lòng đổi sang mã gói đội mới.'
+      case 'CONTRACT_NOT_PROPOSABLE':
+        return 'Hợp đồng hiện không ở trạng thái cho phép gửi đề xuất mới.'
+      case 'CONTRACT_EXPIRED':
+        return 'Hợp đồng áp dụng đã hết hạn hiệu lực.'
+      case 'RATE_OUTSIDE_CONTRACT_WINDOW':
+        return 'Khoảng hiệu lực của đơn giá nằm ngoài thời hạn hợp đồng.'
+      case 'OFFERING_RETIRED':
+        return 'Dịch vụ hoặc hoạt động này đã ngừng áp dụng.'
+      case 'OFFERING_NOT_DRAFT':
+        return 'Thao tác này chỉ áp dụng cho dịch vụ ở trạng thái Bản nháp.'
+      case 'MENU_NOT_DRAFT':
+        return 'Thao tác này chỉ áp dụng cho thực đơn ở trạng thái Bản nháp.'
+      case 'MENU_EFFECTIVE_WINDOW_NOT_CURRENT':
+        return todayVi
+          ? `Kỳ hiệu lực của thực đơn phải bao gồm ngày làm việc hiện tại của máy chủ (${todayVi}).`
+          : 'Kỳ hiệu lực của thực đơn phải bao gồm ngày làm việc hiện tại của máy chủ.'
+      case 'DUPLICATE_MENU_PRODUCT':
+        return 'Danh sách món trong thực đơn có sản phẩm bị trùng lặp.'
+      case 'REVISION_CONFLICT':
+        return 'Dữ liệu đã thay đổi ở phiên làm việc khác. Vui lòng tải lại dữ liệu mới nhất trước khi thử lại.'
+      case 'INVALID_REVISION':
+        return 'Thông tin phiên bản đồng bộ không hợp lệ. Vui lòng tải lại trang.'
+      case 'INVALID_STATE_TRANSITION':
+        return 'Trạng thái hiện tại không cho phép thực hiện thao tác chuyển trạng thái này.'
       default:
         break
     }
@@ -153,7 +237,7 @@ export function mapCleanCoreHttpMessage(status: number, context: CleanCoreErrorC
     return 'Không tìm thấy tài khoản, đối tác cung ứng đang hoạt động, hoặc trạng thái tài khoản không hỗ trợ thao tác này.'
   }
   if (context === 'assignments' && status === 403) {
-    return 'Vai trò hiện tại không có quyền tra cứu danh sách ứng viên cho vai trò mục tiêu này.'
+    return 'Vai trò hiện tại không có quyền tra cứu danh sách nhân viên cho vai trò mục tiêu này.'
   }
   if (status === 400) return 'Dữ liệu gửi lên chưa hợp lệ. Vui lòng kiểm tra lại các trường thông tin.'
   if (status === 401) return 'Phiên đăng nhập đã hết hạn hoặc không còn hợp lệ. Vui lòng đăng nhập lại.'
@@ -179,6 +263,8 @@ export function parseCleanCoreHttpError(
   context: CleanCoreErrorContext = 'default',
 ): CleanCoreApiError {
   let code: string | undefined
+  let field: string | undefined
+  let serverToday: string | undefined
   let issues: readonly CleanCoreStructuredIssue[] | undefined
   let blockers: readonly CleanCoreOperationalBlocker[] | undefined
   const isJson = Boolean(contentType && contentType.toLowerCase().includes('application/json'))
@@ -190,6 +276,12 @@ export function parseCleanCoreHttpError(
         if (typeof parsed.code === 'string' && parsed.code.trim()) {
           code = parsed.code.trim()
         }
+        if (typeof parsed.field === 'string' && parsed.field.trim()) {
+          field = parsed.field.trim()
+        }
+        if (typeof parsed.serverToday === 'string' && parsed.serverToday.trim()) {
+          serverToday = parsed.serverToday.trim()
+        }
         issues = extractSafeIssues(parsed.issues)
         blockers = extractSafeBlockers(parsed.blockers)
       }
@@ -199,10 +291,12 @@ export function parseCleanCoreHttpError(
   }
 
   return new CleanCoreApiError({
-    message: mapCleanCoreHttpMessage(status, context, code),
+    message: mapCleanCoreHttpMessage(status, context, code, { field, serverToday }),
     status,
     kind: 'http',
     code,
+    field,
+    serverToday,
     issues,
     blockers,
     retryableRead: status === 503 || status >= 500,

@@ -315,6 +315,17 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
     setModal({ kind: 'enable', user })
   }
 
+  // Live debounced search on Admin Users list
+  useEffect(() => {
+    const trimmed = draftQuery.trim()
+    if (trimmed === appliedQuery) return
+    const timer = window.setTimeout(() => {
+      setPage(0)
+      setAppliedQuery(trimmed)
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [draftQuery, appliedQuery])
+
   function handleApplyFilters(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     setPage(0)
@@ -573,7 +584,12 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
             <select
               id="admin-users-role"
               value={draftRole}
-              onChange={e => setDraftRole(e.target.value as CleanCoreHumanRole | '')}
+              onChange={e => {
+                const next = e.target.value as CleanCoreHumanRole | ''
+                setDraftRole(next)
+                setAppliedRole(next)
+                setPage(0)
+              }}
             >
               <option value="">Tất cả vai trò</option>
               <optgroup label="Nhân sự nội bộ">
@@ -593,7 +609,12 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
             <select
               id="admin-users-status"
               value={draftStatus}
-              onChange={e => setDraftStatus(e.target.value as AdminUserStatus | '')}
+              onChange={e => {
+                const next = e.target.value as AdminUserStatus | ''
+                setDraftStatus(next)
+                setAppliedStatus(next)
+                setPage(0)
+              }}
             >
               <option value="">Tất cả trạng thái</option>
               {ADMIN_USER_STATUSES.map(status => (
@@ -608,7 +629,12 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
             <select
               id="admin-users-sort"
               value={draftSort}
-              onChange={e => setDraftSort(e.target.value as AdminUserSort)}
+              onChange={e => {
+                const next = e.target.value as AdminUserSort
+                setDraftSort(next)
+                setAppliedSort(next)
+                setPage(0)
+              }}
             >
               <option value="username,asc">Tên A–Z</option>
               <option value="username,desc">Tên Z–A</option>

@@ -40,8 +40,9 @@ export function AssignmentCandidatePicker({
   onSelectionInvalidated,
   pageSize = DEFAULT_PAGE_SIZE,
 }: AssignmentCandidatePickerProps) {
-  const initialRole = allowedRoles[0] ?? null
-  const [selectedRole, setSelectedRole] = useState<AssignmentTargetRole | null>(initialRole)
+  const initialRole: AssignmentTargetRole | 'ALL' | null =
+    allowedRoles.length > 1 ? 'ALL' : (allowedRoles[0] ?? null)
+  const [selectedRole, setSelectedRole] = useState<AssignmentTargetRole | 'ALL' | null>(initialRole)
   const [draftQuery, setDraftQuery] = useState('')
   const [appliedQuery, setAppliedQuery] = useState('')
   const [page, setPage] = useState(0)
@@ -52,8 +53,26 @@ export function AssignmentCandidatePicker({
   const [error, setError] = useState<string | null>(null)
   const requestSeqRef = useRef(0)
 
-  const activeRole =
-    selectedRole && allowedRoles.includes(selectedRole) ? selectedRole : allowedRoles[0] ?? null
+  const activeRole: AssignmentTargetRole | 'ALL' | null =
+    selectedRole === 'ALL' && allowedRoles.length > 1
+      ? 'ALL'
+      : selectedRole && selectedRole !== 'ALL' && allowedRoles.includes(selectedRole)
+        ? selectedRole
+        : allowedRoles.length > 1
+          ? 'ALL'
+          : (allowedRoles[0] ?? null)
+
+  // Live debounced search as user types
+  useEffect(() => {
+    const trimmed = draftQuery.trim()
+    if (trimmed === appliedQuery) return
+    const timer = window.setTimeout(() => {
+      setPage(0)
+      setAppliedQuery(trimmed)
+      onSelectionInvalidated?.()
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [draftQuery, appliedQuery, onSelectionInvalidated])
 
   const requestKey = activeRole ? `${activeRole}|${appliedQuery}|${page}|${pageSize}|${reloadTick}` : ''
   const loading = Boolean(activeRole) && settledKey !== requestKey
@@ -62,13 +81,49 @@ export function AssignmentCandidatePicker({
     if (!activeRole) return
     const seq = ++requestSeqRef.current
     const controller = new AbortController()
-    listAssignmentCandidates({
-      role: activeRole,
-      q: appliedQuery,
-      page,
-      size: pageSize,
-      signal: controller.signal,
-    })
+    const loadPromise: Promise<AssignmentCandidatePage> =
+      activeRole === 'ALL'
+        ? Promise.all(
+            allowedRoles.map(role =>
+              listAssignmentCandidates({
+                role,
+                q: appliedQuery,
+                page: 0,
+                size: pageSize,
+                signal: controller.signal,
+              }),
+            ),
+          ).then(pages => {
+            const seen = new Set<string>()
+            const merged: AssignmentCandidate[] = []
+            let totalSum = 0
+            for (const p of pages) {
+              totalSum += p.total
+              for (const item of p.items) {
+                if (!seen.has(item.id)) {
+                  seen.add(item.id)
+                  merged.push(item)
+                }
+              }
+            }
+            merged.sort((a, b) => a.username.localeCompare(b.username, 'vi'))
+            const start = page * pageSize
+            return {
+              items: merged.slice(start, start + pageSize),
+              total: Math.max(merged.length, totalSum),
+              page,
+              size: pageSize,
+            }
+          })
+        : listAssignmentCandidates({
+            role: activeRole,
+            q: appliedQuery,
+            page,
+            size: pageSize,
+            signal: controller.signal,
+          })
+
+    loadPromise
       .then(result => {
         if (controller.signal.aborted || seq !== requestSeqRef.current) return
         setData(result)
@@ -88,7 +143,7 @@ export function AssignmentCandidatePicker({
         onSelectionInvalidated?.()
       })
     return () => controller.abort()
-  }, [activeRole, appliedQuery, page, pageSize, requestKey, onSelectionInvalidated])
+  }, [activeRole, allowedRoles, appliedQuery, page, pageSize, requestKey, onSelectionInvalidated])
 
   if (!activeRole) {
     return (
@@ -114,12 +169,15 @@ export function AssignmentCandidatePicker({
 
   function handleSelectCandidate(candidate: AssignmentCandidate) {
     if (loading || !onSelect) return
-    if (!candidate.eligible || candidate.role !== activeRole) {
+    const roleAllowed = activeRole === 'ALL'
+      ? allowedRoles.some(r => r === candidate.role)
+      : candidate.role === activeRole
+    if (!candidate.eligible || !roleAllowed) {
       setError('Danh sách nhân sự chưa khớp vai trò đã chọn. Vui lòng tải lại.')
       onSelectionInvalidated?.()
       return
     }
-    if (!data?.items.some(item => item.id === candidate.id && item.role === activeRole && item.eligible)) {
+    if (!data?.items.some(item => item.id === candidate.id && (activeRole === 'ALL' ? allowedRoles.some(r => r === item.role) : item.role === activeRole) && item.eligible)) {
       setError('Lựa chọn không còn nằm trong danh sách hợp lệ. Vui lòng chọn lại.')
       onSelectionInvalidated?.()
       return
@@ -152,15 +210,16 @@ export function AssignmentCandidatePicker({
           <Field htmlFor="cc-candidate-role" label="Vai trò cần tìm">
             <select
               id="cc-candidate-role"
-              style={{ minWidth: 'min(260px, 100%)' }}
+              style={{ minWidth: 'min(300px, 100%)' }}
               value={activeRole}
               onChange={e => {
-                setSelectedRole(e.target.value as AssignmentTargetRole)
+                setSelectedRole(e.target.value as AssignmentTargetRole | 'ALL')
                 setPage(0)
                 setError(null)
                 onSelectionInvalidated?.()
               }}
             >
+              <option value="ALL">Tất cả vai trò</option>
               {allowedRoles.map(role => (
                 <option key={role} value={role}>
                   {CLEAN_CORE_ROLE_LABELS[role]}
@@ -172,10 +231,10 @@ export function AssignmentCandidatePicker({
           <Field htmlFor="cc-candidate-role-readonly" label="Vai trò cần tìm">
             <input
               id="cc-candidate-role-readonly"
-              style={{ minWidth: 'min(290px, 100%)' }}
+              style={{ minWidth: 'min(300px, 100%)' }}
               type="text"
               readOnly
-              value={CLEAN_CORE_ROLE_LABELS[activeRole]}
+              value={CLEAN_CORE_ROLE_LABELS[activeRole as AssignmentTargetRole]}
             />
           </Field>
         )}
@@ -206,17 +265,33 @@ export function AssignmentCandidatePicker({
         <Empty
           title={
             appliedQuery
-              ? 'Không tìm thấy nhân viên phù hợp từ khóa'
+              ? activeRole === 'ALL'
+                ? `Không tìm thấy nhân viên "${appliedQuery}" trong các vai trò được phép`
+                : `Không tìm thấy nhân viên "${appliedQuery}" thuộc vai trò ${CLEAN_CORE_ROLE_LABELS[activeRole]}`
               : 'Chưa có nhân viên phù hợp vai trò này'
           }
         >
-          {appliedQuery && (
-            <div style={{ marginTop: '10px' }}>
+          <div style={{ marginTop: '10px', display: 'flex', flexWrap: 'wrap', gap: '8px', justifyContent: 'center' }}>
+            {appliedQuery && activeRole !== 'ALL' && allowedRoles.length > 1 && (
+              <Button
+                type="button"
+                tone="primary"
+                autoWidth
+                onClick={() => {
+                  setSelectedRole('ALL')
+                  setPage(0)
+                  onSelectionInvalidated?.()
+                }}
+              >
+                Tìm “{appliedQuery}” ở tất cả vai trò
+              </Button>
+            )}
+            {appliedQuery && (
               <Button type="button" tone="secondary" autoWidth onClick={handleReset}>
                 Xóa từ khóa tìm kiếm
               </Button>
-            </div>
-          )}
+            )}
+          </div>
         </Empty>
       )}
 
@@ -228,7 +303,9 @@ export function AssignmentCandidatePicker({
           >
             {data.items.map(candidate => {
               const isSelected = selectedId === candidate.id
-              const roleMatched = candidate.role === activeRole
+              const roleMatched = activeRole === 'ALL'
+                ? allowedRoles.some(r => r === candidate.role)
+                : candidate.role === activeRole
               const selectable = candidate.eligible && roleMatched && !loading
               return (
                 <tr key={candidate.id}>
