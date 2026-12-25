@@ -2,8 +2,6 @@ import { useQuery } from '@tanstack/react-query';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useCallback, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
-  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -11,12 +9,30 @@ import {
   View,
 } from 'react-native';
 
+import {
+  TactilePressable,
+  VoyageLoadingSkeleton,
+  staggerDelay,
+} from '@/components/motion/MotionPrimitives';
+import { MaterialIcon } from '@/components/passenger/MaterialIcon';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { PassengerScaffold } from '@/components/passenger/PassengerScaffold';
+import { StatusBanner } from '@/components/passenger/StatusBanner';
 import { EmptyState, SectionHeading, ui } from '@/components/passenger/PassengerUI';
-import { brand, controls, lightTheme, spacing, typeScale } from '@/constants/ocevie';
+import { VoyageEntrance } from '@/components/passenger/VoyageEntrance';
+import {
+  BentoCard,
+  PrimaryButton,
+  SecondaryButton,
+  StatusBadge,
+  radii,
+  space,
+  typography,
+  useThemeTokens,
+} from '@/design-system';
 import { ShipModelViewer, type ShipModelViewerHandle } from '@/features/ship-explorer/ShipModelViewer';
 import { ApiError } from '@/lib/api';
+import { areaTypeLabel } from '@/lib/display-labels';
 
 import {
   useActiveBookingId,
@@ -42,6 +58,7 @@ type ScopedViewerSelection = {
 
 export function PassengerShipMapWorkspace() {
   const router = useRouter();
+  const { colors } = useThemeTokens();
   const params = useLocalSearchParams<{ deckCode?: string; areaId?: string }>();
   const { scope, isOfflineMode } = usePassengerScope();
   const bookingId = useActiveBookingId();
@@ -50,8 +67,6 @@ export function PassengerShipMapWorkspace() {
   const viewerRef = useRef<ShipModelViewerHandle | null>(null);
   const expectedCruiseId = detail.data?.cruiseId ?? null;
 
-  // PRE-F01: Explicit offline-read authority (`allowOfflineRead: true`), separate live/offline query key,
-  // `networkMode: 'always'` for local encrypted cache reads while disconnected, and pre/post scope verification.
   const shipMapQueryOptions = useMemo(
     () => buildShipMapQueryConfig({ scope, isOfflineMode, bookingId, expectedCruiseId }),
     [bookingId, expectedCruiseId, isOfflineMode, scope],
@@ -64,7 +79,6 @@ export function PassengerShipMapWorkspace() {
     retry: isOfflineMode ? 0 : 1,
   });
 
-  // Revalidate ship-map response belongs to current active bookingId + cruiseId.
   const shipMap = useMemo(() => {
     const raw = shipMapQuery.data?.data;
     if (!raw || !bookingId || !expectedCruiseId) return undefined;
@@ -85,7 +99,6 @@ export function PassengerShipMapWorkspace() {
     ? `${bookingId.toLowerCase()}:${modelVersionId.toLowerCase()}:${assetSha256.toLowerCase()}`
     : `${bookingId ?? 'none'}:no-asset`;
 
-  // FIX-R09: Bind viewer UI states to assetIdentityKey so trip/model change resets deck, node, highlight & WebGL state cleanly.
   const [selectionState, setSelectionState] = useState<ScopedViewerSelection>({
     assetKey: '',
     deckCode: null,
@@ -133,7 +146,6 @@ export function PassengerShipMapWorkspace() {
       && bookingId,
   );
 
-  // FIX-R09: Stable callback depending ONLY on primitive asset identifiers — deck/area changes never restart GLB fetch.
   const loadAuthenticatedGlb = useCallback(
     (signal: AbortSignal) => {
       if (!bookingId || !modelVersionId || !assetSha256) {
@@ -184,12 +196,13 @@ export function PassengerShipMapWorkspace() {
   }, [activeDeck, shipMap]);
 
   return (
-    <PassengerScaffold title="Bản đồ tàu">
+    <PassengerScaffold title="Bản đồ tàu" detail>
       <ScrollView
         contentContainerStyle={ui.content}
         refreshControl={
           <RefreshControl
             refreshing={shipMapQuery.isFetching || detail.isFetching}
+            tintColor={colors.accent}
             onRefresh={() => {
               if (bookingId) {
                 void detail.refetch();
@@ -201,39 +214,41 @@ export function PassengerShipMapWorkspace() {
         {!bookingId ? (
           <View style={styles.section}>
             <EmptyState
+              icon="explore"
               title="Chưa chọn chuyến đi"
-              description="Hãy chọn chuyến đi để xem sơ đồ tàu, tầng boong, cabin và các dịch vụ trên tàu."
+              description="Chọn chuyến đi để xem sơ đồ tầng, cabin và dịch vụ."
             />
-            <PassengerButton label="Chọn chuyến đi" onPress={() => router.push('/select-voyage')} />
+            <PrimaryButton label="Chọn chuyến đi" icon="directions_boat" onPress={() => router.push('/select-voyage')} />
           </View>
         ) : (detail.isLoading && !detail.data) || (shipMapQuery.isLoading && !shipMap) ? (
-          <View style={styles.loading} accessibilityRole="progressbar">
-            <ActivityIndicator color={brand.navy} />
-            <Text style={ui.caption}>Đang tải sơ đồ tàu của chuyến đi…</Text>
-          </View>
+          <VoyageLoadingSkeleton label="Đang tải sơ đồ tàu của chuyến đi…" />
         ) : detail.error || shipMapQuery.error ? (
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>
-              {(shipMapQuery.error instanceof ApiError && shipMapQuery.error.code === 'OFFLINE_SHIP_MAP_UNAVAILABLE')
-                ? 'Chưa có bản đồ tàu ngoại tuyến'
-                : 'Chưa tải được bản đồ tàu'}
-            </Text>
-            <Text style={ui.body} accessibilityRole="alert">
-              {(shipMapQuery.error ?? detail.error) instanceof ApiError
-                ? (shipMapQuery.error ?? detail.error as ApiError).message
-                : 'Không thể tải dữ liệu sơ đồ tàu lúc này. Vui lòng thử lại.'}
-            </Text>
-            <PassengerButton
-              label={isOfflineMode ? 'Kiểm tra lại bộ nhớ ngoại tuyến' : 'Thử lại'}
-              variant="secondary"
-              onPress={() => {
-                void detail.refetch();
-                if (expectedCruiseId) void shipMapQuery.refetch();
-              }}
-            />
-          </View>
+          <StatusBanner
+            tone={isOfflineMode ? 'offline' : 'error'}
+            title={
+              shipMapQuery.error instanceof ApiError && shipMapQuery.error.code === 'OFFLINE_SHIP_MAP_UNAVAILABLE'
+                ? 'Chưa có bản đồ ngoại tuyến'
+                : 'Chưa tải được bản đồ tàu'
+            }
+            message={
+              (shipMapQuery.error ?? detail.error) instanceof ApiError
+                ? (shipMapQuery.error ?? (detail.error as ApiError)).message
+                : 'Vui lòng thử lại.'
+            }
+            action={
+              <SecondaryButton
+                label={isOfflineMode ? 'Kiểm tra lại' : 'Thử lại'}
+                compact
+                onPress={() => {
+                  void detail.refetch();
+                  if (expectedCruiseId) void shipMapQuery.refetch();
+                }}
+              />
+            }
+          />
         ) : !shipMap ? (
           <EmptyState
+            icon="explore"
             title="Chưa có dữ liệu sơ đồ tàu"
             description="Chuyến đi hiện chưa có thông tin sơ đồ tàu."
           />
@@ -244,152 +259,212 @@ export function PassengerShipMapWorkspace() {
               cachedAtMs={shipMapQuery.data?.cachedAtMs ?? detail.cachedAtMs}
               staleNotice={shipMapQuery.data?.staleNotice ?? detail.staleNotice}
             />
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>{shipMap.shipName}</Text>
-              <Text style={ui.caption}>
-                Mã tàu: {shipMap.shipCode}
-                {shipMap.modelVersionId ? ' · Phiên bản sơ đồ cố định theo chuyến' : ''}
-              </Text>
-              <Text style={ui.caption}>{assetAvailabilityLabel(shipMap.assetAvailability)}</Text>
-            </View>
+
+            <VoyageEntrance variant="hero">
+              <BentoCard variant="hero" density="spacious">
+                <View style={styles.shipHeroTop}>
+                  <StatusBadge
+                    label={canRender3D ? 'Mô hình 3D sẵn sàng' : 'Sơ đồ tầng & khu vực'}
+                    tone={canRender3D ? 'gold' : 'info'}
+                    live={canRender3D}
+                  />
+                  <Text style={[styles.shipCode, { color: colors.accentGold }]}>{shipMap.shipCode}</Text>
+                </View>
+                <Text style={[typography.h1, { color: colors.textOnHero }]}>{shipMap.shipName}</Text>
+                <Text style={[typography.caption, { color: colors.textOnHeroSecondary }]}>
+                  {shipMap.decks.length} tầng boong
+                  {shipMap.modelVersionId ? ' · Sơ đồ cố định theo chuyến' : ''}
+                </Text>
+              </BentoCard>
+            </VoyageEntrance>
 
             {canRender3D && modelVersionId && assetEndpointPath ? (
-              <View style={styles.section}>
-                <ShipModelViewer
-                  ref={viewerRef}
-                  shipId={shipMap.shipId}
-                  modelId={modelVersionId}
-                  assetPath={assetEndpointPath}
-                  assetCacheKey={assetIdentityKey}
-                  loadGlbBase64={loadAuthenticatedGlb}
-                  height={280}
-                  selectedNode={scopedSelection.nodeName}
-                  selectionColor="gold"
-                  onSelectionResult={handleSelectionResult}
-                  onWebGLUnavailable={handleWebGLUnavailable}
-                />
-                {scopedSelection.unmatchedNode && (
-                  <Text style={styles.unmatchedNote} accessibilityRole="alert">
-                    Khu vực “{scopedSelection.unmatchedNode}” chưa có nút định vị trực tiếp trên mô hình 3D; hãy xem thông tin tầng và khu vực bên dưới.
-                  </Text>
-                )}
-                <View style={styles.viewerControls}>
-                  <PassengerButton
-                    label="Đặt lại góc nhìn"
-                    variant="secondary"
-                    onPress={() => viewerRef.current?.resetCamera()}
-                  />
-                  {scopedSelection.nodeName && (
-                    <PassengerButton
-                      label="Bỏ chọn khu vực"
-                      variant="text"
-                      onPress={() =>
-                        setSelectionState({
-                          ...scopedSelection,
-                          nodeName: null,
-                          unmatchedNode: null,
-                        })
-                      }
+              <VoyageEntrance delay={staggerDelay(1)}>
+                <BentoCard variant="glass" density="compact">
+                  <View style={[styles.viewerFrame, { backgroundColor: colors.heroSurface }]}>
+                    <ShipModelViewer
+                      ref={viewerRef}
+                      shipId={shipMap.shipId}
+                      modelId={modelVersionId}
+                      assetPath={assetEndpointPath}
+                      assetCacheKey={assetIdentityKey}
+                      loadGlbBase64={loadAuthenticatedGlb}
+                      height={290}
+                      selectedNode={scopedSelection.nodeName}
+                      selectionColor="gold"
+                      onSelectionResult={handleSelectionResult}
+                      onWebGLUnavailable={handleWebGLUnavailable}
+                    />
+                  </View>
+                  {scopedSelection.unmatchedNode && (
+                    <StatusBanner
+                      tone="warning"
+                      message={`“${scopedSelection.unmatchedNode}” chưa gắn điểm 3D; xem chi tiết tầng bên dưới.`}
                     />
                   )}
-                </View>
-              </View>
+                  <View style={styles.viewerControls}>
+                    <View style={styles.controlHalf}>
+                      <SecondaryButton
+                        label="Đặt lại góc nhìn"
+                        compact
+                        onPress={() => viewerRef.current?.resetCamera()}
+                      />
+                    </View>
+                    {scopedSelection.nodeName && (
+                      <View style={styles.controlHalf}>
+                        <PassengerButton
+                          label="Bỏ chọn khu vực"
+                          variant="text"
+                          compact
+                          onPress={() =>
+                            setSelectionState({
+                              ...scopedSelection,
+                              nodeName: null,
+                              unmatchedNode: null,
+                            })
+                          }
+                        />
+                      </View>
+                    )}
+                  </View>
+                </BentoCard>
+              </VoyageEntrance>
             ) : (
-              <View style={styles.fallbackCard}>
-                <Text style={styles.cardTitle}>Chế độ danh sách tầng & khu vực</Text>
-                <Text style={ui.body}>
-                  {scopedSelection.webglUnavailable
-                    ? 'Thiết bị hiện không hỗ trợ hiển thị 3D. Bạn vẫn có thể tra cứu đầy đủ tầng boong, cabin và dịch vụ bên dưới.'
-                    : assetAvailabilityLabel(shipMap.assetAvailability)}
-                </Text>
-              </View>
+              <StatusBanner
+                tone="info"
+                icon="explore"
+                title="Chế độ sơ đồ tầng"
+                message={
+                  scopedSelection.webglUnavailable
+                    ? 'Thiết bị không hỗ trợ 3D. Xem danh sách tầng và khu vực bên dưới.'
+                    : assetAvailabilityLabel(shipMap.assetAvailability)
+                }
+              />
             )}
 
             {shipMap.decks.length > 0 && (
-              <View style={styles.section}>
-                <SectionHeading title="Tầng boong" />
-                <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
-                  {shipMap.decks.map(deck => {
-                    const selected = activeDeck?.deckCode === deck.deckCode;
-                    return (
-                      <Pressable
-                        key={deck.deckCode}
-                        accessibilityRole="button"
-                        accessibilityState={{ selected }}
-                        onPress={() => {
-                          setSelectionState({
-                            ...scopedSelection,
-                            deckCode: deck.deckCode,
-                            nodeName: null,
-                            unmatchedNode: null,
-                          });
-                        }}
-                        style={[styles.chip, selected && styles.chipSelected]}>
-                        <Text style={[styles.chipText, selected && styles.chipTextSelected]}>
-                          Tầng {deck.deckCode} · {deck.displayName}
-                        </Text>
-                      </Pressable>
-                    );
-                  })}
-                </ScrollView>
-
-                {activeDeck && activeDeck.areas.length > 0 && (
-                  <View style={styles.card}>
-                    <Text style={styles.cardTitle}>
-                      Khu vực trên tầng {activeDeck.deckCode} ({activeDeck.areas.length})
-                    </Text>
-                    {activeDeck.areas.map(area => {
-                      const candidate = resolveAreaNodeCandidate(area);
-                      const isHighlighted = Boolean(candidate && scopedSelection.nodeName === candidate);
+              <VoyageEntrance delay={staggerDelay(2)}>
+                <View style={styles.section}>
+                  <SectionHeading title="Chọn tầng boong" />
+                  <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
+                    {shipMap.decks.map(deck => {
+                      const selected = activeDeck?.deckCode === deck.deckCode;
                       return (
-                        <Pressable
-                          key={area.modelAreaId}
+                        <TactilePressable
+                          key={deck.deckCode}
                           accessibilityRole="button"
+                          accessibilityState={{ selected }}
+                          haptic="selection"
                           onPress={() => {
-                            if (candidate && canRender3D) {
-                              setSelectionState({
-                                ...scopedSelection,
-                                deckCode: activeDeck.deckCode,
-                                nodeName: candidate,
-                                unmatchedNode: null,
-                              });
-                            }
+                            setSelectionState({
+                              ...scopedSelection,
+                              deckCode: deck.deckCode,
+                              nodeName: null,
+                              unmatchedNode: null,
+                            });
                           }}
-                          style={[styles.listRow, isHighlighted && styles.highlightedRow]}>
-                          <Text style={styles.rowTitle}>{area.displayName}</Text>
-                          <Text style={ui.caption}>
-                            {area.areaType}
-                            {area.capacity ? ` · Sức chứa ${area.capacity}` : ''}
+                          style={[
+                            styles.chip,
+                            {
+                              backgroundColor: selected ? colors.primaryAction : colors.surface,
+                              borderColor: selected ? colors.accentGold : colors.border,
+                            },
+                          ]}>
+                          <Text
+                            style={[
+                              typography.caption,
+                              {
+                                color: selected ? colors.primaryActionText : colors.textPrimary,
+                                fontWeight: selected ? '700' : '600',
+                              },
+                            ]}>
+                            Tầng {deck.deckCode} · {deck.displayName}
                           </Text>
-                        </Pressable>
+                        </TactilePressable>
                       );
                     })}
-                  </View>
-                )}
-              </View>
+                  </ScrollView>
+
+                  {activeDeck && activeDeck.areas.length > 0 && (
+                    <BentoCard variant="glass" density="spacious">
+                      <View style={styles.sectionHeaderRow}>
+                        <Text style={[typography.h2, { color: colors.textPrimary }]}>
+                          Khu vực tầng {activeDeck.deckCode}
+                        </Text>
+                        <StatusBadge label={`${activeDeck.areas.length} khu vực`} tone="neutral" />
+                      </View>
+                      {activeDeck.areas.map(area => {
+                        const candidate = resolveAreaNodeCandidate(area);
+                        const isHighlighted = Boolean(candidate && scopedSelection.nodeName === candidate);
+                        return (
+                          <TactilePressable
+                            key={area.modelAreaId}
+                            accessibilityRole="button"
+                            haptic={candidate && canRender3D ? 'selection' : 'none'}
+                            onPress={() => {
+                              if (candidate && canRender3D) {
+                                setSelectionState({
+                                  ...scopedSelection,
+                                  deckCode: activeDeck.deckCode,
+                                  nodeName: candidate,
+                                  unmatchedNode: null,
+                                });
+                              }
+                            }}
+                            style={[
+                              styles.listRow,
+                              { borderTopColor: colors.divider },
+                              isHighlighted && { backgroundColor: colors.accentGoldSoft, paddingHorizontal: space.xs, borderRadius: radii.sm },
+                            ]}>
+                            <View style={[styles.rowIconWrap, { backgroundColor: colors.accentSoft }]}>
+                              <MaterialIcon
+                                name="explore"
+                                color={isHighlighted ? colors.accentGoldText : colors.accent}
+                                size={18}
+                              />
+                            </View>
+                            <View style={styles.rowTextCol}>
+                              <Text style={[typography.bodyStrong, { color: colors.textPrimary }]}>{area.displayName}</Text>
+                              <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                                {areaTypeLabel(area.areaType)}
+                                {area.capacity ? ` · Sức chứa ${area.capacity}` : ''}
+                              </Text>
+                            </View>
+                          </TactilePressable>
+                        );
+                      })}
+                    </BentoCard>
+                  )}
+                </View>
+              </VoyageEntrance>
             )}
 
             {deckCabins.length > 0 && (
-              <View style={styles.card}>
+              <BentoCard variant="glass" density="spacious">
                 <SectionHeading title="Cabin của bạn" />
                 {deckCabins.map(cabin => (
-                  <View key={cabin.bookingPassengerId} style={styles.listRow}>
-                    <Text style={styles.rowTitle}>
-                      {cabin.cabinCode ? `Cabin ${cabin.cabinCode}` : cabin.label}
-                      {cabin.cabinTypeName ? ` · ${cabin.cabinTypeName}` : ''}
-                    </Text>
-                    <Text style={ui.caption}>
-                      {cabin.label}
-                      {cabin.deckCode ? ` · Tầng ${cabin.deckCode}` : ''}
-                      {cabin.managedCompanion ? ' · Hành khách đi cùng' : ''}
-                    </Text>
+                  <View key={cabin.bookingPassengerId} style={[styles.listRow, { borderTopColor: colors.divider }]}>
+                    <View style={[styles.rowIconWrap, { backgroundColor: colors.accentGoldSoft }]}>
+                      <MaterialIcon name="assignment_ind" color={colors.accentGoldText} size={18} />
+                    </View>
+                    <View style={styles.rowTextCol}>
+                      <Text style={[typography.bodyStrong, { color: colors.textPrimary }]}>
+                        {cabin.cabinCode ? `Cabin ${cabin.cabinCode}` : cabin.label}
+                        {cabin.cabinTypeName ? ` · ${cabin.cabinTypeName}` : ''}
+                      </Text>
+                      <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                        {cabin.label}
+                        {cabin.deckCode ? ` · Tầng ${cabin.deckCode}` : ''}
+                        {cabin.managedCompanion ? ' · Hành khách đi cùng' : ''}
+                      </Text>
+                    </View>
                   </View>
                 ))}
-              </View>
+              </BentoCard>
             )}
 
             {deckServices.length > 0 && (
-              <View style={styles.card}>
+              <BentoCard variant="glass" density="spacious">
                 <SectionHeading title="Dịch vụ & hoạt động trên tàu" />
                 {deckServices.map(svc => {
                   const matchedArea = svc.modelAreaId
@@ -397,9 +472,10 @@ export function PassengerShipMapWorkspace() {
                     : undefined;
                   const candidate = matchedArea ? resolveAreaNodeCandidate(matchedArea) : null;
                   return (
-                    <Pressable
+                    <TactilePressable
                       key={svc.cruiseOfferingId}
                       accessibilityRole="button"
+                      haptic={candidate && canRender3D ? 'selection' : 'none'}
                       onPress={() => {
                         if (candidate && canRender3D) {
                           setSelectionState({
@@ -410,32 +486,42 @@ export function PassengerShipMapWorkspace() {
                           });
                         }
                       }}
-                      style={styles.listRow}>
-                      <Text style={styles.rowTitle}>{svc.offeringName}</Text>
-                      <Text style={ui.caption}>
-                        {svc.locationSummary ?? 'Trên tàu'}
-                        {svc.deckCode ? ` · Tầng ${svc.deckCode}` : ''}
-                        {svc.hasEntitlement ? ' · Có quyền lợi' : ''}
-                      </Text>
-                    </Pressable>
+                      style={[styles.listRow, { borderTopColor: colors.divider }]}>
+                      <View style={[styles.rowIconWrap, { backgroundColor: colors.accentSoft }]}>
+                        <MaterialIcon name="room_service" color={colors.accent} size={18} />
+                      </View>
+                      <View style={styles.rowTextCol}>
+                        <Text style={[typography.bodyStrong, { color: colors.textPrimary }]}>{svc.offeringName}</Text>
+                        <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                          {svc.locationSummary ?? 'Trên tàu'}
+                          {svc.deckCode ? ` · Tầng ${svc.deckCode}` : ''}
+                        </Text>
+                      </View>
+                      {svc.hasEntitlement && <StatusBadge label="Quyền lợi" tone="info" size="sm" />}
+                    </TactilePressable>
                   );
                 })}
-              </View>
+              </BentoCard>
             )}
 
             {shipMap.shoreActivities.length > 0 && (
-              <View style={styles.card}>
-                <SectionHeading title="Hoạt động trên bờ (ngoài sơ đồ tàu)" />
+              <BentoCard variant="glass" density="spacious">
+                <SectionHeading title="Hoạt động trên bờ" />
                 {shipMap.shoreActivities.map(act => (
-                  <View key={act.cruiseOfferingId} style={styles.listRow}>
-                    <Text style={styles.rowTitle}>{act.offeringName}</Text>
-                    <Text style={ui.caption}>
-                      {act.locationSummary ?? 'Tại điểm dừng trên bờ'}
-                      {act.hasEntitlement ? ' · Có quyền lợi' : ''}
-                    </Text>
+                  <View key={act.cruiseOfferingId} style={[styles.listRow, { borderTopColor: colors.divider }]}>
+                    <View style={[styles.rowIconWrap, { backgroundColor: colors.surfaceMuted }]}>
+                      <MaterialIcon name="sailing" color={colors.textPrimary} size={18} />
+                    </View>
+                    <View style={styles.rowTextCol}>
+                      <Text style={[typography.bodyStrong, { color: colors.textPrimary }]}>{act.offeringName}</Text>
+                      <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                        {act.locationSummary ?? 'Tại điểm dừng trên bờ'}
+                      </Text>
+                    </View>
+                    {act.hasEntitlement && <StatusBadge label="Quyền lợi" tone="info" size="sm" />}
                   </View>
                 ))}
-              </View>
+              </BentoCard>
             )}
           </View>
         )}
@@ -445,52 +531,54 @@ export function PassengerShipMapWorkspace() {
 }
 
 const styles = StyleSheet.create({
-  section: { gap: spacing.md },
-  loading: { paddingVertical: spacing.xl, alignItems: 'center', gap: spacing.sm },
-  card: {
-    backgroundColor: lightTheme.surface,
-    borderRadius: controls.cardRadius,
-    borderWidth: 1,
-    borderColor: lightTheme.border,
-    padding: spacing.md,
-    gap: spacing.sm,
+  section: { gap: space.md },
+  shipHeroTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.xs,
   },
-  fallbackCard: {
-    backgroundColor: lightTheme.surfaceHover,
-    borderRadius: controls.cardRadius,
-    borderWidth: 1,
-    borderColor: lightTheme.border,
-    padding: spacing.md,
-    gap: spacing.xs,
+  shipCode: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '700',
+    letterSpacing: 0.8,
   },
-  cardTitle: { ...typeScale.title, color: lightTheme.text },
-  viewerControls: { gap: spacing.xs },
-  chipRow: { gap: spacing.xs },
+  viewerFrame: {
+    borderRadius: radii.md,
+    overflow: 'hidden',
+  },
+  viewerControls: {
+    flexDirection: 'row',
+    gap: space.xs,
+  },
+  controlHalf: { flex: 1 },
+  sectionHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.xs,
+  },
+  chipRow: { gap: space.xs, paddingVertical: 2 },
   chip: {
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
-    borderRadius: 999,
+    paddingHorizontal: space.md,
+    paddingVertical: 10,
+    borderRadius: radii.pill,
     borderWidth: 1,
-    borderColor: lightTheme.border,
-    backgroundColor: lightTheme.surface,
   },
-  chipSelected: {
-    backgroundColor: brand.navy,
-    borderColor: brand.navy,
-  },
-  chipText: { ...typeScale.caption, color: lightTheme.text },
-  chipTextSelected: { color: '#FFFFFF', fontWeight: '600' },
   listRow: {
-    paddingVertical: spacing.xs,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+    paddingVertical: space.xs,
     borderTopWidth: 1,
-    borderTopColor: lightTheme.border,
-    gap: 2,
   },
-  highlightedRow: {
-    backgroundColor: lightTheme.surfaceHover,
-    paddingHorizontal: spacing.xs,
-    borderRadius: controls.radius,
+  rowIconWrap: {
+    width: 36,
+    height: 36,
+    borderRadius: radii.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  rowTitle: { ...typeScale.body, fontWeight: '600', color: lightTheme.text },
-  unmatchedNote: { ...typeScale.caption, color: '#9A6700' },
+  rowTextCol: { flex: 1, minWidth: 0, gap: 2 },
 });

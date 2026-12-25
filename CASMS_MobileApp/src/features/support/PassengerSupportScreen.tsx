@@ -1,12 +1,11 @@
-import { useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { MaterialIcon } from '@/components/passenger/MaterialIcon';
-import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { PassengerScaffold } from '@/components/passenger/PassengerScaffold';
+import { StatusBanner } from '@/components/passenger/StatusBanner';
 import { ActionRow, SectionHeading, ui } from '@/components/passenger/PassengerUI';
-import { appEntryTokens as entry, brand, lightTheme, spacing, statusColors } from '@/constants/ocevie';
+import { BentoCard, PrimaryButton, space, typography, useThemeTokens } from '@/design-system';
 import { useAuth } from '@/features/auth/session-store';
 import { usePassengerNavigation } from '@/hooks/use-passenger-navigation';
 
@@ -14,28 +13,28 @@ const onboardQuestions = [
   {
     id: 'voyage',
     title: 'Tôi xem thông tin chuyến đi và cabin ở đâu?',
-    answer: 'Mở Trang chủ hoặc mục Khám phá tàu để xem thông tin tàu, cabin, boong tàu và hải trình của chuyến đi hiện tại.',
+    answer: 'Mở Trang chủ hoặc Bản đồ tàu để xem thông tin tàu, cabin, tầng boong và lịch trình chuyến đi.',
   },
   {
     id: 'time',
-    title: 'Giờ tập trung và hạn có mặt trên tàu xem ở đâu?',
-    answer: 'Vào Lịch trình, chọn ngày rồi mở thông tin điểm dừng hoặc tour. Các mốc giờ hiển thị theo giờ thiết bị và có giờ tàu/cảng tham chiếu trong chi tiết. Thông báo trực tiếp của thủy thủ đoàn luôn cần được tuân thủ.',
+    title: 'Giờ tập trung và hạn lên tàu xem ở đâu?',
+    answer: 'Vào Lịch trình để xem giờ dự kiến và thực tế từng cảng. Luôn tuân thủ thông báo trực tiếp từ thủy thủ đoàn.',
   },
   {
     id: 'connection',
     title: 'Tôi phải làm gì khi mất kết nối?',
-    answer: 'Kiểm tra Wi-Fi hoặc kết nối dữ liệu rồi kéo xuống để tải lại. Dữ liệu cũ có thể chưa phản ánh thay đổi mới nhất. Hãy hỏi nhân sự trên tàu trước khi rời tàu hoặc tham gia hoạt động.',
+    answer: 'Kiểm tra Wi-Fi/4G rồi kéo xuống để tải lại. Khi ngoại tuyến, bạn vẫn có thể mở dữ liệu chuyến đi đã lưu tạm.',
   },
   {
     id: 'services',
-    title: 'Làm sao để gửi và theo dõi yêu cầu dịch vụ?',
-    answer: 'Vào Dịch vụ trên tàu, chọn dịch vụ và gửi yêu cầu. Bạn có thể theo dõi trạng thái xử lý trong mục Yêu cầu của tôi; đội ngũ trên tàu sẽ xác nhận khả năng phục vụ.',
+    title: 'Tôi xem quyền lợi dịch vụ và hoạt động ở đâu?',
+    answer: 'Vào mục Dịch vụ để xem các gói quyền lợi, khung giờ tổ chức và lịch sử sử dụng đã ghi nhận.',
   },
 ];
 
 export function PassengerSupportScreen({ recovery = false }: { recovery?: boolean }) {
   const nav = usePassengerNavigation();
-  const { topic } = useLocalSearchParams<{ topic?: string }>();
+  const { colors } = useThemeTokens();
   const [expanded, setExpanded] = useState<string | null>(null);
   const authenticated = useAuth(state => state.status === 'authenticated');
   const preLoginMode = recovery || !authenticated;
@@ -45,43 +44,37 @@ export function PassengerSupportScreen({ recovery = false }: { recovery?: boolea
       <PassengerScaffold detail title="Hỗ trợ đăng nhập">
         <ScrollView contentContainerStyle={ui.content} bounces={false}>
           <View style={styles.intro}>
-            <Text style={styles.title} accessibilityRole="header">
+            <Text style={[typography.h1, { color: colors.textPrimary }]} accessibilityRole="header">
               {recovery ? 'Khôi phục quyền truy cập' : 'Cần hỗ trợ đăng nhập?'}
             </Text>
-            <Text style={ui.body}>
-              Tài khoản hành khách được cấp gắn với chuyến đi của bạn. Nếu quên mật khẩu hoặc chưa thể đăng nhập, vui lòng liên hệ đơn vị đã cấp tài khoản để được hỗ trợ đặt lại.
+            <Text style={[typography.body, { color: colors.textSecondary }]}>
+              Liên hệ đơn vị cấp tài khoản hoặc quầy lễ tân trên tàu để được hỗ trợ đặt lại mật khẩu.
             </Text>
           </View>
 
-          <View style={ui.card}>
-            <Text style={ui.sectionTitle}>Trước khi liên hệ</Text>
+          <BentoCard variant="glass" density="spacious">
+            <Text style={[typography.h3, { color: colors.textPrimary }]}>Trước khi liên hệ</Text>
             <View style={styles.checklist}>
-              <Text style={ui.body}>• Chuẩn bị tên đăng nhập và thông tin chuyến đi của bạn.</Text>
-              <Text style={ui.body}>• Kiểm tra lại kết nối mạng trên thiết bị nếu thấy báo lỗi kết nối.</Text>
-              <Text style={ui.body}>• Không chia sẻ mật khẩu hoặc mã xác thực cho người khác.</Text>
+              <Text style={[typography.body, { color: colors.textSecondary }]}>• Chuẩn bị tên đăng nhập và mã đặt chỗ.</Text>
+              <Text style={[typography.body, { color: colors.textSecondary }]}>• Kiểm tra lại kết nối mạng trên thiết bị.</Text>
+              <Text style={[typography.body, { color: colors.textSecondary }]}>• Không chia sẻ mật khẩu cho người khác.</Text>
             </View>
-          </View>
+          </BentoCard>
 
-          <View style={ui.card}>
-            <Text style={ui.sectionTitle}>Nếu bạn đã có mặt trên tàu</Text>
-            <Text style={ui.body}>
-              Vui lòng đến quầy lễ tân hoặc gặp nhân sự phục vụ hành khách gần nhất để được hỗ trợ trực tiếp.
+          <BentoCard variant="glass" density="spacious">
+            <Text style={[typography.h3, { color: colors.textPrimary }]}>Nếu bạn đã có mặt trên tàu</Text>
+            <Text style={[typography.body, { color: colors.textSecondary }]}>
+              Đến quầy lễ tân hoặc gặp nhân sự phục vụ hành khách gần nhất để được hỗ trợ trực tiếp.
             </Text>
-          </View>
+          </BentoCard>
 
-          <View style={[styles.safety, topic === 'safety' && styles.focusSafety]}>
-            <MaterialIcon name="error" color={statusColors.error.foreground} size={24} />
-            <View style={styles.safetyBody}>
-              <Text style={styles.safetyTitle}>Tình huống khẩn cấp</Text>
-              <Text style={ui.body}>
-                Báo ngay cho nhân sự gần nhất hoặc đến quầy lễ tân. Không chờ phản hồi trong ứng dụng khi có tình huống khẩn cấp.
-              </Text>
-            </View>
-          </View>
+          <StatusBanner
+            tone="error"
+            title="Tình huống khẩn cấp"
+            message="Báo ngay cho nhân sự gần nhất hoặc quầy lễ tân. Không chờ phản hồi qua ứng dụng."
+          />
 
-          <View style={styles.backAction}>
-            <PassengerButton label="Quay lại đăng nhập" onPress={() => { nav.replaceScreen('/login'); }} />
-          </View>
+          <PrimaryButton label="Quay lại đăng nhập" onPress={() => { nav.replaceScreen('/login'); }} />
         </ScrollView>
       </PassengerScaffold>
     );
@@ -90,59 +83,54 @@ export function PassengerSupportScreen({ recovery = false }: { recovery?: boolea
   return (
     <PassengerScaffold detail title="Hỗ trợ hành khách">
       <ScrollView contentContainerStyle={ui.content}>
-        <View style={[styles.safety, topic === 'safety' && styles.focusSafety]}>
-          <MaterialIcon name="error" color={statusColors.error.foreground} size={26} />
-          <View style={styles.safetyBody}>
-            <Text style={styles.safetyTitle}>An toàn trên tàu & tình huống khẩn cấp</Text>
-            <Text style={ui.body}>
-              Báo ngay cho nhân sự trên tàu gần nhất hoặc đến quầy lễ tân. Tuân theo chỉ dẫn của thủy thủ đoàn và hướng dẫn an toàn tại cabin.
-            </Text>
-            <Text style={ui.caption}>Không chờ phản hồi trong ứng dụng khi có tình huống khẩn cấp.</Text>
-          </View>
-        </View>
+        <StatusBanner
+          tone="error"
+          title="An toàn & tình huống khẩn cấp"
+          message="Báo ngay cho thủy thủ đoàn gần nhất hoặc quầy lễ tân. Không chờ phản hồi qua ứng dụng."
+        />
 
         <View style={styles.section}>
-          <SectionHeading title="Hỗ trợ theo chủ đề" />
-          <View style={ui.actionList}>
+          <SectionHeading title="Hỗ trợ nhanh" />
+          <BentoCard variant="glass" density="compact" style={styles.listCard}>
             <ActionRow
-              title="Chuyến đi, tàu & cabin"
+              title="Bản đồ tàu & cabin"
               icon="directions_boat"
-              onPress={() => { nav.openDetail('/cruise'); }}
+              onPress={() => { nav.openDetail('/ship-explorer'); }}
             />
             <ActionRow
-              title="Xem yêu cầu dịch vụ của tôi"
+              title="Dịch vụ & quyền lợi"
               icon="room_service"
-              onPress={() => { nav.openDetail({ pathname: '/passenger-services', params: { tab: 'requests' } }); }}
+              onPress={() => { nav.openDetail('/passenger-services'); }}
             />
             <ActionRow
-              title="Thẻ hành khách & nhận thẻ"
+              title="Thẻ hành khách QR"
               icon="qr_code_2"
               onPress={() => { nav.openDetail('/passenger-qr'); }}
             />
-          </View>
-        </View>
-
-        <View style={ui.card}>
-          <Text style={ui.sectionTitle}>Quầy dịch vụ hành khách</Text>
-          <Text style={ui.body}>
-            Hỗ trợ thủ tục lên tàu, thẻ hành khách, lịch trình, dịch vụ và đối soát chi tiêu trong chuyến đi. Vui lòng liên hệ trực tiếp nhân sự tại quầy khi cần trợ giúp.
-          </Text>
+          </BentoCard>
         </View>
 
         <View style={styles.faq}>
           <SectionHeading title="Câu hỏi thường gặp" />
           {onboardQuestions.map(item => (
-            <View key={item.id} style={styles.question}>
+            <BentoCard key={item.id} variant="glass" density="compact" style={styles.faqCard}>
               <Pressable
                 accessibilityRole="button"
                 accessibilityState={{ expanded: expanded === item.id }}
+                hitSlop={4}
                 onPress={() => setExpanded(value => (value === item.id ? null : item.id))}
                 style={styles.questionButton}>
-                <Text style={styles.questionTitle}>{item.title}</Text>
-                <MaterialIcon name={expanded === item.id ? 'expand_less' : 'expand_more'} color={brand.teal} size={20} />
+                <Text style={[typography.bodyStrong, { color: colors.textPrimary, flex: 1 }]}>{item.title}</Text>
+                <MaterialIcon
+                  name={expanded === item.id ? 'expand_less' : 'expand_more'}
+                  color={colors.accent}
+                  size={20}
+                />
               </Pressable>
-              {expanded === item.id && <Text style={styles.answer}>{item.answer}</Text>}
-            </View>
+              {expanded === item.id && (
+                <Text style={[typography.body, styles.answer, { color: colors.textSecondary }]}>{item.answer}</Text>
+              )}
+            </BentoCard>
           ))}
         </View>
       </ScrollView>
@@ -151,37 +139,21 @@ export function PassengerSupportScreen({ recovery = false }: { recovery?: boolea
 }
 
 const styles = StyleSheet.create({
-  intro: { gap: 8 },
-  title: { ...entry.typography.title, fontSize: 22, lineHeight: 30, color: entry.text.onLight },
-  checklist: { gap: 8 },
-  backAction: { marginTop: 4 },
-  section: { gap: spacing.sm },
-  safety: {
-    flexDirection: 'row',
-    gap: 12,
-    padding: 18,
-    borderRadius: 18,
-    backgroundColor: statusColors.error.background,
-    borderWidth: 1,
-    borderColor: statusColors.error.background,
-  },
-  focusSafety: { borderColor: statusColors.error.foreground },
-  safetyBody: { flex: 1, gap: 6 },
-  safetyTitle: { color: statusColors.error.foreground, fontSize: 16, lineHeight: 22, fontWeight: '700' },
-  faq: { gap: 10 },
-  question: {
-    backgroundColor: lightTheme.surface,
-    borderRadius: 16,
-    borderWidth: 1,
-    borderColor: lightTheme.divider,
-  },
+  intro: { gap: space.xs },
+  checklist: { gap: space.xs },
+  section: { gap: space.xs },
+  listCard: { padding: 0, gap: 0 },
+  faq: { gap: space.sm },
+  faqCard: { padding: 0, gap: 0 },
   questionButton: {
     flexDirection: 'row',
-    gap: 12,
+    gap: space.sm,
     alignItems: 'center',
-    padding: 18,
-    minHeight: 60,
+    padding: space.md,
+    minHeight: 54,
   },
-  questionTitle: { flex: 1, color: brand.navy, fontSize: 14, lineHeight: 22, fontWeight: '600' },
-  answer: { paddingHorizontal: 18, paddingBottom: 18, color: lightTheme.textSecondary, fontSize: 14, lineHeight: 23 },
+  answer: {
+    paddingHorizontal: space.md,
+    paddingBottom: space.md,
+  },
 });

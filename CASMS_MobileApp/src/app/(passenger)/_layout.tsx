@@ -1,10 +1,8 @@
 import { Redirect, Tabs, usePathname } from 'expo-router';
-import { ActivityIndicator, Easing, View } from 'react-native';
+import { ActivityIndicator, View } from 'react-native';
 
 import { PassengerTabBar } from '@/components/passenger/PassengerNavigation';
-import { useMotionPreference } from '@/components/passenger/useMotionPreference';
-import { motion } from '@/constants/motion';
-import { passengerLightColors as colors } from '@/constants/passenger-light-theme';
+import { useThemeTokens } from '@/design-system';
 import { resolvePassengerGuardDecision } from '@/features/auth/passenger-guard-decision';
 import { useAuth } from '@/features/auth/session-store';
 import { loginLink } from '@/features/auth/workspace-navigation';
@@ -18,8 +16,8 @@ export default function PassengerTabsLayout() {
   const session = useAuth(state => state.session);
   const offlineResumedSession = useAuth(state => state.offlineResumedSession);
   const offlineAuthority = useAuth(state => state.offlineAuthority);
-  const reduced = useMotionPreference();
   const path = usePathname();
+  const { colors } = useThemeTokens();
 
   // CLEAN-05 (G02): Unified passenger guard supporting both LIVE_VERIFIED ('allow') and OFFLINE_RESUMED_VALID ('allow-offline').
   const decision = resolvePassengerGuardDecision(status, session, undefined, {
@@ -30,8 +28,8 @@ export default function PassengerTabsLayout() {
 
   if (decision === 'loading') {
     return (
-      <View style={{ flex: 1, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' }}>
-        <ActivityIndicator accessibilityLabel="Đang khôi phục phiên" />
+      <View style={{ flex: 1, backgroundColor: colors.background, alignItems: 'center', justifyContent: 'center' }}>
+        <ActivityIndicator color={colors.accent} accessibilityLabel="Đang khôi phục phiên" />
       </View>
     );
   }
@@ -52,12 +50,8 @@ export default function PassengerTabsLayout() {
         headerShown: false,
         lazy: true,
         popToTopOnBlur: false,
-        sceneStyle: { backgroundColor: colors.surface },
-        animation: reduced ? 'none' : 'fade',
-        transitionSpec: {
-          animation: 'timing',
-          config: { duration: reduced ? 0 : motion.tab, easing: Easing.bezier(...motion.easeOut) },
-        },
+        sceneStyle: { backgroundColor: colors.background },
+        animation: 'none',
       }}>
       <Tabs.Screen name="home" options={{ title: 'Trang chủ' }} />
       <Tabs.Screen name="itinerary" options={{ title: 'Lịch trình' }} />

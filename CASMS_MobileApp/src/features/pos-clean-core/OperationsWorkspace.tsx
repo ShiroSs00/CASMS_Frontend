@@ -3,14 +3,19 @@ import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { SlidingSegmentedControl } from '@/components/motion/MotionPrimitives';
 import { OutlinedField } from '@/components/passenger/OutlinedField';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { PassengerScaffold } from '@/components/passenger/PassengerScaffold';
+import { StatusBanner } from '@/components/passenger/StatusBanner';
 import { EmptyState, PassengerSheet, SectionHeading, ui } from '@/components/passenger/PassengerUI';
-import { brand, controls, lightTheme, spacing, typeScale } from '@/constants/ocevie';
+import { spacing } from '@/constants/ocevie';
+import { type DesignTokens, StatusBadge, useThemeTokens } from '@/design-system';
 import { authActions, useAuth } from '@/features/auth/session-store';
 import { resolveOperationalGuardDecision } from '@/features/auth/passenger-guard-decision';
+import { workspaceRoleLabel } from '@/features/auth/workspace-navigation';
 import { ApiError, getApiUrl } from '@/lib/api';
+import { attendanceStatusLabel, checkinStatusLabel } from '@/lib/display-labels';
 import { OfflineStatusPanel } from '@/features/offline-clean-core/OfflineStatusPanel';
 import { buildOfflineOperationalViewModel } from '@/features/offline-clean-core/offline-workspace-viewmodel';
 import {
@@ -113,6 +118,8 @@ export function OperationsWorkspace() {
 
 function OperationsWorkspaceContent() {
   const router = useRouter();
+  const tokens = useThemeTokens();
+  const styles = useMemo(() => createOpsStyles(tokens), [tokens]);
   const status = useAuth(s => s.status);
   const mode = useAuth(s => s.mode);
   const liveSession = useAuth(s => s.session);
@@ -632,7 +639,7 @@ function OperationsWorkspaceContent() {
         setCheckinConfirm(null);
         setCheckinNote('');
         await refreshHumanJournalAndBundle();
-        setNotice({ tone: 'info', text: `Đã check-in hành khách (${res.checkinStatus}).` });
+        setNotice({ tone: 'info', text: `Đã check-in hành khách (${checkinStatusLabel(res.checkinStatus)}).` });
       }
     } catch (error) {
       setNotice({
@@ -706,7 +713,7 @@ function OperationsWorkspaceContent() {
         await refreshHumanJournalAndBundle();
         setNotice({
           tone: 'info',
-          text: `Điểm danh thành công (${view.locationContext} · ${view.attendanceStatus}).`,
+          text: `Điểm danh thành công (${view.locationContext} · ${attendanceStatusLabel(view.attendanceStatus)}).`,
         });
       }
     } catch (error) {
@@ -833,44 +840,45 @@ function OperationsWorkspaceContent() {
     }
   }
 
+  const availableTabs: { key: OpsTab; label: string }[] = [
+    ...(caps.canCheckIn ? [{ key: 'checkin' as const, label: 'Check-in' }] : []),
+    ...(caps.canRecordAttendance ? [{ key: 'attendance' as const, label: 'Điểm danh' }] : []),
+    ...(caps.canProvisionDevice ? [{ key: 'provisioning' as const, label: 'Thiết bị POS' }] : []),
+  ];
+
   return (
     <PassengerScaffold title="Vận hành chuyến đi">
       <ScrollView contentContainerStyle={ui.content}>
-        <View style={styles.card}>
-          <Text style={styles.rowTitle}>{session.user.username}</Text>
-          <Text style={ui.caption}>Vai trò: {session.user.role}</Text>
-          <View style={styles.tabRow}>
-            {caps.canCheckIn && (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setActiveTab('checkin')}
-                style={[styles.chip, activeTab === 'checkin' && styles.chipActive]}>
-                <Text style={[styles.chipText, activeTab === 'checkin' && styles.chipTextActive]}>Check-in</Text>
-              </Pressable>
-            )}
-            {caps.canRecordAttendance && (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setActiveTab('attendance')}
-                style={[styles.chip, activeTab === 'attendance' && styles.chipActive]}>
-                <Text style={[styles.chipText, activeTab === 'attendance' && styles.chipTextActive]}>Điểm danh</Text>
-              </Pressable>
-            )}
-            {caps.canProvisionDevice && (
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => setActiveTab('provisioning')}
-                style={[styles.chip, activeTab === 'provisioning' && styles.chipActive]}>
-                <Text style={[styles.chipText, activeTab === 'provisioning' && styles.chipTextActive]}>Thiết bị POS</Text>
-              </Pressable>
-            )}
+        <View style={styles.opsHero}>
+          <View style={styles.opsHeroTop}>
+            <StatusBadge
+              label={isOnline ? 'Trực tuyến' : 'Ngoại tuyến'}
+              tone={isOnline ? 'gold' : 'warning'}
+              live={isOnline}
+            />
+            <Text style={styles.opsHeroRole}>{workspaceRoleLabel(session.user.role)}</Text>
           </View>
+          <Text style={styles.opsHeroTitle}>Vận hành chuyến đi</Text>
+          <Text style={styles.opsHeroSub}>Tài khoản: {session.user.username}</Text>
+          {availableTabs.length > 1 && (
+            <View style={{ marginTop: spacing.xs }}>
+              <SlidingSegmentedControl
+                items={availableTabs}
+                selected={activeTab}
+                onSelect={setActiveTab}
+                tone="navy"
+              />
+            </View>
+          )}
         </View>
 
         {notice && (
-          <Text style={notice.tone === 'error' ? styles.errorText : styles.infoText} accessibilityRole="alert">
-            {notice.text}
-          </Text>
+          <View style={{ marginBottom: spacing.md }}>
+            <StatusBanner
+              tone={notice.tone === 'error' ? 'error' : 'success'}
+              message={notice.text}
+            />
+          </View>
         )}
 
         <OfflineStatusPanel
@@ -932,6 +940,7 @@ function OperationsWorkspaceContent() {
             <View style={styles.tabRow}>
               {preparedBundles.map(b => (
                 <Pressable
+                  hitSlop={4}
                   key={b.session.sessionId}
                   onPress={() => {
                     setSelectedCruiseId(b.session.cruiseId);
@@ -946,7 +955,7 @@ function OperationsWorkspaceContent() {
             </View>
             {offlineViewModel && (
               <View style={{ gap: spacing.sm }}>
-                <Text style={ui.caption}>
+                <Text style={styles.captionText}>
                   Snapshot v{offlineViewModel.snapshotVersion} · {offlineViewModel.passengers.length} hành khách (tên viết tắt) · {offlineViewModel.offerings.length} hoạt động/dịch vụ.
                 </Text>
                 {caps.canCheckIn && (
@@ -961,8 +970,8 @@ function OperationsWorkspaceContent() {
                     />
                     {filteredOfflinePassengers.map(pax => (
                       <View key={pax.bookingPassengerId} style={styles.tabRow}>
-                        <Text style={ui.body}>{pax.displayInitials}</Text>
-                        <Text style={ui.caption}> · {pax.checkinStateLabel}</Text>
+                        <Text style={styles.bodyText}>{pax.displayInitials}</Text>
+                        <Text style={styles.captionText}> · {pax.checkinStateLabel}</Text>
                         {pax.effectiveCheckinState === 'NOT_CHECKED_IN' && (
                           <PassengerButton
                             label="Check-in ngoại tuyến"
@@ -995,6 +1004,7 @@ function OperationsWorkspaceContent() {
                     <View style={styles.tabRow}>
                       {offlineViewModel.offerings.map(off => (
                         <Pressable
+                          hitSlop={4}
                           key={off.cruiseOfferingId}
                           onPress={() => {
                             setSelectedOfferingId(off.cruiseOfferingId);
@@ -1011,6 +1021,7 @@ function OperationsWorkspaceContent() {
                       <View style={styles.tabRow}>
                         {offlineSelectedOffering.windows.map(w => (
                           <Pressable
+                            hitSlop={4}
                             key={w.windowId}
                             onPress={() => setSelectedWindowId(w.windowId)}
                             style={[styles.chip, selectedWindowId === w.windowId && styles.chipActive]}>
@@ -1038,7 +1049,7 @@ function OperationsWorkspaceContent() {
           <View style={styles.card}>
             <SectionHeading title="Đối soát hoàn tất nguồn dữ liệu" />
             {serverSyncStatus && (
-              <Text style={ui.caption}>
+              <Text style={styles.captionText}>
                 Chuyến: {serverSyncStatus.cruiseStatus} · Trạng thái đồng bộ: {serverSyncStatus.syncStatus}
               </Text>
             )}
@@ -1052,6 +1063,7 @@ function OperationsWorkspaceContent() {
               <View style={{ gap: spacing.xs }}>
                 {journalCounts.confirmed === 0 && (
                   <Pressable
+                    hitSlop={4}
                     accessibilityRole="checkbox"
                     accessibilityState={{ checked: zeroEventsConfirmed }}
                     onPress={() =>
@@ -1089,11 +1101,11 @@ function OperationsWorkspaceContent() {
           <View style={styles.card}>
             <SectionHeading title="Chuẩn bị hoạt động ngoại tuyến" />
             {offlineBundle ? (
-              <Text style={ui.caption}>
+              <Text style={styles.captionText}>
                 Snapshot v{offlineBundle.session.snapshotVersion} · Hạn ghi nhận: {offlineBundle.session.captureValidUntil}
               </Text>
             ) : (
-              <Text style={ui.caption}>Chưa chuẩn bị snapshot ngoại tuyến cho chuyến đi này.</Text>
+              <Text style={styles.captionText}>Chưa chuẩn bị snapshot ngoại tuyến cho chuyến đi này.</Text>
             )}
             <PassengerButton
               label={preparingOffline ? 'Đang tải & xác minh chữ ký…' : 'Chuẩn bị sử dụng ngoại tuyến'}
@@ -1111,13 +1123,14 @@ function OperationsWorkspaceContent() {
           <View style={styles.card}>
             <SectionHeading title="Chọn chuyến đi được phân công" />
             {cruises.length === 0 ? (
-              <Text style={ui.caption}>Chưa có chuyến đi khả dụng trong phạm vi phân công.</Text>
+              <Text style={styles.captionText}>Chưa có chuyến đi khả dụng trong phạm vi phân công.</Text>
             ) : (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabRow}>
                 {cruises.map(c => {
                   const active = c.id === selectedCruiseId;
                   return (
                     <Pressable
+                      hitSlop={4}
                       key={c.id}
                       accessibilityRole="button"
                       onPress={() => handleSelectCruise(c.id)}
@@ -1161,7 +1174,7 @@ function OperationsWorkspaceContent() {
                 {filteredManifest.map(p => (
                   <View key={p.bookingPassengerId} style={styles.listRow}>
                     <Text style={styles.rowTitle}>{p.fullName}</Text>
-                    <Text style={ui.caption}>
+                    <Text style={styles.captionText}>
                       {p.bookingCode} · Cabin {p.cabinCode ?? '—'} · {p.checkinStatus} ({p.passengerStatus})
                     </Text>
                     {p.checkinStatus !== 'CHECKED_IN' && selectedCruise && (
@@ -1190,6 +1203,7 @@ function OperationsWorkspaceContent() {
                   const active = off.id === selectedOfferingId;
                   return (
                     <Pressable
+                      hitSlop={4}
                       key={off.id}
                       accessibilityRole="button"
                       onPress={() => {
@@ -1210,6 +1224,7 @@ function OperationsWorkspaceContent() {
                   const active = win.id === selectedWindowId;
                   return (
                     <Pressable
+                      hitSlop={4}
                       key={win.id}
                       accessibilityRole="button"
                       onPress={() => {
@@ -1262,7 +1277,7 @@ function OperationsWorkspaceContent() {
             {scannedQr && (
               <View style={styles.noticeBox}>
                 <Text style={styles.rowTitle}>Đã quét mã QR (chưa xác minh trước khi gửi)</Text>
-                <Text style={ui.caption}>
+                <Text style={styles.captionText}>
                   Chuyến: {selectedCruise?.title ?? '—'} · Hoạt động: {selectedOffering?.name ?? '—'}
                 </Text>
                 {!pendingAttendance ? (
@@ -1302,6 +1317,7 @@ function OperationsWorkspaceContent() {
                   const active = s.id === selectedShipId;
                   return (
                     <Pressable
+                      hitSlop={4}
                       key={s.id}
                       accessibilityRole="button"
                       onPress={() => {
@@ -1323,6 +1339,7 @@ function OperationsWorkspaceContent() {
                   const active = d.id === selectedDeviceId;
                   return (
                     <Pressable
+                      hitSlop={4}
                       key={d.id}
                       accessibilityRole="button"
                       onPress={() => {
@@ -1370,7 +1387,7 @@ function OperationsWorkspaceContent() {
             {issuedCredential && (
               <View style={styles.noticeBox}>
                 <Text style={styles.rowTitle}>Bàn giao khóa thiết bị POS một lần</Text>
-                <Text style={ui.caption}>
+                <Text style={styles.captionText}>
                   Hạn khóa: {issuedCredential.expiresAt}. Khóa bí mật chỉ hiển thị một lần và không được lưu vào bộ nhớ không mã hóa.
                 </Text>
                 <PassengerButton
@@ -1418,7 +1435,7 @@ function OperationsWorkspaceContent() {
         onClose={() => setCheckinConfirm(null)}>
         {checkinConfirm && (
           <>
-            <Text style={ui.body}>
+            <Text style={styles.bodyText}>
               Xác nhận check-in cho {checkinConfirm.entry.fullName} ({checkinConfirm.entry.bookingCode}) trên chuyến {checkinConfirm.cruiseTitle}.
             </Text>
             <OutlinedField
@@ -1446,7 +1463,7 @@ function OperationsWorkspaceContent() {
         onClose={() => setConfirmProvisionTarget(null)}>
         {confirmProvisionTarget && (
           <>
-            <Text style={ui.body}>
+            <Text style={styles.bodyText}>
               Cấp khóa mới ({confirmProvisionTarget.ttlHours} giờ) cho thiết bị {confirmProvisionTarget.deviceName} trên tàu {confirmProvisionTarget.shipName} sẽ tự động vô hiệu hóa khóa cũ đang hoạt động (nếu có).
             </Text>
             <PassengerButton
@@ -1465,7 +1482,7 @@ function OperationsWorkspaceContent() {
         onClose={() => setConfirmRevokeDeviceTarget(null)}>
         {confirmRevokeDeviceTarget && (
           <>
-            <Text style={ui.body}>
+            <Text style={styles.bodyText}>
               Thu hồi khóa trên máy chủ cho thiết bị {confirmRevokeDeviceTarget.deviceName} (tàu {confirmRevokeDeviceTarget.shipName}) sẽ chấm dứt quyền ghi nhận dịch vụ của khóa hiện hành.
             </Text>
             <PassengerButton
@@ -1481,52 +1498,84 @@ function OperationsWorkspaceContent() {
   );
 }
 
-const styles = StyleSheet.create({
-  card: {
-    backgroundColor: lightTheme.surface,
-    borderRadius: controls.cardRadius,
-    borderWidth: 1,
-    borderColor: lightTheme.border,
-    padding: spacing.md,
-    gap: spacing.sm,
-    marginBottom: spacing.md,
-  },
-  tabRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs, marginTop: spacing.xs },
-  chip: {
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: lightTheme.border,
-    backgroundColor: lightTheme.surface,
-  },
-  chipActive: { backgroundColor: brand.navy, borderColor: brand.navy },
-  chipText: { ...typeScale.caption, color: lightTheme.text },
-  chipTextActive: { color: '#FFFFFF', fontWeight: '600' },
-  noticeBox: {
-    backgroundColor: lightTheme.surfaceHover,
-    borderRadius: controls.radius,
-    padding: spacing.md,
-    gap: spacing.sm,
-  },
-  transferBox: {
-    ...typeScale.caption,
-    fontFamily: 'monospace',
-    backgroundColor: lightTheme.surface,
-    padding: spacing.sm,
-    borderRadius: controls.radius,
-    borderWidth: 1,
-    borderColor: lightTheme.border,
-  },
-  scannerBox: { gap: spacing.sm },
-  camera: { width: '100%', height: 240, borderRadius: controls.radius, overflow: 'hidden' },
-  listRow: {
-    paddingVertical: spacing.xs,
-    borderTopWidth: 1,
-    borderTopColor: lightTheme.border,
-    gap: 4,
-  },
-  rowTitle: { ...typeScale.body, fontWeight: '600', color: lightTheme.text },
-  errorText: { ...typeScale.caption, color: '#B42318' },
-  infoText: { ...typeScale.caption, color: '#0F6B4A' },
-});
+function createOpsStyles(tokens: DesignTokens) {
+  const { colors, radii, space, typography, elevation } = tokens;
+  return StyleSheet.create({
+    opsHero: {
+      backgroundColor: colors.heroSurface,
+      borderRadius: radii.bento,
+      borderCurve: 'continuous',
+      borderWidth: 1,
+      borderColor: colors.heroBorder,
+      padding: space.md,
+      gap: space.xxs + 2,
+      marginBottom: space.sm,
+      ...elevation.bento,
+    },
+    opsHeroTop: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: space.xs,
+    },
+    opsHeroRole: { ...typography.caption, fontWeight: '700', color: colors.accentGold },
+    opsHeroTitle: { ...typography.h2, color: colors.textOnHero },
+    opsHeroSub: { ...typography.caption, color: colors.textOnHeroSecondary },
+    card: {
+      backgroundColor: colors.glassSurface,
+      borderRadius: radii.lg,
+      borderCurve: 'continuous',
+      borderWidth: 1,
+      borderColor: colors.glassBorder,
+      padding: space.md,
+      gap: space.xs,
+      marginBottom: space.sm,
+      ...elevation.card,
+    },
+    tabRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs, marginTop: space.xxs },
+    chip: {
+      minHeight: 48,
+      minWidth: 48,
+      paddingHorizontal: space.md,
+      paddingVertical: 12,
+      borderRadius: radii.pill,
+      borderWidth: 1,
+      borderColor: colors.borderStrong,
+      backgroundColor: colors.surface,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    chipActive: { backgroundColor: colors.primaryAction, borderColor: colors.primaryAction },
+    chipText: { ...typography.caption, color: colors.textPrimary, fontWeight: '600' },
+    chipTextActive: { color: colors.primaryActionText, fontWeight: '700' },
+    noticeBox: {
+      backgroundColor: colors.surfaceMuted,
+      borderRadius: radii.md,
+      padding: space.sm,
+      gap: space.xs,
+    },
+    transferBox: {
+      ...typography.caption,
+      fontFamily: 'monospace',
+      color: colors.textPrimary,
+      backgroundColor: colors.surface,
+      padding: space.sm,
+      borderRadius: radii.sm,
+      borderWidth: 1,
+      borderColor: colors.border,
+    },
+    scannerBox: { gap: space.xs },
+    camera: { width: '100%', height: 240, borderRadius: radii.md, overflow: 'hidden' },
+    listRow: {
+      paddingVertical: space.xs,
+      borderTopWidth: 1,
+      borderTopColor: colors.divider,
+      gap: 4,
+    },
+    rowTitle: { ...typography.bodyStrong, color: colors.textPrimary },
+    bodyText: { ...typography.body, color: colors.textSecondary },
+    captionText: { ...typography.caption, color: colors.textSecondary },
+    errorText: { ...typography.caption, color: colors.status.error.fg },
+    infoText: { ...typography.caption, color: colors.status.success.fg },
+  });
+}

@@ -40,6 +40,14 @@ export type LogoutPersistenceNotice =
   | null
   | { kind: 'marker-only' | 'delete-only' | 'both-failed' | 'timeout'; message: string };
 
+export type OfflineResumeCandidate = {
+  apiUrl: string;
+  userId: string;
+  signedInAt: number;
+  authGeneration: number;
+  status: AuthStatus;
+};
+
 type AuthState = {
   status: AuthStatus;
   mode: 'live' | 'offline';
@@ -229,8 +237,17 @@ function publish(session: Session) {
     clear('expired');
     return;
   }
+  generation++;
   api.setToken(session.accessToken);
-  useAuth.setState({ status: 'authenticated', mode: 'live', session, restoreError: null, logoutNotice: null });
+  useAuth.setState({
+    status: 'authenticated',
+    mode: 'live',
+    session,
+    offlineResumedSession: null,
+    offlineAuthority: null,
+    restoreError: null,
+    logoutNotice: null,
+  });
   stopTimers();
   expiryTimer = setTimeout(() => clear('expired'), Math.min(remaining, 2147483647));
 }
@@ -277,14 +294,23 @@ function buildLogoutNotice(res: {
 api.onUnauthorized(() => clear('expired'));
 
 export const authActions = {
-  restore() {
+  restore(options?: { backgroundRevalidate?: boolean }) {
     if (restoring && restoring.generation === generation) return restoring.promise;
     const version = generation;
     const runId = ++restoreRun;
     const backend = getApiUrl();
-    stopTimers();
-    api.setToken(null);
-    useAuth.setState({ status: 'restoring', mode: 'live', session: null, restoreError: null });
+    const prevState = useAuth.getState();
+    const preserveOfflineDuringRevalidate = Boolean(
+      options?.backgroundRevalidate
+      && prevState.mode === 'offline'
+      && prevState.offlineResumedSession
+      && prevState.offlineResumedSession.expiresAt > Date.now(),
+    );
+    if (!preserveOfflineDuringRevalidate) {
+      stopTimers();
+      api.setToken(null);
+      useAuth.setState({ status: 'restoring', mode: 'live', session: null, restoreError: null });
+    }
     let settled = false;
     const promise = (async () => {
       let markedLoggedOut = false;
@@ -411,18 +437,33 @@ export const authActions = {
           return;
         }
         api.setToken(null);
-        // MOB062-F05 (T11, T12, T15): Evaluate offline authority from previously verified unexpired session
+        // MOB062-F05 (T11, T12, T15) + MOB09-F01: Evaluate offline authority from previously verified unexpired session
         // ONLY on network/connectivity failure (NEVER on HTTP 401/403 or missing session).
-        // Live authority (`status: 'authenticated'`) stays fail-closed (`restore-unavailable`).
+        // If user is already inside an authorized offline workspace during background reconnect revalidation,
+        // preserve `mode: 'offline'` so connectivity-monitor/app-resume races never kick them out unexpectedly.
         const offlineDecision = evaluateHumanOfflineAuthority({
           isOnline: false,
           authStatus: 'restore-unavailable',
           session: storedSession,
           nowMs: Date.now(),
         });
+        const keepActiveOffline =
+          preserveOfflineDuringRevalidate && offlineDecision.state === 'OFFLINE_RESUMED_VALID';
+        if (keepActiveOffline) {
+          stopTimers();
+          const remainingMs = storedSession.expiresAt - Date.now();
+          if (remainingMs > 0) {
+            expiryTimer = setTimeout(() => {
+              const cur = useAuth.getState();
+              if (cur.mode === 'offline' && cur.offlineResumedSession && cur.offlineResumedSession.expiresAt <= Date.now()) {
+                clearMemory('expired');
+              }
+            }, Math.min(remainingMs + 50, 2_147_483_647));
+          }
+        }
         useAuth.setState({
           status: 'restore-unavailable',
-          mode: 'live',
+          mode: keepActiveOffline ? 'offline' : 'live',
           session: null,
           offlineResumedSession: offlineDecision.state === 'OFFLINE_RESUMED_VALID' ? storedSession : null,
           offlineAuthority: offlineDecision,
@@ -448,7 +489,15 @@ export const authActions = {
     stopTimers();
     api.setToken(null);
     queryClient.clear();
-    useAuth.setState({ status: 'authenticating', mode: 'live', session: null, restoreError: null, logoutNotice: null });
+    useAuth.setState({
+      status: 'authenticating',
+      mode: 'live',
+      session: null,
+      offlineResumedSession: null,
+      offlineAuthority: null,
+      restoreError: null,
+      logoutNotice: null,
+    });
     void save(null, version).catch(() => {});
 
     try {
@@ -578,8 +627,16 @@ export const authActions = {
 
   resume(): Promise<void> {
     const state = useAuth.getState();
-    // MOB07-R04: Reconnect MUST actually revalidate offline-resumed or restore-unavailable sessions via GET /auth/me!
-    if (state.mode === 'offline' || state.status === 'restore-unavailable') {
+    // MOB07-R04 + MOB09-F01: Reconnect revalidates offline-resumed or restore-unavailable sessions via GET /auth/me,
+    // preserving an active authorized offline workspace unless expired or definitively rejected (401/403).
+    if (state.mode === 'offline') {
+      if (!state.offlineResumedSession || state.offlineResumedSession.expiresAt <= Date.now()) {
+        clear('expired');
+        return Promise.resolve();
+      }
+      return authActions.restore({ backgroundRevalidate: true });
+    }
+    if (state.status === 'restore-unavailable') {
       return authActions.restore();
     }
     const session = state.session;
@@ -657,32 +714,114 @@ export const authActions = {
   },
 
   /**
-   * MOB062-F05 + MOB07-R02: Explicitly resumes a previously verified, unexpired offline workspace
+   * MOB09.2-R01: Captures the exact offline-resume candidate identity & auth generation
+   * before awaiting asynchronous snapshot inspection so stale UI actions can never
+   * downgrade a live-promoted session or resume a superseded/logged-out account.
+   */
+  captureOfflineResumeCandidate(): OfflineResumeCandidate | null {
+    const state = useAuth.getState();
+    if (state.status !== 'restore-unavailable' || !state.offlineResumedSession) {
+      return null;
+    }
+    return {
+      apiUrl: getApiUrl(),
+      userId: state.offlineResumedSession.user.id,
+      signedInAt: state.offlineResumedSession.signedInAt,
+      authGeneration: generation,
+      status: state.status,
+    };
+  },
+
+  /**
+   * MOB062-F05 + MOB07-R02 + MOB09.2-R01: Explicitly resumes a previously verified, unexpired offline workspace
    * when the device is offline after app restart.
    * - NEVER allows first-time offline login.
-   * - NEVER accepts caller-supplied offline grant expiry (derives expiry strictly from verified stored session).
-   * - NEVER sets live API bearer token (`api.setToken(null)`).
-   * - Schedules an expiry timer so offline authority revokes automatically if expiry passes while open.
+   * - NEVER downgrades an already verified live session into offline mode.
+   * - NEVER substitutes the current live session for a stale expectedCandidate.
+   * - NEVER leaves inconsistent mode/session/bearer-token state on rejected transitions.
    */
-  resumeOfflineWorkspace(options?: { nowMs?: number }): OfflineAuthDecision {
+  resumeOfflineWorkspace(options?: {
+    nowMs?: number;
+    snapshotStatus?: 'COMPLETE' | 'PARTIAL_TRIPS_ONLY' | 'PARTIAL_HOME_ONLY' | 'AVAILABLE' | 'MISSING' | 'EXPIRED' | 'CORRUPTED';
+    expectedCandidate?: OfflineResumeCandidate | null;
+  }): OfflineAuthDecision {
     const state = useAuth.getState();
     const backend = getApiUrl();
+    const now = options?.nowMs ?? Date.now();
+
+    // Never allow a stale offline-resume action to downgrade an already verified live session.
+    if (state.status === 'authenticated' && state.mode === 'live' && state.session && state.session.expiresAt > now) {
+      return evaluateHumanOfflineAuthority({
+        isOnline: true,
+        authStatus: 'authenticated',
+        session: state.session,
+        nowMs: now,
+      });
+    }
+
     if (signedOutBackends.has(backend) || state.status === 'signed-out' || state.status === 'expired' || state.status === 'anonymous') {
       return evaluateHumanOfflineAuthority({
         isOnline: false,
         authStatus: state.status,
         session: null,
-        nowMs: options?.nowMs,
+        nowMs: now,
       });
     }
-    const candidate = state.offlineResumedSession ?? state.session;
-    const now = options?.nowMs ?? Date.now();
+
+    if (options?.expectedCandidate !== undefined) {
+      const expected = options.expectedCandidate;
+      const currentOffline = state.offlineResumedSession;
+      const candidateValid = Boolean(
+        expected
+        && currentOffline
+        && state.status === 'restore-unavailable'
+        && backend === expected.apiUrl
+        && generation === expected.authGeneration
+        && currentOffline.user.id.toLowerCase() === expected.userId.toLowerCase()
+        && currentOffline.signedInAt === expected.signedInAt,
+      );
+      if (!candidateValid) {
+        return {
+          state: 'ONLINE_AUTH_REQUIRED',
+          canAccessOfflineReadCache: false,
+          canCaptureOfflineEvents: false,
+          canPerformOnlineMutations: false,
+          userId: null,
+          role: null,
+          reason: 'Trạng thái phiên đã thay đổi trong lúc kiểm tra dữ liệu ngoại tuyến. Vui lòng thử lại.',
+        };
+      }
+    }
+
+    const candidate = options?.expectedCandidate !== undefined
+      ? state.offlineResumedSession
+      : (state.offlineResumedSession ?? state.session);
+
     const decision = evaluateHumanOfflineAuthority({
       isOnline: false,
       authStatus: state.status,
       session: candidate,
       nowMs: now,
     });
+    if (decision.state === 'OFFLINE_RESUMED_VALID' && candidate && options?.snapshotStatus === 'CORRUPTED') {
+      const rejected: OfflineAuthDecision = {
+        state: 'ONLINE_AUTH_REQUIRED',
+        canAccessOfflineReadCache: false,
+        canCaptureOfflineEvents: false,
+        canPerformOnlineMutations: false,
+        userId: candidate.user.id,
+        role: candidate.user.role,
+        reason: 'Dữ liệu ngoại tuyến bị hỏng hoặc không hợp lệ. Vui lòng kết nối mạng để xác minh và đồng bộ lại.',
+      };
+      stopTimers();
+      api.setToken(null);
+      useAuth.setState({
+        mode: 'live',
+        offlineResumedSession: null,
+        offlineAuthority: rejected,
+      });
+      return rejected;
+    }
     if (decision.state === 'OFFLINE_RESUMED_VALID' && candidate) {
       api.setToken(null); // Strictly offline authority — zero live online mutations!
       stopTimers();

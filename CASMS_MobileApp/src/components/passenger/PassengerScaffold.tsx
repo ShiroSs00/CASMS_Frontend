@@ -2,7 +2,8 @@ import * as SplashScreen from 'expo-splash-screen';
 import { type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { brand, contentLayout, controls, passengerBrandTokens as tokens, spacing, typeScale } from '@/constants/ocevie';
+import { contentLayout, controls } from '@/constants/ocevie';
+import { space, typography, useThemeTokens } from '@/design-system';
 import { usePassengerLayout } from '@/hooks/use-passenger-layout';
 import { usePassengerNavigation } from '@/hooks/use-passenger-navigation';
 import { OceVieBrand } from './OceVieBrand';
@@ -17,47 +18,58 @@ export function PassengerScaffold({ children, selected = 'home', title, detail =
 }) {
   const { goBack } = usePassengerNavigation();
   const { isCompact } = usePassengerLayout();
+  const { colors } = useThemeTokens();
+  const isDark = colors.scheme === 'dark';
   const heading = title && title !== 'OceVie' ? title : titles[selected];
   const isHomeTab = !detail && selected === 'home';
 
   return (
     <SafeAreaView
       edges={detail ? ['top', 'left', 'right', 'bottom'] : ['top', 'left', 'right']}
-      style={styles.screen}
+      style={[styles.screen, { backgroundColor: colors.background }]}
       onLayout={() => { void SplashScreen.hideAsync().catch(console.warn); }}>
-      <View style={styles.headerChrome}>
+      <View style={[styles.headerChrome, { backgroundColor: colors.background }]}>
         <View style={[styles.header, isCompact && styles.headerCompact]}>
           {detail ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Quay lại"
               onPress={() => { goBack(); }}
-              style={({ pressed }) => [styles.iconButton, pressed && styles.pressed]}>
-              <MaterialIcon name="arrow_back" color={brand.navy} size={22} />
+              style={({ pressed }) => [styles.iconButton, pressed && { backgroundColor: colors.accentSoft }]}>
+              <MaterialIcon name="arrow_back" color={colors.textPrimary} size={22} />
             </Pressable>
           ) : null}
           <View style={styles.heading}>
             {isHomeTab ? (
-              <OceVieBrand variant="horizontal" scale={isCompact ? 0.88 : 0.94} />
+              <OceVieBrand variant="horizontal" dark={isDark} scale={isCompact ? 0.88 : 0.94} />
             ) : (
               <Text
                 accessibilityRole="header"
                 numberOfLines={2}
                 ellipsizeMode="tail"
-                style={[styles.title, detail && styles.detailTitle]}>
+                style={[
+                  detail ? typography.h2 : typography.h1,
+                  { color: colors.textPrimary, fontSize: detail ? 18 : 21, lineHeight: detail ? 24 : 27 },
+                ]}>
                 {heading}
               </Text>
             )}
           </View>
           {!isHomeTab && (
-            <View style={[styles.brandMark, isCompact && styles.brandMarkCompact]} accessible={false}>
+            <View
+              style={[
+                styles.brandMark,
+                isCompact && styles.brandMarkCompact,
+                { backgroundColor: colors.heroSurface, borderColor: colors.heroBorder },
+              ]}
+              accessible={false}>
               <OceVieBrand variant="mark" decorative />
             </View>
           )}
         </View>
         <View style={[styles.dividerRow, isCompact && styles.dividerRowCompact]} accessible={false}>
-          <View style={styles.goldAccent} />
-          <View style={styles.hairline} />
+          <View style={[styles.goldAccent, { backgroundColor: colors.accentGold }]} />
+          <View style={[styles.hairline, { backgroundColor: colors.divider }]} />
         </View>
       </View>
       <View style={styles.body}>{children}</View>
@@ -66,43 +78,39 @@ export function PassengerScaffold({ children, selected = 'home', title, detail =
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: tokens.header.background },
+  screen: { flex: 1 },
   headerChrome: {
     width: '100%',
     maxWidth: contentLayout.passenger,
     alignSelf: 'center',
-    backgroundColor: tokens.header.background,
   },
   header: {
-    minHeight: tokens.header.height,
-    paddingHorizontal: spacing.lg,
-    paddingVertical: spacing.xs,
+    minHeight: 60,
+    paddingHorizontal: space.md,
+    paddingVertical: space.xxs,
     flexDirection: 'row',
     alignItems: 'center',
-    gap: spacing.sm,
+    gap: space.xs,
   },
   headerCompact: {
-    paddingHorizontal: spacing.md,
-    gap: spacing.xs,
+    paddingHorizontal: space.sm,
+    gap: space.xxs,
   },
   heading: { flex: 1, minWidth: 0, justifyContent: 'center' },
-  title: { ...typeScale.title, fontSize: 21, lineHeight: 27, color: brand.navy },
-  detailTitle: { ...typeScale.section, fontSize: 18, lineHeight: 24, color: brand.navy },
   iconButton: {
     width: controls.touch,
     height: controls.touch,
-    marginLeft: -spacing.sm,
-    borderRadius: controls.radius,
+    marginLeft: -space.xs,
+    borderRadius: 14,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
   },
-  pressed: { backgroundColor: brand.tealSoft },
   brandMark: {
     width: 36,
     height: 36,
     borderRadius: 10,
-    backgroundColor: brand.midnight,
+    borderWidth: 1,
     alignItems: 'center',
     justifyContent: 'center',
     flexShrink: 0,
@@ -115,22 +123,20 @@ const styles = StyleSheet.create({
   dividerRow: {
     flexDirection: 'row',
     alignItems: 'center',
-    paddingHorizontal: spacing.lg,
+    paddingHorizontal: space.md,
   },
   dividerRowCompact: {
-    paddingHorizontal: spacing.md,
+    paddingHorizontal: space.sm,
   },
   goldAccent: {
     width: 28,
     height: 2,
     borderRadius: 1,
-    backgroundColor: tokens.header.accent,
-    opacity: 0.85,
+    opacity: 0.9,
   },
   hairline: {
     flex: 1,
     height: 1,
-    backgroundColor: tokens.header.border,
   },
   body: { flex: 1 },
 });

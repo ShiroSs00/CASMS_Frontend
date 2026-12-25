@@ -1,11 +1,17 @@
 import { type BottomTabBarProps } from 'expo-router/js-tabs';
 import { type Href } from 'expo-router';
-import { useEffect, useRef } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
-import Animated, { cancelAnimation, useAnimatedStyle, useSharedValue, withSpring } from 'react-native-reanimated';
+import { useEffect, useRef, useState } from 'react';
+import { type LayoutChangeEvent, Pressable, StyleSheet, Text, View } from 'react-native';
+import Animated, {
+  cancelAnimation,
+  Easing,
+  useAnimatedStyle,
+  useSharedValue,
+  withTiming,
+} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { motion } from '@/constants/motion';
-import { brand, lightTheme, passengerBrandTokens as tokens } from '@/constants/ocevie';
+import { GlassContainer, space, useThemeTokens } from '@/design-system';
 import { hapticSelection } from '@/lib/haptics';
 import { MaterialIcon, type MaterialIconName } from './MaterialIcon';
 import { useMotionPreference } from './useMotionPreference';
@@ -72,28 +78,40 @@ export function PassengerTabBar({ state, emitter, navigateToTab }: BottomTabBarP
   );
 }
 
-function TabIndicator({ active }: { active: boolean }) {
+function TabIconBadge({ active, icon }: { active: boolean; icon: MaterialIconName }) {
   const reduced = useMotionPreference();
-  const progress = useSharedValue(active ? 1 : 0);
+  const { colors } = useThemeTokens();
+  const lift = useSharedValue(active ? 1 : 0);
 
   useEffect(() => {
     if (reduced) {
-      cancelAnimation(progress);
-      progress.set(active ? 1 : 0);
+      cancelAnimation(lift);
+      lift.set(active ? 1 : 0);
       return;
     }
-    progress.set(withSpring(active ? 1 : 0, motion.springTactile));
-    return () => cancelAnimation(progress);
-  }, [active, progress, reduced]);
+    lift.set(withTiming(active ? 1 : 0, { duration: motion.tab, easing: Easing.bezier(...motion.easeOut) }));
+    return () => cancelAnimation(lift);
+  }, [active, lift, reduced]);
 
-  const animatedStyle = useAnimatedStyle(() => ({
-    opacity: progress.get(),
-    transform: [{ scaleX: 0.4 + 0.6 * progress.get() }],
+  const animStyle = useAnimatedStyle(() => ({
+    transform: [{ translateY: reduced ? 0 : -1.5 * lift.get() }, { scale: reduced ? 1 : 0.96 + 0.04 * lift.get() }],
   }));
 
-  return <Animated.View pointerEvents="none" style={[styles.indicator, animatedStyle]} />;
+  return (
+    <Animated.View style={[styles.icon, animStyle]}>
+      <MaterialIcon
+        name={active && icon === 'home' ? 'home_filled' : icon}
+        color={active ? colors.accent : colors.textSecondary}
+        size={22}
+      />
+    </Animated.View>
+  );
 }
 
+/**
+ * Floating Glassmorphic Passenger bottom tab bar using `GlassContainer`
+ * (native Liquid Glass on supported iOS, crisp 0.90-opacity translucent fallback on Android).
+ */
 export function PassengerNavigation({
   selected,
   onSelect,
@@ -102,49 +120,149 @@ export function PassengerNavigation({
   onSelect: (key: PassengerTab, href: Href) => void;
 }) {
   const insets = useSafeAreaInsets();
+  const reduced = useMotionPreference();
+  const { colors } = useThemeTokens();
+  const [tabLayouts, setTabLayouts] = useState<Record<string, { x: number; width: number }>>({});
+  const pillX = useSharedValue(0);
+  const pillW = useSharedValue(0);
+  const ready = useSharedValue(false);
+
+  const activeLayout = tabLayouts[selected];
+
+  useEffect(() => {
+    if (!activeLayout) return;
+    const pillInset = 6;
+    const nextX = activeLayout.x + pillInset;
+    const nextW = Math.max(44, activeLayout.width - pillInset * 2);
+    if (reduced || !ready.get()) {
+      pillX.set(nextX);
+      pillW.set(nextW);
+      ready.set(true);
+      return;
+    }
+    const cfg = { duration: motion.tab, easing: Easing.bezier(...motion.easeInOut) };
+    pillX.set(withTiming(nextX, cfg));
+    pillW.set(withTiming(nextW, cfg));
+  }, [activeLayout, pillW, pillX, ready, reduced]);
+
+  const slidingPillStyle = useAnimatedStyle(() => ({
+    opacity: pillW.get() > 0 ? 1 : 0,
+    transform: [{ translateX: pillX.get() }],
+    width: pillW.get(),
+  }));
+
+  function handleLayout(key: PassengerTab, e: LayoutChangeEvent) {
+    const { x, width } = e.nativeEvent.layout;
+    setTabLayouts(prev => {
+      const existing = prev[key];
+      if (existing && Math.abs(existing.x - x) < 0.5 && Math.abs(existing.width - width) < 0.5) {
+        return prev;
+      }
+      return { ...prev, [key]: { x, width } };
+    });
+  }
 
   return (
-    <View style={[styles.bar, { paddingBottom: Math.max(insets.bottom, 8) }]}>
-      <View accessibilityRole="tablist" accessibilityLabel="Điều hướng chính" style={styles.row}>
-        {passengerDestinations.map(item => {
-          const active = selected === item.key;
-          return (
-            <Pressable
-              key={item.key}
-              accessibilityRole="tab"
-              accessibilityLabel={item.label}
-              aria-selected={active}
-              accessibilityState={{ selected: active }}
-              android_ripple={{ color: tokens.nav.activeBackground, borderless: false }}
-              onPress={() => onSelect(item.key, item.href)}
-              style={({ pressed }) => [styles.tab, pressed && styles.pressed]}>
-              <View style={[styles.icon, active && styles.selectedIcon]}>
-                <MaterialIcon
-                  name={active && item.key === 'home' ? 'home_filled' : item.icon}
-                  color={active ? tokens.nav.activeTint : tokens.nav.inactiveTint}
-                  size={23}
-                />
-              </View>
-              <Text style={[styles.label, active && styles.activeLabel]} numberOfLines={1}>
-                {item.label}
-              </Text>
-              <TabIndicator active={active} />
-            </Pressable>
-          );
-        })}
-      </View>
+    <View style={[styles.dockWrap, { backgroundColor: colors.background, paddingBottom: Math.max(insets.bottom, 8) }]}>
+      <GlassContainer radius={22} elevated style={styles.glassBar}>
+        <View accessibilityRole="tablist" accessibilityLabel="Điều hướng chính" style={styles.row}>
+          <Animated.View
+            pointerEvents="none"
+            style={[styles.slidingPill, { backgroundColor: colors.accentSoft }, slidingPillStyle]}>
+            <View style={[styles.goldDot, { backgroundColor: colors.accentGold }]} />
+          </Animated.View>
+          {passengerDestinations.map(item => {
+            const active = selected === item.key;
+            return (
+              <Pressable
+                key={item.key}
+                accessibilityRole="tab"
+                accessibilityLabel={item.label}
+                aria-selected={active}
+                accessibilityState={{ selected: active }}
+                android_ripple={{ color: colors.accentSoft, borderless: false }}
+                onLayout={e => handleLayout(item.key, e)}
+                onPress={() => onSelect(item.key, item.href)}
+                style={({ pressed }) => [styles.tab, pressed && styles.pressed]}>
+                <TabIconBadge active={active} icon={item.icon} />
+                <Text
+                  style={[
+                    styles.label,
+                    { color: active ? colors.accent : colors.textSecondary },
+                    active && styles.activeLabel,
+                  ]}
+                  numberOfLines={1}>
+                  {item.label}
+                </Text>
+              </Pressable>
+            );
+          })}
+        </View>
+      </GlassContainer>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  bar: { backgroundColor: lightTheme.surface, borderTopWidth: 1, borderTopColor: lightTheme.divider, paddingHorizontal: 8 },
-  row: { width: '100%', maxWidth: 600, alignSelf: 'center', flexDirection: 'row', alignItems: 'stretch' },
-  tab: { flex: 1, minWidth: 48, minHeight: 64, paddingTop: 8, paddingBottom: 6, alignItems: 'center', justifyContent: 'center', gap: 4 },
-  icon: { width: 44, height: 30, alignItems: 'center', justifyContent: 'center', borderRadius: 12, overflow: 'visible' },
-  selectedIcon: { backgroundColor: brand.tealSoft },
-  label: { maxWidth: '100%', paddingHorizontal: 4, fontSize: 12, lineHeight: 16, color: lightTheme.textSecondary, fontWeight: '500', textAlign: 'center' },
-  activeLabel: { color: brand.teal, fontWeight: '700' },
-  indicator: { position: 'absolute', bottom: 1, width: 16, height: 3, borderRadius: 2, backgroundColor: brand.teal },
-  pressed: { opacity: 0.65 },
+  dockWrap: {
+    paddingHorizontal: space.sm,
+    paddingTop: space.xxs + 2,
+  },
+  glassBar: {
+    width: '100%',
+    maxWidth: 600,
+    alignSelf: 'center',
+    paddingHorizontal: 6,
+    paddingVertical: 4,
+  },
+  row: {
+    position: 'relative',
+    width: '100%',
+    flexDirection: 'row',
+    alignItems: 'stretch',
+  },
+  slidingPill: {
+    position: 'absolute',
+    top: 2,
+    bottom: 2,
+    left: 0,
+    borderRadius: 16,
+    borderCurve: 'continuous',
+    alignItems: 'center',
+    justifyContent: 'flex-start',
+  },
+  goldDot: {
+    width: 20,
+    height: 2.5,
+    borderRadius: 2,
+  },
+  tab: {
+    flex: 1,
+    minWidth: 48,
+    minHeight: 54,
+    paddingTop: 7,
+    paddingBottom: 5,
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 2,
+    zIndex: 1,
+  },
+  icon: {
+    width: 34,
+    height: 24,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  label: {
+    maxWidth: '100%',
+    paddingHorizontal: 4,
+    fontSize: 11.5,
+    lineHeight: 15,
+    fontWeight: '500',
+    textAlign: 'center',
+  },
+  activeLabel: {
+    fontWeight: '700',
+  },
+  pressed: { opacity: 0.72 },
 });

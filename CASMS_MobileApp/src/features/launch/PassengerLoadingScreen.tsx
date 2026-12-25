@@ -1,12 +1,23 @@
 import { type Href, Redirect, useLocalSearchParams } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
 import { type ReactNode, useRef, useState } from 'react';
-import { ActivityIndicator, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { PulseBeacon } from '@/components/motion/MotionPrimitives';
 import { OceVieBrand } from '@/components/passenger/OceVieBrand';
-import { PassengerButton } from '@/components/passenger/PassengerButton';
-import { appEntryTokens as entry, contentLayout } from '@/constants/ocevie';
+import { StatusBanner } from '@/components/passenger/StatusBanner';
+import { VoyageEntrance } from '@/components/passenger/VoyageEntrance';
+import { contentLayout } from '@/constants/ocevie';
+import {
+  BentoCard,
+  darkColors,
+  PrimaryButton,
+  radii,
+  space,
+  typography,
+  useThemeTokens,
+} from '@/design-system';
 import { authActions, useAuth } from '@/features/auth/session-store';
 import { resolveUnifiedAuthState } from '@/features/auth/passenger-guard-decision';
 import { isPassengerWorkspace, loginLink, workspaceRoleLabel } from '@/features/auth/workspace-navigation';
@@ -26,10 +37,12 @@ function formatExpiryTime(expiresAt: number) {
 /**
  * Clean Core MOB-01 post-authentication gate.
  * - Restoring / restore-unavailable: never grant stale authority.
- * - Authenticated PASSENGER: safe foundation screen (no legacy API requests until MOB-02).
+ * - Authenticated PASSENGER: routes to /home.
+ * - Authorized Ops roles: routes to /operations.
  * - Other valid Clean Core HumanRoles: recognized identity with explicit workspace-unavailable state.
  */
 export function PassengerLoadingScreen() {
+  const { colors } = useThemeTokens();
   const status = useAuth(state => state.status);
   const mode = useAuth(state => state.mode);
   const session = useAuth(state => state.session);
@@ -48,7 +61,7 @@ export function PassengerLoadingScreen() {
     void authActions.logout().then(result => {
       if (!result.localStorageCleared) {
         setLogoutWarning(
-          'Phiên hiện tại đã bị thu hồi trong bộ nhớ ứng dụng, nhưng chưa thể xóa hoàn toàn trên bộ nhớ bảo mật thiết bị. Vui lòng thử đăng xuất lại.',
+          'Phiên đã thu hồi trong bộ nhớ ứng dụng nhưng chưa xóa hết trên thiết bị. Vui lòng đăng xuất lại.',
         );
       }
     }).finally(() => {
@@ -98,29 +111,25 @@ export function PassengerLoadingScreen() {
 
   return (
     <PassengerEntryLoading>
-      <View style={styles.card}>
-        <Text style={styles.cardTitle} accessibilityRole="header">
-          Không gian làm việc chưa khả dụng
+      <BentoCard variant="default" density="spacious" style={styles.card}>
+        <Text style={[typography.h2, { color: colors.textPrimary }]} accessibilityRole="header">
+          Vai trò chưa hỗ trợ trên di động
         </Text>
-        <Text style={styles.cardBody}>
-          Tài khoản <Text style={styles.strong}>{session.user.username}</Text> đã đăng nhập thành công với vai trò{' '}
-          <Text style={styles.strong}>{roleLabel}</Text>. Phiên bản di động hiện tại chỉ hỗ trợ nền tảng hành khách;
-          nghiệp vụ vận hành và điểm danh sẽ được mở ở giai đoạn tiếp theo.
+        <Text style={[typography.body, { color: colors.textSecondary }]}>
+          Tài khoản <Text style={{ fontWeight: '700', color: colors.textPrimary }}>{session.user.username}</Text> ({roleLabel}) sử dụng trên cổng quản trị web.
         </Text>
-        <Text style={styles.meta}>Phiên hiện tại hết hạn lúc {formatExpiryTime(session.expiresAt)}.</Text>
-        {logoutWarning && (
-          <Text style={styles.warning} accessibilityRole="alert" accessibilityLiveRegion="polite">
-            {logoutWarning}
-          </Text>
-        )}
+        <Text style={[typography.caption, { color: colors.textTertiary }]}>
+          Phiên hết hạn lúc {formatExpiryTime(session.expiresAt)}.
+        </Text>
+        {logoutWarning && <StatusBanner tone="error" message={logoutWarning} />}
         <View style={styles.actions}>
-          <PassengerButton
+          <PrimaryButton
             label="Đăng xuất"
             loading={loggingOut}
             onPress={handleLogout}
           />
         </View>
-      </View>
+      </BentoCard>
     </PassengerEntryLoading>
   );
 }
@@ -135,7 +144,9 @@ function PassengerEntryLoading({ caption, children }: { caption?: string; childr
           <View style={styles.brand}>
             <OceVieBrand variant="stacked" scale={children ? 0.82 : 1} />
           </View>
-          {children ?? (
+          {children ? (
+            <VoyageEntrance variant="hero">{children}</VoyageEntrance>
+          ) : (
             <View
               style={styles.status}
               accessible
@@ -143,7 +154,7 @@ function PassengerEntryLoading({ caption, children }: { caption?: string; childr
               accessibilityLabel={caption ?? 'Đang xác minh phiên đăng nhập'}
               accessibilityLiveRegion="polite"
               accessibilityState={{ busy: true }}>
-              <ActivityIndicator size="small" color={entry.loading.onDark} accessible={false} />
+              <PulseBeacon color={darkColors.accentGold} size={7} active />
               <Text style={styles.caption}>{caption ?? 'Đang xác minh phiên đăng nhập…'}</Text>
             </View>
           )}
@@ -156,21 +167,21 @@ function PassengerEntryLoading({ caption, children }: { caption?: string; childr
 const styles = StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: entry.background.dark,
+    backgroundColor: darkColors.background,
   },
   content: {
     flexGrow: 1,
     width: '100%',
     maxWidth: contentLayout.form,
     alignSelf: 'center',
-    paddingHorizontal: entry.spacing.screenX,
-    paddingVertical: entry.spacing.sectionGap,
+    paddingHorizontal: space.xl,
+    paddingVertical: space.xl,
   },
   center: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
-    gap: 32,
+    gap: space.xxl,
   },
   brand: {
     alignItems: 'center',
@@ -179,43 +190,25 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    gap: 10,
-    minHeight: 24,
+    gap: space.xs,
+    minHeight: 32,
+    paddingHorizontal: space.md,
+    paddingVertical: space.xxs + 2,
+    borderRadius: radii.pill,
+    backgroundColor: darkColors.glassSurface,
+    borderWidth: 1,
+    borderColor: darkColors.glassBorder,
   },
   caption: {
-    ...entry.typography.caption,
-    color: entry.text.onDarkSecondary,
+    ...typography.caption,
+    color: darkColors.textSecondary,
     textAlign: 'center',
   },
   card: {
     width: '100%',
-    backgroundColor: entry.surface.light,
-    borderRadius: entry.radius.card,
-    padding: entry.spacing.cardPadding,
-    gap: 12,
-  },
-  cardTitle: {
-    ...entry.typography.sectionTitle,
-    color: entry.text.onLight,
-  },
-  cardBody: {
-    ...entry.typography.body,
-    color: entry.text.onLightSecondary,
-  },
-  strong: {
-    fontWeight: '700',
-    color: entry.text.onLight,
-  },
-  meta: {
-    ...entry.typography.caption,
-    color: entry.text.onLightSecondary,
-  },
-  warning: {
-    ...entry.typography.caption,
-    color: entry.error.foreground,
   },
   actions: {
-    marginTop: 4,
-    gap: 8,
+    marginTop: space.xs,
+    gap: space.xs,
   },
 });

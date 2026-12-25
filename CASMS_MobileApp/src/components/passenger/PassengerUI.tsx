@@ -1,36 +1,48 @@
 import { type ReactNode, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
 import { brand, contentLayout, controls, lightTheme, spacing, typeScale } from '@/constants/ocevie';
+import { useThemeTokens } from '@/design-system';
 import { usePassengerLayout } from '@/hooks/use-passenger-layout';
 import { hapticSelection } from '@/lib/haptics';
 import { MaterialIcon, type MaterialIconName } from './MaterialIcon';
 import { PassengerButton } from './PassengerButton';
 
 export function SectionHeading({ title, action, onPress }: { title: string; action?: string; onPress?: () => void }) {
-  return <View style={ui.sectionHeading}><Text accessibilityRole="header" style={ui.sectionTitle}>{title}</Text>
-    {action && onPress && <Pressable accessibilityRole="button" onPress={onPress} style={ui.textAction}><Text style={ui.link}>{action}</Text><MaterialIcon name="chevron_right" color={brand.teal} size={18} /></Pressable>}
+  const { colors } = useThemeTokens();
+  return <View style={ui.sectionHeading}><Text accessibilityRole="header" style={[ui.sectionTitle, { color: colors.textPrimary }]}>{title}</Text>
+    {action && onPress && <Pressable accessibilityRole="button" onPress={onPress} style={ui.textAction}><Text style={[ui.link, { color: colors.accent }]}>{action}</Text><MaterialIcon name="chevron_right" color={colors.accent} size={18} /></Pressable>}
   </View>;
 }
 export function EmptyState({ icon = 'explore', title, description, action, onPress }: { icon?: MaterialIconName; title: string; description?: string; action?: string; onPress?: () => void }) {
-  return <View style={ui.empty}><View style={ui.emptyIcon}><MaterialIcon name={icon} size={32} color={brand.teal} /></View>
-    <Text accessibilityRole="header" style={ui.emptyTitle}>{title}</Text>{!!description && <Text style={ui.emptyCopy}>{description}</Text>}
+  const { colors } = useThemeTokens();
+  return <View style={ui.empty}><View style={[ui.emptyIcon, { backgroundColor: colors.surfaceMuted }]}><MaterialIcon name={icon} size={32} color={colors.accent} /></View>
+    <Text accessibilityRole="header" style={[ui.emptyTitle, { color: colors.textPrimary }]}>{title}</Text>{!!description && <Text style={[ui.emptyCopy, { color: colors.textSecondary }]}>{description}</Text>}
     {action && onPress && <PassengerButton label={action} onPress={onPress} variant="secondary" />}
   </View>;
 }
 export function Disclosure({ title, children }: { title: string; children: ReactNode }) {
+  const { colors } = useThemeTokens();
   const [open, setOpen] = useState(false);
   return <View style={{ gap: open ? spacing.md : 0 }}>
     <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)} style={ui.disclosure}>
-      <Text style={[ui.body, { color: brand.navy, flex: 1 }]}>{title}</Text><MaterialIcon name={open ? 'expand_less' : 'expand_more'} color={brand.teal} size={20} />
+      <Text style={[ui.body, { color: colors.textPrimary, flex: 1 }]}>{title}</Text><MaterialIcon name={open ? 'expand_less' : 'expand_more'} color={colors.accent} size={20} />
     </Pressable>{open ? children : null}
   </View>;
 }
 export function AmountRow({ label, value, prominent = false }: { label: string; value: string; prominent?: boolean }) {
-  return <View style={ui.amountRow}><Text style={ui.body}>{label}</Text><Text selectable style={prominent ? ui.amount : ui.amountValue}>{value}</Text></View>;
+  const { colors } = useThemeTokens();
+  return <View style={ui.amountRow}><Text style={[ui.body, { color: colors.textSecondary }]}>{label}</Text><Text selectable style={[prominent ? ui.amount : ui.amountValue, { color: colors.textPrimary }]}>{value}</Text></View>;
 }
-export function ActionRow({ title, icon, onPress }: { title: string; icon: MaterialIconName; onPress: () => void }) {
-  return <Pressable accessibilityRole="button" accessibilityLabel={title} onPress={onPress} style={({ pressed }) => [ui.actionRow, pressed && { backgroundColor: lightTheme.selected }]}>
-    <MaterialIcon name={icon} color={brand.teal} size={22} /><Text style={[ui.body, { flex: 1, color: brand.navy, fontWeight: '600' }]}>{title}</Text><MaterialIcon name="chevron_right" color={lightTheme.textSecondary} size={20} />
+export function ActionRow({ title, subtitle, icon, onPress, badge }: { title: string; subtitle?: string; icon: MaterialIconName; onPress: () => void; badge?: string }) {
+  const { colors } = useThemeTokens();
+  return <Pressable accessibilityRole="button" accessibilityLabel={title} onPress={onPress} style={({ pressed }) => [ui.actionRow, { borderBottomColor: colors.divider }, pressed && { backgroundColor: colors.accentSoft }]}>
+    <View style={[ui.actionIconWrap, { backgroundColor: colors.accentSoft }]}><MaterialIcon name={icon} color={colors.accent} size={20} /></View>
+    <View style={{ flex: 1, minWidth: 0, gap: 2 }}>
+      <Text style={[ui.body, { color: colors.textPrimary, fontWeight: '600' }]}>{title}</Text>
+      {!!subtitle && <Text style={[ui.caption, { color: colors.textSecondary }]} numberOfLines={1}>{subtitle}</Text>}
+    </View>
+    {!!badge && <View style={[ui.actionBadge, { backgroundColor: colors.accentGoldSoft }]}><Text style={[ui.actionBadgeText, { color: colors.accentGoldText }]}>{badge}</Text></View>}
+    <MaterialIcon name="chevron_right" color={colors.textSecondary} size={20} />
   </Pressable>;
 }
 export function SearchField({ value, onChangeText, placeholder }: { value: string; onChangeText: (value: string) => void; placeholder: string }) {
@@ -78,7 +90,20 @@ export function FilterChips<T extends string>({ items, selected, onSelect }: { i
 export { PassengerSheet } from './PassengerSheet';
 export const ui = StyleSheet.create({
   content: { flexGrow: 1, width: '100%', maxWidth: contentLayout.passenger, alignSelf: 'center', paddingHorizontal: spacing.xl, paddingTop: spacing.lg, paddingBottom: spacing.xxl, gap: spacing.xl },
-  card: { backgroundColor: lightTheme.surface, borderRadius: controls.cardRadius, borderCurve: 'continuous', borderWidth: 1, borderColor: lightTheme.divider, padding: spacing.lg, gap: spacing.md },
+  card: {
+    backgroundColor: lightTheme.surface,
+    borderRadius: controls.cardRadius,
+    borderCurve: 'continuous',
+    borderWidth: 1,
+    borderColor: lightTheme.divider,
+    padding: spacing.lg,
+    gap: spacing.md,
+    shadowColor: brand.midnight,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
+    elevation: 2,
+  },
   sectionHeading: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: spacing.md },
   sectionTitle: { ...typeScale.section, color: brand.navy, flexShrink: 1 },
   title: { ...typeScale.title, color: brand.navy },
@@ -88,8 +113,23 @@ export const ui = StyleSheet.create({
   amountValue: { ...typeScale.body, fontWeight: '600', color: brand.navy, fontVariant: ['tabular-nums'] },
   amountRow: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'baseline', justifyContent: 'space-between', gap: spacing.sm },
   disclosure: { minHeight: controls.touch, flexDirection: 'row', alignItems: 'center', gap: spacing.md },
-  actionRow: { minHeight: 60, flexDirection: 'row', alignItems: 'center', padding: spacing.lg, gap: spacing.md, borderBottomWidth: 1, borderBottomColor: lightTheme.divider },
-  actionList: { backgroundColor: lightTheme.surface, borderRadius: controls.cardRadius, borderCurve: 'continuous', borderWidth: 1, borderColor: lightTheme.divider, overflow: 'hidden' },
+  actionRow: { minHeight: 62, flexDirection: 'row', alignItems: 'center', paddingHorizontal: spacing.lg, paddingVertical: spacing.md, gap: spacing.md, borderBottomWidth: 1, borderBottomColor: lightTheme.divider },
+  actionIconWrap: { width: 38, height: 38, borderRadius: 12, borderCurve: 'continuous', backgroundColor: brand.tealSoft, alignItems: 'center', justifyContent: 'center' },
+  actionBadge: { paddingHorizontal: 8, paddingVertical: 3, borderRadius: 999, backgroundColor: brand.goldSoft },
+  actionBadgeText: { fontSize: 11, lineHeight: 14, fontWeight: '700', color: brand.goldDark },
+  actionList: {
+    backgroundColor: lightTheme.surface,
+    borderRadius: controls.cardRadius,
+    borderCurve: 'continuous',
+    borderWidth: 1,
+    borderColor: lightTheme.divider,
+    overflow: 'hidden',
+    shadowColor: brand.midnight,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.05,
+    shadowRadius: 10,
+    elevation: 2,
+  },
   eyebrow: { fontSize: 12, lineHeight: 18, fontWeight: '600', letterSpacing: 1.5, color: brand.teal },
   textAction: { minHeight: controls.touch, flexDirection: 'row', alignItems: 'center', justifyContent: 'flex-end' },
   link: { fontSize: 13, lineHeight: 20, color: brand.teal, fontWeight: '600' },

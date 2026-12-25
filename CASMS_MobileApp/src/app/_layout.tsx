@@ -5,11 +5,11 @@ import { StatusBar } from 'expo-status-bar';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { useEffect } from 'react';
 import { AppState, Platform, ScrollView } from 'react-native';
+import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
 import { PassengerScaffold } from '@/components/passenger/PassengerScaffold';
 import { EmptyState, ui } from '@/components/passenger/PassengerUI';
-import { appEntryTokens as entry } from '@/constants/ocevie';
-import { passengerLightColors } from '@/constants/passenger-light-theme';
+import { darkColors, DesignSystemProvider, useDesignSystem } from '@/design-system';
 import { queryClient } from '@/lib/query-client';
 import { syncAppQueryFocus } from '@/lib/app-query-focus';
 import { authActions } from '@/features/auth/session-store';
@@ -34,7 +34,13 @@ export default function RootLayout() {
       </ScrollView>
     </PassengerScaffold>;
   }
-  return <MotionPreferenceProvider><RootContent /></MotionPreferenceProvider>;
+  return (
+    <GestureHandlerRootView style={{ flex: 1 }}>
+      <DesignSystemProvider>
+        <MotionPreferenceProvider><RootContent /></MotionPreferenceProvider>
+      </DesignSystemProvider>
+    </GestureHandlerRootView>
+  );
 }
 
 function RootContent() {
@@ -59,48 +65,52 @@ function RootContent() {
   }, []);
 
   const pathname = usePathname();
+  const { scheme, tokens } = useDesignSystem();
   const darkEntry = pathname === '/' || pathname === '/splash' || pathname === '/loading' || pathname === '/login';
+  const statusBarStyle = darkEntry || scheme === 'dark' ? 'light' : 'dark';
+  const screenCanvas = tokens.colors.background;
+  const darkCanvas = darkColors.background;
   const fadeAnimation = reduced ? 'none' : 'fade';
 
   return (
     <QueryClientProvider client={queryClient}>
-      <StatusBar style={darkEntry ? 'light' : 'dark'} />
+      <StatusBar style={statusBarStyle} />
       <Stack screenOptions={{
         headerShown: false,
-        contentStyle: { backgroundColor: darkEntry ? entry.background.dark : passengerLightColors.surface },
+        contentStyle: { backgroundColor: darkEntry ? darkCanvas : screenCanvas },
         animation: reduced ? 'none' : 'slide_from_right',
       }}>
         <Stack.Screen
           name="index"
-          options={{ animation: 'none', contentStyle: { backgroundColor: entry.background.dark } }}
+          options={{ animation: 'none', contentStyle: { backgroundColor: darkCanvas } }}
         />
         <Stack.Screen
           name="splash"
-          options={{ animation: 'none', gestureEnabled: false, contentStyle: { backgroundColor: entry.background.dark } }}
+          options={{ animation: 'none', gestureEnabled: false, contentStyle: { backgroundColor: darkCanvas } }}
         />
         <Stack.Screen
           name="login"
-          options={{ animation: fadeAnimation, gestureEnabled: false, contentStyle: { backgroundColor: entry.background.dark } }}
+          options={{ animation: fadeAnimation, gestureEnabled: false, contentStyle: { backgroundColor: darkCanvas } }}
         />
         <Stack.Screen
           name="loading"
-          options={{ animation: fadeAnimation, gestureEnabled: false, contentStyle: { backgroundColor: entry.background.dark } }}
+          options={{ animation: fadeAnimation, gestureEnabled: false, contentStyle: { backgroundColor: darkCanvas } }}
         />
         <Stack.Screen
           name="select-voyage"
-          options={{ animation: fadeAnimation, contentStyle: { backgroundColor: passengerLightColors.surface } }}
+          options={{ animation: fadeAnimation, contentStyle: { backgroundColor: screenCanvas } }}
         />
         <Stack.Screen
           name="forgot-password"
-          options={{ animation: reduced ? 'none' : 'slide_from_right', contentStyle: { backgroundColor: passengerLightColors.surface } }}
+          options={{ animation: reduced ? 'none' : 'slide_from_right', contentStyle: { backgroundColor: screenCanvas } }}
         />
         <Stack.Screen
           name="support"
-          options={{ animation: reduced ? 'none' : 'slide_from_right', contentStyle: { backgroundColor: passengerLightColors.surface } }}
+          options={{ animation: reduced ? 'none' : 'slide_from_right', contentStyle: { backgroundColor: screenCanvas } }}
         />
         <Stack.Screen
           name="(passenger)"
-          options={{ animation: fadeAnimation, gestureEnabled: false, contentStyle: { backgroundColor: passengerLightColors.surface } }}
+          options={{ animation: fadeAnimation, gestureEnabled: false, contentStyle: { backgroundColor: screenCanvas } }}
         />
       </Stack>
     </QueryClientProvider>

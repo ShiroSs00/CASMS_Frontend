@@ -1,7 +1,6 @@
 import { useRouter } from 'expo-router';
 import { useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -9,18 +8,41 @@ import {
   View,
 } from 'react-native';
 
-import { OutlinedField } from '@/components/passenger/OutlinedField';
+import {
+  SlidingSegmentedControl,
+  VoyageLoadingSkeleton,
+  staggerDelay,
+} from '@/components/motion/MotionPrimitives';
+import { MaterialIcon, type MaterialIconName } from '@/components/passenger/MaterialIcon';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { PassengerScaffold } from '@/components/passenger/PassengerScaffold';
+import { StatusBanner } from '@/components/passenger/StatusBanner';
 import {
   ActionRow,
   EmptyState,
   SectionHeading,
   ui,
 } from '@/components/passenger/PassengerUI';
-import { brand, controls, lightTheme, spacing, typeScale } from '@/constants/ocevie';
+import { VoyageEntrance } from '@/components/passenger/VoyageEntrance';
+import {
+  AppInput,
+  BentoCard,
+  BentoCell,
+  BentoRow,
+  PrimaryButton,
+  SecondaryButton,
+  StatusBadge,
+  type StatusBadgeTone,
+  type ThemePreference,
+  radii,
+  space,
+  typography,
+  useDesignSystem,
+  useThemeTokens,
+} from '@/design-system';
 import { authActions, useAuth } from '@/features/auth/session-store';
 import { ApiError, getApiUrl } from '@/lib/api';
+import { checkinStatusLabel } from '@/lib/display-labels';
 
 import {
   bookingStatusLabel,
@@ -45,31 +67,83 @@ import { formatVietnamDateTime, resolveNextStop } from './passenger-services-mod
 import { OfflineCacheBanner } from './OfflineCacheBanner';
 import { setScopedBookingId } from './passenger-trip-store';
 
+const THEME_OPTIONS: readonly { key: ThemePreference; label: string }[] = [
+  { key: 'system', label: 'Hệ thống' },
+  { key: 'light', label: 'Sáng' },
+  { key: 'dark', label: 'Tối' },
+];
+
+function tripStatusTone(status: string | null | undefined): { tone: StatusBadgeTone; live: boolean } {
+  const s = (status ?? '').toUpperCase();
+  if (s === 'IN_PROGRESS') return { tone: 'gold', live: true };
+  if (s === 'APPROVED' || s === 'OPEN') return { tone: 'gold', live: false };
+  if (s === 'COMPLETED') return { tone: 'info', live: false };
+  if (s === 'CANCELLED') return { tone: 'error', live: false };
+  return { tone: 'neutral', live: false };
+}
+
+function timingTone(status: string | null | undefined): StatusBadgeTone {
+  const s = (status ?? '').toUpperCase();
+  if (s === 'DELAYED' || s === 'LATE' || s === 'DELAYED_ESTIMATE' || s === 'ACTUAL_DELAYED') return 'warning';
+  if (s === 'ON_TIME' || s === 'ON_SCHEDULE' || s === 'ARRIVED' || s === 'DEPARTED' || s === 'ACTUAL_RECORDED') return 'success';
+  if (s === 'CANCELLED') return 'error';
+  return 'info';
+}
+
+function initialsFromName(name: string | null | undefined): string {
+  const clean = (name ?? '').trim();
+  if (!clean) return 'OV';
+  const parts = clean.split(/\s+/).filter(Boolean);
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0] ?? ''}${parts[parts.length - 1][0] ?? ''}`.toUpperCase();
+}
+
 function ErrorBlock({ error, onRetry }: { error: unknown; onRetry: () => void }) {
   const message = error instanceof ApiError
     ? error.message
-    : 'Không thể tải dữ liệu chuyến đi lúc này. Vui lòng thử lại.';
+    : 'Không thể tải dữ liệu. Vui lòng thử lại.';
   return (
-    <View style={styles.card}>
-      <Text style={styles.cardTitle} accessibilityRole="header">Chưa tải được dữ liệu</Text>
-      <Text style={ui.body} accessibilityRole="alert">{message}</Text>
-      <PassengerButton label="Thử lại" variant="secondary" onPress={onRetry} />
-    </View>
+    <StatusBanner
+      tone="error"
+      title="Chưa tải được dữ liệu"
+      message={message}
+      action={<SecondaryButton label="Thử lại" compact onPress={onRetry} />}
+    />
   );
 }
 
-function LoadingBlock({ label = 'Đang tải dữ liệu…' }: { label?: string }) {
+function QuickBentoTile({
+  icon,
+  title,
+  subtitle,
+  iconBg,
+  iconColor,
+  onPress,
+}: {
+  icon: MaterialIconName;
+  title: string;
+  subtitle: string;
+  iconBg: string;
+  iconColor: string;
+  onPress: () => void;
+}) {
+  const { colors } = useThemeTokens();
   return (
-    <View style={styles.loading} accessibilityRole="progressbar" accessibilityLabel={label}>
-      <ActivityIndicator color={brand.navy} />
-      <Text style={ui.caption}>{label}</Text>
-    </View>
+    <BentoCard
+      variant="glass"
+      density="spacious"
+      accessibilityLabel={`${title}, ${subtitle}`}
+      onPress={onPress}
+      style={styles.tileCard}>
+      <View style={[styles.tileIconWrap, { backgroundColor: iconBg }]}>
+        <MaterialIcon name={icon} color={iconColor} size={22} />
+      </View>
+      <Text style={[typography.h3, { color: colors.textPrimary }]} numberOfLines={1}>{title}</Text>
+      <Text style={[typography.caption, { color: colors.textSecondary }]} numberOfLines={1}>{subtitle}</Text>
+    </BentoCard>
   );
 }
 
-/**
- * CLEAN-05 (G06): Explicit offline cache banner — NEVER disguises cached snapshots as fresh live server data.
- */
 function isSameLiveScope(expected: { apiUrl: string; owner: string; signedInAt: number } | null): boolean {
   if (!expected) return false;
   const state = useAuth.getState();
@@ -84,6 +158,7 @@ function isSameLiveScope(expected: { apiUrl: string; owner: string; signedInAt: 
 
 export function CleanCoreHomeScreen() {
   const router = useRouter();
+  const { colors } = useThemeTokens();
   const home = usePassengerHomeQuery();
   const trips = usePassengerTripsQuery();
   const bookingId = useActiveBookingId();
@@ -97,7 +172,6 @@ export function CleanCoreHomeScreen() {
   }
 
   const trip = detail.data;
-  // FIX-R02: only use home.currentTrip fallback when its bookingId strictly matches active bookingId.
   const matchedHomeCard = bookingId && home.data?.currentTrip?.bookingId.toLowerCase() === bookingId.toLowerCase()
     ? home.data.currentTrip
     : null;
@@ -108,92 +182,222 @@ export function CleanCoreHomeScreen() {
   const latestCachedAtMs = detail.cachedAtMs ?? home.cachedAtMs ?? trips.cachedAtMs ?? null;
   const activeStaleNotice = detail.staleNotice ?? home.staleNotice ?? trips.staleNotice ?? null;
 
+  const activeCruiseStatus = trip?.cruiseStatus ?? matchedHomeCard?.cruiseStatus;
+  const heroTone = tripStatusTone(activeCruiseStatus);
+  const tripCount = trips.data?.length ?? 0;
+
   return (
     <PassengerScaffold title="Trang chủ">
       <ScrollView
         contentContainerStyle={ui.content}
-        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} />}>
+        refreshControl={<RefreshControl refreshing={refreshing} onRefresh={onRefresh} tintColor={colors.accent} />}>
         {isOfflineCached && (
           <OfflineCacheBanner cachedAtMs={latestCachedAtMs} staleNotice={activeStaleNotice} />
         )}
         {(home.isLoading && !home.data) || (trips.isLoading && !trips.data) ? (
-          <LoadingBlock label="Đang tải thông tin chuyến đi…" />
+          <VoyageLoadingSkeleton label="Đang tải thông tin chuyến đi…" />
         ) : home.error ? (
           <ErrorBlock error={home.error} onRetry={onRefresh} />
         ) : !bookingId ? (
           <View style={styles.section}>
             <EmptyState
+              icon="sailing"
               title="Chưa chọn chuyến đi"
               description={
-                home.data?.currentTripConflict
-                  ? 'Bạn có nhiều chuyến đi đang diễn ra cùng lúc. Hãy chọn một chuyến để tiếp tục.'
-                  : (trips.data?.length ?? 0) > 1
-                    ? 'Bạn có nhiều chuyến đi. Hãy chọn chuyến để xem lịch trình và thông tin cabin.'
-                    : 'Hiện chưa có chuyến đi đang hoạt động gắn với tài khoản này.'
+                home.data?.currentTripConflict || tripCount > 1
+                  ? 'Chọn một chuyến đi để tiếp tục.'
+                  : 'Chưa có chuyến đi đang hoạt động.'
               }
             />
-            {(trips.data?.length ?? 0) > 0 && (
-              <PassengerButton label="Chọn chuyến đi" onPress={() => router.push('/select-voyage')} />
+            {tripCount > 0 && (
+              <PrimaryButton label="Chọn chuyến đi" icon="directions_boat" onPress={() => router.push('/select-voyage')} />
             )}
-            <ActionRow title="Xem danh sách đặt chỗ" icon="assignment_ind" onPress={() => router.push('/passenger-bookings')} />
-            <ActionRow title="Tài khoản & hồ sơ" icon="person" onPress={() => router.push('/account')} />
+            <BentoCard variant="glass" density="compact" style={styles.actionListCard}>
+              <ActionRow title="Xem danh sách đặt chỗ" icon="assignment_ind" onPress={() => router.push('/passenger-bookings')} />
+              <ActionRow title="Tài khoản & hồ sơ" icon="person" onPress={() => router.push('/account')} />
+            </BentoCard>
           </View>
         ) : detail.isLoading && !trip && !matchedHomeCard ? (
-          <LoadingBlock label="Đang tải chi tiết chuyến đi…" />
+          <VoyageLoadingSkeleton label="Đang tải chi tiết chuyến đi…" />
         ) : (
           <View style={styles.section}>
-            <View style={styles.heroCard}>
-              <Text style={styles.heroBadge}>{tripStatusLabel(trip?.cruiseStatus ?? matchedHomeCard?.cruiseStatus)}</Text>
-              <Text style={styles.heroTitle} accessibilityRole="header">
-                {trip?.cruiseTitle ?? matchedHomeCard?.cruiseTitle ?? 'Chuyến đi OceVie'}
-              </Text>
-              <Text style={styles.heroMeta}>
-                {trip?.shipSummary?.name ?? matchedHomeCard?.shipName ?? 'Đang cập nhật tên tàu'}
-              </Text>
-              <Text style={styles.heroMeta}>
-                Khởi hành: {formatVietnamDateTime(trip?.departureAt ?? matchedHomeCard?.departureAt)}
-              </Text>
-              <Text style={styles.heroMeta}>
-                Kết thúc: {formatVietnamDateTime(trip?.returnAt ?? matchedHomeCard?.returnAt)}
-              </Text>
-            </View>
+            <VoyageEntrance variant="hero">
+              <BentoCard variant="hero" density="spacious" style={styles.heroCard}>
+                <View style={styles.heroOrbit} accessible={false} pointerEvents="none" />
+                <View style={styles.heroTopRow}>
+                  <StatusBadge
+                    label={tripStatusLabel(activeCruiseStatus)}
+                    tone={heroTone.tone}
+                    live={heroTone.live}
+                  />
+                  {trip?.bookingCode && (
+                    <Text style={[styles.heroCode, { color: colors.accentGold }]}>{trip.bookingCode}</Text>
+                  )}
+                </View>
+
+                <Text style={[typography.h1, { color: colors.textOnHero }]} accessibilityRole="header">
+                  {trip?.cruiseTitle ?? matchedHomeCard?.cruiseTitle ?? 'Chuyến đi OceVie'}
+                </Text>
+
+                <View style={styles.heroShipRow}>
+                  <MaterialIcon name="directions_boat" color={colors.accentGold} size={17} />
+                  <Text style={[styles.heroShipName, { color: colors.textOnHeroSecondary }]} numberOfLines={1}>
+                    {trip?.shipSummary?.name ?? matchedHomeCard?.shipName ?? 'Đang cập nhật tên tàu'}
+                  </Text>
+                </View>
+
+                <View style={styles.heroScheduleRow}>
+                  <View style={styles.heroScheduleCol}>
+                    <Text style={[typography.micro, { color: colors.textOnHeroSecondary }]}>Khởi hành</Text>
+                    <Text style={[typography.caption, { color: colors.textOnHero, fontWeight: '600' }]}>
+                      {formatVietnamDateTime(trip?.departureAt ?? matchedHomeCard?.departureAt)}
+                    </Text>
+                  </View>
+                  <View style={styles.heroScheduleDivider} accessible={false} />
+                  <View style={styles.heroScheduleCol}>
+                    <Text style={[typography.micro, { color: colors.textOnHeroSecondary }]}>Kết thúc</Text>
+                    <Text style={[typography.caption, { color: colors.textOnHero, fontWeight: '600' }]}>
+                      {formatVietnamDateTime(trip?.returnAt ?? matchedHomeCard?.returnAt)}
+                    </Text>
+                  </View>
+                </View>
+
+                {trip && (
+                  <View
+                    style={[
+                      styles.heroCabinStrip,
+                      { backgroundColor: colors.heroSurfaceInset, borderColor: colors.heroBorder },
+                    ]}>
+                    <View style={styles.heroCabinItem}>
+                      <Text style={[typography.micro, { color: colors.textOnHeroSecondary }]}>Cabin</Text>
+                      <Text style={[typography.caption, { color: colors.textOnHero, fontWeight: '700' }]}>
+                        {trip.myCabinCode ?? 'Chưa phân'}
+                        {trip.myDeckCode ? ` · Tầng ${trip.myDeckCode}` : ''}
+                      </Text>
+                    </View>
+                    <View style={styles.heroCabinItem}>
+                      <Text style={[typography.micro, { color: colors.textOnHeroSecondary }]}>Check-in</Text>
+                      <Text style={[typography.caption, { color: colors.textOnHero, fontWeight: '700' }]}>
+                        {checkinStatusLabel(trip.myCheckinStatus)}
+                      </Text>
+                    </View>
+                    <View style={styles.heroCabinItem}>
+                      <Text style={[typography.micro, { color: colors.textOnHeroSecondary }]}>Đi cùng</Text>
+                      <Text style={[typography.caption, { color: colors.textOnHero, fontWeight: '700' }]}>
+                        {trip.travelCompanions.length} khách
+                      </Text>
+                    </View>
+                  </View>
+                )}
+              </BentoCard>
+            </VoyageEntrance>
 
             {detail.error && <ErrorBlock error={detail.error} onRetry={() => { void detail.refetch(); }} />}
 
-            {trip && (
-              <View style={styles.card}>
-                <SectionHeading title="Cabin & check-in" />
-                <Text style={ui.body}>
-                  Cabin: {trip.myCabinCode ?? 'Chưa phân cabin'}
-                  {trip.myCabinTypeName ? ` · ${trip.myCabinTypeName}` : ''}
-                  {trip.myDeckCode ? ` · Tầng ${trip.myDeckCode}` : ''}
-                </Text>
-                <Text style={ui.caption}>Trạng thái check-in: {trip.myCheckinStatus ?? 'Chưa cập nhật'}</Text>
-                <Text style={ui.caption}>Hành khách liên quan: {trip.travelCompanions.length}</Text>
-                {nextStopInfo.stop && (
-                  <Text style={ui.caption}>
-                    {nextStopInfo.kind === 'current-port' ? 'Đang tại cảng: ' : 'Điểm dừng tiếp theo: '}
-                    {nextStopInfo.stop.portName} ({timingStatusLabel(nextStopInfo.stop.timingStatus)})
-                  </Text>
-                )}
+            <VoyageEntrance delay={staggerDelay(1)}>
+              <View style={styles.bentoStack}>
+                <BentoRow>
+                  <BentoCell>
+                    <QuickBentoTile
+                      icon="qr_code_2"
+                      title="Thẻ QR"
+                      subtitle="Lên tàu & dịch vụ"
+                      iconBg={colors.accentGoldSoft}
+                      iconColor={colors.accentGoldText}
+                      onPress={() => router.push('/passenger-qr')}
+                    />
+                  </BentoCell>
+                  <BentoCell>
+                    <QuickBentoTile
+                      icon="explore"
+                      title="Bản đồ 3D"
+                      subtitle="Tầng & khu vực"
+                      iconBg={colors.accentSoft}
+                      iconColor={colors.accent}
+                      onPress={() => router.push('/ship-explorer')}
+                    />
+                  </BentoCell>
+                </BentoRow>
+                <BentoRow>
+                  <BentoCell>
+                    <QuickBentoTile
+                      icon="sailing"
+                      title="Lịch trình"
+                      subtitle="Các điểm cảng dừng"
+                      iconBg={colors.surfaceMuted}
+                      iconColor={colors.textPrimary}
+                      onPress={() => router.push('/itinerary')}
+                    />
+                  </BentoCell>
+                  <BentoCell>
+                    <QuickBentoTile
+                      icon="room_service"
+                      title="Dịch vụ"
+                      subtitle="Quyền lợi & hoạt động"
+                      iconBg={colors.accentGoldSoft}
+                      iconColor={colors.accentGoldText}
+                      onPress={() => router.push('/services')}
+                    />
+                  </BentoCell>
+                </BentoRow>
               </View>
+            </VoyageEntrance>
+
+            {nextStopInfo.stop && (
+              <VoyageEntrance delay={staggerDelay(2)}>
+                <BentoCard
+                  variant="glass"
+                  density="spacious"
+                  onPress={() => router.push('/itinerary')}>
+                  <View style={styles.spotlightTop}>
+                    <View style={[styles.spotlightIcon, { backgroundColor: colors.accentSoft }]}>
+                      <MaterialIcon name="sailing" color={colors.accent} size={20} />
+                    </View>
+                    <View style={styles.spotlightText}>
+                      <Text style={[typography.micro, { color: colors.accent }]}>
+                        {nextStopInfo.kind === 'current-port' ? 'Đang neo đậu tại cảng' : 'Điểm dừng tiếp theo'}
+                      </Text>
+                      <Text style={[typography.h3, { color: colors.textPrimary }]} numberOfLines={1}>
+                        {nextStopInfo.stop.portName}
+                      </Text>
+                    </View>
+                    <StatusBadge
+                      label={timingStatusLabel(nextStopInfo.stop.timingStatus)}
+                      tone={timingTone(nextStopInfo.stop.timingStatus)}
+                    />
+                  </View>
+                  <View style={[styles.spotlightFooter, { borderTopColor: colors.divider }]}>
+                    <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                      Dự kiến đến: {formatVietnamDateTime(nextStopInfo.stop.plannedArrivalAt)}
+                    </Text>
+                    <MaterialIcon name="chevron_right" color={colors.accent} size={18} />
+                  </View>
+                </BentoCard>
+              </VoyageEntrance>
             )}
 
-            <View style={ui.actionList}>
-              <ActionRow title="Thẻ hành khách QR" icon="qr_code_2" onPress={() => router.push('/passenger-qr')} />
-              <ActionRow title="Bản đồ tàu 3D" icon="explore" onPress={() => router.push('/ship-explorer')} />
-              <ActionRow title="Xem lịch trình" icon="sailing" onPress={() => router.push('/itinerary')} />
-              <ActionRow title="Dịch vụ & quyền lợi" icon="room_service" onPress={() => router.push('/services')} />
-              {isBooker && (
+            <VoyageEntrance delay={staggerDelay(3)}>
+              <BentoCard variant="glass" density="compact" style={styles.actionListCard}>
+                {isBooker && (
+                  <ActionRow
+                    title="Chi tiết đặt chỗ & cabin"
+                    icon="assignment_ind"
+                    onPress={() => router.push({ pathname: '/passenger-bookings/[bookingId]', params: { bookingId } })}
+                  />
+                )}
                 <ActionRow
-                  title="Chi tiết đặt chỗ & cabin"
-                  icon="assignment_ind"
-                  onPress={() => router.push({ pathname: '/passenger-bookings/[bookingId]', params: { bookingId } })}
+                  title="Đổi chuyến đi"
+                  badge={tripCount > 1 ? `${tripCount} chuyến` : undefined}
+                  icon="directions_boat"
+                  onPress={() => router.push('/select-voyage')}
                 />
-              )}
-              <ActionRow title="Đổi chuyến đi" icon="directions_boat" onPress={() => router.push('/select-voyage')} />
-              <ActionRow title="Tài khoản & hồ sơ" icon="person" onPress={() => router.push('/account')} />
-            </View>
+                <ActionRow
+                  title="Tài khoản & hồ sơ"
+                  icon="person"
+                  onPress={() => router.push('/account')}
+                />
+              </BentoCard>
+            </VoyageEntrance>
           </View>
         )}
       </ScrollView>
@@ -203,23 +407,25 @@ export function CleanCoreHomeScreen() {
 
 export function CleanCoreTripPickerScreen() {
   const router = useRouter();
+  const { colors } = useThemeTokens();
   const { scope } = usePassengerScope();
   const trips = usePassengerTripsQuery();
   const activeBookingId = useActiveBookingId();
 
   return (
-    <PassengerScaffold title="Chọn chuyến đi">
+    <PassengerScaffold title="Chọn chuyến đi" detail>
       <ScrollView
         contentContainerStyle={ui.content}
-        refreshControl={<RefreshControl refreshing={trips.isFetching} onRefresh={() => { void trips.refetch(); }} />}>
+        refreshControl={<RefreshControl refreshing={trips.isFetching} onRefresh={() => { void trips.refetch(); }} tintColor={colors.accent} />}>
         {trips.isLoading && !trips.data ? (
-          <LoadingBlock label="Đang tải danh sách chuyến đi…" />
+          <VoyageLoadingSkeleton label="Đang tải danh sách chuyến đi…" />
         ) : trips.error ? (
           <ErrorBlock error={trips.error} onRetry={() => { void trips.refetch(); }} />
         ) : (trips.data?.length ?? 0) === 0 ? (
           <EmptyState
+            icon="directions_boat"
             title="Chưa có chuyến đi"
-            description="Chuyến đi sẽ xuất hiện sau khi đặt chỗ được xác nhận và liên kết với tài khoản."
+            description="Chuyến đi sẽ xuất hiện sau khi đặt chỗ được xác nhận."
           />
         ) : (
           <View style={styles.section}>
@@ -228,28 +434,58 @@ export function CleanCoreTripPickerScreen() {
               cachedAtMs={trips.cachedAtMs}
               staleNotice={trips.staleNotice}
             />
-            {trips.data?.map(trip => {
+            {trips.data?.map((trip, index) => {
               const selected = activeBookingId?.toLowerCase() === trip.bookingId.toLowerCase();
+              const tone = tripStatusTone(trip.cruiseStatus);
               return (
-                <View key={trip.bookingId} style={[styles.card, selected && styles.selectedCard]}>
-                  <Text style={styles.cardTitle}>{trip.cruiseTitle}</Text>
-                  <Text style={ui.caption}>Mã đặt chỗ: {trip.bookingCode}</Text>
-                  <Text style={ui.caption}>Tàu: {trip.shipName || 'Chưa cập nhật'}</Text>
-                  <Text style={ui.caption}>Trạng thái: {tripStatusLabel(trip.cruiseStatus)}</Text>
-                  <Text style={ui.caption}>
-                    {formatVietnamDateTime(trip.departureAt)} → {formatVietnamDateTime(trip.returnAt)}
-                  </Text>
-                  <PassengerButton
-                    label={selected ? 'Đang chọn chuyến này' : 'Chọn chuyến này'}
-                    variant={selected ? 'secondary' : 'filled'}
-                    onPress={() => {
-                      if (scope && isSameLiveScope(scope)) {
-                        setScopedBookingId(scope, trip.bookingId);
-                        router.replace('/home');
-                      }
-                    }}
-                  />
-                </View>
+                <VoyageEntrance key={trip.bookingId} delay={staggerDelay(index)}>
+                  <BentoCard
+                    variant="glass"
+                    density="spacious"
+                    style={selected ? { borderColor: colors.accentGold, borderWidth: 1.5 } : undefined}>
+                    <View style={styles.cardHeaderRow}>
+                      <StatusBadge label={tripStatusLabel(trip.cruiseStatus)} tone={tone.tone} live={tone.live} />
+                      {selected && <StatusBadge label="Đang chọn" tone="gold" />}
+                    </View>
+                    <Text style={[typography.h2, { color: colors.textPrimary }]}>{trip.cruiseTitle}</Text>
+                    <View style={styles.metaRow}>
+                      <MaterialIcon name="directions_boat" color={colors.accent} size={16} />
+                      <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                        {trip.shipName || 'Chưa cập nhật tàu'} · Mã {trip.bookingCode}
+                      </Text>
+                    </View>
+                    <View style={[styles.schedulePill, { backgroundColor: colors.surfaceMuted }]}>
+                      <Text style={[typography.caption, { color: colors.textPrimary, fontWeight: '600' }]}>
+                        {formatVietnamDateTime(trip.departureAt)} → {formatVietnamDateTime(trip.returnAt)}
+                      </Text>
+                    </View>
+                    <View style={styles.cardAction}>
+                      {selected ? (
+                        <SecondaryButton
+                          label="Tiếp tục với chuyến này"
+                          icon="check_circle"
+                          onPress={() => {
+                            if (scope && (isSameLiveScope(scope) || useAuth.getState().mode === 'offline')) {
+                              setScopedBookingId(scope, trip.bookingId);
+                              router.replace('/home');
+                            }
+                          }}
+                        />
+                      ) : (
+                        <PrimaryButton
+                          label="Chọn chuyến này"
+                          icon="arrow_forward"
+                          onPress={() => {
+                            if (scope && (isSameLiveScope(scope) || useAuth.getState().mode === 'offline')) {
+                              setScopedBookingId(scope, trip.bookingId);
+                              router.replace('/home');
+                            }
+                          }}
+                        />
+                      )}
+                    </View>
+                  </BentoCard>
+                </VoyageEntrance>
               );
             })}
           </View>
@@ -260,28 +496,32 @@ export function CleanCoreTripPickerScreen() {
 }
 
 export function CleanCoreItineraryScreen() {
+  const { colors } = useThemeTokens();
   const bookingId = useActiveBookingId();
   const detail = useTripDetailQuery(bookingId);
   const stops = detail.data?.itinerary ?? [];
+  const nextStopInfo = resolveNextStop(stops);
 
   return (
     <PassengerScaffold title="Lịch trình">
       <ScrollView
         contentContainerStyle={ui.content}
-        refreshControl={<RefreshControl refreshing={detail.isFetching} onRefresh={() => { if (bookingId) void detail.refetch(); }} />}>
+        refreshControl={<RefreshControl refreshing={detail.isFetching} onRefresh={() => { if (bookingId) void detail.refetch(); }} tintColor={colors.accent} />}>
         {!bookingId ? (
           <EmptyState
+            icon="sailing"
             title="Chưa chọn chuyến đi"
-            description="Hãy chọn một chuyến đi ở Trang chủ để xem lịch trình cảng dừng."
+            description="Chọn một chuyến đi ở Trang chủ để xem lịch trình."
           />
         ) : detail.isLoading && !detail.data ? (
-          <LoadingBlock label="Đang tải lịch trình…" />
+          <VoyageLoadingSkeleton label="Đang tải lịch trình…" />
         ) : detail.error ? (
           <ErrorBlock error={detail.error} onRetry={() => { void detail.refetch(); }} />
         ) : stops.length === 0 ? (
           <EmptyState
+            icon="sailing"
             title="Lịch trình đang cập nhật"
-            description="Các điểm dừng của chuyến đi sẽ hiển thị khi được công bố."
+            description="Các điểm dừng sẽ hiển thị khi được công bố."
           />
         ) : (
           <View style={styles.section}>
@@ -290,43 +530,129 @@ export function CleanCoreItineraryScreen() {
               cachedAtMs={detail.cachedAtMs}
               staleNotice={detail.staleNotice}
             />
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>{detail.data?.cruiseTitle}</Text>
-              <Text style={ui.caption}>
-                Trạng thái: {tripStatusLabel(detail.data?.cruiseStatus)}
-                {detail.data?.durationDays ? ` · ${detail.data.durationDays} ngày` : ''}
-              </Text>
+            <VoyageEntrance variant="hero">
+              <BentoCard variant="hero" density="spacious">
+                <StatusBadge
+                  label={tripStatusLabel(detail.data?.cruiseStatus)}
+                  tone={tripStatusTone(detail.data?.cruiseStatus).tone}
+                  live={tripStatusTone(detail.data?.cruiseStatus).live}
+                />
+                <Text style={[typography.h2, { color: colors.textOnHero }]}>{detail.data?.cruiseTitle}</Text>
+                <Text style={[typography.caption, { color: colors.textOnHeroSecondary }]}>
+                  {stops.length} điểm cảng
+                  {detail.data?.durationDays ? ` · ${detail.data.durationDays} ngày hải trình` : ''}
+                </Text>
+              </BentoCard>
+            </VoyageEntrance>
+
+            <View style={styles.timeline}>
+              {stops.map((stop, index) => {
+                const isLast = index === stops.length - 1;
+                const isNext = nextStopInfo.stop?.seq === stop.seq && nextStopInfo.stop?.portCode === stop.portCode;
+                const isDeparted = Boolean(stop.actualDepartedAt);
+                return (
+                  <VoyageEntrance key={`${stop.seq}-${stop.portCode}`} delay={staggerDelay(index)}>
+                    <View style={styles.timelineRow}>
+                      <View style={styles.timelineRail}>
+                        <View
+                          style={[
+                            styles.timelineNode,
+                            {
+                              backgroundColor: isNext ? colors.heroSurface : isDeparted ? colors.accent : colors.surface,
+                              borderColor: isNext ? colors.accentGold : isDeparted ? colors.accent : colors.border,
+                            },
+                          ]}>
+                          <Text
+                            style={[
+                              styles.timelineNodeText,
+                              { color: isNext || isDeparted ? colors.textOnHero : colors.textSecondary },
+                            ]}>
+                            {stop.seq}
+                          </Text>
+                        </View>
+                        {!isLast && (
+                          <View
+                            style={[
+                              styles.timelineLine,
+                              { backgroundColor: isDeparted ? colors.accent : colors.divider },
+                            ]}
+                          />
+                        )}
+                      </View>
+
+                      <View style={styles.timelineCardWrap}>
+                        <BentoCard
+                          variant="glass"
+                          density="spacious"
+                          style={isNext ? { borderColor: colors.accentGold, borderWidth: 1.5 } : undefined}>
+                          <View style={styles.cardHeaderRow}>
+                            <Text style={[typography.h3, { color: colors.textPrimary, flex: 1 }]}>{stop.portName}</Text>
+                            <StatusBadge
+                              label={timingStatusLabel(stop.timingStatus)}
+                              tone={timingTone(stop.timingStatus)}
+                              live={isNext && nextStopInfo.kind === 'current-port'}
+                            />
+                          </View>
+                          {typeof stop.delayMinutes === 'number' && stop.delayMinutes > 0 && (
+                            <Text style={[typography.caption, { color: colors.status.warning.fg }]}>
+                              Điều chỉnh trễ khoảng {stop.delayMinutes} phút
+                            </Text>
+                          )}
+
+                          <BentoRow gap={8}>
+                            <BentoCell>
+                              <View style={[styles.timeCol, { backgroundColor: colors.surfaceMuted }]}>
+                                <Text style={[typography.micro, { color: colors.textSecondary }]}>Dự kiến đến</Text>
+                                <Text style={[typography.caption, { color: colors.textPrimary, fontWeight: '600' }]}>
+                                  {formatVietnamDateTime(stop.plannedArrivalAt)}
+                                </Text>
+                              </View>
+                            </BentoCell>
+                            <BentoCell>
+                              <View style={[styles.timeCol, { backgroundColor: colors.surfaceMuted }]}>
+                                <Text style={[typography.micro, { color: colors.textSecondary }]}>Dự kiến rời</Text>
+                                <Text style={[typography.caption, { color: colors.textPrimary, fontWeight: '600' }]}>
+                                  {formatVietnamDateTime(stop.plannedDepartureAt)}
+                                </Text>
+                              </View>
+                            </BentoCell>
+                          </BentoRow>
+
+                          {(stop.estimatedArrivalAt || stop.estimatedDepartureAt || stop.actualArrivedAt || stop.actualDepartedAt) && (
+                            <View style={[styles.actualBox, { borderTopColor: colors.divider }]}>
+                              {stop.estimatedArrivalAt && (
+                                <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                                  Ước tính đến: {formatVietnamDateTime(stop.estimatedArrivalAt)}
+                                </Text>
+                              )}
+                              {stop.estimatedDepartureAt && (
+                                <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                                  Ước tính rời: {formatVietnamDateTime(stop.estimatedDepartureAt)}
+                                </Text>
+                              )}
+                              {stop.actualArrivedAt && (
+                                <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                                  Thực tế đến: {formatVietnamDateTime(stop.actualArrivedAt)}
+                                </Text>
+                              )}
+                              {stop.actualDepartedAt && (
+                                <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                                  Thực tế rời: {formatVietnamDateTime(stop.actualDepartedAt)}
+                                </Text>
+                              )}
+                            </View>
+                          )}
+
+                          {stop.publicSafeMessage && (
+                            <StatusBanner tone="info" message={stop.publicSafeMessage} />
+                          )}
+                        </BentoCard>
+                      </View>
+                    </View>
+                  </VoyageEntrance>
+                );
+              })}
             </View>
-            {stops.map(stop => (
-              <View key={`${stop.seq}-${stop.portCode}`} style={styles.card}>
-                <Text style={styles.cardTitle}>
-                  {stop.seq}. {stop.portName}
-                </Text>
-                <Text style={ui.caption}>
-                  Trạng thái: {timingStatusLabel(stop.timingStatus)}
-                  {typeof stop.delayMinutes === 'number' && stop.delayMinutes > 0
-                    ? ` (trễ ${stop.delayMinutes} phút)`
-                    : ''}
-                </Text>
-                <Text style={ui.body}>Dự kiến đến: {formatVietnamDateTime(stop.plannedArrivalAt)}</Text>
-                <Text style={ui.body}>Dự kiến rời: {formatVietnamDateTime(stop.plannedDepartureAt)}</Text>
-                {stop.estimatedArrivalAt && (
-                  <Text style={ui.caption}>Ước tính đến: {formatVietnamDateTime(stop.estimatedArrivalAt)}</Text>
-                )}
-                {stop.estimatedDepartureAt && (
-                  <Text style={ui.caption}>Ước tính rời: {formatVietnamDateTime(stop.estimatedDepartureAt)}</Text>
-                )}
-                {stop.actualArrivedAt && (
-                  <Text style={ui.caption}>Thực tế đến: {formatVietnamDateTime(stop.actualArrivedAt)}</Text>
-                )}
-                {stop.actualDepartedAt && (
-                  <Text style={ui.caption}>Thực tế rời: {formatVietnamDateTime(stop.actualDepartedAt)}</Text>
-                )}
-                {stop.publicSafeMessage && (
-                  <Text style={ui.caption}>{stop.publicSafeMessage}</Text>
-                )}
-              </View>
-            ))}
           </View>
         )}
       </ScrollView>
@@ -336,37 +662,48 @@ export function CleanCoreItineraryScreen() {
 
 export function CleanCoreBookingsListScreen() {
   const router = useRouter();
+  const { colors } = useThemeTokens();
   const bookings = useMyBookingsQuery();
 
   return (
-    <PassengerScaffold title="Đặt chỗ của tôi">
+    <PassengerScaffold title="Đặt chỗ của tôi" detail>
       <ScrollView
         contentContainerStyle={ui.content}
-        refreshControl={<RefreshControl refreshing={bookings.isFetching} onRefresh={() => { void bookings.refetch(); }} />}>
+        refreshControl={<RefreshControl refreshing={bookings.isFetching} onRefresh={() => { void bookings.refetch(); }} tintColor={colors.accent} />}>
         {bookings.isLoading && !bookings.data ? (
-          <LoadingBlock label="Đang tải danh sách đặt chỗ…" />
+          <VoyageLoadingSkeleton label="Đang tải danh sách đặt chỗ…" />
         ) : bookings.error ? (
           <ErrorBlock error={bookings.error} onRetry={() => { void bookings.refetch(); }} />
         ) : (bookings.data?.length ?? 0) === 0 ? (
           <EmptyState
+            icon="assignment_ind"
             title="Chưa có đặt chỗ"
-            description="Ứng dụng di động chỉ hiển thị đặt chỗ đã tồn tại trên hệ thống OceVie."
+            description="Chưa có đặt chỗ nào gắn với tài khoản này."
           />
         ) : (
           <View style={styles.section}>
-            {bookings.data?.map(booking => (
-              <View key={booking.id} style={styles.card}>
-                <Text style={styles.cardTitle}>{booking.cruiseTitle ?? booking.bookingCode}</Text>
-                <Text style={ui.caption}>Mã đặt chỗ: {booking.bookingCode}</Text>
-                <Text style={ui.caption}>Trạng thái: {bookingStatusLabel(booking.bookingStatus)}</Text>
-                <Text style={ui.caption}>Thanh toán: {paymentStatusLabel(booking.paymentStatus)}</Text>
-                <Text style={ui.body}>Tổng tiền: {formatVnd(booking.totalAmountVnd)}</Text>
-                <PassengerButton
-                  label="Xem chi tiết"
-                  variant="secondary"
-                  onPress={() => router.push({ pathname: '/passenger-bookings/[bookingId]', params: { bookingId: booking.id } })}
-                />
-              </View>
+            {bookings.data?.map((booking, index) => (
+              <VoyageEntrance key={booking.id} delay={staggerDelay(index)}>
+                <BentoCard variant="glass" density="spacious">
+                  <View style={styles.cardHeaderRow}>
+                    <StatusBadge label={bookingStatusLabel(booking.bookingStatus)} tone="info" />
+                    <StatusBadge label={paymentStatusLabel(booking.paymentStatus)} tone="neutral" />
+                  </View>
+                  <Text style={[typography.h2, { color: colors.textPrimary }]}>{booking.cruiseTitle ?? booking.bookingCode}</Text>
+                  <Text style={[typography.caption, { color: colors.textSecondary }]}>Mã đặt chỗ: {booking.bookingCode}</Text>
+                  <View style={[styles.amountStrip, { borderTopColor: colors.divider }]}>
+                    <Text style={[typography.caption, { color: colors.textSecondary }]}>Tổng giá trị</Text>
+                    <Text style={[typography.bodyStrong, { color: colors.textPrimary, fontVariant: ['tabular-nums'] }]}>
+                      {formatVnd(booking.totalAmountVnd)}
+                    </Text>
+                  </View>
+                  <SecondaryButton
+                    label="Xem chi tiết đặt chỗ"
+                    icon="chevron_right"
+                    onPress={() => router.push({ pathname: '/passenger-bookings/[bookingId]', params: { bookingId: booking.id } })}
+                  />
+                </BentoCard>
+              </VoyageEntrance>
             ))}
           </View>
         )}
@@ -376,56 +713,87 @@ export function CleanCoreBookingsListScreen() {
 }
 
 export function CleanCoreBookingDetailScreen({ bookingId }: { bookingId: string | undefined }) {
+  const { colors } = useThemeTokens();
   const booking = useBookingDetailQuery(bookingId);
 
   return (
-    <PassengerScaffold title="Chi tiết đặt chỗ">
+    <PassengerScaffold title="Chi tiết đặt chỗ" detail>
       <ScrollView
         contentContainerStyle={ui.content}
-        refreshControl={<RefreshControl refreshing={booking.isFetching} onRefresh={() => { if (bookingId) void booking.refetch(); }} />}>
+        refreshControl={<RefreshControl refreshing={booking.isFetching} onRefresh={() => { if (bookingId) void booking.refetch(); }} tintColor={colors.accent} />}>
         {!bookingId ? (
           <EmptyState title="Thiếu mã đặt chỗ" description="Không tìm thấy mã đặt chỗ hợp lệ." />
         ) : booking.isLoading && !booking.data ? (
-          <LoadingBlock label="Đang tải chi tiết đặt chỗ…" />
+          <VoyageLoadingSkeleton label="Đang tải chi tiết đặt chỗ…" />
         ) : booking.error ? (
           <ErrorBlock error={booking.error} onRetry={() => { void booking.refetch(); }} />
         ) : booking.data ? (
           <View style={styles.section}>
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>{booking.data.cruiseTitle ?? booking.data.bookingCode}</Text>
-              <Text style={ui.caption}>Mã đặt chỗ: {booking.data.bookingCode}</Text>
-              <Text style={ui.caption}>Trạng thái đặt chỗ: {bookingStatusLabel(booking.data.bookingStatus)}</Text>
-              <Text style={ui.caption}>Thanh toán: {paymentStatusLabel(booking.data.paymentStatus)}</Text>
-              <Text style={ui.caption}>Gói dịch vụ: {booking.data.packageName ?? 'Chưa cập nhật'}</Text>
-              <Text style={ui.body}>Tổng cộng: {formatVnd(booking.data.totalAmountVnd)}</Text>
-              <Text style={ui.caption}>Đã thanh toán: {formatVnd(booking.data.paidAmountVnd)}</Text>
-            </View>
+            <VoyageEntrance variant="hero">
+              <BentoCard variant="hero" density="spacious">
+                <View style={styles.cardHeaderRow}>
+                  <StatusBadge label={bookingStatusLabel(booking.data.bookingStatus)} tone="gold" />
+                  <Text style={[styles.heroCode, { color: colors.accentGold }]}>{booking.data.bookingCode}</Text>
+                </View>
+                <Text style={[typography.h2, { color: colors.textOnHero }]}>
+                  {booking.data.cruiseTitle ?? booking.data.bookingCode}
+                </Text>
+                <Text style={[typography.caption, { color: colors.textOnHeroSecondary }]}>
+                  Gói: {booking.data.packageName ?? 'Chưa cập nhật'} · {paymentStatusLabel(booking.data.paymentStatus)}
+                </Text>
+                <View
+                  style={[
+                    styles.heroCabinStrip,
+                    { backgroundColor: colors.heroSurfaceInset, borderColor: colors.heroBorder },
+                  ]}>
+                  <View style={styles.heroCabinItem}>
+                    <Text style={[typography.micro, { color: colors.textOnHeroSecondary }]}>Tổng cộng</Text>
+                    <Text style={[typography.caption, { color: colors.textOnHero, fontWeight: '700' }]}>
+                      {formatVnd(booking.data.totalAmountVnd)}
+                    </Text>
+                  </View>
+                  <View style={styles.heroCabinItem}>
+                    <Text style={[typography.micro, { color: colors.textOnHeroSecondary }]}>Đã thanh toán</Text>
+                    <Text style={[typography.caption, { color: colors.textOnHero, fontWeight: '700' }]}>
+                      {formatVnd(booking.data.paidAmountVnd)}
+                    </Text>
+                  </View>
+                </View>
+              </BentoCard>
+            </VoyageEntrance>
 
-            <View style={styles.card}>
+            <BentoCard variant="glass" density="spacious">
               <SectionHeading title="Phòng / Cabin" />
               {booking.data.rooms.length === 0 ? (
-                <Text style={ui.caption}>Chưa có thông tin phòng.</Text>
+                <Text style={[typography.caption, { color: colors.textSecondary }]}>Chưa có thông tin phòng.</Text>
               ) : (
                 booking.data.rooms.map(room => (
-                  <Text key={room.id} style={ui.body}>
-                    {room.cabinCode ?? 'Chưa gán số'} · {room.cabinTypeName ?? '—'} · {formatVnd(room.roomPriceSnapshotVnd)}
-                  </Text>
+                  <View key={room.id} style={[styles.listRow, { borderTopColor: colors.divider }]}>
+                    <Text style={[typography.bodyStrong, { color: colors.textPrimary, flex: 1 }]}>
+                      {room.cabinCode ? `Cabin ${room.cabinCode}` : 'Chưa gán số'}
+                      {room.cabinTypeName ? ` · ${room.cabinTypeName}` : ''}
+                    </Text>
+                    <Text style={[typography.bodyStrong, { color: colors.textPrimary, fontVariant: ['tabular-nums'] }]}>
+                      {formatVnd(room.roomPriceSnapshotVnd)}
+                    </Text>
+                  </View>
                 ))
               )}
-            </View>
+            </BentoCard>
 
-            <View style={styles.card}>
+            <BentoCard variant="glass" density="spacious">
               <SectionHeading title="Hành khách" />
               {booking.data.passengers.length === 0 ? (
-                <Text style={ui.caption}>Chưa có danh sách hành khách.</Text>
+                <Text style={[typography.caption, { color: colors.textSecondary }]}>Chưa có danh sách hành khách.</Text>
               ) : (
                 booking.data.passengers.map(p => (
-                  <Text key={p.id} style={ui.body}>
-                    {p.fullName} · Check-in: {p.checkinStatus}
-                  </Text>
+                  <View key={p.id} style={[styles.listRow, { borderTopColor: colors.divider }]}>
+                    <Text style={[typography.bodyStrong, { color: colors.textPrimary, flex: 1 }]}>{p.fullName}</Text>
+                    <StatusBadge label={checkinStatusLabel(p.checkinStatus)} tone="info" />
+                  </View>
                 ))
               )}
-            </View>
+            </BentoCard>
           </View>
         ) : null}
       </ScrollView>
@@ -435,6 +803,8 @@ export function CleanCoreBookingDetailScreen({ bookingId }: { bookingId: string 
 
 export function CleanCoreAccountScreen() {
   const router = useRouter();
+  const { preference, setPreference, tokens } = useDesignSystem();
+  const { colors } = tokens;
   const { scope } = usePassengerScope();
   const session = useAuth(state => state.session);
   const profile = usePassengerProfileQuery();
@@ -494,7 +864,7 @@ export function CleanCoreAccountScreen() {
       if (!isSameLiveScope(originatingScope)) return;
       if (error instanceof ApiError && error.status === 409) {
         void profile.refetch();
-        setProfileNotice('Hồ sơ đã được thay đổi ở nơi khác. Hệ thống đã tải bản mới nhất; vui lòng kiểm tra lại và lưu.');
+        setProfileNotice('Hồ sơ vừa được cập nhật nơi khác. Vui lòng kiểm tra lại và lưu.');
       } else {
         setProfileNotice(error instanceof ApiError ? error.message : 'Không thể cập nhật hồ sơ lúc này.');
       }
@@ -524,7 +894,6 @@ export function CleanCoreAccountScreen() {
     setPasswordNotice(undefined);
     try {
       await changePassword.mutateAsync({ currentPassword, newPassword });
-      // FIX-R09: NEVER log out a newer account if the session changed while request was in flight.
       if (!isSameLiveScope(originatingScope)) return;
       setCurrentPassword('');
       setNewPassword('');
@@ -538,92 +907,130 @@ export function CleanCoreAccountScreen() {
     }
   }
 
+  const displayName = profile.data?.fullName ?? session?.user.username ?? 'Hành khách';
+
   return (
     <PassengerScaffold title="Tài khoản">
       <ScrollView
         contentContainerStyle={ui.content}
-        refreshControl={<RefreshControl refreshing={profile.isFetching} onRefresh={() => { void profile.refetch(); }} />}>
+        refreshControl={<RefreshControl refreshing={profile.isFetching} onRefresh={() => { void profile.refetch(); }} tintColor={colors.accent} />}>
         {profile.isLoading && !profile.data ? (
-          <LoadingBlock label="Đang tải hồ sơ hành khách…" />
+          <VoyageLoadingSkeleton label="Đang tải hồ sơ hành khách…" />
         ) : profile.error ? (
           <ErrorBlock error={profile.error} onRetry={() => { void profile.refetch(); }} />
         ) : (
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>{profile.data?.fullName ?? session?.user.username ?? 'Hành khách'}</Text>
-            <Text style={ui.caption}>Tên đăng nhập: {profile.data?.username ?? session?.user.username}</Text>
-            <Text style={ui.caption}>Số điện thoại: {profile.data?.normalizedPhone ?? 'Chưa cập nhật'}</Text>
-            <Text style={ui.caption}>Email: {profile.data?.personalEmail ?? 'Chưa cập nhật'}</Text>
-            {profileNotice && <Text style={ui.caption} accessibilityRole="alert">{profileNotice}</Text>}
-            {profile.data && !editingProfile && (
-              <PassengerButton label="Chỉnh sửa hồ sơ" variant="secondary" onPress={startEdit} />
-            )}
-            {editingProfile && (
-              <View style={styles.form}>
-                <OutlinedField
-                  label="Họ và tên"
-                  value={fullNameDraft}
-                  onChangeText={setFullNameDraft}
-                  onBlur={() => {}}
-                  onSubmitEditing={() => {}}
-                />
-                <OutlinedField
-                  label="Email cá nhân"
-                  value={emailDraft}
-                  onChangeText={setEmailDraft}
-                  onBlur={() => {}}
-                  onSubmitEditing={() => { void saveProfile(); }}
-                />
-                <PassengerButton label="Lưu hồ sơ" loading={updateProfile.isPending} onPress={() => { void saveProfile(); }} />
-                <PassengerButton label="Hủy" variant="text" onPress={() => setEditingProfile(false)} />
+          <VoyageEntrance variant="hero">
+            <BentoCard variant="glass" density="spacious">
+              <View style={styles.profileHeader}>
+                <View style={[styles.avatar, { backgroundColor: colors.heroSurface, borderColor: colors.accentGold }]}>
+                  <Text style={[styles.avatarText, { color: colors.textOnHero }]}>{initialsFromName(displayName)}</Text>
+                </View>
+                <View style={styles.profileInfo}>
+                  <Text style={[typography.h2, { color: colors.textPrimary }]}>{displayName}</Text>
+                  <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                    @{profile.data?.username ?? session?.user.username}
+                  </Text>
+                </View>
               </View>
-            )}
-          </View>
+
+              <View style={[styles.profileMetaList, { borderTopColor: colors.divider }]}>
+                <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                  Số điện thoại: {profile.data?.normalizedPhone ?? 'Chưa cập nhật'}
+                </Text>
+                <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                  Email: {profile.data?.personalEmail ?? 'Chưa cập nhật'}
+                </Text>
+              </View>
+
+              {profileNotice && (
+                <StatusBanner
+                  tone={profileNotice.startsWith('Đã cập nhật') ? 'success' : 'error'}
+                  message={profileNotice}
+                />
+              )}
+              {profile.data && !editingProfile && (
+                <SecondaryButton label="Chỉnh sửa hồ sơ" onPress={startEdit} />
+              )}
+              {editingProfile && (
+                <View style={styles.form}>
+                  <AppInput
+                    label="Họ và tên"
+                    value={fullNameDraft}
+                    onChangeText={setFullNameDraft}
+                    icon="person"
+                    autoCapitalize="words"
+                  />
+                  <AppInput
+                    label="Email cá nhân"
+                    value={emailDraft}
+                    onChangeText={setEmailDraft}
+                    icon="mail"
+                    keyboardType="email-address"
+                    onSubmitEditing={() => { void saveProfile(); }}
+                  />
+                  <PrimaryButton label="Lưu hồ sơ" loading={updateProfile.isPending} onPress={() => { void saveProfile(); }} />
+                  <PassengerButton label="Hủy" variant="text" onPress={() => setEditingProfile(false)} />
+                </View>
+              )}
+            </BentoCard>
+          </VoyageEntrance>
         )}
 
-        <View style={styles.card}>
-          <SectionHeading title="Đổi mật khẩu" />
-          <OutlinedField
-            label="Mật khẩu hiện tại"
-            value={currentPassword}
-            onChangeText={setCurrentPassword}
-            password
-            onBlur={() => {}}
-            onSubmitEditing={() => {}}
-          />
-          <OutlinedField
-            label="Mật khẩu mới"
-            value={newPassword}
-            onChangeText={setNewPassword}
-            password
-            onBlur={() => {}}
-            onSubmitEditing={() => {}}
-          />
-          <OutlinedField
-            label="Xác nhận mật khẩu mới"
-            value={confirmPassword}
-            onChangeText={setConfirmPassword}
-            password
-            onBlur={() => {}}
-            onSubmitEditing={() => { void submitPasswordChange(); }}
-          />
-          {passwordNotice && <Text style={ui.caption} accessibilityRole="alert">{passwordNotice}</Text>}
-          <PassengerButton
-            label="Đổi mật khẩu & đăng nhập lại"
-            variant="secondary"
-            loading={changePassword.isPending}
-            onPress={() => { void submitPasswordChange(); }}
-          />
-        </View>
+        {/* Live Light / Dark / System Theme Switcher */}
+        <VoyageEntrance delay={staggerDelay(1)}>
+          <BentoCard variant="glass" density="spacious">
+            <SectionHeading title="Giao diện" />
+            <SlidingSegmentedControl
+              items={THEME_OPTIONS}
+              selected={preference}
+              onSelect={setPreference}
+              tone={colors.scheme === 'dark' ? 'navy' : 'light'}
+            />
+          </BentoCard>
+        </VoyageEntrance>
 
-        <View style={ui.actionList}>
-          <ActionRow title="Đặt chỗ của tôi" icon="assignment_ind" onPress={() => router.push('/passenger-bookings')} />
-          <ActionRow title="Gói & quyền lợi cá nhân" icon="room_service" onPress={() => router.push('/passenger-packages')} />
-          <ActionRow title="Hỗ trợ hành khách" icon="support_agent" onPress={() => router.push('/support')} />
-        </View>
+        <VoyageEntrance delay={staggerDelay(2)}>
+          <BentoCard variant="glass" density="compact" style={styles.actionListCard}>
+            <ActionRow title="Đặt chỗ của tôi" icon="assignment_ind" onPress={() => router.push('/passenger-bookings')} />
+            <ActionRow title="Gói & quyền lợi cá nhân" icon="room_service" onPress={() => router.push('/passenger-packages')} />
+            <ActionRow title="Hỗ trợ hành khách" icon="support_agent" onPress={() => router.push('/support')} />
+          </BentoCard>
+        </VoyageEntrance>
 
-        <PassengerButton
+        <VoyageEntrance delay={staggerDelay(3)}>
+          <BentoCard variant="glass" density="spacious">
+            <SectionHeading title="Đổi mật khẩu" />
+            <AppInput
+              label="Mật khẩu hiện tại"
+              value={currentPassword}
+              onChangeText={setCurrentPassword}
+              password
+            />
+            <AppInput
+              label="Mật khẩu mới"
+              value={newPassword}
+              onChangeText={setNewPassword}
+              password
+            />
+            <AppInput
+              label="Xác nhận mật khẩu mới"
+              value={confirmPassword}
+              onChangeText={setConfirmPassword}
+              password
+              onSubmitEditing={() => { void submitPasswordChange(); }}
+            />
+            {passwordNotice && <StatusBanner tone="error" message={passwordNotice} />}
+            <SecondaryButton
+              label="Đổi mật khẩu & đăng nhập lại"
+              loading={changePassword.isPending}
+              onPress={() => { void submitPasswordChange(); }}
+            />
+          </BentoCard>
+        </VoyageEntrance>
+
+        <SecondaryButton
           label="Đăng xuất"
-          variant="danger"
+          tone="danger"
           loading={loggingOut}
           onPress={() => {
             setLoggingOut(true);
@@ -636,29 +1043,158 @@ export function CleanCoreAccountScreen() {
 }
 
 const styles = StyleSheet.create({
-  section: { gap: spacing.md },
-  loading: { alignItems: 'center', justifyContent: 'center', paddingVertical: 32, gap: spacing.sm },
-  card: {
-    backgroundColor: lightTheme.surface,
-    borderRadius: controls.cardRadius,
-    borderWidth: 1,
-    borderColor: lightTheme.divider,
-    padding: spacing.md,
-    gap: spacing.xs,
+  section: { gap: space.md },
+  bentoStack: { gap: space.sm },
+  actionListCard: { padding: 0, gap: 0 },
+  cardHeaderRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.xs,
   },
-  selectedCard: {
-    borderColor: brand.gold,
-    borderWidth: 2,
+  cardAction: { marginTop: space.xxs },
+  metaRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  schedulePill: {
+    borderRadius: radii.sm,
+    paddingHorizontal: space.sm,
+    paddingVertical: space.xs,
   },
-  cardTitle: { ...typeScale.section, color: brand.navy },
   heroCard: {
-    backgroundColor: brand.navy,
-    borderRadius: controls.cardRadius,
-    padding: spacing.lg,
-    gap: spacing.xs,
+    position: 'relative',
   },
-  heroBadge: { ...typeScale.caption, color: brand.gold, fontWeight: '700' },
-  heroTitle: { ...typeScale.title, color: brand.pearl },
-  heroMeta: { ...typeScale.body, color: '#D4E1EA' },
-  form: { gap: spacing.sm, marginTop: spacing.xs },
+  heroOrbit: {
+    position: 'absolute',
+    width: 240,
+    height: 240,
+    borderRadius: 120,
+    borderWidth: 1,
+    borderColor: 'rgba(226, 190, 76, 0.18)',
+    right: -70,
+    top: -90,
+  },
+  heroTopRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.xs,
+  },
+  heroCode: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '700',
+    letterSpacing: 0.8,
+    fontVariant: ['tabular-nums'],
+  },
+  heroShipRow: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
+  heroShipName: { fontSize: 14, lineHeight: 20, fontWeight: '600', flex: 1 },
+  heroScheduleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+    paddingTop: space.xxs,
+  },
+  heroScheduleCol: { flex: 1, gap: 2 },
+  heroScheduleDivider: { width: 1, height: 28, backgroundColor: 'rgba(255, 255, 255, 0.16)' },
+  heroCabinStrip: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: space.sm,
+    borderRadius: radii.md,
+    borderCurve: 'continuous',
+    borderWidth: 1,
+    paddingHorizontal: space.sm,
+    paddingVertical: space.xs + 2,
+  },
+  heroCabinItem: { flex: 1, minWidth: 84, gap: 2 },
+  tileCard: { gap: 4 },
+  tileIconWrap: {
+    width: 42,
+    height: 42,
+    borderRadius: radii.sm,
+    borderCurve: 'continuous',
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginBottom: 4,
+  },
+  spotlightTop: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  spotlightIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: radii.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  spotlightText: { flex: 1, minWidth: 0, gap: 2 },
+  spotlightFooter: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: space.xs,
+    borderTopWidth: 1,
+  },
+  timeline: { gap: 0 },
+  timelineRow: { flexDirection: 'row', alignItems: 'stretch', gap: space.sm },
+  timelineRail: { width: 32, alignItems: 'center' },
+  timelineNode: {
+    width: 28,
+    height: 28,
+    borderRadius: 14,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+    marginTop: 14,
+  },
+  timelineNodeText: { fontSize: 12, lineHeight: 16, fontWeight: '700' },
+  timelineLine: {
+    flex: 1,
+    width: 2,
+    marginVertical: 4,
+  },
+  timelineCardWrap: {
+    flex: 1,
+    marginBottom: space.sm,
+  },
+  timeCol: {
+    borderRadius: radii.sm,
+    padding: space.xs,
+    gap: 2,
+  },
+  actualBox: {
+    borderTopWidth: 1,
+    paddingTop: space.xs,
+    gap: 2,
+  },
+  amountStrip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingTop: space.xs,
+    borderTopWidth: 1,
+  },
+  listRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.xs,
+    paddingVertical: space.xs,
+    borderTopWidth: 1,
+  },
+  profileHeader: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  avatar: {
+    width: 54,
+    height: 54,
+    borderRadius: 27,
+    borderWidth: 2,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarText: { fontSize: 18, lineHeight: 22, fontWeight: '700' },
+  profileInfo: { flex: 1, minWidth: 0, gap: 2 },
+  profileMetaList: {
+    gap: 4,
+    paddingTop: space.xs,
+    borderTopWidth: 1,
+  },
+  form: { gap: space.sm, marginTop: space.xxs },
 });
