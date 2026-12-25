@@ -15,6 +15,7 @@ import {
 } from 'react-native';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { MEDIA } from '../../assets/media';
 import { OceVieBrand } from '@/components/passenger/OceVieBrand';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { StatusBanner } from '@/components/passenger/StatusBanner';
@@ -23,6 +24,7 @@ import { contentLayout } from '@/constants/ocevie';
 import {
   AppInput,
   darkColors,
+  LuxuryImageHero,
   PrimaryButton,
   useThemeTokens,
 } from '@/design-system';
@@ -170,21 +172,29 @@ export function PassengerLoginScreen({
           keyboardDismissMode="on-drag"
           automaticallyAdjustKeyboardInsets
           bounces={false}>
-          <View style={styles.hero}>
-            <View style={styles.heroArcOuter} accessible={false} pointerEvents="none" />
-            <View style={styles.heroArcInner} accessible={false} pointerEvents="none" />
-            {/* Hidden staff POS trigger: long-press 1.5s or 5 consecutive taps on brand logo */}
-            <Pressable
-              disabled={busy}
-              delayLongPress={POS_TRIGGER_LONG_PRESS_MS}
-              onPress={handleBrandPress}
-              onLongPress={openPosDeviceMode}
-              hitSlop={12}
-              style={styles.brandTrigger}>
-              <OceVieBrand variant="horizontal" dark scale={1.1} />
-            </Pressable>
-            <View style={styles.hairline} accessible={false} />
-          </View>
+          <LuxuryImageHero
+            media={MEDIA.loginYachtNight}
+            height={224}
+            scrimColors={[
+              'rgba(4, 15, 26, 0.34)',
+              'rgba(5, 20, 34, 0.58)',
+              'rgba(6, 22, 37, 0.96)',
+            ]}
+            style={styles.hero}>
+            <View style={styles.heroInner}>
+              {/* Hidden staff POS trigger: long-press 1.5s or 5 consecutive taps on brand logo */}
+              <Pressable
+                disabled={busy}
+                delayLongPress={POS_TRIGGER_LONG_PRESS_MS}
+                onPress={handleBrandPress}
+                onLongPress={openPosDeviceMode}
+                hitSlop={12}
+                style={styles.brandTrigger}>
+                <OceVieBrand variant="horizontal" dark scale={1.12} />
+              </Pressable>
+              <View style={styles.hairline} accessible={false} />
+            </View>
+          </LuxuryImageHero>
 
           <VoyageEntrance variant="hero" delay={40} style={styles.sheetWrap}>
             <View
@@ -295,35 +305,18 @@ const styles = StyleSheet.create({
     alignSelf: 'center',
   },
   hero: {
-    position: 'relative',
+    marginBottom: -26,
+  },
+  heroInner: {
     paddingHorizontal: 24,
-    paddingTop: 28,
-    paddingBottom: 24,
+    paddingTop: 34,
+    paddingBottom: 46,
     alignItems: 'center',
     gap: 10,
-    overflow: 'hidden',
   },
   brandTrigger: {
     alignItems: 'center',
     justifyContent: 'center',
-  },
-  heroArcOuter: {
-    position: 'absolute',
-    width: 360,
-    height: 360,
-    borderRadius: 180,
-    borderWidth: 1,
-    borderColor: 'rgba(226, 190, 76, 0.14)',
-    top: -140,
-  },
-  heroArcInner: {
-    position: 'absolute',
-    width: 240,
-    height: 240,
-    borderRadius: 120,
-    borderWidth: 1,
-    borderColor: 'rgba(95, 198, 204, 0.15)',
-    top: -90,
   },
   hairline: {
     width: 40,
@@ -335,6 +328,7 @@ const styles = StyleSheet.create({
   sheetWrap: {
     flexGrow: 1,
     flex: 1,
+    zIndex: 3,
   },
   sheet: {
     flex: 1,

@@ -10,6 +10,7 @@ import {
 } from 'react-native';
 import Animated from 'react-native-reanimated';
 
+import { resolveAreaMedia, resolveVoyageHeroMedia } from '../../assets/media';
 import {
   SPRING_LAYOUT_TRANSITION,
   TactilePressable,
@@ -23,8 +24,11 @@ import { StatusBanner } from '@/components/passenger/StatusBanner';
 import { EmptyState, SectionHeading, ui } from '@/components/passenger/PassengerUI';
 import { useMotionPreference } from '@/components/passenger/useMotionPreference';
 import { VoyageEntrance } from '@/components/passenger/VoyageEntrance';
+import { spacing } from '@/constants/ocevie';
 import {
   BentoCard,
+  EditorialCarouselCard,
+  LuxuryImageHero,
   PrimaryButton,
   SecondaryButton,
   StatusBadge,
@@ -276,21 +280,27 @@ export function PassengerShipMapWorkspace() {
             />
 
             <VoyageEntrance variant="hero">
-              <BentoCard variant="hero" density="spacious">
-                <View style={styles.shipHeroTop}>
-                  <StatusBadge
-                    label={canRender3D ? 'Mô hình 3D sẵn sàng' : 'Sơ đồ tầng & khu vực'}
-                    tone={canRender3D ? 'gold' : 'info'}
-                    live={canRender3D}
-                  />
-                  <Text style={[styles.shipCode, { color: colors.accentGold }]}>{shipMap.shipCode}</Text>
-                </View>
-                <Text style={[typography.h1, { color: colors.textOnHero }]}>{shipMap.shipName}</Text>
-                <Text style={[typography.caption, { color: colors.textOnHeroSecondary }]}>
-                  {shipMap.decks.length} tầng boong
-                  {shipMap.modelVersionId ? ' · Sơ đồ cố định theo chuyến' : ''}
-                </Text>
-              </BentoCard>
+              <View style={styles.fullBleedHeroWrap}>
+                <LuxuryImageHero media={resolveVoyageHeroMedia(shipMap.shipName, shipMap.shipCode)} height={224}>
+                  <View style={styles.shipHeroBody}>
+                    <View style={styles.shipHeroTop}>
+                      <StatusBadge
+                        label={canRender3D ? 'Mô hình 3D sẵn sàng' : 'Sơ đồ tầng & khu vực'}
+                        tone={canRender3D ? 'gold' : 'info'}
+                        live={canRender3D}
+                      />
+                      <Text style={[styles.shipCode, { color: colors.accentGold }]}>{shipMap.shipCode}</Text>
+                    </View>
+                    <View style={{ gap: 4 }}>
+                      <Text style={[typography.display, { color: colors.textOnHero }]}>{shipMap.shipName}</Text>
+                      <Text style={[typography.caption, { color: colors.textOnHeroSecondary }]}>
+                        {shipMap.decks.length} tầng boong
+                        {shipMap.modelVersionId ? ' · Sơ đồ cố định theo chuyến' : ''}
+                      </Text>
+                    </View>
+                  </View>
+                </LuxuryImageHero>
+              </View>
             </VoyageEntrance>
 
             {canRender3D && modelVersionId && assetEndpointPath ? (
@@ -401,56 +411,56 @@ export function PassengerShipMapWorkspace() {
                   </ScrollView>
 
                   {activeDeck && activeDeck.areas.length > 0 && (
-                    <Animated.View layout={reduced ? undefined : SPRING_LAYOUT_TRANSITION}>
-                      <BentoCard variant="glass" density="spacious" animateLayout>
-                        <View style={styles.sectionHeaderRow}>
-                          <Text style={[typography.h2, { color: colors.textPrimary }]}>
-                            Khu vực tầng {activeDeck.deckCode}
-                          </Text>
-                          <StatusBadge label={`${activeDeck.areas.length} khu vực`} tone="neutral" />
-                        </View>
+                    <Animated.View layout={reduced ? undefined : SPRING_LAYOUT_TRANSITION} style={styles.section}>
+                      <View style={styles.sectionHeaderRow}>
+                        <Text style={[typography.h2, { color: colors.textPrimary }]}>
+                          Khu vực tầng {activeDeck.deckCode}
+                        </Text>
+                        <StatusBadge label={`${activeDeck.areas.length} khu vực`} tone="neutral" size="sm" />
+                      </View>
+                      {/* Horizontal snapping peek carousel of deck area photography */}
+                      <ScrollView
+                        horizontal
+                        showsHorizontalScrollIndicator={false}
+                        decelerationRate="fast"
+                        snapToInterval={252}
+                        snapToAlignment="start"
+                        style={styles.carouselBleed}
+                        contentContainerStyle={styles.carouselContent}>
                         {activeDeck.areas.map(area => {
                           const candidate = resolveAreaNodeCandidate(area);
                           const isHighlighted = Boolean(candidate && scopedSelection.nodeName === candidate);
                           const iconName = areaSemanticIcon(area.areaType, area.displayName);
                           return (
-                            <TactilePressable
+                            <EditorialCarouselCard
                               key={area.modelAreaId}
-                              accessibilityRole="button"
-                              haptic={candidate && canRender3D ? 'selection' : 'none'}
-                              onPress={() => {
-                                if (candidate && canRender3D) {
-                                  setSelectionState({
-                                    ...scopedSelection,
-                                    deckCode: activeDeck.deckCode,
-                                    nodeName: candidate,
-                                    unmatchedNode: null,
-                                  });
-                                }
-                              }}
-                              style={[
-                                styles.listRow,
-                                { borderTopColor: colors.divider },
-                                isHighlighted && { backgroundColor: colors.accentGoldSoft, paddingHorizontal: space.xs, borderRadius: radii.sm },
-                              ]}>
-                              <View style={[styles.rowIconWrap, { backgroundColor: isHighlighted ? colors.accentGoldSoft : colors.accentSoft }]}>
-                                <MaterialIcon
-                                  name={iconName}
-                                  color={isHighlighted ? colors.accentGoldText : colors.accent}
-                                  size={18}
-                                />
-                              </View>
-                              <View style={styles.rowTextCol}>
-                                <Text style={[typography.bodyStrong, { color: colors.textPrimary }]}>{area.displayName}</Text>
-                                <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                                  {areaTypeLabel(area.areaType)}
-                                  {area.capacity ? ` · Sức chứa ${area.capacity}` : ''}
-                                </Text>
-                              </View>
-                            </TactilePressable>
+                              media={resolveAreaMedia(area.areaType, area.displayName)}
+                              width={240}
+                              height={176}
+                              selected={isHighlighted}
+                              title={area.displayName}
+                              subtitle={`${areaTypeLabel(area.areaType)}${area.capacity ? ` · Sức chứa ${area.capacity}` : ''}`}
+                              badge={
+                                <View style={styles.areaIconBadge}>
+                                  <MaterialIcon name={iconName} color={colors.accentGold} size={16} />
+                                </View>
+                              }
+                              onPress={
+                                candidate && canRender3D
+                                  ? () => {
+                                      setSelectionState({
+                                        ...scopedSelection,
+                                        deckCode: activeDeck.deckCode,
+                                        nodeName: candidate,
+                                        unmatchedNode: null,
+                                      });
+                                    }
+                                  : undefined
+                              }
+                            />
                           );
                         })}
-                      </BentoCard>
+                      </ScrollView>
                     </Animated.View>
                   )}
                 </View>
@@ -550,6 +560,34 @@ export function PassengerShipMapWorkspace() {
 
 const styles = StyleSheet.create({
   section: { gap: space.md },
+  fullBleedHeroWrap: {
+    marginHorizontal: -spacing.xl,
+    marginTop: -spacing.lg,
+  },
+  shipHeroBody: {
+    flex: 1,
+    justifyContent: 'space-between',
+    paddingHorizontal: spacing.xl,
+    paddingVertical: space.lg,
+    gap: space.md,
+  },
+  carouselBleed: {
+    marginHorizontal: -spacing.xl,
+  },
+  carouselContent: {
+    paddingHorizontal: spacing.xl,
+    gap: space.sm,
+  },
+  areaIconBadge: {
+    width: 32,
+    height: 32,
+    borderRadius: 10,
+    backgroundColor: 'rgba(6, 22, 37, 0.72)',
+    borderWidth: 1,
+    borderColor: 'rgba(226, 190, 76, 0.35)',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
   shipHeroTop: {
     flexDirection: 'row',
     alignItems: 'center',
