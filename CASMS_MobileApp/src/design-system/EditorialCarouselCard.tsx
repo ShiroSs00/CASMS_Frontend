@@ -4,6 +4,7 @@ import { type ReactNode } from 'react';
 import { type StyleProp, StyleSheet, Text, View, type ViewStyle } from 'react-native';
 
 import { type MediaAsset } from '../assets/media';
+import { resolveImageSource } from '../assets/media-source';
 import { TactilePressable } from '@/components/motion/MotionPrimitives';
 
 import { useThemeTokens } from './ThemeContext';
@@ -62,7 +63,7 @@ export function EditorialCarouselCard({
         pointerEvents="none"
       />
       <Image
-        source={{ uri: media.uri }}
+        source={resolveImageSource(media)}
         placeholder={{ blurhash: media.blurhash }}
         contentFit="cover"
         cachePolicy="memory-disk"

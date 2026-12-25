@@ -4,6 +4,7 @@ import { type ReactNode } from 'react';
 import { type StyleProp, StyleSheet, View, type ViewStyle } from 'react-native';
 
 import { type MediaAsset } from '../assets/media';
+import { resolveImageSource } from '../assets/media-source';
 
 /**
  * Full-bleed edge-to-edge luxury photography hero with:
@@ -40,9 +41,9 @@ export function LuxuryImageHero({
         style={StyleSheet.absoluteFill}
         pointerEvents="none"
       />
-      {/* Cached high-res photography */}
+      {/* Cached high-res photography (local bundled or remote memory-disk) */}
       <Image
-        source={{ uri: media.uri }}
+        source={resolveImageSource(media)}
         placeholder={{ blurhash: media.blurhash }}
         contentFit="cover"
         cachePolicy="memory-disk"

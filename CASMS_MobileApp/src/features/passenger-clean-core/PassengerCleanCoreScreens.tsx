@@ -17,6 +17,7 @@ import Animated, {
 } from 'react-native-reanimated';
 
 import { resolveDestinationMedia, resolveVoyageHeroMedia } from '../../assets/media';
+import { resolveImageSource } from '../../assets/media-source';
 import {
   SlidingSegmentedControl,
   TactilePressable,
@@ -470,7 +471,7 @@ export function CleanCoreHomeScreen() {
                       { borderTopColor: colors.divider, borderBottomColor: colors.divider },
                     ]}>
                     <Image
-                      source={{ uri: nextStopMedia.uri }}
+                      source={resolveImageSource(nextStopMedia)}
                       placeholder={{ blurhash: nextStopMedia.blurhash }}
                       contentFit="cover"
                       cachePolicy="memory-disk"
@@ -846,7 +847,7 @@ export function CleanCoreItineraryScreen() {
                           ]}>
                           <View style={styles.editorialStopTop}>
                             <Image
-                              source={{ uri: stopMedia.uri }}
+                              source={resolveImageSource(stopMedia)}
                               placeholder={{ blurhash: stopMedia.blurhash }}
                               contentFit="cover"
                               cachePolicy="memory-disk"
