@@ -152,7 +152,7 @@ export function validateCleanCoreActivationInput(
 ): { token?: string; password?: string; confirmation?: string } {
   const errors: { token?: string; password?: string; confirmation?: string } = {}
   const trimmedToken = token.trim()
-  if (!trimmedToken) errors.token = 'Thiếu mã kích hoạt hợp lệ.'
+  if (!trimmedToken) errors.token = 'Vui lòng nhập mã kích hoạt.'
   else if (trimmedToken.length > 64) errors.token = 'Mã kích hoạt không hợp lệ (vượt quá 64 ký tự).'
 
   // AccountService.passwordHash enforces length >= 12 and UTF-8 bytes <= 72

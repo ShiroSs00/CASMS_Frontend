@@ -1,3 +1,5 @@
+import { CLEAN_CORE_ROLE_LABELS } from '@/shared/api/clean-core-roles'
+
 export type WorkforceDepartmentId =
   | 'deck'
   | 'engine'
@@ -74,14 +76,14 @@ export const WORKFORCE_ROLE_DICTIONARY: Readonly<Record<string, WorkforceRoleMet
   // Điều phối & Quản lý chuyến
   TOUR_COORDINATOR: { label: 'Điều phối viên tour', department: 'management', order: 9 },
   PORT_COORDINATOR: { label: 'Điều phối viên tại cảng', department: 'management', order: 10 },
-  CRUISE_MANAGER: { label: 'Quản lý lịch trình', department: 'management', order: 15 },
-  ACTIVITY_SERVICE_MANAGER: { label: 'Quản lý dịch vụ', department: 'management', order: 20 },
+  CRUISE_MANAGER: { label: CLEAN_CORE_ROLE_LABELS.CRUISE_MANAGER, department: 'management', order: 15 },
+  ACTIVITY_SERVICE_MANAGER: { label: CLEAN_CORE_ROLE_LABELS.ACTIVITY_SERVICE_MANAGER, department: 'management', order: 20 },
   HR_MANAGER: { label: 'Quản lý nhân sự', department: 'management', order: 25 },
-  FINANCE_OFFICER: { label: 'Nhân viên tài chính', department: 'management', order: 30 },
+  FINANCE_OFFICER: { label: CLEAN_CORE_ROLE_LABELS.FINANCE_OFFICER, department: 'management', order: 30 },
   BOOKING_AGENT: { label: 'Nhân viên đặt chuyến', department: 'management', order: 35 },
-  SHIP_MANAGER: { label: 'Quản lý tàu', department: 'management', order: 40 },
-  OPERATIONS_MANAGER: { label: 'Quản lý vận hành tàu', department: 'management', order: 50 },
-  ADMIN: { label: 'Quản trị viên hệ thống', department: 'other', order: 99 },
+  SHIP_MANAGER: { label: CLEAN_CORE_ROLE_LABELS.SHIP_MANAGER, department: 'management', order: 40 },
+  OPERATIONS_MANAGER: { label: CLEAN_CORE_ROLE_LABELS.OPERATIONS_MANAGER, department: 'management', order: 50 },
+  ADMIN: { label: CLEAN_CORE_ROLE_LABELS.ADMIN, department: 'other', order: 99 },
 }
 
 export const WORKFORCE_ROLE_LABELS: Readonly<Record<string, string>> = Object.fromEntries(

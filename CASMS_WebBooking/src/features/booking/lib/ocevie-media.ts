@@ -47,7 +47,7 @@ export const FEATURED_VN_DESTINATIONS: readonly FeaturedDestination[] = [
     name: 'Quần đảo Côn Đảo',
     subtitle: 'Hòn Bảy Cạnh · Hòn Cau · Nghỉ dưỡng biển khơi',
     searchQuery: 'Côn Đảo',
-    image: { src: '/images/experiences/sea-day.jpg', alt: 'Hải trình du thuyền Côn Đảo' },
+    image: { src: '/images/ports/con-dao-boutique-yacht.jpg', alt: 'Du thuyền nghỉ dưỡng quy mô vừa tại quần đảo Côn Đảo' },
   },
   {
     id: 'da-nang',
@@ -112,14 +112,15 @@ export function resolveVoyageHeroImage(input: {
     return { src: '/images/ports/coastal-excursion.jpg', alt: 'Hải trình vịnh đảo Nam Trung Bộ' }
   }
 
-  // Con Dao / Open ocean sea-day voyages
+  // Con Dao / Open ocean coastal boutique yacht voyages
   if (
     portCode.startsWith('VNCDO')
     || combined.includes('CON DAO')
     || combined.includes('BEN DAM')
     || combined.includes('VUNG TAU')
+    || shipName.includes('NAM HAI')
   ) {
-    return { src: '/images/experiences/sea-day.jpg', alt: 'Hải trình nghỉ dưỡng Côn Đảo trên biển khơi' }
+    return { src: '/images/ports/con-dao-boutique-yacht.jpg', alt: 'Du thuyền nghỉ dưỡng quy mô vừa tại quần đảo Côn Đảo' }
   }
 
   // Ha Long / Tuan Chau / Cat Ba / Lan Ha
@@ -182,15 +183,29 @@ export function resolveCabinTypeImage(input: {
   const combined = `${normalizeMediaKey(input.code)} ${normalizeMediaKey(input.name)}`
 
   if (
-    combined.includes('SUITE')
+    (combined.includes('PREMIUM') && combined.includes('SUITE'))
     || combined.includes('ROYAL')
     || combined.includes('PRESIDENTIAL')
-    || combined.includes('EXECUTIVE')
     || combined.includes('VIP')
-    || combined.includes('HANG SANG')
     || combined.includes('THUONG HANG')
   ) {
+    return { src: '/images/cabins/premium-suite.jpg', alt: 'Phòng Premium Suite thượng hạng toàn cảnh vịnh' }
+  }
+
+  if (
+    combined.includes('SUITE')
+    || combined.includes('EXECUTIVE')
+    || combined.includes('HANG SANG')
+  ) {
     return { src: '/images/cabins/suite.jpg', alt: 'Không gian phòng Suite cao cấp hướng vịnh' }
+  }
+
+  if (
+    combined.includes('FAMILY') && combined.includes('TWIN')
+    || combined.includes('TWIN')
+    || combined.includes('2 GIUONG')
+  ) {
+    return { src: '/images/cabins/family-twin.jpg', alt: 'Phòng gia đình 2 giường đơn tiện nghi hướng biển' }
   }
 
   if (
@@ -203,13 +218,12 @@ export function resolveCabinTypeImage(input: {
   }
 
   if (
-    combined.includes('TWIN')
-    || combined.includes('INTERIOR')
+    combined.includes('INTERIOR')
     || combined.includes('STANDARD')
     || combined.includes('NOI THAT')
     || combined.includes('TIEU CHUAN')
   ) {
-    return { src: '/images/cabins/interior.jpg', alt: 'Phòng giường đôi tiện nghi ấm cúng trên du thuyền' }
+    return { src: '/images/cabins/interior.jpg', alt: 'Phòng tiêu chuẩn tiện nghi ấm cúng trên du thuyền' }
   }
 
   if (
@@ -225,6 +239,47 @@ export function resolveCabinTypeImage(input: {
   }
 
   return { src: '/images/cabins/interior.jpg', alt: 'Phòng tiêu chuẩn ấm cúng trên du thuyền' }
+}
+
+/**
+ * Provides a concise Vietnamese description beneath English cabin-type titles (UI-07).
+ * Returns null if the title is already Vietnamese or does not match a known cabin category.
+ */
+export function resolveCabinTypeVietnameseDescription(input: {
+  code?: string | null
+  name?: string | null
+}): string | null {
+  const rawName = (input.name ?? '').trim()
+  // Skip if name already includes Vietnamese diacritics / descriptive Vietnamese words
+  if (/[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]/i.test(rawName)) {
+    return null
+  }
+  const combined = `${normalizeMediaKey(input.code)} ${normalizeMediaKey(input.name)}`
+  if ((combined.includes('PREMIUM') && combined.includes('SUITE')) || combined.includes('ROYAL') || combined.includes('PRESIDENTIAL')) {
+    return 'Phòng Suite thượng hạng toàn cảnh vịnh'
+  }
+  if (combined.includes('SUITE') || combined.includes('EXECUTIVE')) {
+    return 'Phòng Suite rộng rãi hướng vịnh'
+  }
+  if (combined.includes('FAMILY') && combined.includes('TWIN')) {
+    return 'Phòng gia đình 2 giường đơn'
+  }
+  if (combined.includes('TWIN')) {
+    return 'Phòng 2 giường đơn tiện nghi'
+  }
+  if (combined.includes('BALCONY') || combined.includes('TERRACE') || combined.includes('VERANDA')) {
+    return 'Phòng ban công riêng hướng biển'
+  }
+  if (combined.includes('DELUXE')) {
+    return 'Phòng tiêu chuẩn cao cấp hướng biển'
+  }
+  if (combined.includes('OCEAN') || combined.includes('SEA')) {
+    return 'Phòng cửa sổ hướng biển'
+  }
+  if (combined.includes('INTERIOR') || combined.includes('STANDARD')) {
+    return 'Phòng tiêu chuẩn ấm cúng'
+  }
+  return null
 }
 
 export function resolvePackageExperienceImage(input: {

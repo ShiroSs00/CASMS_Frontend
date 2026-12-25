@@ -101,6 +101,12 @@ export function mapCleanCoreHttpMessage(status: number, context: CleanCoreErrorC
       return 'Mã QR hành khách hiện không còn khả dụng cho chuyến hoặc hành khách này. Hệ thống sẽ tải lại trạng thái mới nhất.'
     case 'PAYMENT_UNAVAILABLE':
       return 'Hệ thống thanh toán hiện tạm gián đoạn nên chưa thể tạo đơn giữ chỗ mới. Lựa chọn và giá tham khảo của bạn vẫn được giữ nguyên, vui lòng thử lại sau.'
+    case 'REVISION_CONFLICT':
+      return 'Dữ liệu vừa được cập nhật ở phiên khác. Vui lòng tải lại thông tin mới nhất trước khi thử lại.'
+    case 'INVALID_REVISION':
+      return 'Thông tin phiên bản đồng bộ không hợp lệ. Vui lòng tải lại trang.'
+    case 'INVALID_STATE_TRANSITION':
+      return 'Trạng thái hiện tại không cho phép thực hiện thao tác này. Vui lòng tải lại để xem trạng thái mới nhất.'
     default:
       break
   }

@@ -128,8 +128,8 @@ export function decodeCleanCoreCustomerIdentity(raw: unknown): {
 export function validateCustomerLoginInput(username: string, password: string): { username?: string; password?: string } {
   const errors: { username?: string; password?: string } = {}
   const trimmedUser = username.trim()
-  if (!trimmedUser) errors.username = 'Vui lòng nhập tên đăng nhập.'
-  else if (trimmedUser.length > 100) errors.username = 'Tên đăng nhập không vượt quá 100 ký tự.'
+  if (!trimmedUser) errors.username = 'Vui lòng nhập tên đăng nhập hoặc số điện thoại.'
+  else if (trimmedUser.length > 100) errors.username = 'Tên đăng nhập hoặc số điện thoại không vượt quá 100 ký tự.'
   if (!password) errors.password = 'Vui lòng nhập mật khẩu.'
   else if (utf8ByteLength(password) > 72) errors.password = 'Mật khẩu quá dài. Vui lòng sử dụng mật khẩu ngắn hơn.'
   return errors

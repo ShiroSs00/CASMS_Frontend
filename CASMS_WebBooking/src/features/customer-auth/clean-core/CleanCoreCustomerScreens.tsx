@@ -26,7 +26,20 @@ import {
 import { useCleanCoreCustomerAuth } from './clean-core-customer-context'
 import styles from '../CustomerLoginPage.module.css'
 
+const DEFAULT_BOOKING_TITLE = 'OceVie — Đặt chuyến du thuyền'
+
+function useDocumentTitle(title: string) {
+  useEffect(() => {
+    const prev = document.title
+    document.title = title
+    return () => {
+      document.title = prev || DEFAULT_BOOKING_TITLE
+    }
+  }, [title])
+}
+
 export function CleanCoreCustomerLoginPage() {
+  useDocumentTitle('Đăng nhập — OceVie')
   const { status, session, login } = useCleanCoreCustomerAuth()
   const navigate = useNavigate()
   const [searchParams] = useSearchParams()
@@ -99,11 +112,12 @@ export function CleanCoreCustomerLoginPage() {
           )}
 
           <form onSubmit={handleSubmit} noValidate style={{ display: 'grid', gap: '16px', marginTop: '16px' }}>
-            <Field htmlFor="cc-cust-login-username" label="Tên đăng nhập *" error={fieldErrors.username}>
+            <Field htmlFor="cc-cust-login-username" label="Tên đăng nhập hoặc số điện thoại *" error={fieldErrors.username}>
               <input
                 id="cc-cust-login-username"
                 type="text"
                 autoComplete="username"
+                placeholder="Tên đăng nhập hoặc số điện thoại đã đăng ký"
                 value={username}
                 onChange={e => setUsername(e.target.value)}
                 disabled={submitting}
@@ -155,6 +169,7 @@ export function CleanCoreCustomerLoginPage() {
 }
 
 export function CleanCoreCustomerRegisterPage() {
+  useDocumentTitle('Đăng ký tài khoản — OceVie')
   const navigate = useNavigate()
   const [mode, setMode] = useState<'username' | 'phone'>('username')
   const [username, setUsername] = useState('')
@@ -163,6 +178,7 @@ export function CleanCoreCustomerRegisterPage() {
   const [password, setPassword] = useState('')
   const [confirmation, setConfirmation] = useState('')
   const [showPassword, setShowPassword] = useState(false)
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<{ username?: string; phone?: string; password?: string; confirmation?: string }>({})
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -308,14 +324,28 @@ export function CleanCoreCustomerRegisterPage() {
             </Field>
 
             <Field htmlFor="cc-cust-reg-confirm" label="Xác nhận mật khẩu *" error={fieldErrors.confirmation}>
-              <input
-                id="cc-cust-reg-confirm"
-                type={showPassword ? 'text' : 'password'}
-                autoComplete="new-password"
-                value={confirmation}
-                onChange={e => setConfirmation(e.target.value)}
-                disabled={submitting}
-              />
+              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: '8px', alignItems: 'center', width: '100%' }}>
+                <input
+                  id="cc-cust-reg-confirm"
+                  type={showConfirmPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  value={confirmation}
+                  onChange={e => setConfirmation(e.target.value)}
+                  disabled={submitting}
+                  style={{ width: '100%', minWidth: 0 }}
+                />
+                <Button
+                  type="button"
+                  tone="secondary"
+                  autoWidth
+                  aria-pressed={showConfirmPassword}
+                  style={{ width: 'auto', whiteSpace: 'nowrap' }}
+                  onClick={() => setShowConfirmPassword(v => !v)}
+                  aria-label={showConfirmPassword ? 'Ẩn mật khẩu xác nhận' : 'Hiện mật khẩu xác nhận'}
+                >
+                  {showConfirmPassword ? 'Ẩn' : 'Hiện'}
+                </Button>
+              </div>
             </Field>
 
             <Button type="submit" disabled={submitting} busy={submitting}>
@@ -333,6 +363,7 @@ export function CleanCoreCustomerRegisterPage() {
 }
 
 export function CleanCoreCustomerActivatePage() {
+  useDocumentTitle('Kích hoạt tài khoản — OceVie')
   const navigate = useNavigate()
   const [mode, setMode] = useState<'token' | 'phone'>('token')
   const [token, setToken] = useState(() => captureCleanCorePassengerActivationToken(window) ?? '')
@@ -341,6 +372,7 @@ export function CleanCoreCustomerActivatePage() {
   const [password, setPassword] = useState('')
   const [confirmation, setConfirmation] = useState('')
   const [showPassword, setShowPassword] = useState(false)
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<{ token?: string; phone?: string; otpCode?: string; password?: string; confirmation?: string }>({})
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [resendInfo, setResendInfo] = useState<string | null>(null)
@@ -512,14 +544,28 @@ export function CleanCoreCustomerActivatePage() {
             </Field>
 
             <Field htmlFor="cc-cust-act-confirm" label="Xác nhận mật khẩu mới *" error={fieldErrors.confirmation}>
-              <input
-                id="cc-cust-act-confirm"
-                type={showPassword ? 'text' : 'password'}
-                autoComplete="new-password"
-                value={confirmation}
-                onChange={e => setConfirmation(e.target.value)}
-                disabled={submitting}
-              />
+              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: '8px', alignItems: 'center', width: '100%' }}>
+                <input
+                  id="cc-cust-act-confirm"
+                  type={showConfirmPassword ? 'text' : 'password'}
+                  autoComplete="new-password"
+                  value={confirmation}
+                  onChange={e => setConfirmation(e.target.value)}
+                  disabled={submitting}
+                  style={{ width: '100%', minWidth: 0 }}
+                />
+                <Button
+                  type="button"
+                  tone="secondary"
+                  autoWidth
+                  aria-pressed={showConfirmPassword}
+                  style={{ width: 'auto', whiteSpace: 'nowrap' }}
+                  onClick={() => setShowConfirmPassword(v => !v)}
+                  aria-label={showConfirmPassword ? 'Ẩn mật khẩu xác nhận' : 'Hiện mật khẩu xác nhận'}
+                >
+                  {showConfirmPassword ? 'Ẩn' : 'Hiện'}
+                </Button>
+              </div>
             </Field>
 
             <div style={{ display: 'grid', gap: 10 }}>
@@ -544,6 +590,7 @@ export function CleanCoreCustomerActivatePage() {
 }
 
 export function CleanCoreCustomerForgotPasswordPage() {
+  useDocumentTitle('Khôi phục mật khẩu — OceVie')
   const [phone, setPhone] = useState('')
   const [phoneError, setPhoneError] = useState<string | undefined>()
   const [submitting, setSubmitting] = useState(false)
@@ -611,11 +658,14 @@ export function CleanCoreCustomerForgotPasswordPage() {
 }
 
 export function CleanCoreCustomerResetPasswordPage() {
+  useDocumentTitle('Đặt lại mật khẩu — OceVie')
   const navigate = useNavigate()
   const [phone, setPhone] = useState('')
   const [code, setCode] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirm, setConfirm] = useState('')
+  const [showNewPassword, setShowNewPassword] = useState(false)
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [errors, setErrors] = useState<{ phone?: string; code?: string; newPassword?: string; confirm?: string }>({})
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -660,10 +710,20 @@ export function CleanCoreCustomerResetPasswordPage() {
               <input id="cc-reset-code" type="text" inputMode="numeric" value={code} onChange={e => setCode(e.target.value)} disabled={submitting} />
             </Field>
             <Field htmlFor="cc-reset-pass" label="Mật khẩu mới (tối thiểu 12 ký tự) *" error={errors.newPassword}>
-              <input id="cc-reset-pass" type="password" autoComplete="new-password" value={newPassword} onChange={e => setNewPassword(e.target.value)} disabled={submitting} />
+              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: '8px', alignItems: 'center', width: '100%' }}>
+                <input id="cc-reset-pass" type={showNewPassword ? 'text' : 'password'} autoComplete="new-password" value={newPassword} onChange={e => setNewPassword(e.target.value)} disabled={submitting} style={{ width: '100%', minWidth: 0 }} />
+                <Button type="button" tone="secondary" autoWidth aria-pressed={showNewPassword} style={{ width: 'auto', whiteSpace: 'nowrap' }} onClick={() => setShowNewPassword(v => !v)} aria-label={showNewPassword ? 'Ẩn mật khẩu mới' : 'Hiện mật khẩu mới'}>
+                  {showNewPassword ? 'Ẩn' : 'Hiện'}
+                </Button>
+              </div>
             </Field>
             <Field htmlFor="cc-reset-confirm" label="Xác nhận mật khẩu mới *" error={errors.confirm}>
-              <input id="cc-reset-confirm" type="password" autoComplete="new-password" value={confirm} onChange={e => setConfirm(e.target.value)} disabled={submitting} />
+              <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 1fr) auto', gap: '8px', alignItems: 'center', width: '100%' }}>
+                <input id="cc-reset-confirm" type={showConfirmPassword ? 'text' : 'password'} autoComplete="new-password" value={confirm} onChange={e => setConfirm(e.target.value)} disabled={submitting} style={{ width: '100%', minWidth: 0 }} />
+                <Button type="button" tone="secondary" autoWidth aria-pressed={showConfirmPassword} style={{ width: 'auto', whiteSpace: 'nowrap' }} onClick={() => setShowConfirmPassword(v => !v)} aria-label={showConfirmPassword ? 'Ẩn mật khẩu xác nhận' : 'Hiện mật khẩu xác nhận'}>
+                  {showConfirmPassword ? 'Ẩn' : 'Hiện'}
+                </Button>
+              </div>
             </Field>
             <Button type="submit" disabled={submitting} busy={submitting}>
               {submitting ? 'Đang cập nhật…' : 'Đặt lại mật khẩu'}
@@ -680,6 +740,7 @@ export function CleanCoreCustomerResetPasswordPage() {
 }
 
 export function CleanCoreCustomerProfilePage() {
+  useDocumentTitle('Hồ sơ hành khách — OceVie')
   const { status, session } = useCleanCoreCustomerAuth()
   const [profile, setProfile] = useState<CustomerProfileView | null>(null)
   const [settledKey, setSettledKey] = useState('')

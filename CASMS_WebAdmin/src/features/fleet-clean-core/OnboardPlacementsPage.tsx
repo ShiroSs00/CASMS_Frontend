@@ -452,6 +452,8 @@ export function OnboardPlacementsPage({
         } else if (err.kind === 'malformed') {
           setFormError('Đã gửi yêu cầu bố trí nhưng chưa thể xác minh dữ liệu trả về. Vui lòng tải lại danh sách để kiểm tra trước khi thử lại.')
           setReloadTick(t => t + 1)
+        } else if (err.code) {
+          setFormError(err.message)
         } else if (err.status === 409) {
           setFormError('Không thể hoàn tất bố trí do xung đột trạng thái dữ liệu (dịch vụ đã ngừng hoạt động, tàu chưa sẵn sàng hoặc đã tồn tại bố trí). Vui lòng tải lại kiểm tra.')
         } else {

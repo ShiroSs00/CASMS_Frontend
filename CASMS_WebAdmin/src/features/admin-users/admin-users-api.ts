@@ -317,9 +317,12 @@ export function validateInviteAccountInput(params: {
 export function validateChangeRoleInput(params: {
   role: CleanCoreHumanRole | ''
   supplierId: string
+  currentRole?: CleanCoreHumanRole
 }): { role?: string; supplierId?: string } {
   const errors: { role?: string; supplierId?: string } = {}
-  if (!params.role) {
+  if (params.currentRole === 'PASSENGER' || params.role === 'PASSENGER') {
+    errors.role = 'Vai trò Hành khách là cố định và không thể chuyển đổi qua lại với vai trò nội bộ hoặc đối tác cung ứng.'
+  } else if (!params.role) {
     errors.role = 'Vui lòng chọn vai trò mới.'
   }
   const trimmedSupplierId = params.supplierId.trim()

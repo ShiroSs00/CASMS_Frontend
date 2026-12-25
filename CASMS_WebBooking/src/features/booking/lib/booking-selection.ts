@@ -20,6 +20,8 @@ export type SelectedCabinRoom = {
   maxOccupancy: number
   approvedRoomPriceVnd: number
   passengerCount: number
+  deckCode?: string | null
+  deckName?: string | null
 }
 
 export type CheckoutPassengerSlot = {
@@ -220,6 +222,8 @@ export function bookingSelectionReducer(
           maxOccupancy: cabin.maxOccupancy,
           approvedRoomPriceVnd: cabin.approvedRoomPriceVnd,
           passengerCount: defaultPax,
+          ...(cabin.deckCode !== undefined ? { deckCode: cabin.deckCode } : {}),
+          ...(cabin.deckName !== undefined ? { deckName: cabin.deckName } : {}),
         },
       ]
       const synced = syncPassengerSlotsForRooms(nextRooms, state.passengers, state.unassignedPassengers)
@@ -307,6 +311,8 @@ export function bookingSelectionReducer(
           maxOccupancy: fresh.maxOccupancy,
           approvedRoomPriceVnd: fresh.approvedRoomPriceVnd,
           passengerCount: nextPax,
+          ...(fresh.deckCode !== undefined ? { deckCode: fresh.deckCode } : {}),
+          ...(fresh.deckName !== undefined ? { deckName: fresh.deckName } : {}),
         })
       }
       if (!changed) return state
@@ -577,6 +583,8 @@ export function suggestCabinAllocation(
         maxOccupancy: cabin.maxOccupancy,
         approvedRoomPriceVnd: cabin.approvedRoomPriceVnd,
         passengerCount: pax,
+        ...(cabin.deckCode !== undefined ? { deckCode: cabin.deckCode } : {}),
+        ...(cabin.deckName !== undefined ? { deckName: cabin.deckName } : {}),
       })
       if (backtrack(index + 1, remaining - pax)) return true
       chosen.pop()

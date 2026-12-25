@@ -1,3 +1,4 @@
+import { CLEAN_CORE_ROLE_LABELS } from '@/shared/api/clean-core-roles'
 import { CrmDossierNavigation, CrmDossierSection } from './CrmDossierNavigation'
 import { useCrmDossierNavigation } from '../hooks/useCrmDossierNavigation'
 import crmStyles from './CrmCruiseWorkspace.module.css'
@@ -85,14 +86,14 @@ function saveStoredIntent(userId:string|null|undefined,cruiseId:string,intent:Pl
 }
 function staffingApprovalMeta(status?:string|null):{label:string;tone:'neutral'|'info'|'success'|'warning'|'error'}{
  switch(status){
-  case 'OPS_APPROVED':return {label:'Quản lý vận hành đã duyệt đồng bộ',tone:'success'}
-  case 'PLANNER_CONFIRMED':return {label:'Quản lý lịch trình đã xác nhận · Chờ Quản lý vận hành duyệt',tone:'info'}
-  case 'HR_APPROVED':return {label:'Quản lý nhân sự đã duyệt · Chờ Quản lý vận hành duyệt',tone:'info'}
-  case 'HR_SUBMITTED':return {label:'Chờ Quản lý lịch trình rà soát hồ sơ · Xác nhận đồng bộ khi nộp hồ sơ',tone:'warning'}
-  case 'SHIP_CONFIRMED':return {label:'Quản lý tàu đã xác nhận · Chờ Quản lý lịch trình xác nhận',tone:'warning'}
+  case 'OPS_APPROVED':return {label:`${CLEAN_CORE_ROLE_LABELS.OPERATIONS_MANAGER} đã duyệt đồng bộ`,tone:'success'}
+  case 'PLANNER_CONFIRMED':return {label:`${CLEAN_CORE_ROLE_LABELS.CRUISE_MANAGER} đã xác nhận · Chờ ${CLEAN_CORE_ROLE_LABELS.OPERATIONS_MANAGER} duyệt`,tone:'info'}
+  case 'HR_APPROVED':return {label:`Quản lý nhân sự đã duyệt · Chờ ${CLEAN_CORE_ROLE_LABELS.OPERATIONS_MANAGER} duyệt`,tone:'info'}
+  case 'HR_SUBMITTED':return {label:`Chờ ${CLEAN_CORE_ROLE_LABELS.CRUISE_MANAGER} rà soát hồ sơ · Xác nhận đồng bộ khi nộp hồ sơ`,tone:'warning'}
+  case 'SHIP_CONFIRMED':return {label:`${CLEAN_CORE_ROLE_LABELS.SHIP_MANAGER} đã xác nhận · Chờ ${CLEAN_CORE_ROLE_LABELS.CRUISE_MANAGER} xác nhận`,tone:'warning'}
   case 'SENT_TO_HR':return {label:'Quản lý nhân sự đang bố trí nhân sự',tone:'warning'}
-  case 'PENDING_SHIP_REVIEW':return {label:'Chờ Quản lý tàu rà soát',tone:'warning'}
-  case 'PENDING_ASM':return {label:'Chờ Quản lý dịch vụ và hoạt động hoàn thiện',tone:'warning'}
+  case 'PENDING_SHIP_REVIEW':return {label:`Chờ ${CLEAN_CORE_ROLE_LABELS.SHIP_MANAGER} rà soát`,tone:'warning'}
+  case 'PENDING_ASM':return {label:`Chờ ${CLEAN_CORE_ROLE_LABELS.ACTIVITY_SERVICE_MANAGER} hoàn thiện`,tone:'warning'}
   default:return {label:status||'Chưa có hồ sơ nhân sự',tone:'neutral'}
  }
 }
@@ -111,7 +112,7 @@ function conflictCopy(error:ApiError):string{
   case 'READINESS_FINGERPRINT_STALE':return 'Dữ liệu sẵn sàng hoặc cấu hình thương mại vừa thay đổi. Đã tự động tải lại phiên bản mới nhất — kiểm tra trước khi quyết định.'
   case 'PLAN_SNAPSHOT_STALE':return 'Nội dung bản kế hoạch đã nộp vừa thay đổi so với lúc gửi duyệt. Đã tự động tải lại để đối chiếu.'
   case 'INVALID_PLAN_TRANSITION':return 'Trạng thái hồ sơ đã thay đổi và không còn hợp lệ cho thao tác này. Đã tự động tải lại trạng thái mới nhất.'
-  case 'STAFFING_PLANNER_CONFIRMATION_REQUIRED':return 'Hồ sơ nhân sự chưa ở trạng thái chờ Quản lý vận hành duyệt (Quản lý lịch trình chưa xác nhận hoặc đã thay đổi). Toàn bộ giao dịch phê duyệt đã được hoàn tác và tự động tải lại.'
+  case 'STAFFING_PLANNER_CONFIRMATION_REQUIRED':return `Hồ sơ nhân sự chưa ở trạng thái chờ ${CLEAN_CORE_ROLE_LABELS.OPERATIONS_MANAGER} duyệt (${CLEAN_CORE_ROLE_LABELS.CRUISE_MANAGER} chưa xác nhận hoặc đã thay đổi). Toàn bộ giao dịch phê duyệt đã được hoàn tác và tự động tải lại.`
   case 'STAFFING_SHIP_REVIEW_STALE':return 'Phương án bố trí tàu hoặc nhân sự đã thay đổi so với lần rà soát trước. Toàn bộ giao dịch phê duyệt đã được hoàn tác — cần rà soát lại trước khi duyệt.'
   case 'STAFFING_SELF_APPROVAL':return 'Vi phạm quy tắc tách bạch người lập và người duyệt trên hồ sơ nhân sự. Toàn bộ giao dịch phê duyệt đã được hoàn tác.'
   case 'STAFFING_CREW_SHORTAGE':return 'Phân công nhân sự chưa đủ định biên theo khung giờ vận hành. Toàn bộ giao dịch phê duyệt đã được hoàn tác.'
@@ -122,7 +123,7 @@ function conflictCopy(error:ApiError):string{
   case 'STAFFING_V3_SHIP_REVIEW_REQUIRED':
   case 'STAFFING_ASSIGNMENT_REQUIRED':
   case 'STAFFING_ASSIGNED_MANAGER_REQUIRED':return businessErrorMessage(error.code, error.message)
-  case 'STAFFING_HR_SUBMISSION_REQUIRED':return 'Cần Quản lý nhân sự hoàn tất và gửi phân công trước khi Quản lý lịch trình nộp hồ sơ chuyến.'
+  case 'STAFFING_HR_SUBMISSION_REQUIRED':return `Cần Quản lý nhân sự hoàn tất và gửi phân công trước khi ${CLEAN_CORE_ROLE_LABELS.CRUISE_MANAGER} nộp hồ sơ chuyến.`
   case 'STAFFING_REVIEW_IN_CRUISE_PLAN':return 'Trình duyệt và phê duyệt phương án nhân sự được thực hiện trực tiếp trong hồ sơ chuyến khởi hành.'
   default:return 'Phiên bản hồ sơ vừa thay đổi trên hệ thống. Đã tự động tải lại phiên bản mới nhất — nội dung bạn nhập vẫn được giữ nguyên, hãy kiểm tra và gửi lại.'
  }
@@ -364,7 +365,7 @@ function CruisePlanReviewContent({providedBudget,providedSupplyCosts,providedCab
     {dossier.loading&&<Loading label="Đang đối chiếu hồ sơ chuẩn bị…"/>}
     {dossier.error&&<Notice title="Chưa đọc được hồ sơ chuẩn bị" tone="error"><Button tone="secondary" onClick={dossier.retry}>Tải lại hồ sơ</Button></Notice>}
     {dossier.data&&!dossier.loading&&!dossier.error&&<>
-     {!dossierAllowed&&<Notice title="Chưa thể gửi hồ sơ">Kiểm tra điều phối viên và quyền gửi hai nhóm hồ sơ của Quản lý lịch trình.</Notice>}
+     {!dossierAllowed&&<Notice title="Chưa thể gửi hồ sơ">Kiểm tra điều phối viên và quyền gửi hai nhóm hồ sơ của {CLEAN_CORE_ROLE_LABELS.CRUISE_MANAGER}.</Notice>}
      <RecordFacts entries={dossier.data.sections.map(section=>[
       section.sectionName,
       `${operationsStaffRole(section.ownerRole)} · ${preparationStatusLabels[section.status]}${section.returnReason ? ` (${section.returnReason})` : ''}`,
@@ -391,7 +392,7 @@ function CruisePlanReviewContent({providedBudget,providedSupplyCosts,providedCab
     </Notice>
    </>}
    {action==='request-revision'&&<>
-    <p>{data?.planStatus==='APPROVED'?'Kế hoạch sẽ mở lại cho Quản lý lịch trình chỉnh sửa và gửi duyệt lại; phương án nhân sự V2 trở về bước rà soát của Quản lý lịch trình và giữ nguyên phân công nhân sự đã lưu. Xác nhận sẵn sàng trước đó sẽ mất hiệu lực.':'Hồ sơ sẽ được trả về Quản lý lịch trình chỉnh sửa và phương án nhân sự V2 trở về bước rà soát của Quản lý lịch trình (giữ nguyên phân công nhân sự đã lưu). Mặc định các phiên bản giá gói và thuế/phí cảng đã hợp lệ sẽ được giữ nguyên.'}</p>
+    <p>{data?.planStatus==='APPROVED'?`Kế hoạch sẽ mở lại cho ${CLEAN_CORE_ROLE_LABELS.CRUISE_MANAGER} chỉnh sửa và gửi duyệt lại; phương án nhân sự V2 trở về bước rà soát của ${CLEAN_CORE_ROLE_LABELS.CRUISE_MANAGER} và giữ nguyên phân công nhân sự đã lưu. Xác nhận sẵn sàng trước đó sẽ mất hiệu lực.`:`Hồ sơ sẽ được trả về ${CLEAN_CORE_ROLE_LABELS.CRUISE_MANAGER} chỉnh sửa và phương án nhân sự V2 trở về bước rà soát của ${CLEAN_CORE_ROLE_LABELS.CRUISE_MANAGER} (giữ nguyên phân công nhân sự đã lưu). Mặc định các phiên bản giá gói và thuế/phí cảng đã hợp lệ sẽ được giữ nguyên.`}</p>
     {data?.unifiedPackageReview&&<fieldset style={{border:'1px solid var(--border-soft, #D5E0E4)',borderRadius:'8px',padding:'12px 14px',margin:'8px 0',display:'grid',gap:'8px'}}>
      <legend style={{fontSize:'13px',fontWeight:600,padding:'0 6px'}}>Phạm vi cần lập lại (tùy chọn)</legend>
      <label style={{display:'flex',alignItems:'center',gap:'8px',fontSize:'13px',cursor:'pointer'}}>
@@ -459,15 +460,15 @@ function CruisePlanReviewContent({providedBudget,providedSupplyCosts,providedCab
     <dl>
       <div><dt>Phiên bản đã gửi</dt><dd>{data.submittedRevision == null ? 'Chưa có bản gửi' : `Bản ${data.submittedRevision}`}</dd></div>
       <div><dt>Thời điểm gửi</dt><dd>{data.submittedAt ? journeyTime(data.submittedAt,SHIP_TIME_ZONE) : 'Chưa có bản gửi'}</dd></div>
-      <div><dt>Người gửi</dt><dd>{data.submittedByName ? (({ cruise_manager: 'Quản lý lịch trình', operations_manager: 'Quản lý vận hành', ops_manager: 'Quản lý vận hành', activity_manager: 'Quản lý dịch vụ & hoạt động', ship_manager: 'Quản lý tàu', hr_manager: 'Quản lý nhân sự', admin: 'Quản trị viên' } as Record<string, string>)[data.submittedByName.toLowerCase()] ?? data.submittedByName) : 'Chưa có thông tin'}</dd></div>
+      <div><dt>Người gửi</dt><dd>{data.submittedByName ? (({ cruise_manager: CLEAN_CORE_ROLE_LABELS.CRUISE_MANAGER, operations_manager: CLEAN_CORE_ROLE_LABELS.OPERATIONS_MANAGER, ops_manager: CLEAN_CORE_ROLE_LABELS.OPERATIONS_MANAGER, activity_manager: CLEAN_CORE_ROLE_LABELS.ACTIVITY_SERVICE_MANAGER, ship_manager: CLEAN_CORE_ROLE_LABELS.SHIP_MANAGER, hr_manager: 'Quản lý nhân sự', finance_officer: CLEAN_CORE_ROLE_LABELS.FINANCE_OFFICER, admin: CLEAN_CORE_ROLE_LABELS.ADMIN } as Record<string, string>)[data.submittedByName.toLowerCase()] ?? data.submittedByName) : 'Chưa có thông tin'}</dd></div>
       <div><dt>Trạng thái kế hoạch</dt><dd><Badge label={approvalNeedsReview?'Cần xét lại':planReviewStates[data.planStatus].title} tone={approvalNeedsReview?'warning':planReviewStates[data.planStatus].tone}/></dd></div>
       {data.staffingApproval&&<div><dt>Hồ sơ nhân sự</dt><dd><Badge label={staffingApprovalMeta(data.staffingApproval.status).label} tone={staffingApprovalMeta(data.staffingApproval.status).tone}/></dd></div>}
     </dl>
    </section>}
    {mode!=='dossier'&&<div className={styles.reviewSummary}>
     <Badge label={approvalNeedsReview?'Phê duyệt trước đó cần xét lại':planReviewStates[data.planStatus].title} tone={approvalNeedsReview?'warning':planReviewStates[data.planStatus].tone}/>
-    <p>{approvalNeedsReview?'Nội dung kế hoạch đã thay đổi hoặc còn thiếu. Cần yêu cầu Quản lý lịch trình bổ sung trước khi phê duyệt lại.':readyToSubmit?'Kế hoạch đã đủ thông tin. Đối chiếu hồ sơ chuẩn bị trước khi gửi.':mode==='review'&&data.planStatus==='SUBMITTED'?'Đối chiếu bản kế hoạch đã gửi bên dưới trước khi quyết định.':planReviewStates[data.planStatus].description}</p>
-    {mode!=='review'&&data.submittedAt&&<p className={styles.sectionMeta}>Đã gửi lúc {journeyTime(data.submittedAt,SHIP_TIME_ZONE)} · Giờ Việt Nam{data.submittedByName?' · Người gửi: '+((({ cruise_manager: 'Quản lý lịch trình', operations_manager: 'Quản lý vận hành', ops_manager: 'Quản lý vận hành', activity_manager: 'Quản lý dịch vụ & hoạt động', ship_manager: 'Quản lý tàu', hr_manager: 'Quản lý nhân sự', admin: 'Quản trị viên' } as Record<string, string>)[data.submittedByName.toLowerCase()]) ?? data.submittedByName):''}</p>}
+    <p>{approvalNeedsReview?`Nội dung kế hoạch đã thay đổi hoặc còn thiếu. Cần yêu cầu ${CLEAN_CORE_ROLE_LABELS.CRUISE_MANAGER} bổ sung trước khi phê duyệt lại.`:readyToSubmit?'Kế hoạch đã đủ thông tin. Đối chiếu hồ sơ chuẩn bị trước khi gửi.':mode==='review'&&data.planStatus==='SUBMITTED'?'Đối chiếu bản kế hoạch đã gửi bên dưới trước khi quyết định.':planReviewStates[data.planStatus].description}</p>
+    {mode!=='review'&&data.submittedAt&&<p className={styles.sectionMeta}>Đã gửi lúc {journeyTime(data.submittedAt,SHIP_TIME_ZONE)} · Giờ Việt Nam{data.submittedByName?' · Người gửi: '+((({ cruise_manager: CLEAN_CORE_ROLE_LABELS.CRUISE_MANAGER, operations_manager: CLEAN_CORE_ROLE_LABELS.OPERATIONS_MANAGER, ops_manager: CLEAN_CORE_ROLE_LABELS.OPERATIONS_MANAGER, activity_manager: CLEAN_CORE_ROLE_LABELS.ACTIVITY_SERVICE_MANAGER, ship_manager: CLEAN_CORE_ROLE_LABELS.SHIP_MANAGER, hr_manager: 'Quản lý nhân sự', finance_officer: CLEAN_CORE_ROLE_LABELS.FINANCE_OFFICER, admin: CLEAN_CORE_ROLE_LABELS.ADMIN } as Record<string, string>)[data.submittedByName.toLowerCase()]) ?? data.submittedByName):''}</p>}
     {data.reviewedAt&&<p className={styles.sectionMeta}>Phản hồi lúc {journeyTime(data.reviewedAt,SHIP_TIME_ZONE)} · Giờ Việt Nam</p>}
     {readyToSubmit&&<p className={styles.submitReady}>Đủ thông tin kế hoạch</p>}
    </div>}

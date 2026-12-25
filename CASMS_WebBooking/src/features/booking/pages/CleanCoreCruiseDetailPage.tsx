@@ -27,6 +27,7 @@ import {
 } from '../lib/clean-core-format'
 import {
   resolveCabinTypeImage,
+  resolveCabinTypeVietnameseDescription,
   resolvePackageExperienceImage,
   resolveVoyageHeroImage,
 } from '../lib/ocevie-media'
@@ -105,13 +106,28 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
   const [reloadTick, setReloadTick] = useState(0)
 
   // Optional filters for GET /available-cabins
+  const [syncedCruiseId, setSyncedCruiseId] = useState(cruiseId ?? '')
   const [filterCabinTypeId, setFilterCabinTypeId] = useState('')
+  const [filterDeckCode, setFilterDeckCode] = useState('')
+  const [knownDecks, setKnownDecks] = useState<readonly { code: string; label: string }[]>([])
   const [filterRoomOccupancy, setFilterRoomOccupancy] = useState('')
   const [expandedCabinGroups, setExpandedCabinGroups] = useState<Record<string, boolean>>({})
   const [removedNotice, setRemovedNotice] = useState<string | null>(null)
   const [pendingSuggestion, setPendingSuggestion] = useState<SelectedCabinRoom[] | null>(null)
   const [suggestionError, setSuggestionError] = useState<string | null>(null)
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false)
+
+  if (syncedCruiseId !== (cruiseId ?? '')) {
+    setSyncedCruiseId(cruiseId ?? '')
+    setFilterCabinTypeId('')
+    setFilterDeckCode('')
+    setKnownDecks([])
+    setFilterRoomOccupancy('')
+    setExpandedCabinGroups({})
+    setPendingSuggestion(null)
+    setSuggestionError(null)
+    setRemovedNotice(null)
+  }
 
   const roomsRef = useRef(state.rooms)
   useEffect(() => {
@@ -179,6 +195,17 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
         setCabinsError(null)
         if (!filterCabinTypeId && !filterRoomOccupancy.trim()) {
           setTotalAvailableCabinsCount(res.cabins.filter(c => c.available).length)
+          const deckMap = new Map<string, string>()
+          for (const c of res.cabins) {
+            const key = (c.deckCode ?? c.deckName ?? '').trim()
+            if (!key || deckMap.has(key)) continue
+            deckMap.set(key, c.deckName?.trim() || c.deckCode?.trim() || key)
+          }
+          setKnownDecks(
+            [...deckMap.entries()]
+              .map(([code, label]) => ({ code, label }))
+              .sort((a, b) => a.label.localeCompare(b.label, 'vi', { numeric: true })),
+          )
           const availIds = new Set(res.cabins.filter(c => c.available).map(c => c.cruiseCabinId))
           const missingCodes = roomsRef.current
             .filter(r => !availIds.has(r.cruiseCabinId))
@@ -212,10 +239,43 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
     }
   }
 
+  const availableDecks = useMemo(() => {
+    const cabins = availability?.cabins ?? []
+    const map = new Map<string, string>()
+    for (const c of cabins) {
+      const key = (c.deckCode ?? c.deckName ?? '').trim()
+      if (!key) continue
+      if (!map.has(key)) {
+        map.set(key, c.deckName?.trim() || c.deckCode?.trim() || key)
+      }
+    }
+    return [...map.entries()]
+      .map(([code, label]) => ({ code, label }))
+      .sort((a, b) => a.label.localeCompare(b.label, 'vi', { numeric: true }))
+  }, [availability])
+
+  const deckOptions = useMemo(() => {
+    const map = new Map<string, string>()
+    for (const d of knownDecks) map.set(d.code, d.label)
+    for (const d of availableDecks) {
+      if (!map.has(d.code)) map.set(d.code, d.label)
+    }
+    if (filterDeckCode && !map.has(filterDeckCode)) {
+      map.set(filterDeckCode, filterDeckCode)
+    }
+    return [...map.entries()]
+      .map(([code, label]) => ({ code, label }))
+      .sort((a, b) => a.label.localeCompare(b.label, 'vi', { numeric: true }))
+  }, [availableDecks, filterDeckCode, knownDecks])
+
   const groupedCabins = useMemo(() => {
     const cabins = availability?.cabins ?? []
     const groups = new Map<string, { cabinTypeId: string; cabinTypeName: string; cabins: PublicAvailableCabin[] }>()
     for (const cabin of cabins) {
+      if (filterDeckCode) {
+        const cabinDeckKey = (cabin.deckCode ?? cabin.deckName ?? '').trim()
+        if (cabinDeckKey !== filterDeckCode) continue
+      }
       const existing = groups.get(cabin.cabinTypeId)
       if (existing) {
         existing.cabins.push(cabin)
@@ -228,7 +288,7 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
       }
     }
     return [...groups.values()]
-  }, [availability])
+  }, [availability, filterDeckCode])
 
   const selectedCabinIds = useMemo(
     () => new Set(state.rooms.map(r => r.cruiseCabinId)),
@@ -285,7 +345,10 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
       setSuggestionError('Chưa có danh sách phòng trống để đề xuất.')
       return
     }
-    const proposal = suggestCabinAllocation(availability.cabins, state.totalPassengers, remainingCapacity)
+    const candidateCabins = filterDeckCode
+      ? availability.cabins.filter(c => (c.deckCode ?? c.deckName ?? '').trim() === filterDeckCode)
+      : availability.cabins
+    const proposal = suggestCabinAllocation(candidateCabins, state.totalPassengers, remainingCapacity)
     if (!proposal) {
       setSuggestionError(`Chưa tìm được tổ hợp phòng phù hợp cho ${state.totalPassengers} khách với số phòng hiện có.`)
       setPendingSuggestion(null)
@@ -354,8 +417,12 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
       && quote.transactionReady,
   )
 
-  const hasCabinFilter = Boolean(filterCabinTypeId || filterRoomOccupancy.trim())
-  const filteredCabinsCount = availability?.cabins.filter(c => c.available).length ?? 0
+  const hasCabinFilter = Boolean(filterCabinTypeId || filterDeckCode || filterRoomOccupancy.trim())
+  const filteredCabinsCount = (availability?.cabins ?? []).filter(c => {
+    if (!c.available) return false
+    if (filterDeckCode && (c.deckCode ?? c.deckName ?? '').trim() !== filterDeckCode) return false
+    return true
+  }).length
   const departureDateStr = formatDateIct(detail.departureAt)
   const heroVisual = resolveVoyageHeroImage({
     originPortCode: detail.itinerary[0]?.portCode,
@@ -428,8 +495,8 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
 
         <nav className={styles.jumpNav} aria-label="Lối tắt nội dung chuyến">
           <a className={styles.jumpLink} href="#sec-itinerary">Lịch trình</a>
-          <a className={styles.jumpLink} href="#sec-packages">Chọn gói</a>
-          <a className={styles.jumpLink} href="#sec-cabins">Chọn phòng</a>
+          <a className={styles.jumpLink} href="#sec-packages">{availView.canRequestQuote ? 'Chọn gói' : 'Gói dịch vụ'}</a>
+          <a className={styles.jumpLink} href="#sec-cabins">{availView.canRequestQuote ? 'Chọn phòng' : 'Hạng phòng'}</a>
           {availView.canRequestQuote && <a className={styles.jumpLink} href="#sec-quote">Báo giá</a>}
         </nav>
       </header>
@@ -457,7 +524,10 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
                 <Empty title="Chưa có lịch trình chi tiết công bố" />
               ) : (
                 <ol className={styles.itineraryList}>
-                  {detail.itinerary.map(stop => {
+                  {detail.itinerary.map((stop, idx) => {
+                    const isFirstStop = idx === 0
+                    const isLastStop = idx === detail.itinerary.length - 1 && detail.itinerary.length > 1
+                    const sameArrivalDeparture = Boolean(stop.arrivalAt && stop.departureAt && stop.arrivalAt === stop.departureAt)
                     const arrivalDateStr = stop.arrivalAt ? formatDateIct(stop.arrivalAt) : null
                     const departureDateStopStr = stop.departureAt ? formatDateIct(stop.departureAt) : null
                     const isOvernightStop = Boolean(arrivalDateStr && departureDateStopStr && arrivalDateStr !== departureDateStopStr)
@@ -478,15 +548,27 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
                           )}
                         </div>
                         <div className={styles.mutedText}>
-                          {stop.arrivalAt && (
-                            <span className={styles.tabular} style={{ marginRight: 16 }}>
-                              Đến dự kiến: <strong>{formatDateTimeIct(stop.arrivalAt)}</strong>
-                            </span>
-                          )}
-                          {stop.departureAt && (
+                          {isFirstStop && stop.departureAt && (!stop.arrivalAt || sameArrivalDeparture) ? (
                             <span className={styles.tabular}>
-                              Rời dự kiến: <strong>{formatDateTimeIct(stop.departureAt)}</strong>
+                              Giờ khởi hành: <strong>{formatDateTimeIct(stop.departureAt)}</strong>
                             </span>
+                          ) : isLastStop && stop.arrivalAt && (!stop.departureAt || sameArrivalDeparture) ? (
+                            <span className={styles.tabular}>
+                              Giờ cập bến kết thúc: <strong>{formatDateTimeIct(stop.arrivalAt)}</strong>
+                            </span>
+                          ) : (
+                            <>
+                              {stop.arrivalAt && (
+                                <span className={styles.tabular} style={{ marginRight: 16 }}>
+                                  Đến dự kiến: <strong>{formatDateTimeIct(stop.arrivalAt)}</strong>
+                                </span>
+                              )}
+                              {stop.departureAt && (
+                                <span className={styles.tabular}>
+                                  Rời dự kiến: <strong>{formatDateTimeIct(stop.departureAt)}</strong>
+                                </span>
+                              )}
+                            </>
                           )}
                         </div>
                         {(stop.earliestDisembarkAt || stop.allAboardDeadlineAt) && (
@@ -525,13 +607,13 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
           {/* 3. Package comparison & selection */}
           <div id="sec-packages" className={styles.anchorSection}>
             <Panel
-              title="Chọn 1 gói dịch vụ chung cho cả đoàn"
+              title={availView.canRequestQuote ? 'Chọn 1 gói dịch vụ chung cho cả đoàn' : 'Các gói dịch vụ công bố'}
               subtitle="Mọi hành khách trong cùng đơn sử dụng chung một gói dịch vụ đã chọn."
             >
               {detail.packages.length === 0 ? (
                 <Empty title="Chưa có gói dịch vụ nào được mở cho chuyến này" />
               ) : (
-                <div className={styles.packageGrid}>
+                <div className={`${styles.packageGrid} ${detail.packages.length === 3 ? styles.packageGridThree : ''}`}>
                   {detail.packages.map(pkg => {
                     const selected = state.servicePackageId === pkg.packageId
                     const pkgVisual = resolvePackageExperienceImage({
@@ -595,14 +677,18 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
           {/* 4. Cabin types overview & concrete cabin selection */}
           <div id="sec-cabins" className={styles.anchorSection}>
             <Panel
-              title="Hạng phòng & chọn phòng cụ thể"
-              subtitle="Giá hiển thị là giá trọn mỗi phòng. Bấm vào hạng phòng để lọc nhanh danh sách phòng trống bên dưới."
+              title={availView.canRequestQuote ? 'Hạng phòng & chọn phòng cụ thể' : 'Hạng phòng công bố'}
+              subtitle={
+                availView.canRequestQuote
+                  ? 'Giá hiển thị là giá trọn mỗi phòng. Bấm vào hạng phòng để lọc nhanh danh sách phòng trống bên dưới.'
+                  : 'Giá hiển thị là giá trọn mỗi phòng theo hạng phòng công bố.'
+              }
             >
               {detail.cabinTypes.length > 0 && (
                 <div style={{ display: 'grid', gap: 10, marginBottom: 16 }}>
                   <div className={styles.filterToolbar}>
                     <strong style={{ fontSize: '0.92rem' }}>Các hạng phòng trên chuyến</strong>
-                    {hasCabinFilter && (
+                    {availView.canRequestQuote && hasCabinFilter && (
                       <Button
                         type="button"
                         tone="text"
@@ -610,6 +696,7 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
                         autoWidth
                         onClick={() => {
                           setFilterCabinTypeId('')
+                          setFilterDeckCode('')
                           setFilterRoomOccupancy('')
                         }}
                       >
@@ -619,8 +706,39 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
                   </div>
                   <div className={styles.cabinList}>
                     {detail.cabinTypes.map(ct => {
-                      const active = filterCabinTypeId === ct.cabinTypeId
+                      const active = availView.canRequestQuote && filterCabinTypeId === ct.cabinTypeId
                       const cabinVisual = resolveCabinTypeImage({ code: ct.code, name: ct.name })
+                      const cabinViDesc = resolveCabinTypeVietnameseDescription({ code: ct.code, name: ct.name })
+                      const cardInner = (
+                        <>
+                          <div className={styles.cabinTypeVisual}>
+                            <img
+                              src={cabinVisual.src}
+                              alt=""
+                              aria-hidden="true"
+                              loading="lazy"
+                              className={styles.cabinTypeVisualImg}
+                            />
+                            <div className={styles.cardVisualScrim} aria-hidden="true" />
+                            <div className={styles.cabinTypeVisualBadge}>
+                              <Badge label={`Còn ${ct.availableCabins} phòng`} tone={active ? 'info' : 'neutral'} />
+                            </div>
+                          </div>
+                          <div className={styles.cabinTypeBody}>
+                            <strong className={styles.cabinTypeName}>{ct.name}</strong>
+                            {cabinViDesc && <span className={styles.cabinTypeSubtitle}>{cabinViDesc}</span>}
+                            <div className={styles.mutedText}>Sức chứa: {ct.minOccupancy}–{ct.maxOccupancy} khách/phòng</div>
+                            <div className={styles.priceHighlight}>{formatVnd(ct.roomPriceVnd)} / phòng</div>
+                          </div>
+                        </>
+                      )
+                      if (!availView.canRequestQuote) {
+                        return (
+                          <article key={ct.cabinTypeId} className={styles.cabinTypeCard}>
+                            {cardInner}
+                          </article>
+                        )
+                      }
                       return (
                         <button
                           key={ct.cabinTypeId}
@@ -639,24 +757,7 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
                             }
                           }}
                         >
-                          <div className={styles.cabinTypeVisual}>
-                            <img
-                              src={cabinVisual.src}
-                              alt=""
-                              aria-hidden="true"
-                              loading="lazy"
-                              className={styles.cabinTypeVisualImg}
-                            />
-                            <div className={styles.cardVisualScrim} aria-hidden="true" />
-                            <div className={styles.cabinTypeVisualBadge}>
-                              <Badge label={`Còn ${ct.availableCabins} phòng`} tone={active ? 'info' : 'neutral'} />
-                            </div>
-                          </div>
-                          <div className={styles.cabinTypeBody}>
-                            <strong className={styles.cabinTypeName}>{ct.name}</strong>
-                            <div className={styles.mutedText}>Sức chứa: {ct.minOccupancy}–{ct.maxOccupancy} khách/phòng</div>
-                            <div className={styles.priceHighlight}>{formatVnd(ct.roomPriceVnd)} / phòng</div>
-                          </div>
+                          {cardInner}
                         </button>
                       )
                     })}
@@ -704,6 +805,23 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
                       </select>
                     </Field>
 
+                    {(deckOptions.length > 1 || Boolean(filterDeckCode)) && (
+                      <Field htmlFor="cc-cabin-deck-filter" label="Lọc theo boong">
+                        <select
+                          id="cc-cabin-deck-filter"
+                          value={filterDeckCode}
+                          onChange={e => setFilterDeckCode(e.target.value)}
+                        >
+                          <option value="">Tất cả boong ({deckOptions.length})</option>
+                          {deckOptions.map(deck => (
+                            <option key={deck.code} value={deck.code}>
+                              {deck.label}
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
+                    )}
+
                     <Field htmlFor="cc-room-occ-filter" label="Số khách trong 1 phòng (tùy chọn)">
                       <input
                         id="cc-room-occ-filter"
@@ -731,7 +849,10 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
                     <Notice tone="info" title="Đề xuất phân bổ phòng (chưa bảo đảm giữ chỗ)">
                       <p style={{ margin: '0 0 8px' }}>
                         Đề xuất cho {state.totalPassengers} khách:{' '}
-                        {pendingSuggestion.map(r => `Phòng ${r.cabinCode} (${r.cabinTypeName}, ${r.passengerCount} khách)`).join(' · ')}.
+                        {pendingSuggestion.map(r => {
+                          const deckLabel = r.deckName || r.deckCode
+                          return `Phòng ${r.cabinCode} (${r.cabinTypeName}${deckLabel ? ` · ${deckLabel}` : ''}, ${r.passengerCount} khách)`
+                        }).join(' · ')}.
                         Tình trạng phòng thực tế được kiểm tra lại khi xem báo giá và tạo đơn.
                       </p>
                       <div className={styles.actionRow}>
@@ -807,6 +928,7 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
                             autoWidth
                             onClick={() => {
                               setFilterCabinTypeId('')
+                              setFilterDeckCode('')
                               setFilterRoomOccupancy('')
                             }}
                           >
@@ -995,12 +1117,15 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
                   <span className={styles.tabular}>{formatDateTimeIct(detail.saleCloseAt)}</span>
                 </li>
               )}
-              {state.rooms.map(r => (
-                <li key={r.cruiseCabinId} className={styles.summaryRow} style={{ fontSize: '0.85rem' }}>
-                  <span>Phòng {r.cabinCode} ({r.cabinTypeName}, {r.passengerCount} khách)</span>
-                  <span className={styles.priceValue}>{formatVnd(r.approvedRoomPriceVnd)}</span>
-                </li>
-              ))}
+              {state.rooms.map(r => {
+                const deckLabel = r.deckName || r.deckCode
+                return (
+                  <li key={r.cruiseCabinId} className={styles.summaryRow} style={{ fontSize: '0.85rem' }}>
+                    <span>Phòng {r.cabinCode} ({r.cabinTypeName}{deckLabel ? ` · ${deckLabel}` : ''}, {r.passengerCount} khách)</span>
+                    <span className={styles.priceValue}>{formatVnd(r.approvedRoomPriceVnd)}</span>
+                  </li>
+                )
+              })}
               {state.rooms.length > 0 && selectedPackage && !isQuoteFresh && (
                 <li className={`${styles.summaryRow} ${styles.summaryTotal}`}>
                   <span>Tạm tính chưa báo giá</span>
