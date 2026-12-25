@@ -112,6 +112,25 @@ test('P01-A: Parses IamRuleViolationException blockers[] and canonical codes wit
   )
   assert.equal(lastAdminErr.code, 'LAST_ACTIVE_ADMIN')
   assert.match(lastAdminErr.message, /duy nhất/i)
+
+  const passengerImmutableErr = parseCleanCoreHttpError(
+    409,
+    JSON.stringify({
+      status: 409,
+      error: 'Conflict',
+      code: 'PASSENGER_ROLE_IMMUTABLE',
+      message: 'PASSENGER role is immutable and strictly separated from internal/partner roles',
+      blockers: [],
+    }),
+    'application/json',
+    'admin-users',
+  )
+  assert.equal(passengerImmutableErr.code, 'PASSENGER_ROLE_IMMUTABLE')
+  assert.match(passengerImmutableErr.message, /Hành khách.*cố định/i)
+
+  assert.ok(validateChangeRoleInput({ role: 'PASSENGER', supplierId: '' }).role)
+  assert.ok(validateChangeRoleInput({ currentRole: 'PASSENGER', role: 'CRUISE_MANAGER', supplierId: '' }).role)
+  assert.deepEqual(validateChangeRoleInput({ currentRole: 'CRUISE_MANAGER', role: 'OPERATIONS_MANAGER', supplierId: '' }), {})
 })
 
 test('P01-C: Admin Account Management allowlist, validation, list, invite, reset, role change, disable, enable', async () => {
