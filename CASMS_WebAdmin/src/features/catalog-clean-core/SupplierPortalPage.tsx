@@ -725,7 +725,9 @@ export function SupplierPortalPage({
         items,
       })
     } catch (err) {
-      if (err instanceof CleanCoreApiError && err.status === 409) {
+      if (err instanceof CleanCoreApiError && err.code) {
+        setModalError(err.message)
+      } else if (err instanceof CleanCoreApiError && err.status === 409) {
         setModalError('Thực đơn vừa được cập nhật từ phiên làm việc khác. Vui lòng tải lại chi tiết thực đơn trước khi lưu để tránh ghi đè dữ liệu.')
       } else {
         setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể lưu danh sách món.')

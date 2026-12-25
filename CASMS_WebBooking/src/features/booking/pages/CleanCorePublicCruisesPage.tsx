@@ -443,7 +443,7 @@ export function CleanCorePublicCruisesPage({
             <input
               id="cc-filter-q"
               type="search"
-              placeholder="Tên tàu hoặc điểm đến"
+              placeholder="Tên tàu, cảng hoặc điểm đến (hỗ trợ gõ không dấu)"
               value={draft.q}
               onChange={e => setDraft(d => ({ ...d, q: e.target.value }))}
             />

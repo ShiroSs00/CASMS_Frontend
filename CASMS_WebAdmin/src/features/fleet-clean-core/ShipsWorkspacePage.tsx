@@ -1265,6 +1265,22 @@ export function ShipsWorkspacePage({
         setModalError(
           'Mất kết nối hoặc quá thời gian chờ khi tạo tàu. Hệ thống không tự gửi lại để tránh trùng lặp — vui lòng kiểm tra danh sách tàu trước khi thử lại.',
         )
+      } else if (err instanceof CleanCoreApiError && err.code) {
+        setModalError(err.message)
+        if (err.code === 'SHIP_CODE_ALREADY_EXISTS' || err.field === 'code') {
+          setCreateFieldErrors({ code: err.message })
+          requestAnimationFrame(() => document.getElementById('ship-code')?.focus())
+        } else if (
+          err.code === 'REGISTRATION_NUMBER_ALREADY_EXISTS'
+          || err.code === 'INVALID_REGISTRATION_NUMBER'
+          || err.field === 'registrationNumber'
+        ) {
+          setCreateFieldErrors({ regNo: err.message })
+          requestAnimationFrame(() => document.getElementById('ship-reg')?.focus())
+        } else if (err.code === 'INVALID_REGISTRATION_COUNTRY' || err.field === 'registrationCountry') {
+          setCreateFieldErrors({ regCountry: err.message })
+          requestAnimationFrame(() => document.getElementById('ship-country')?.focus())
+        }
       } else if (err instanceof CleanCoreApiError && err.status === 409) {
         setModalError(
           `${err.message} Dữ liệu mô hình hoặc mã tàu có thể đã thay đổi — vui lòng kiểm tra lại thông tin đã nhập và xác nhận lại (hệ thống không tự gửi lại).`,

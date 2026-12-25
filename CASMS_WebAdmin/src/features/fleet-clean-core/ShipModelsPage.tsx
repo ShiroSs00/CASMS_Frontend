@@ -534,6 +534,19 @@ export function ShipModelsPage({
         )
       } else if (err instanceof CleanCoreApiError && err.code) {
         setImportError(err.message)
+        if (err.code === 'MODEL_CODE_ALREADY_EXISTS' || err.field === 'code') {
+          setImportFieldErrors({ code: err.message })
+          requestAnimationFrame(() => document.getElementById('model-import-code')?.focus())
+        } else if (
+          err.code.startsWith('ZIP_')
+          || err.code.startsWith('MANIFEST_')
+          || err.code.startsWith('GLB_')
+          || err.code === 'SCENE_NODE_UNREACHABLE'
+          || err.field === 'file'
+        ) {
+          setImportFieldErrors({ file: err.message })
+          requestAnimationFrame(() => document.getElementById('model-import-file')?.focus())
+        }
       } else if (err instanceof CleanCoreApiError && err.status === 413) {
         setImportError(
           'Tệp .zip vượt quá giới hạn dung lượng truyền tải của cổng kết nối hiện tại. Hãy tối ưu dung lượng tệp 3D (.glb) hoặc tải trực tiếp qua môi trường hỗ trợ gói lớn.',
