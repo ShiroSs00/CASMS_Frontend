@@ -36,6 +36,7 @@ import {
   resetAdminUserActivation,
   validateChangeRoleInput,
   validateInviteAccountInput,
+  validateOptionalAdminEmail,
 } from '../src/features/admin-users/admin-users-api.ts'
 import {
   getAllowedCandidateRolesForActor,
@@ -131,6 +132,21 @@ test('P01-A: Parses IamRuleViolationException blockers[] and canonical codes wit
   assert.ok(validateChangeRoleInput({ role: 'PASSENGER', supplierId: '' }).role)
   assert.ok(validateChangeRoleInput({ currentRole: 'PASSENGER', role: 'CRUISE_MANAGER', supplierId: '' }).role)
   assert.deepEqual(validateChangeRoleInput({ currentRole: 'CRUISE_MANAGER', role: 'OPERATIONS_MANAGER', supplierId: '' }), {})
+
+  const invalidEmailErr = parseCleanCoreHttpError(
+    400,
+    JSON.stringify({ status: 400, error: 'Bad Request', code: 'INVALID_EMAIL', field: 'email', message: 'Email address format is invalid.' }),
+    'application/json',
+    'admin-users',
+  )
+  assert.equal(invalidEmailErr.code, 'INVALID_EMAIL')
+  assert.equal(invalidEmailErr.field, 'email')
+  assert.match(invalidEmailErr.message, /email/i)
+
+  assert.equal(validateOptionalAdminEmail(''), undefined)
+  assert.equal(validateOptionalAdminEmail('ops.minh@ocevie.vn'), undefined)
+  assert.ok(validateOptionalAdminEmail('not-an-email'))
+  assert.ok(validateInviteAccountInput({ username: 'ops.minh', role: 'OPERATIONS_MANAGER', supplierId: '', email: 'bad@' }).email)
 })
 
 test('P01-C: Admin Account Management allowlist, validation, list, invite, reset, role change, disable, enable', async () => {
@@ -199,16 +215,62 @@ test('P01-C: Admin Account Management allowlist, validation, list, invite, reset
   })
   assert.equal(inv.token, 'one-time-tok')
 
-  // Reset activation
+  // Reset activation (backward-compatible without email body)
   const reset = await resetAdminUserActivation({
     userId: UID_1,
     fetchImpl: async (url, init) => {
       assert.equal(url, `/api/admin/users/${UID_1}/reset`)
       assert.equal(init.method, 'POST')
+      assert.equal(init.body, undefined)
       return jsonResponse({ userId: UID_1, token: 'reset-tok', expiresAt: '2026-12-16T11:00:00Z' }, 200)
     },
   })
   assert.equal(reset.token, 'reset-tok')
+  assert.equal(reset.emailDeliveryStatus, null)
+
+  // IAM-04 & IAM-05: Invite & Reset with email + delivery metadata
+  const invWithEmail = await inviteAdminUser({
+    username: 'ops.minh',
+    email: 'Minh.Nguyen@OceVie.vn',
+    role: 'OPERATIONS_MANAGER',
+    supplierId: null,
+    fetchImpl: async (url, init) => {
+      assert.equal(url, '/api/admin/users')
+      assert.deepEqual(JSON.parse(init.body), {
+        username: 'ops.minh',
+        role: 'OPERATIONS_MANAGER',
+        supplierId: null,
+        email: 'minh.nguyen@ocevie.vn',
+      })
+      return jsonResponse({
+        userId: UID_2,
+        token: 'email-tok',
+        expiresAt: '2026-12-25T13:30:00Z',
+        emailDeliveryStatus: 'SENT',
+        recipientEmailMasked: 'm***@ocevie.vn',
+      }, 201)
+    },
+  })
+  assert.equal(invWithEmail.emailDeliveryStatus, 'SENT')
+  assert.equal(invWithEmail.recipientEmailMasked, 'm***@ocevie.vn')
+
+  const resetWithEmail = await resetAdminUserActivation({
+    userId: UID_2,
+    email: 'ops.new@ocevie.vn',
+    fetchImpl: async (url, init) => {
+      assert.equal(url, `/api/admin/users/${UID_2}/reset`)
+      assert.deepEqual(JSON.parse(init.body), { email: 'ops.new@ocevie.vn' })
+      return jsonResponse({
+        userId: UID_2,
+        token: 'reset-email-tok',
+        expiresAt: '2026-12-25T14:30:00Z',
+        emailDeliveryStatus: 'FAILED',
+        recipientEmailMasked: 'o***@ocevie.vn',
+      }, 200)
+    },
+  })
+  assert.equal(resetWithEmail.emailDeliveryStatus, 'FAILED')
+  assert.equal(resetWithEmail.recipientEmailMasked, 'o***@ocevie.vn')
 
   // Change role
   const changed = await changeAdminUserRole({
