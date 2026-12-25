@@ -866,6 +866,7 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
                                       </div>
                                       <div className={styles.mutedText}>
                                         Sức chứa: {cabin.minOccupancy}–{cabin.maxOccupancy} khách
+                                        {(cabin.deckName || cabin.deckCode) ? ` · ${cabin.deckName ?? cabin.deckCode}` : ''}
                                       </div>
                                       <div className={styles.priceValue}>{formatVnd(cabin.approvedRoomPriceVnd)} / phòng</div>
 

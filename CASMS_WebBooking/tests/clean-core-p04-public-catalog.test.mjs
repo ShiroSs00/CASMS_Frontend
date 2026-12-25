@@ -185,6 +185,26 @@ test('T05: GET available-cabins forwards cabinTypeId & single-room requestedOccu
   assert.equal(res.cabins.length, 9)
   assert.deepEqual(res.cabins.map(c => c.cabinCode), ['202', '106', '204', '209', '110', '205', '103', '108', '203'])
   assert.equal(res.cabins[0].cruiseCabinId, '18fb733c-0cf8-5c26-8bac-53f17c5c6eb7')
+  assert.equal(res.cabins[0].deckCode, null)
+  assert.equal(res.cabins[0].deckName, null)
+
+  // BE-H07 optional deckCode & deckName support
+  const withDeck = await getPublicCruiseAvailableCabins({
+    cruiseId,
+    fetchImpl: async () =>
+      jsonResponse({
+        ...fixtures.cases.available.response,
+        cabins: [
+          {
+            ...fixtures.cases.available.response.cabins[0],
+            deckCode: 'DECK-2',
+            deckName: 'Boong 2',
+          },
+        ],
+      }),
+  })
+  assert.equal(withDeck.cabins[0].deckCode, 'DECK-2')
+  assert.equal(withDeck.cabins[0].deckName, 'Boong 2')
 })
 
 test('T07 & T08: Quote positive fixture returns 3.959.000 ₫; negative missing/null totalAmountVnd throws instead of showing 0 ₫', async () => {

@@ -29,6 +29,8 @@ const CABIN_TYPE_PRESETS: readonly {
   { code: 'DELUXE', name: 'Deluxe', min: '1', max: '2', note: 'Phòng hạng trung cao cấp hướng biển' },
   { code: 'FAMILY_TWIN', name: 'Family Twin', min: '2', max: '4', note: 'Phòng gia đình 2 giường hoặc sức chứa mở rộng' },
   { code: 'SUITE', name: 'Suite', min: '1', max: '2', note: 'Phòng hạng sang diện tích lớn, tiện nghi cao cấp' },
+  { code: 'JUNIOR_SUITE', name: 'Junior Suite', min: '1', max: '2', note: 'Phòng Suite tiêu chuẩn rộng rãi' },
+  { code: 'GRAND_SUITE', name: 'Grand Suite', min: '1', max: '4', note: 'Phòng Suite cỡ lớn có khu tiếp khách riêng' },
 ]
 
 export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
@@ -42,6 +44,7 @@ export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
   const [editTarget, setEditTarget] = useState<FleetCabinType | null>(null)
   const [editName, setEditName] = useState('')
   const [editStatus, setEditStatus] = useState('ACTIVE')
+  const [codePreset, setCodePreset] = useState('')
   const [code, setCode] = useState('')
   const [name, setName] = useState('')
   const [minOcc, setMinOcc] = useState('1')
@@ -89,6 +92,7 @@ export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
       const created = await createCabinType({ code, name, minOccupancy: min, maxOccupancy: max })
       setFeedback(`Đã tạo hạng phòng ${created.name} (${created.code}).`)
       setOpenCreate(false)
+      setCodePreset('')
       setCode('')
       setName('')
       setMinOcc('1')
@@ -134,7 +138,7 @@ export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
         description="Xem số khách được phép ở mỗi phòng theo cấu hình từng hạng. Tên hạng phòng không quyết định sức chứa."
         actions={
           canCreate ? (
-            <Button type="button" tone="primary" autoWidth onClick={() => { setFeedback(null); setFormError(null); setOpenCreate(true) }}>
+            <Button type="button" tone="primary" autoWidth onClick={() => { setFeedback(null); setFormError(null); setCodePreset(''); setCode(''); setName(''); setMinOcc('1'); setMaxOcc('2'); setOpenCreate(true) }}>
               Thêm hạng phòng
             </Button>
           ) : undefined
@@ -217,43 +221,57 @@ export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
         >
           <form id="cc-cabin-type-form" className={styles.formStack} onSubmit={handleCreate} noValidate>
             {formError && <Notice tone="error" title="Không thể lưu">{formError}</Notice>}
-            <div style={{ display: 'grid', gap: '8px' }}>
-              <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--fg, #0b2a4a)' }}>
-                Chọn nhanh hạng phòng phổ biến (hoặc tự nhập bên dưới)
-              </span>
-              <div className={styles.actionRow}>
-                {CABIN_TYPE_PRESETS.map(preset => {
-                  const isActive = name.trim().toLowerCase() === preset.name.toLowerCase()
-                  return (
-                    <Button
-                      key={preset.code}
-                      type="button"
-                      tone={isActive ? 'primary' : 'secondary'}
-                      size="compact"
-                      autoWidth
-                      disabled={saving}
-                      title={preset.note}
-                      onClick={() => {
-                        setName(preset.name)
-                        if (!code.trim()) setCode(preset.code)
-                        setMinOcc(preset.min)
-                        setMaxOcc(preset.max)
-                        setFormError(null)
-                      }}
-                    >
-                      {preset.name}
-                    </Button>
-                  )
-                })}
-              </div>
-              <span style={{ fontSize: '0.75rem', color: 'var(--muted, #506777)' }}>
-                Interior (tiêu chuẩn) · Ocean View (cửa sổ hướng biển) · Balcony (ban công riêng) · Suite (hạng sang).
-              </span>
-            </div>
-            <Field htmlFor="ct-code" label="Mã hạng phòng *" hint="Ví dụ: DELUXE, BALCONY, SUITE">
-              <input id="ct-code" type="text" value={code} onChange={e => setCode(e.target.value)} disabled={saving} />
+            <Field
+              htmlFor="ct-code-preset"
+              label="Mã hạng phòng *"
+              hint={
+                CABIN_TYPE_PRESETS.find(p => p.code === codePreset)?.note
+                  ?? 'Chọn nhanh mã hạng phòng tiêu chuẩn từ danh sách hoặc chọn "Tự nhập mã khác".'
+              }
+            >
+              <select
+                id="ct-code-preset"
+                value={codePreset}
+                disabled={saving}
+                onChange={e => {
+                  const val = e.target.value
+                  setCodePreset(val)
+                  setFormError(null)
+                  const matched = CABIN_TYPE_PRESETS.find(p => p.code === val)
+                  if (matched) {
+                    setCode(matched.code)
+                    setName(matched.name)
+                    setMinOcc(matched.min)
+                    setMaxOcc(matched.max)
+                  } else if (val === 'CUSTOM') {
+                    setCode('')
+                  } else {
+                    setCode('')
+                  }
+                }}
+              >
+                <option value="">Chọn mã hạng phòng…</option>
+                {CABIN_TYPE_PRESETS.map(preset => (
+                  <option key={preset.code} value={preset.code}>
+                    {preset.code} — {preset.name}
+                  </option>
+                ))}
+                <option value="CUSTOM">Khác (tự nhập mã hạng phòng…)</option>
+              </select>
             </Field>
-            <Field htmlFor="ct-name" label="Tên hạng phòng *" hint="Chọn gợi ý phía trên hoặc nhập tên tùy chỉnh (ví dụ: Junior Suite, Grand Suite).">
+            {codePreset === 'CUSTOM' && (
+              <Field htmlFor="ct-code" label="Nhập mã hạng phòng tùy chỉnh *" hint="Ví dụ: ROYAL_SUITE, PENTHOUSE">
+                <input
+                  id="ct-code"
+                  type="text"
+                  value={code}
+                  onChange={e => setCode(e.target.value.toUpperCase())}
+                  disabled={saving}
+                  placeholder="Ví dụ: ROYAL_SUITE"
+                />
+              </Field>
+            )}
+            <Field htmlFor="ct-name" label="Tên hạng phòng *" hint="Tự điền theo mã đã chọn; bạn có thể chỉnh lại tên hiển thị theo đội tàu.">
               <input id="ct-name" type="text" list="cc-cabin-type-name-options" value={name} onChange={e => setName(e.target.value)} disabled={saving} />
               <datalist id="cc-cabin-type-name-options">
                 {CABIN_TYPE_PRESETS.map(preset => (

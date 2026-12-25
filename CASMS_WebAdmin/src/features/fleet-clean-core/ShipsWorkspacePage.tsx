@@ -251,6 +251,20 @@ export function ShipsWorkspacePage({
   const [reloadTick, setReloadTick] = useState(0)
   const listKey = appliedStatus + "|" + `${appliedQuery}|${page}|${reloadTick}`
 
+  // Live debounced search & status sync on ships list
+  useEffect(() => {
+    if (routeShipId) return
+    const trimmed = draftQuery.trim()
+    if (trimmed === appliedQuery && draftStatus === appliedStatus) return
+    const timer = window.setTimeout(() => {
+      const params = new URLSearchParams()
+      if (draftStatus) params.set('status', draftStatus)
+      if (trimmed) params.set('q', trimmed)
+      setSearchParams(params, { replace: true })
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [draftQuery, appliedQuery, draftStatus, appliedStatus, routeShipId, setSearchParams])
+
   // Restore scroll position when returning from ship detail to list
   useEffect(() => {
     if (routeShipId) return
@@ -320,6 +334,35 @@ export function ShipsWorkspacePage({
     settledKey: '',
     error: null,
   })
+
+  // Live debounced search for ship areas and devices sub-tabs
+  useEffect(() => {
+    if (!routeShipId || areasTableState.shipId !== routeShipId) return
+    const trimmed = areasTableState.draftQuery.trim()
+    if (trimmed === areasTableState.appliedQuery) return
+    const timer = window.setTimeout(() => {
+      setAreasTableState(prev =>
+        prev.shipId === routeShipId
+          ? { ...prev, appliedQuery: trimmed, page: 0, settledKey: '', error: null }
+          : prev,
+      )
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [routeShipId, areasTableState.shipId, areasTableState.draftQuery, areasTableState.appliedQuery])
+
+  useEffect(() => {
+    if (!routeShipId || devicesTableState.shipId !== routeShipId) return
+    const trimmed = devicesTableState.draftQuery.trim()
+    if (trimmed === devicesTableState.appliedQuery) return
+    const timer = window.setTimeout(() => {
+      setDevicesTableState(prev =>
+        prev.shipId === routeShipId
+          ? { ...prev, appliedQuery: trimmed, page: 0, settledKey: '', error: null }
+          : prev,
+      )
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [routeShipId, devicesTableState.shipId, devicesTableState.draftQuery, devicesTableState.appliedQuery])
   const [selectedNode, setSelectedNode] = useState('')
   const setSelectedShip = (ship: FleetShip | null) => {
     if (!ship) return
@@ -1121,12 +1164,12 @@ export function ShipsWorkspacePage({
       nextErrors.name = 'Vui lòng nhập tên tàu.'
       firstInvalidId ??= 'ship-name'
     }
-    const trimmedRegNo = shipRegNo.trim()
+    const trimmedRegNo = shipRegNo.trim().toUpperCase()
     if (!trimmedRegNo) {
       nextErrors.regNo = 'Vui lòng nhập số đăng ký tàu.'
       firstInvalidId ??= 'ship-reg'
-    } else if (!/^[A-Za-z0-9][A-Za-z0-9\-/\s]{1,59}$/.test(trimmedRegNo)) {
-      nextErrors.regNo = 'Số đăng ký tàu gồm 2–60 ký tự (chữ, số, dấu gạch ngang hoặc gạch chéo; ví dụ: QN-8688 hoặc IMO 9123456).'
+    } else if (!/^[A-Z0-9][A-Z0-9_.-]{1,59}$/.test(trimmedRegNo)) {
+      nextErrors.regNo = 'Số đăng ký tàu gồm 2–60 ký tự in hoa (A–Z, 0–9, _, ., -), không chứa khoảng trắng (ví dụ: QN-8688 hoặc IMO-9123456).'
       firstInvalidId ??= 'ship-reg'
     }
     const trimmedRegCountry = shipRegCountry.trim()
@@ -3348,17 +3391,17 @@ export function ShipsWorkspacePage({
                   <Field
                     htmlFor="ship-reg"
                     label="Số đăng ký tàu *"
-                    hint="Định dạng tham khảo: 2–60 ký tự chữ/số/dấu gạch ngang (ví dụ: QN-8688, SG-2045 hoặc IMO 9123456)."
+                    hint="2–60 ký tự in hoa (A–Z, 0–9, _, ., -), không có khoảng trắng (ví dụ: QN-8688 hoặc IMO-9123456)."
                     error={createFieldErrors.regNo}
                   >
                     <input
                       id="ship-reg"
                       type="text"
                       maxLength={60}
-                      placeholder="Ví dụ: QN-8688 hoặc IMO 9123456"
+                      placeholder="Ví dụ: QN-8688 hoặc IMO-9123456"
                       value={shipRegNo}
                       onChange={e => {
-                        setShipRegNo(e.target.value)
+                        setShipRegNo(e.target.value.toUpperCase())
                         if (createFieldErrors.regNo) setCreateFieldErrors(prev => ({ ...prev, regNo: undefined }))
                       }}
                       disabled={mutating}

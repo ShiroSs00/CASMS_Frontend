@@ -121,6 +121,20 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
     }
   }, [appliedQuery])
 
+  // Live debounced search when typing on the supplier list
+  useEffect(() => {
+    if (routeSupplierId) return
+    const trimmed = draftQuery.trim()
+    if (trimmed === appliedQuery) return
+    const timer = window.setTimeout(() => {
+      const next = new URLSearchParams()
+      if (trimmed) next.set('q', trimmed)
+      if (pageSize !== 20) next.set('size', String(pageSize))
+      setSearchParams(next, { replace: true })
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [draftQuery, appliedQuery, routeSupplierId, pageSize, setSearchParams])
+
   // List state
   const listKey = `${mode}|${appliedQuery}|${page}|${pageSize}|${reloadTick}`
   const [suppliersPage, setSuppliersPage] = useState<CatalogPage<SupplierProfile> | null>(null)
@@ -583,9 +597,17 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
     else if (supName.trim().length > 200) errs.supName = 'Tên đối tác không vượt quá 200 ký tự.'
     if (supContactName.trim().length > 200) errs.supContactName = 'Tên người liên hệ không vượt quá 200 ký tự.'
     if (supContactEmail.trim() && !EMAIL_RE.test(supContactEmail.trim())) {
-      errs.supContactEmail = 'Địa chỉ email liên hệ không đúng định dạng.'
+      errs.supContactEmail = 'Địa chỉ email liên hệ không đúng định dạng (ví dụ: lienhe@doitac.vn).'
     }
-    if (supContactPhone.trim().length > 50) errs.supContactPhone = 'Số điện thoại không vượt quá 50 ký tự.'
+    const trimmedPhone = supContactPhone.trim()
+    if (trimmedPhone) {
+      const digitsOnly = trimmedPhone.replace(/\D/g, '')
+      if (trimmedPhone.length > 50) {
+        errs.supContactPhone = 'Số điện thoại không vượt quá 50 ký tự.'
+      } else if (!/^\+?[0-9][0-9\s\-().]{6,24}$/.test(trimmedPhone) || digitsOnly.length < 8 || digitsOnly.length > 15) {
+        errs.supContactPhone = 'Số điện thoại không hợp lệ (cần 8–15 chữ số, ví dụ: 0901 234 567 hoặc +84 901 234 567).'
+      }
+    }
     setFieldErrors(errs)
     return Object.keys(errs).length === 0
   }
@@ -931,7 +953,9 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
       setModal(null)
       setTeamsTick(t => t + 1)
     } catch (err) {
-      if (err instanceof CleanCoreApiError && err.status === 409) {
+      if (err instanceof CleanCoreApiError && err.code) {
+        setModalError(err.message)
+      } else if (err instanceof CleanCoreApiError && err.status === 409) {
         setModalError(
           `Không thể đề xuất gói đội: mã gói đội "${normalizedTeamCode}" đã tồn tại trong hệ thống, hoặc hợp đồng áp dụng đã hết hạn / không còn ở trạng thái cho phép đề xuất. Vui lòng kiểm tra mã đội và thời hạn hợp đồng.`,
         )
@@ -2170,7 +2194,10 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
                     id="sup-contact-email"
                     type="email"
                     value={supContactEmail}
-                    onChange={e => setSupContactEmail(e.target.value)}
+                    onChange={e => {
+                      setSupContactEmail(e.target.value)
+                      if (fieldErrors.supContactEmail) setFieldErrors(prev => ({ ...prev, supContactEmail: undefined }))
+                    }}
                     disabled={mutating}
                     placeholder="lienhe@doitac.vn"
                   />
@@ -2179,9 +2206,14 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
                   <input
                     id="sup-contact-phone"
                     type="tel"
+                    inputMode="tel"
                     maxLength={50}
+                    placeholder="0901 234 567"
                     value={supContactPhone}
-                    onChange={e => setSupContactPhone(e.target.value)}
+                    onChange={e => {
+                      setSupContactPhone(e.target.value)
+                      if (fieldErrors.supContactPhone) setFieldErrors(prev => ({ ...prev, supContactPhone: undefined }))
+                    }}
                     disabled={mutating}
                   />
                 </Field>

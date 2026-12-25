@@ -121,6 +121,11 @@
   padding-inline-end: 48px;
 }
 
+.passwordControl input::-ms-reveal,
+.passwordControl input::-ms-clear {
+  display: none;
+}
+
 .passwordToggle {
   position: absolute;
   inset-inline-end: 4px;

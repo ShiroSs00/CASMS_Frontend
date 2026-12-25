@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 
 import { clearCleanCoreSession, setCleanCoreAccessToken } from '../src/shared/api/clean-core-session.ts'
 import { parseCruiseRevisionHeader } from '../src/shared/api/clean-core-client.ts'
+import { parseCleanCoreHttpError } from '../src/shared/api/clean-core-errors.ts'
 import { changeCleanCorePassword } from '../src/features/auth/clean-core/clean-core-iam.ts'
 import {
   deleteShipOfferingPlacement,
@@ -713,6 +714,41 @@ test('Hotfix Final HF02/HF03: putCruiseCabinPrices structured partial-save & str
   })
   assert.equal(incompleteCostReport.managementCostVnd, null)
   assert.equal(incompleteCostReport.totalCostVnd, null)
+
+  // Regression BE-H03 / BE-H04 / BE-H05: structured CatalogRuleViolation JSON with code, field, serverToday
+  const nodeErr = parseCleanCoreHttpError(
+    400,
+    JSON.stringify({ status: 400, error: 'Bad Request', code: 'SCENE_NODE_UNREACHABLE', field: 'DECK-02', message: 'Deck node missing' }),
+    'application/json',
+  )
+  assert.equal(nodeErr.code, 'SCENE_NODE_UNREACHABLE')
+  assert.equal(nodeErr.field, 'DECK-02')
+  assert.ok(nodeErr.message.includes('DECK-02'))
+
+  const menuErr = parseCleanCoreHttpError(
+    409,
+    JSON.stringify({ status: 409, error: 'Conflict', code: 'MENU_EFFECTIVE_WINDOW_NOT_CURRENT', field: 'effectiveFrom', serverToday: '2026-12-25' }),
+    'application/json',
+  )
+  assert.equal(menuErr.code, 'MENU_EFFECTIVE_WINDOW_NOT_CURRENT')
+  assert.equal(menuErr.serverToday, '2026-12-25')
+  assert.ok(menuErr.message.includes('25/12/2026'))
+
+  const teamErr = parseCleanCoreHttpError(
+    409,
+    JSON.stringify({ status: 409, error: 'Conflict', code: 'TEAM_CODE_ALREADY_EXISTS', field: 'code' }),
+    'application/json',
+  )
+  assert.equal(teamErr.code, 'TEAM_CODE_ALREADY_EXISTS')
+  assert.ok(teamErr.message.includes('Mã gói đội'))
+
+  const regErr = parseCleanCoreHttpError(
+    409,
+    JSON.stringify({ status: 409, error: 'Conflict', code: 'REGISTRATION_NUMBER_ALREADY_EXISTS', field: 'registrationNumber' }),
+    'application/json',
+  )
+  assert.equal(regErr.code, 'REGISTRATION_NUMBER_ALREADY_EXISTS')
+  assert.ok(regErr.message.includes('Số đăng ký tàu'))
 
   clearCleanCoreSession()
 })

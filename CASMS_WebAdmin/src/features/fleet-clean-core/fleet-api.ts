@@ -910,6 +910,19 @@ export function getShipModelDetail(params: { modelId: string; signal?: AbortSign
   })
 }
 
+const VERCEL_PROXY_SAFE_UPLOAD_BYTES = 4 * 1024 * 1024
+
+function resolveDirectModelUploadOrigin(file: File | Blob, fetchImpl?: typeof fetch): string | undefined {
+  if (fetchImpl) return undefined
+  if (file.size <= VERCEL_PROXY_SAFE_UPLOAD_BYTES) return undefined
+  if (typeof window === 'undefined') return undefined
+  // Vercel rewrite proxy caps request payloads around 4.5 MB; bypass proxy via CORS-approved origin for >4 MB 3D ZIP bundles.
+  if (window.location.origin === 'https://adminocevie.vercel.app') {
+    return 'https://fcraft.io.vn'
+  }
+  return undefined
+}
+
 export function importShipModelBundle(params: { code: string; name: string; file: File | Blob; fileName?: string; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
   const form = new FormData()
   form.append('code', params.code.trim())
@@ -920,7 +933,8 @@ export function importShipModelBundle(params: { code: string; name: string; file
     path: '/ship-models/import-bundle',
     auth: 'required',
     body: form,
-    timeoutMs: 120000,
+    directUploadOrigin: resolveDirectModelUploadOrigin(params.file, params.fetchImpl),
+    timeoutMs: 180000,
     signal: params.signal,
     decode: raw => decodeModel(raw),
     fetchImpl: params.fetchImpl,
@@ -958,7 +972,8 @@ export function importModelVersionBundle(params: { modelId: string; file: File |
     path: `/ship-models/${params.modelId}/versions/import-bundle`,
     auth: 'required',
     body: form,
-    timeoutMs: 120000,
+    directUploadOrigin: resolveDirectModelUploadOrigin(params.file, params.fetchImpl),
+    timeoutMs: 180000,
     signal: params.signal,
     decode: raw => decodeModelVersion(raw),
     fetchImpl: params.fetchImpl,

@@ -259,7 +259,7 @@ export function CleanCoreRoleWorkspacePlaceholder({ requiredRole }: { requiredRo
         </Notice>
         {hasCandidateLookup && (
           <div style={{ marginTop: '16px' }}>
-            <Link to="/assignments/candidates">Tra cứu danh sách ứng viên đủ điều kiện phân công</Link>
+            <Link to="/assignments/candidates">Tra cứu danh sách nhân viên đủ điều kiện phân công</Link>
           </div>
         )}
       </Panel>

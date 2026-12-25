@@ -99,6 +99,17 @@ export function ShipModelsPage({
   const [draftQuery, setDraftQuery] = useState('')
   const [appliedQuery, setAppliedQuery] = useState('')
   const [page, setPage] = useState(0)
+
+  // Live debounced search for ship models library
+  useEffect(() => {
+    const trimmed = draftQuery.trim()
+    if (trimmed === appliedQuery) return
+    const timer = window.setTimeout(() => {
+      setPage(0)
+      setAppliedQuery(trimmed)
+    }, 300)
+    return () => window.clearTimeout(timer)
+  }, [draftQuery, appliedQuery])
   const [reloadTick, setReloadTick] = useState(0)
 
   const listKey = `${appliedQuery}|${page}|${reloadTick}`
@@ -521,6 +532,8 @@ export function ShipModelsPage({
         setImportError(
           'Mất kết nối hoặc quá thời gian chờ khi tải gói lên. Hệ thống không tự gửi lại để tránh trùng lặp — vui lòng kiểm tra danh sách mô hình hoặc lịch sử phiên bản trước khi thử lại.',
         )
+      } else if (err instanceof CleanCoreApiError && err.code) {
+        setImportError(err.message)
       } else if (err instanceof CleanCoreApiError && err.status === 413) {
         setImportError(
           'Tệp .zip vượt quá giới hạn dung lượng truyền tải của cổng kết nối hiện tại. Hãy tối ưu dung lượng tệp 3D (.glb) hoặc tải trực tiếp qua môi trường hỗ trợ gói lớn.',

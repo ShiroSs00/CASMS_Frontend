@@ -52,6 +52,11 @@
   padding-inline-end: 52px;
 }
 
+.authForm .passwordRow input::-ms-reveal,
+.authForm .passwordRow input::-ms-clear {
+  display: none;
+}
+
 .authForm .passwordRow button {
   position: absolute;
   inset-inline-end: 2px;
