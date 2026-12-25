@@ -180,6 +180,10 @@ export function SupplierPortalPage({
   const ratesSeqRef = useRef(0)
 
   const [error, setError] = useState<string | null>(null)
+  const [actionErrorState, setActionErrorState] = useState<{ section: SupplierSection; title: string; message: string } | null>(null)
+  const actionError = actionErrorState && actionErrorState.section === section ? actionErrorState : null
+  const setActionError = (next: { title: string; message: string } | null) =>
+    setActionErrorState(next ? { section, ...next } : null)
   const [feedbackState, setFeedbackState] = useState<{ section: SupplierSection; text: string } | null>(null)
   const feedback = feedbackState && feedbackState.section === section ? feedbackState.text : null
   const setFeedback = (text: string | null) => setFeedbackState(text ? { section, text } : null)
@@ -809,6 +813,12 @@ export function SupplierPortalPage({
       setModalError('Vui lòng chọn hợp đồng và nhập đầy đủ mã, tên đội, số người dương và đơn giá VNĐ nguyên hợp lệ.')
       return
     }
+    const normalizedCode = teamCode.trim().toUpperCase()
+    const duplicateLocalTeam = teamsPage?.items.find(t => t.code.toUpperCase() === normalizedCode)
+    if (duplicateLocalTeam) {
+      setModalError(`Mã gói đội "${normalizedCode}" đã tồn tại (${duplicateLocalTeam.name}). Vui lòng chọn mã gói đội khác.`)
+      return
+    }
     mutatingRef.current = true
     setMutating(true)
     setModalError(null)
@@ -826,7 +836,13 @@ export function SupplierPortalPage({
       setModal(null)
       setReloadTick(t => t + 1)
     } catch (err) {
-      setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể đề xuất gói đội.')
+      if (err instanceof CleanCoreApiError && err.status === 409) {
+        setModalError(
+          `Không thể gửi đề xuất: mã gói đội "${normalizedCode}" đã tồn tại trong hệ thống, hoặc hợp đồng áp dụng đã hết hạn / không còn ở trạng thái cho phép đề xuất. Vui lòng đổi mã gói đội hoặc kiểm tra lại thời hạn hợp đồng.`,
+        )
+      } else {
+        setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể đề xuất gói đội.')
+      }
     } finally {
       mutatingRef.current = false
       setMutating(false)
@@ -1045,6 +1061,20 @@ export function SupplierPortalPage({
 
       {feedback && <Notice tone="success" title="Đã cập nhật">{feedback}</Notice>}
 
+      {actionError && (
+        <Notice tone="error" title={actionError.title}>
+          <div>{actionError.message}</div>
+          <div className={styles.inlineActions}>
+            <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => { setActionError(null); setReloadTick(t => t + 1) }}>
+              Tải lại danh sách
+            </Button>
+            <Button type="button" tone="text" size="compact" autoWidth onClick={() => setActionError(null)}>
+              Đóng thông báo
+            </Button>
+          </div>
+        </Notice>
+      )}
+
       {readbackPending && section === 'menus' && (
         <Notice tone="warning" title="Đã lưu thay đổi. Chưa thể tải lại thực đơn.">
           <div>
@@ -1258,18 +1288,25 @@ export function SupplierPortalPage({
                                     onClick={async () => {
                                       if (mutatingRef.current) return
                                       mutatingRef.current = true
+                                      setActionError(null)
                                       try {
                                         await transitionMenu({ menuId: m.id, action: 'publish', revision: m.revision })
-                                        setFeedback(`Đã phát hành thực đơn ${m.name}.`)
+                                        setFeedback(`Đã áp dụng thực đơn ${m.name}.`)
                                         setReloadTick(t => t + 1)
                                       } catch (err) {
-                                        setError(err instanceof CleanCoreApiError ? err.message : 'Không thể phát hành thực đơn.')
+                                        const msg =
+                                          err instanceof CleanCoreApiError && err.status === 409
+                                            ? `Không thể áp dụng thực đơn "${m.name}": thực đơn cần ở trạng thái Bản nháp và kỳ hiệu lực (${formatVnDateOnly(m.effectiveFrom)} → ${formatVnDateOnly(m.effectiveTo)}) phải bao gồm ngày hiện tại của máy chủ, hoặc dữ liệu vừa thay đổi ở phiên khác.`
+                                            : err instanceof CleanCoreApiError
+                                              ? err.message
+                                              : 'Không thể áp dụng thực đơn.'
+                                        setActionError({ title: 'Không thể áp dụng thực đơn', message: msg })
                                       } finally {
                                         mutatingRef.current = false
                                       }
                                     }}
                                   >
-                                    Phát hành
+                                    Áp dụng
                                   </Button>
                                 </>
                               )}
@@ -1282,12 +1319,16 @@ export function SupplierPortalPage({
                                   onClick={async () => {
                                     if (mutatingRef.current) return
                                     mutatingRef.current = true
+                                    setActionError(null)
                                     try {
                                       const nextVer = await transitionMenu({ menuId: m.id, action: 'versions', revision: m.revision })
                                       setFeedback(`Đã tạo phiên bản nháp mới (${nextVer.version !== null ? `v${nextVer.version}` : 'mới'}) từ thực đơn ${m.name}.`)
                                       setReloadTick(t => t + 1)
                                     } catch (err) {
-                                      setError(err instanceof CleanCoreApiError ? err.message : 'Không thể tạo phiên bản thực đơn mới.')
+                                      setActionError({
+                                        title: 'Không thể tạo phiên bản mới',
+                                        message: err instanceof CleanCoreApiError ? err.message : 'Không thể tạo phiên bản thực đơn mới.',
+                                      })
                                     } finally {
                                       mutatingRef.current = false
                                     }
@@ -1338,18 +1379,25 @@ export function SupplierPortalPage({
                                   onClick={async () => {
                                     if (mutatingRef.current) return
                                     mutatingRef.current = true
+                                    setActionError(null)
                                     try {
                                       await transitionMenu({ menuId: m.id, action: 'publish', revision: m.revision })
-                                      setFeedback(`Đã phát hành thực đơn ${m.name}.`)
+                                      setFeedback(`Đã áp dụng thực đơn ${m.name}.`)
                                       setReloadTick(t => t + 1)
                                     } catch (err) {
-                                      setError(err instanceof CleanCoreApiError ? err.message : 'Không thể phát hành thực đơn.')
+                                      const msg =
+                                        err instanceof CleanCoreApiError && err.status === 409
+                                          ? `Không thể áp dụng thực đơn "${m.name}": thực đơn cần ở trạng thái Bản nháp và kỳ hiệu lực (${formatVnDateOnly(m.effectiveFrom)} → ${formatVnDateOnly(m.effectiveTo)}) phải bao gồm ngày hiện tại của máy chủ, hoặc dữ liệu vừa thay đổi ở phiên khác.`
+                                          : err instanceof CleanCoreApiError
+                                            ? err.message
+                                            : 'Không thể áp dụng thực đơn.'
+                                      setActionError({ title: 'Không thể áp dụng thực đơn', message: msg })
                                     } finally {
                                       mutatingRef.current = false
                                     }
                                   }}
                                 >
-                                  Phát hành
+                                  Áp dụng
                                 </Button>
                               </>
                             )}

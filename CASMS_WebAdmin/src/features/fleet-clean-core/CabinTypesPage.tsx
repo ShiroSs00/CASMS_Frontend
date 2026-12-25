@@ -16,6 +16,21 @@ import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import { createCabinType, listCabinTypes, patchCabinType, type FleetCabinType } from './fleet-api'
 import styles from './FleetWorkspace.module.css'
 
+const CABIN_TYPE_PRESETS: readonly {
+  readonly code: string
+  readonly name: string
+  readonly min: string
+  readonly max: string
+  readonly note: string
+}[] = [
+  { code: 'INTERIOR', name: 'Interior', min: '1', max: '2', note: 'Phòng tiêu chuẩn không cửa sổ hướng biển' },
+  { code: 'OCEAN_VIEW', name: 'Ocean View', min: '1', max: '2', note: 'Phòng có cửa sổ / khung kính hướng biển' },
+  { code: 'BALCONY', name: 'Balcony', min: '1', max: '2', note: 'Phòng có ban công riêng ngắm biển' },
+  { code: 'DELUXE', name: 'Deluxe', min: '1', max: '2', note: 'Phòng hạng trung cao cấp hướng biển' },
+  { code: 'FAMILY_TWIN', name: 'Family Twin', min: '2', max: '4', note: 'Phòng gia đình 2 giường hoặc sức chứa mở rộng' },
+  { code: 'SUITE', name: 'Suite', min: '1', max: '2', note: 'Phòng hạng sang diện tích lớn, tiện nghi cao cấp' },
+]
+
 export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
   const [reloadTick, setReloadTick] = useState(0)
   const [items, setItems] = useState<readonly FleetCabinType[] | null>(null)
@@ -202,11 +217,49 @@ export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
         >
           <form id="cc-cabin-type-form" className={styles.formStack} onSubmit={handleCreate} noValidate>
             {formError && <Notice tone="error" title="Không thể lưu">{formError}</Notice>}
-            <Field htmlFor="ct-code" label="Mã hạng phòng *" hint="Ví dụ: DELUXE, SUITE">
+            <div style={{ display: 'grid', gap: '8px' }}>
+              <span style={{ fontSize: '0.8125rem', fontWeight: 600, color: 'var(--fg, #0b2a4a)' }}>
+                Chọn nhanh hạng phòng phổ biến (hoặc tự nhập bên dưới)
+              </span>
+              <div className={styles.actionRow}>
+                {CABIN_TYPE_PRESETS.map(preset => {
+                  const isActive = name.trim().toLowerCase() === preset.name.toLowerCase()
+                  return (
+                    <Button
+                      key={preset.code}
+                      type="button"
+                      tone={isActive ? 'primary' : 'secondary'}
+                      size="compact"
+                      autoWidth
+                      disabled={saving}
+                      title={preset.note}
+                      onClick={() => {
+                        setName(preset.name)
+                        if (!code.trim()) setCode(preset.code)
+                        setMinOcc(preset.min)
+                        setMaxOcc(preset.max)
+                        setFormError(null)
+                      }}
+                    >
+                      {preset.name}
+                    </Button>
+                  )
+                })}
+              </div>
+              <span style={{ fontSize: '0.75rem', color: 'var(--muted, #506777)' }}>
+                Interior (tiêu chuẩn) · Ocean View (cửa sổ hướng biển) · Balcony (ban công riêng) · Suite (hạng sang).
+              </span>
+            </div>
+            <Field htmlFor="ct-code" label="Mã hạng phòng *" hint="Ví dụ: DELUXE, BALCONY, SUITE">
               <input id="ct-code" type="text" value={code} onChange={e => setCode(e.target.value)} disabled={saving} />
             </Field>
-            <Field htmlFor="ct-name" label="Tên hạng phòng *">
-              <input id="ct-name" type="text" value={name} onChange={e => setName(e.target.value)} disabled={saving} />
+            <Field htmlFor="ct-name" label="Tên hạng phòng *" hint="Chọn gợi ý phía trên hoặc nhập tên tùy chỉnh (ví dụ: Junior Suite, Grand Suite).">
+              <input id="ct-name" type="text" list="cc-cabin-type-name-options" value={name} onChange={e => setName(e.target.value)} disabled={saving} />
+              <datalist id="cc-cabin-type-name-options">
+                {CABIN_TYPE_PRESETS.map(preset => (
+                  <option key={preset.code} value={preset.name}>{preset.note}</option>
+                ))}
+              </datalist>
             </Field>
             <div className={styles.formGrid}>
               <Field htmlFor="ct-min" label="Số khách tối thiểu *">
@@ -238,8 +291,13 @@ export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
         >
           <form id="cc-cabin-type-edit-form" className={styles.formStack} onSubmit={handleEdit} noValidate>
             {formError && <Notice tone="error" title="Không thể lưu">{formError}</Notice>}
-            <Field htmlFor="ct-edit-name" label="Tên hạng phòng *">
-              <input id="ct-edit-name" type="text" value={editName} onChange={e => setEditName(e.target.value)} disabled={saving} />
+            <Field htmlFor="ct-edit-name" label="Tên hạng phòng *" hint="Có thể chọn nhanh từ danh sách gợi ý hoặc giữ tên riêng của đội tàu.">
+              <input id="ct-edit-name" type="text" list="cc-cabin-type-edit-options" value={editName} onChange={e => setEditName(e.target.value)} disabled={saving} />
+              <datalist id="cc-cabin-type-edit-options">
+                {CABIN_TYPE_PRESETS.map(preset => (
+                  <option key={preset.code} value={preset.name}>{preset.note}</option>
+                ))}
+              </datalist>
             </Field>
             <Field htmlFor="ct-edit-status" label="Trạng thái *" hint={`Sức chứa cố định: ${editTarget.minOccupancy}–${editTarget.maxOccupancy} khách/phòng.`}>
               <select id="ct-edit-status" value={editStatus} onChange={e => setEditStatus(e.target.value)} disabled={saving}>

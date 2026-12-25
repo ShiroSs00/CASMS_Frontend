@@ -905,6 +905,14 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
     setFieldErrors(errs)
     if (Object.keys(errs).length > 0 || rate === null) return
 
+    const normalizedTeamCode = teamCode.trim().toUpperCase()
+    const duplicateLocalTeam = teams.find(t => t.code.toUpperCase() === normalizedTeamCode)
+    if (duplicateLocalTeam) {
+      setFieldErrors({ teamCode: `Mã gói đội "${normalizedTeamCode}" đã tồn tại (${duplicateLocalTeam.name}).` })
+      setModalError(`Mã gói đội "${normalizedTeamCode}" đã tồn tại. Vui lòng nhập mã gói đội mới.`)
+      return
+    }
+
     mutatingRef.current = true
     setMutating(true)
     setModalError(null)
@@ -923,7 +931,13 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
       setModal(null)
       setTeamsTick(t => t + 1)
     } catch (err) {
-      setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể đề xuất gói đội thuê ngoài.')
+      if (err instanceof CleanCoreApiError && err.status === 409) {
+        setModalError(
+          `Không thể đề xuất gói đội: mã gói đội "${normalizedTeamCode}" đã tồn tại trong hệ thống, hoặc hợp đồng áp dụng đã hết hạn / không còn ở trạng thái cho phép đề xuất. Vui lòng kiểm tra mã đội và thời hạn hợp đồng.`,
+        )
+      } else {
+        setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể đề xuất gói đội thuê ngoài.')
+      }
     } finally {
       mutatingRef.current = false
       setMutating(false)
@@ -1687,9 +1701,48 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
                         </Button>
                       }
                     >
-                      <div className={styles.subtleText} style={{ marginBottom: 12 }}>
-                        Đối tác: <strong>{activeDetail.name} ({activeDetail.code})</strong> · Hiệu lực hợp đồng:{' '}
-                        <strong>{formatVnDateOnly(selectedContract.validFrom)} → {formatVnDateOnly(selectedContract.validTo)}</strong>
+                      <div
+                        style={{
+                          display: 'flex',
+                          flexWrap: 'wrap',
+                          alignItems: 'center',
+                          justifyContent: 'space-between',
+                          gap: 10,
+                          padding: '10px 14px',
+                          marginBottom: 12,
+                          borderRadius: 8,
+                          background: 'var(--surface-warm, #f3ebdd)',
+                          border: '1px solid var(--border-soft, #d5e0e4)',
+                        }}
+                      >
+                        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8, fontSize: '0.875rem' }}>
+                          <span>
+                            Đối tác: <strong>{activeDetail.name} ({activeDetail.code})</strong>
+                          </span>
+                          <span>·</span>
+                          <span>
+                            Thời hạn hợp đồng: <strong>{formatVnDateOnly(selectedContract.validFrom)} → {formatVnDateOnly(selectedContract.validTo)}</strong>
+                          </span>
+                          <Badge label={formatContractStatusLabel(selectedContract)} tone={statusTone(selectedContract.status)} />
+                        </div>
+                        <Button
+                          type="button"
+                          tone="secondary"
+                          size="compact"
+                          autoWidth
+                          onClick={() => {
+                            setWindowState({
+                              ...activeWindow,
+                              draftFrom: selectedContract.validFrom,
+                              draftTo: selectedContract.validTo,
+                              appliedFrom: selectedContract.validFrom,
+                              appliedTo: selectedContract.validTo,
+                              fieldError: null,
+                            })
+                          }}
+                        >
+                          Dùng thời hạn hợp đồng này
+                        </Button>
                       </div>
                       {isFinance && selectedContract.status !== 'ACTIVE' && (
                         <div style={{ marginBottom: 12 }}>
@@ -1715,11 +1768,20 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
                         <>
                           <DataTable
                             label="Đơn giá thỏa thuận"
-                            headers={['Dịch vụ / Hoạt động', 'Đơn giá thỏa thuận', 'Tỷ lệ hoa hồng', 'Hiệu lực', 'Trạng thái', '']}
+                            headers={['Dịch vụ / Hoạt động', 'Đơn giá thỏa thuận', 'Tỷ lệ hoa hồng', 'Thời hạn áp dụng', 'Trạng thái', '']}
                             numericColumns={[1, 2]}
                           >
                             {rates.map(r => {
                               const off = offeringLookup.get(r.offeringId)
+                              const withinContract =
+                                r.effectiveFrom >= selectedContract.validFrom
+                                && r.effectiveTo <= selectedContract.validTo
+                              const rateTemporal =
+                                r.effectiveTo < vnToday
+                                  ? { label: 'Đã hết hiệu lực', tone: 'warning' as const }
+                                  : !withinContract
+                                    ? { label: 'Ngoài thời hạn HĐ', tone: 'warning' as const }
+                                    : { label: 'Trong kỳ hợp đồng', tone: 'success' as const }
                               return (
                                 <tr key={r.id}>
                                   <td className={styles.nowrap}>
@@ -1727,7 +1789,10 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
                                   </td>
                                   <td className={styles.numericCell}><strong>{formatVnd(r.priceVnd)}</strong></td>
                                   <td className={styles.numericCell}>{(r.commissionRate * 100).toFixed(2)}%</td>
-                                  <td className={styles.nowrap}>{formatVnDateOnly(r.effectiveFrom)} → {formatVnDateOnly(r.effectiveTo)}</td>
+                                  <td className={styles.nowrap}>
+                                    <div>{formatVnDateOnly(r.effectiveFrom)} → {formatVnDateOnly(r.effectiveTo)}</div>
+                                    <Badge label={rateTemporal.label} tone={rateTemporal.tone} />
+                                  </td>
                                   <td className={styles.nowrap}>
                                     <Badge label={formatCatalogStatusLabel(r.status)} tone={statusTone(r.status)} />
                                   </td>

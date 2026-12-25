@@ -521,6 +521,27 @@ export function ShipModelsPage({
         setImportError(
           'Mất kết nối hoặc quá thời gian chờ khi tải gói lên. Hệ thống không tự gửi lại để tránh trùng lặp — vui lòng kiểm tra danh sách mô hình hoặc lịch sử phiên bản trước khi thử lại.',
         )
+      } else if (err instanceof CleanCoreApiError && err.status === 413) {
+        setImportError(
+          'Tệp .zip vượt quá giới hạn dung lượng truyền tải của cổng kết nối hiện tại. Hãy tối ưu dung lượng tệp 3D (.glb) hoặc tải trực tiếp qua môi trường hỗ trợ gói lớn.',
+        )
+      } else if (err instanceof CleanCoreApiError && err.status === 409) {
+        setImportError(
+          importModal === 'new-model'
+            ? `Mã mô hình "${importCode.trim().toUpperCase()}" đã tồn tại trong thư viện. Vui lòng dùng mã khác hoặc mở mô hình hiện có để nhập phiên bản mới.`
+            : 'Không thể nhập phiên bản mới do trạng thái mô hình đã thay đổi. Vui lòng tải lại trang và kiểm tra lại.',
+        )
+      } else if (err instanceof CleanCoreApiError && err.status === 400) {
+        setImportError(
+          'Gói .zip không đạt chuẩn xác minh của máy chủ. Vui lòng kiểm tra manifest.json ở thư mục gốc, tệp .glb 2.0 hợp lệ, mã SHA-256 (nếu khai báo) và tên các node boong/khu vực/phòng khớp cảnh 3D.',
+        )
+      } else if (err instanceof CleanCoreApiError && err.status >= 500) {
+        const sizeMb = importFile ? (importFile.size / (1024 * 1024)).toFixed(1) : null
+        setImportError(
+          sizeMb && Number(sizeMb) > 4.5
+            ? `Máy chủ hoặc cổng kết nối không xử lý được tệp ${sizeMb} MB lúc này (cổng triển khai web thường giới hạn gói tải lên lớn hoặc timeout). Hãy thử tệp nhẹ hơn hoặc kiểm tra cấu hình máy chủ tải tệp.`
+            : 'Máy chủ gặp lỗi khi giải nén hoặc lưu gói mô hình 3D. Vui lòng kiểm tra tính toàn vẹn của tệp .zip và thử lại sau ít phút.',
+        )
       } else {
         setImportError(
           err instanceof CleanCoreApiError

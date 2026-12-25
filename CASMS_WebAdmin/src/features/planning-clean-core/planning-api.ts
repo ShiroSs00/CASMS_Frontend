@@ -619,13 +619,13 @@ export type OccupancyScenario = {
   feasible: boolean
   roomAllocationByType: Record<string, number>
   packageAllocation: Record<string, number>
-  projectedRoomRevenueVnd: number
-  projectedGrossPackageVnd: number
-  projectedCommissionVnd: number
-  projectedSupplierPayableVnd: number
-  projectedCompanyRevenueVnd: number
-  totalCostVnd: number
-  projectedProfitVnd: number
+  projectedRoomRevenueVnd: number | null
+  projectedGrossPackageVnd: number | null
+  projectedCommissionVnd: number | null
+  projectedSupplierPayableVnd: number | null
+  projectedCompanyRevenueVnd: number | null
+  totalCostVnd: number | null
+  projectedProfitVnd: number | null
   infeasibilityReason: string | null
 }
 
@@ -646,9 +646,9 @@ export type BreakEvenResult = {
 export type CruiseEconomicsReport = {
   cruiseId: string
   effectiveMaxPassengers: number
-  managementCostVnd: number
-  operationCostVnd: number
-  totalCostVnd: number
+  managementCostVnd: number | null
+  operationCostVnd: number | null
+  totalCostVnd: number | null
   actualRevenueVnd: number | null
   actualCostVnd: number | null
   actualProfitVnd: number | null
@@ -1639,20 +1639,27 @@ function decodeScenario(raw: unknown): OccupancyScenario | null {
   if (typeof occ !== 'number' || !Number.isFinite(occ) || occ < 0 || occ > 100) {
     malformed('INVALID_ECONOMICS_OCCUPANCY')
   }
+  const feasible = strictBoolField(raw, 'feasible')
+  // BE CruiseEconomicsEngine intentionally returns null monetary fields on infeasible scenarios
+  // (e.g. PASSENGERS_BELOW_MIN_OCCUPANCY, COST_INCOMPLETE); feasible scenarios remain strictly fail-closed.
+  const moneyField = (field: string, code: string, allowNegative = false) =>
+    feasible
+      ? reqEconInt(raw, field, code, allowNegative)
+      : optEconInt(raw, field, code, allowNegative)
   return {
     label: str(raw, 'label'),
     occupancyPercent: occ,
     passengers: reqEconInt(raw, 'passengers', 'INVALID_ECONOMICS_PASSENGERS'),
-    feasible: strictBoolField(raw, 'feasible'),
+    feasible,
     roomAllocationByType: reqEconMap(raw.roomAllocationByType, 'INVALID_ECONOMICS_ROOM_ALLOC'),
     packageAllocation: reqEconMap(raw.packageAllocation, 'INVALID_ECONOMICS_PKG_ALLOC'),
-    projectedRoomRevenueVnd: reqEconInt(raw, 'projectedRoomRevenueVnd', 'INVALID_ECONOMICS_ROOM_REV'),
-    projectedGrossPackageVnd: reqEconInt(raw, 'projectedGrossPackageVnd', 'INVALID_ECONOMICS_PKG_REV'),
-    projectedCommissionVnd: reqEconInt(raw, 'projectedCommissionVnd', 'INVALID_ECONOMICS_COMMISSION'),
-    projectedSupplierPayableVnd: reqEconInt(raw, 'projectedSupplierPayableVnd', 'INVALID_ECONOMICS_SUPPLIER_PAYABLE'),
-    projectedCompanyRevenueVnd: reqEconInt(raw, 'projectedCompanyRevenueVnd', 'INVALID_ECONOMICS_COMPANY_REV'),
-    totalCostVnd: reqEconInt(raw, 'totalCostVnd', 'INVALID_ECONOMICS_TOTAL_COST'),
-    projectedProfitVnd: reqEconInt(raw, 'projectedProfitVnd', 'INVALID_ECONOMICS_PROFIT', true),
+    projectedRoomRevenueVnd: moneyField('projectedRoomRevenueVnd', 'INVALID_ECONOMICS_ROOM_REV'),
+    projectedGrossPackageVnd: moneyField('projectedGrossPackageVnd', 'INVALID_ECONOMICS_PKG_REV'),
+    projectedCommissionVnd: moneyField('projectedCommissionVnd', 'INVALID_ECONOMICS_COMMISSION'),
+    projectedSupplierPayableVnd: moneyField('projectedSupplierPayableVnd', 'INVALID_ECONOMICS_SUPPLIER_PAYABLE'),
+    projectedCompanyRevenueVnd: moneyField('projectedCompanyRevenueVnd', 'INVALID_ECONOMICS_COMPANY_REV'),
+    totalCostVnd: moneyField('totalCostVnd', 'INVALID_ECONOMICS_TOTAL_COST'),
+    projectedProfitVnd: moneyField('projectedProfitVnd', 'INVALID_ECONOMICS_PROFIT', true),
     infeasibilityReason: optStr(raw, 'infeasibilityReason'),
   }
 }
@@ -1682,12 +1689,24 @@ export function decodeEconomicsReport(raw: unknown): CruiseEconomicsReport {
   if (raw.occupancyScenarios !== undefined && raw.occupancyScenarios !== null && !Array.isArray(raw.occupancyScenarios)) {
     malformed('INVALID_ECONOMICS_SCENARIOS')
   }
+  const blockers = Array.isArray(raw.blockers) ? raw.blockers.filter((x): x is string => typeof x === 'string') : []
+  const mgmtMissing = blockers.includes('MANAGEMENT_COST_MISSING')
+  const opsMissing = blockers.includes('OPERATION_COST_MISSING')
+  const managementCostVnd = mgmtMissing
+    ? optEconInt(raw, 'managementCostVnd', 'INVALID_ECONOMICS_MGMT_COST')
+    : reqEconInt(raw, 'managementCostVnd', 'INVALID_ECONOMICS_MGMT_COST')
+  const operationCostVnd = opsMissing
+    ? optEconInt(raw, 'operationCostVnd', 'INVALID_ECONOMICS_OPS_COST')
+    : reqEconInt(raw, 'operationCostVnd', 'INVALID_ECONOMICS_OPS_COST')
+  const totalCostVnd = managementCostVnd === null || operationCostVnd === null
+    ? optEconInt(raw, 'totalCostVnd', 'INVALID_ECONOMICS_TOTAL_COST')
+    : reqEconInt(raw, 'totalCostVnd', 'INVALID_ECONOMICS_TOTAL_COST')
   return {
     cruiseId,
     effectiveMaxPassengers: reqEconInt(raw, 'effectiveMaxPassengers', 'INVALID_ECONOMICS_MAX_PAX'),
-    managementCostVnd: reqEconInt(raw, 'managementCostVnd', 'INVALID_ECONOMICS_MGMT_COST'),
-    operationCostVnd: reqEconInt(raw, 'operationCostVnd', 'INVALID_ECONOMICS_OPS_COST'),
-    totalCostVnd: reqEconInt(raw, 'totalCostVnd', 'INVALID_ECONOMICS_TOTAL_COST'),
+    managementCostVnd,
+    operationCostVnd,
+    totalCostVnd,
     actualRevenueVnd: optEconInt(raw, 'actualRevenueVnd', 'INVALID_ECONOMICS_ACTUAL_REV'),
     actualCostVnd: optEconInt(raw, 'actualCostVnd', 'INVALID_ECONOMICS_ACTUAL_COST'),
     actualProfitVnd: optEconInt(raw, 'actualProfitVnd', 'INVALID_ECONOMICS_ACTUAL_PROFIT', true),
@@ -1697,7 +1716,7 @@ export function decodeEconomicsReport(raw: unknown): CruiseEconomicsReport {
       : [],
     statedMixBreakEven: decodeBreakEven(raw.statedMixBreakEven),
     optimisticBreakEven: decodeBreakEven(raw.optimisticBreakEven),
-    blockers: Array.isArray(raw.blockers) ? raw.blockers.filter((x): x is string => typeof x === 'string') : [],
+    blockers,
   }
 }
 

@@ -82,7 +82,7 @@ export function AssignmentCandidatePicker({
         setError(
           err instanceof CleanCoreApiError
             ? err.message
-            : 'Không thể tải danh sách ứng viên phân công.',
+            : 'Không thể tải danh sách nhân viên phân công.',
         )
         setSettledKey(requestKey)
         onSelectionInvalidated?.()
@@ -92,7 +92,7 @@ export function AssignmentCandidatePicker({
 
   if (!activeRole) {
     return (
-      <Notice tone="error" title="Không có quyền tra cứu ứng viên">
+      <Notice tone="error" title="Không có quyền tra cứu nhân viên">
         Vai trò hiện tại không có quyền tra cứu danh sách nhân sự phân công.
       </Notice>
     )
@@ -133,7 +133,7 @@ export function AssignmentCandidatePicker({
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
       <ListFilters
-        label="Bộ lọc ứng viên phân công"
+        label="Bộ lọc nhân viên phân công"
         onSubmit={handleSubmit}
         actions={
           <>
@@ -184,7 +184,7 @@ export function AssignmentCandidatePicker({
           <input
             id="cc-candidate-search"
             type="search"
-            placeholder="Nhập tên đăng nhập ứng viên…"
+            placeholder="Nhập tên đăng nhập nhân viên…"
             value={draftQuery}
             onChange={e => setDraftQuery(e.target.value)}
           />
@@ -192,7 +192,7 @@ export function AssignmentCandidatePicker({
       </ListFilters>
 
       {error && (
-        <Notice tone="error" title="Không thể tải danh sách ứng viên">
+        <Notice tone="error" title="Không thể tải danh sách nhân viên">
           <p style={{ margin: '0 0 8px' }}>{error}</p>
           <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setReloadTick(t => t + 1)}>
             Thử lại
@@ -200,14 +200,14 @@ export function AssignmentCandidatePicker({
         </Notice>
       )}
 
-      {loading && !data && <Loading label="Đang tải danh sách ứng viên…" />}
+      {loading && !data && <Loading label="Đang tải danh sách nhân viên…" />}
 
       {!loading && !error && data && data.items.length === 0 && (
         <Empty
           title={
             appliedQuery
-              ? 'Không tìm thấy ứng viên phù hợp từ khóa'
-              : 'Chưa có ứng viên phù hợp vai trò này'
+              ? 'Không tìm thấy nhân viên phù hợp từ khóa'
+              : 'Chưa có nhân viên phù hợp vai trò này'
           }
         >
           {appliedQuery && (
@@ -223,7 +223,7 @@ export function AssignmentCandidatePicker({
       {!error && data && data.items.length > 0 && (
         <>
           <DataTable
-            label="Danh sách ứng viên phân công"
+            label="Danh sách nhân viên phân công"
             headers={onSelect ? ['Tên đăng nhập', 'Vai trò', 'Trạng thái vai trò', ''] : ['Tên đăng nhập', 'Vai trò', 'Trạng thái vai trò']}
           >
             {data.items.map(candidate => {
@@ -251,7 +251,7 @@ export function AssignmentCandidatePicker({
                         disabled={!selectable}
                         onClick={() => handleSelectCandidate(candidate)}
                       >
-                        {isSelected ? '✓ Đã chọn' : 'Chọn ứng viên'}
+                        {isSelected ? '✓ Đã chọn' : 'Chọn nhân viên'}
                       </Button>
                     </td>
                   )}
@@ -261,7 +261,7 @@ export function AssignmentCandidatePicker({
           </DataTable>
 
           <ListFooter
-            summary={`Hiển thị ${data.items.length} / ${total} ứng viên${loading ? ' (đang cập nhật…)' : ''}`}
+            summary={`Hiển thị ${data.items.length} / ${total} nhân viên${loading ? ' (đang cập nhật…)' : ''}`}
           >
             <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <Button

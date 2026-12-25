@@ -1121,12 +1121,20 @@ export function ShipsWorkspacePage({
       nextErrors.name = 'Vui lòng nhập tên tàu.'
       firstInvalidId ??= 'ship-name'
     }
-    if (!shipRegNo.trim()) {
+    const trimmedRegNo = shipRegNo.trim()
+    if (!trimmedRegNo) {
       nextErrors.regNo = 'Vui lòng nhập số đăng ký tàu.'
       firstInvalidId ??= 'ship-reg'
+    } else if (!/^[A-Za-z0-9][A-Za-z0-9\-/\s]{1,59}$/.test(trimmedRegNo)) {
+      nextErrors.regNo = 'Số đăng ký tàu gồm 2–60 ký tự (chữ, số, dấu gạch ngang hoặc gạch chéo; ví dụ: QN-8688 hoặc IMO 9123456).'
+      firstInvalidId ??= 'ship-reg'
     }
-    if (!shipRegCountry.trim()) {
+    const trimmedRegCountry = shipRegCountry.trim()
+    if (!trimmedRegCountry) {
       nextErrors.regCountry = 'Vui lòng nhập quốc gia đăng ký.'
+      firstInvalidId ??= 'ship-country'
+    } else if (!/^[A-Za-z]{2}$/.test(trimmedRegCountry)) {
+      nextErrors.regCountry = 'Nhập mã quốc gia ISO gồm 2 chữ cái (ví dụ: VN, SG).'
       firstInvalidId ??= 'ship-country'
     }
 
@@ -1862,7 +1870,7 @@ export function ShipsWorkspacePage({
                               })
                             }}
                           >
-                            Mở tàu
+                            Xem chi tiết
                           </Button>
                         </div>
                       </td>
@@ -3337,10 +3345,17 @@ export function ShipsWorkspacePage({
               </div>
               <div className={styles.formGrid}>
                 <div data-field-group>
-                  <Field htmlFor="ship-reg" label="Số đăng ký tàu *" error={createFieldErrors.regNo}>
+                  <Field
+                    htmlFor="ship-reg"
+                    label="Số đăng ký tàu *"
+                    hint="Định dạng tham khảo: 2–60 ký tự chữ/số/dấu gạch ngang (ví dụ: QN-8688, SG-2045 hoặc IMO 9123456)."
+                    error={createFieldErrors.regNo}
+                  >
                     <input
                       id="ship-reg"
                       type="text"
+                      maxLength={60}
+                      placeholder="Ví dụ: QN-8688 hoặc IMO 9123456"
                       value={shipRegNo}
                       onChange={e => {
                         setShipRegNo(e.target.value)
@@ -3351,17 +3366,32 @@ export function ShipsWorkspacePage({
                   </Field>
                 </div>
                 <div data-field-group>
-                  <Field htmlFor="ship-country" label="Quốc gia đăng ký *" error={createFieldErrors.regCountry}>
+                  <Field
+                    htmlFor="ship-country"
+                    label="Quốc gia đăng ký *"
+                    hint="Mã quốc gia ISO 2 ký tự (ví dụ: VN)."
+                    error={createFieldErrors.regCountry}
+                  >
                     <input
                       id="ship-country"
                       type="text"
+                      maxLength={2}
+                      list="cc-ship-reg-countries"
+                      placeholder="VN"
                       value={shipRegCountry}
                       onChange={e => {
-                        setShipRegCountry(e.target.value)
+                        setShipRegCountry(e.target.value.toUpperCase())
                         if (createFieldErrors.regCountry) setCreateFieldErrors(prev => ({ ...prev, regCountry: undefined }))
                       }}
                       disabled={mutating}
                     />
+                    <datalist id="cc-ship-reg-countries">
+                      <option value="VN">Việt Nam</option>
+                      <option value="SG">Singapore</option>
+                      <option value="PA">Panama</option>
+                      <option value="BS">Bahamas</option>
+                      <option value="MH">Marshall Islands</option>
+                    </datalist>
                   </Field>
                 </div>
               </div>

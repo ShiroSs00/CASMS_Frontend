@@ -160,6 +160,7 @@ export function mapCleanCoreHttpMessage(status: number, context: CleanCoreErrorC
   if (status === 403) return 'Bạn không có quyền truy cập hoặc thực hiện thao tác trên tài nguyên này.'
   if (status === 404) return 'Không tìm thấy tài nguyên yêu cầu hoặc tài nguyên không khả dụng.'
   if (status === 409) return 'Xung đột dữ liệu hoặc phiên bản đã thay đổi. Vui lòng tải lại dữ liệu mới nhất trước khi thử lại.'
+  if (status === 413) return 'Tệp tải lên vượt quá giới hạn dung lượng cho phép của máy chủ hoặc cổng kết nối.'
   if (status === 428) return 'Thiếu thông tin phiên bản đồng bộ của hồ sơ. Vui lòng tải lại dữ liệu mới nhất trước khi thực hiện lại.'
   if (status === 422) {
     return code
