@@ -144,6 +144,8 @@ export function mapCleanCoreHttpMessage(
         return 'Không thể kích hoạt lại tài khoản Đối tác cung ứng khi đơn vị cung ứng liên kết không ở trạng thái hoạt động.'
       case 'PASSENGER_ROLE_IMMUTABLE':
         return 'Vai trò Hành khách là cố định và không thể chuyển đổi qua lại với vai trò nội bộ hoặc đối tác cung ứng.'
+      case 'INVALID_EMAIL':
+        return 'Địa chỉ email không đúng định dạng hợp lệ (ví dụ: ten@ocevie.vn).'
       // BE-H03: Ship Model 3D Bundle Import
       case 'ZIP_EMPTY_OR_TOO_LARGE':
         return 'Tệp nén .zip đang rỗng hoặc vượt quá giới hạn giải nén 64 MiB.'
