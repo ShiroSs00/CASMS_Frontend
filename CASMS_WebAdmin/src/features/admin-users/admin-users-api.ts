@@ -29,6 +29,8 @@ export const ADMIN_USER_STATUS_LABELS: Readonly<Record<AdminUserStatus, string>>
   DISABLED: 'Đã vô hiệu hóa',
 }
 
+export type AdminEmailDeliveryStatus = 'SENT' | 'SKIPPED' | 'FAILED'
+
 export type AdminUserSummary = {
   id: string
   username: string
@@ -38,6 +40,7 @@ export type AdminUserSummary = {
   supplierStatus: string | null
   activeShipAssignmentCount: number
   activeCruiseAssignmentCount: number
+  email: string | null
 }
 
 export type AdminUserPage = {
@@ -51,6 +54,8 @@ export type AdminUserInvitation = {
   userId: string
   token: string
   expiresAt: string
+  emailDeliveryStatus: AdminEmailDeliveryStatus | null
+  recipientEmailMasked: string | null
 }
 
 export type AdminUserStatusView = {
@@ -81,6 +86,8 @@ export type ListAdminUsersParams = {
 
 const STRICT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const USERNAME_REGEX = /^[A-Za-z0-9][A-Za-z0-9_.@-]{2,99}$/
+const ADMIN_EMAIL_REGEX = /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/
+const VALID_EMAIL_DELIVERY_STATUSES = new Set<AdminEmailDeliveryStatus>(['SENT', 'SKIPPED', 'FAILED'])
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -168,6 +175,7 @@ export function decodeAdminUserSummary(raw: unknown): AdminUserSummary {
     raw.activeCruiseAssignmentCount,
     'INVALID_ACTIVE_CRUISE_COUNT',
   )
+  const email = typeof raw.email === 'string' && raw.email.trim() ? raw.email.trim() : null
   return {
     id,
     username: raw.username.trim(),
@@ -177,6 +185,7 @@ export function decodeAdminUserSummary(raw: unknown): AdminUserSummary {
     supplierStatus,
     activeShipAssignmentCount,
     activeCruiseAssignmentCount,
+    email,
   }
 }
 
@@ -226,10 +235,19 @@ export function decodeAdminUserInvitation(raw: unknown): AdminUserInvitation {
       code: 'INVALID_INVITATION_EXPIRES_AT',
     })
   }
+  const rawDelivery = typeof raw.emailDeliveryStatus === 'string' ? raw.emailDeliveryStatus.trim().toUpperCase() : ''
+  const emailDeliveryStatus = VALID_EMAIL_DELIVERY_STATUSES.has(rawDelivery as AdminEmailDeliveryStatus)
+    ? (rawDelivery as AdminEmailDeliveryStatus)
+    : null
+  const recipientEmailMasked = typeof raw.recipientEmailMasked === 'string' && raw.recipientEmailMasked.trim()
+    ? raw.recipientEmailMasked.trim()
+    : null
   return {
     userId,
     token: raw.token.trim(),
     expiresAt: raw.expiresAt.trim(),
+    emailDeliveryStatus,
+    recipientEmailMasked,
   }
 }
 
@@ -286,12 +304,22 @@ export function decodeAdminUserRoleChangeResult(raw: unknown): AdminUserRoleChan
   }
 }
 
+export function validateOptionalAdminEmail(raw?: string | null): string | undefined {
+  if (!raw || !raw.trim()) return undefined
+  const normalized = raw.trim().toLowerCase()
+  if (normalized.length > 255 || !ADMIN_EMAIL_REGEX.test(normalized)) {
+    return 'Địa chỉ email không đúng định dạng hợp lệ (ví dụ: ten@ocevie.vn).'
+  }
+  return undefined
+}
+
 export function validateInviteAccountInput(params: {
   username: string
   role: CleanCoreHumanRole | ''
   supplierId: string
-}): { username?: string; role?: string; supplierId?: string } {
-  const errors: { username?: string; role?: string; supplierId?: string } = {}
+  email?: string
+}): { username?: string; role?: string; supplierId?: string; email?: string } {
+  const errors: { username?: string; role?: string; supplierId?: string; email?: string } = {}
   const trimmedUsername = params.username.trim()
   if (!trimmedUsername) {
     errors.username = 'Vui lòng nhập tên đăng nhập.'
@@ -300,6 +328,10 @@ export function validateInviteAccountInput(params: {
   }
   if (!params.role) {
     errors.role = 'Vui lòng chọn vai trò cho tài khoản.'
+  }
+  const emailError = validateOptionalAdminEmail(params.email)
+  if (emailError) {
+    errors.email = emailError
   }
   const trimmedSupplierId = params.supplierId.trim()
   if (params.role === 'SUPPLIER') {
@@ -364,19 +396,25 @@ export async function inviteAdminUser(params: {
   username: string
   role: CleanCoreHumanRole
   supplierId: string | null
+  email?: string | null
   signal?: AbortSignal
   fetchImpl?: typeof fetch
 }): Promise<AdminUserInvitation> {
+  const normalizedEmail = params.email?.trim() ? params.email.trim().toLowerCase() : null
+  const body: Record<string, string | null> = {
+    username: params.username.trim(),
+    role: params.role,
+    supplierId: params.role === 'SUPPLIER' ? params.supplierId?.trim() || null : null,
+  }
+  if (normalizedEmail) {
+    body.email = normalizedEmail
+  }
   return cleanCoreRequest({
     method: 'POST',
     path: '/admin/users',
     auth: 'required',
     context: 'admin-users',
-    body: {
-      username: params.username.trim(),
-      role: params.role,
-      supplierId: params.role === 'SUPPLIER' ? params.supplierId?.trim() || null : null,
-    },
+    body,
     signal: params.signal,
     decode: raw => decodeAdminUserInvitation(raw),
     fetchImpl: params.fetchImpl,
@@ -385,14 +423,17 @@ export async function inviteAdminUser(params: {
 
 export async function resetAdminUserActivation(params: {
   userId: string
+  email?: string | null
   signal?: AbortSignal
   fetchImpl?: typeof fetch
 }): Promise<AdminUserInvitation> {
+  const normalizedEmail = params.email?.trim() ? params.email.trim().toLowerCase() : null
   return cleanCoreRequest({
     method: 'POST',
     path: `/admin/users/${params.userId}/reset`,
     auth: 'required',
     context: 'admin-users',
+    ...(normalizedEmail ? { body: { email: normalizedEmail } } : {}),
     signal: params.signal,
     decode: raw => decodeAdminUserInvitation(raw),
     fetchImpl: params.fetchImpl,

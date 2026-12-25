@@ -37,6 +37,7 @@ import {
   resetAdminUserActivation,
   validateChangeRoleInput,
   validateInviteAccountInput,
+  validateOptionalAdminEmail,
   type AdminUserInvitation,
   type AdminUserPage,
   type AdminUserSort,
@@ -156,12 +157,29 @@ function OneTimeInvitationView({
     }
   }
 
+  const deliveryStatus = invitation.emailDeliveryStatus
+  const maskedRecipient = invitation.recipientEmailMasked
+
   return (
     <div className={styles.formStack}>
-      <Notice tone="success" title={title}>
-        Tài khoản <strong>{username}</strong> đã được cấp mã kích hoạt mới. Hệ thống không tự động gửi
-        email; hãy sao chép mã hoặc liên kết dưới đây và gửi qua kênh nội bộ an toàn.
-      </Notice>
+      {deliveryStatus === 'SENT' ? (
+        <Notice tone="success" title={title}>
+          Tài khoản <strong>{username}</strong> đã được cấp mã kích hoạt mới và hệ thống đã gửi liên kết
+          kích hoạt tới email <strong>{maskedRecipient ?? 'đã đăng ký'}</strong>. Bạn vẫn có thể sao chép
+          mã hoặc liên kết dự phòng bên dưới nếu cần.
+        </Notice>
+      ) : deliveryStatus === 'FAILED' ? (
+        <Notice tone="warning" title="Đã cấp mã nhưng chưa gửi được email">
+          Tài khoản <strong>{username}</strong> đã được cấp mã kích hoạt mới, nhưng hệ thống chưa gửi được
+          email tới <strong>{maskedRecipient ?? 'địa chỉ đã nhập'}</strong>. Hãy sao chép mã hoặc liên kết
+          dưới đây và gửi qua kênh nội bộ an toàn.
+        </Notice>
+      ) : (
+        <Notice tone="success" title={title}>
+          Tài khoản <strong>{username}</strong> đã được cấp mã kích hoạt mới (chưa gửi email tự động). Hãy
+          sao chép mã hoặc liên kết dưới đây và gửi qua kênh nội bộ an toàn.
+        </Notice>
+      )}
 
       <div className={styles.tokenBox}>
         <strong>Mã kích hoạt (hiển thị một lần)</strong>
@@ -180,8 +198,8 @@ function OneTimeInvitationView({
       </div>
 
       <Notice tone="warning" title="Lưu ý bảo mật">
-        Sau khi đóng hộp thoại này, mã kích hoạt sẽ không thể xem lại. Nếu người dùng làm mất mã sau khi đã
-        kích hoạt, bạn có thể dùng thao tác Cấp lại mã kích hoạt.
+        Sau khi đóng hộp thoại này, mã kích hoạt sẽ không thể xem lại. Nếu người dùng làm mất mã hoặc mã
+        hết hạn sau 60 phút, bạn có thể dùng thao tác Cấp lại mã kích hoạt.
       </Notice>
     </div>
   )
@@ -226,12 +244,15 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
 
   // Invite form state
   const [inviteUsername, setInviteUsername] = useState('')
+  const [inviteEmail, setInviteEmail] = useState('')
   const [inviteRole, setInviteRole] = useState<CleanCoreHumanRole | ''>('OPERATIONS_MANAGER')
   const [inviteSupplierId, setInviteSupplierId] = useState('')
-  const [inviteFieldErrors, setInviteFieldErrors] = useState<{ username?: string; role?: string; supplierId?: string }>({})
+  const [inviteFieldErrors, setInviteFieldErrors] = useState<{ username?: string; email?: string; role?: string; supplierId?: string }>({})
   const [createdInvitation, setCreatedInvitation] = useState<{ username: string; invitation: AdminUserInvitation } | null>(null)
 
-  // Reset result state
+  // Reset form & result state
+  const [resetEmail, setResetEmail] = useState('')
+  const [resetEmailError, setResetEmailError] = useState<string | undefined>(undefined)
   const [resetInvitation, setResetInvitation] = useState<AdminUserInvitation | null>(null)
 
   // Change role form state
@@ -279,11 +300,13 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
     setCreatedInvitation(null)
     setResetInvitation(null)
     setInviteFieldErrors({})
+    setResetEmailError(undefined)
     setRoleFieldErrors({})
   }
 
   function openInviteModal() {
     setInviteUsername('')
+    setInviteEmail('')
     setInviteRole('OPERATIONS_MANAGER')
     setInviteSupplierId('')
     setInviteFieldErrors({})
@@ -293,6 +316,9 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
   }
 
   function openResetModal(user: AdminUserSummary) {
+    if (user.status === 'DISABLED') return
+    setResetEmail(user.email ?? '')
+    setResetEmailError(undefined)
     setResetInvitation(null)
     setModalError(null)
     setModal({ kind: 'reset', user })
@@ -355,17 +381,19 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
     if (mutating) return
     const errors = validateInviteAccountInput({
       username: inviteUsername,
+      email: inviteEmail,
       role: inviteRole,
       supplierId: inviteSupplierId,
     })
     setInviteFieldErrors(errors)
     setModalError(null)
-    if (errors.username || errors.role || errors.supplierId || !inviteRole) return
+    if (errors.username || errors.email || errors.role || errors.supplierId || !inviteRole) return
 
     setMutating(true)
     try {
       const invitation = await inviteAdminUser({
         username: inviteUsername,
+        email: inviteEmail.trim() || null,
         role: inviteRole,
         supplierId: inviteRole === 'SUPPLIER' ? inviteSupplierId : null,
       })
@@ -373,39 +401,63 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
       setFeedback({
         tone: 'success',
         title: 'Đã mời tài khoản mới',
-        message: `Tài khoản ${inviteUsername.trim()} đã được tạo ở trạng thái Chờ kích hoạt.`,
+        message:
+          invitation.emailDeliveryStatus === 'SENT'
+            ? `Tài khoản ${inviteUsername.trim()} đã được tạo và đã gửi liên kết kích hoạt tới email ${invitation.recipientEmailMasked ?? 'đã đăng ký'}.`
+            : `Tài khoản ${inviteUsername.trim()} đã được tạo ở trạng thái Chờ kích hoạt.`,
       })
       setReloadTick(t => t + 1)
     } catch (err) {
-      setModalError(
+      const apiErr =
         err instanceof CleanCoreApiError
           ? err
-          : new CleanCoreApiError({ message: 'Không thể mời tài khoản mới.', status: 500, kind: 'network' }),
-      )
+          : new CleanCoreApiError({ message: 'Không thể mời tài khoản mới.', status: 500, kind: 'network' })
+      setModalError(apiErr)
+      if (apiErr.code === 'INVALID_EMAIL' || apiErr.field === 'email') {
+        setInviteFieldErrors(prev => ({ ...prev, email: apiErr.message }))
+        requestAnimationFrame(() => document.getElementById('invite-email')?.focus())
+      }
     } finally {
       setMutating(false)
     }
   }
 
-  async function handleResetConfirm(user: AdminUserSummary) {
+  async function handleResetConfirm(event: FormEvent, user: AdminUserSummary) {
+    event.preventDefault()
     if (mutating) return
-    setMutating(true)
+    const emailErr = validateOptionalAdminEmail(resetEmail)
+    setResetEmailError(emailErr)
     setModalError(null)
+    if (emailErr) {
+      requestAnimationFrame(() => document.getElementById('reset-email')?.focus())
+      return
+    }
+    setMutating(true)
     try {
-      const invitation = await resetAdminUserActivation({ userId: user.id })
+      const invitation = await resetAdminUserActivation({
+        userId: user.id,
+        email: resetEmail.trim() || null,
+      })
       setResetInvitation(invitation)
       setFeedback({
         tone: 'success',
         title: 'Đã cấp lại mã kích hoạt',
-        message: `Mã kích hoạt mới đã được tạo cho tài khoản ${user.username}.`,
+        message:
+          invitation.emailDeliveryStatus === 'SENT'
+            ? `Mã kích hoạt mới đã được tạo cho tài khoản ${user.username} và gửi tới email ${invitation.recipientEmailMasked ?? 'đã đăng ký'}.`
+            : `Mã kích hoạt mới đã được tạo cho tài khoản ${user.username}.`,
       })
       setReloadTick(t => t + 1)
     } catch (err) {
-      setModalError(
+      const apiErr =
         err instanceof CleanCoreApiError
           ? err
-          : new CleanCoreApiError({ message: 'Không thể cấp lại mã kích hoạt.', status: 500, kind: 'network' }),
-      )
+          : new CleanCoreApiError({ message: 'Không thể cấp lại mã kích hoạt.', status: 500, kind: 'network' })
+      setModalError(apiErr)
+      if (apiErr.code === 'INVALID_EMAIL' || apiErr.field === 'email') {
+        setResetEmailError(apiErr.message)
+        requestAnimationFrame(() => document.getElementById('reset-email')?.focus())
+      }
     } finally {
       setMutating(false)
     }
@@ -501,7 +553,7 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
       {
         id: 'reset',
         label: 'Cấp lại mã kích hoạt',
-        disabled: user.status !== 'ACTIVE',
+        disabled: user.status === 'DISABLED',
         onSelect: () => openResetModal(user),
       },
       {
@@ -694,6 +746,7 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
                 const supplierMeta = user.supplierId
                   ? `Đơn vị cung ứng: ${user.supplierId.slice(0, 8)}…${user.supplierStatus ? ` (${blockerStatusLabel(user.supplierStatus)})` : ''}`
                   : null
+                const accountMeta = [user.email, supplierMeta].filter(Boolean).join(' · ') || null
                 return (
                   <tr key={user.id}>
                     <td className={styles.accountCell}>
@@ -708,7 +761,7 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
                             )}
                           </>
                         }
-                        meta={supplierMeta}
+                        meta={accountMeta}
                       />
                     </td>
                     <td className={styles.roleCell}>{CLEAN_CORE_ROLE_LABELS[user.role]}</td>
@@ -842,6 +895,26 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
                 />
               </Field>
 
+              <Field
+                htmlFor="invite-email"
+                label="Email nhận mã kích hoạt (không bắt buộc)"
+                hint="Hệ thống sẽ tự gửi liên kết kích hoạt tới email này. Nếu để trống và tên đăng nhập là email, hệ thống sẽ gửi tới địa chỉ đó."
+                error={inviteFieldErrors.email}
+              >
+                <input
+                  id="invite-email"
+                  type="email"
+                  autoComplete="off"
+                  placeholder="ví dụ: minh.nguyen@ocevie.vn"
+                  value={inviteEmail}
+                  onChange={e => {
+                    setInviteEmail(e.target.value)
+                    if (inviteFieldErrors.email) setInviteFieldErrors(prev => ({ ...prev, email: undefined }))
+                  }}
+                  disabled={mutating}
+                />
+              </Field>
+
               <Field htmlFor="invite-role" label="Vai trò *" error={inviteFieldErrors.role}>
                 <select
                   id="invite-role"
@@ -887,7 +960,7 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
       {modal?.kind === 'reset' && (
         <Modal
           title="Cấp lại mã kích hoạt"
-          description={`Tài khoản: ${modal.user.username}`}
+          description={`Tài khoản: ${modal.user.username} — Trạng thái: ${ADMIN_USER_STATUS_LABELS[modal.user.status]}`}
           onClose={closeModal}
           busy={mutating}
           protectChanges={false}
@@ -904,11 +977,11 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
                   Hủy
                 </Button>
                 <Button
-                  type="button"
+                  type="submit"
+                  form="cc-reset-activation-form"
                   tone="primary"
                   autoWidth
                   busy={mutating}
-                  onClick={() => handleResetConfirm(modal.user)}
                 >
                   {mutating ? 'Đang cấp mã…' : 'Xác nhận cấp lại mã'}
                 </Button>
@@ -923,17 +996,46 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
               invitation={resetInvitation}
             />
           ) : (
-            <div className={styles.formStack}>
+            <form
+              id="cc-reset-activation-form"
+              className={styles.formStack}
+              onSubmit={event => handleResetConfirm(event, modal.user)}
+              noValidate
+            >
               {modalError && (
                 <Notice tone="error" title="Không thể cấp lại mã kích hoạt">
                   {modalError.message}
                 </Notice>
               )}
               <Notice tone="info" title="Xác nhận cấp lại thông tin kích hoạt">
-                Hệ thống sẽ tạo mã kích hoạt mới có hiệu lực trong 60 phút cho tài khoản đang hoạt động{' '}
-                <strong>{modal.user.username}</strong> và thay thế mã kích hoạt cũ (nếu có).
+                Hệ thống sẽ tạo mã kích hoạt mới có hiệu lực trong 60 phút cho tài khoản{' '}
+                <strong>{modal.user.username}</strong> ({ADMIN_USER_STATUS_LABELS[modal.user.status]}) và
+                vô hiệu hóa mã kích hoạt cũ (nếu có).
               </Notice>
-            </div>
+              <Field
+                htmlFor="reset-email"
+                label="Email nhận mã kích hoạt (không bắt buộc)"
+                hint={
+                  modal.user.email
+                    ? 'Hệ thống sẽ gửi liên kết kích hoạt tới email này (bạn có thể chỉnh sửa nếu cần cập nhật email liên hệ).'
+                    : 'Nhập email nếu muốn hệ thống gửi tự động liên kết kích hoạt qua Gmail, hoặc để trống để chỉ lấy mã sao chép thủ công.'
+                }
+                error={resetEmailError}
+              >
+                <input
+                  id="reset-email"
+                  type="email"
+                  autoComplete="off"
+                  placeholder="ví dụ: minh.nguyen@ocevie.vn"
+                  value={resetEmail}
+                  onChange={e => {
+                    setResetEmail(e.target.value)
+                    if (resetEmailError) setResetEmailError(undefined)
+                  }}
+                  disabled={mutating}
+                />
+              </Field>
+            </form>
           )}
         </Modal>
       )}
