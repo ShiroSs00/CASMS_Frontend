@@ -3,8 +3,9 @@ import { ActivityIndicator, Pressable, StyleSheet, Text, View } from 'react-nati
 import Animated, { cancelAnimation, Easing, useAnimatedStyle, useSharedValue, withTiming } from 'react-native-reanimated';
 
 import { motion } from '@/constants/motion';
-import { appEntryTokens as entry, brand, controls } from '@/constants/ocevie';
-import { passengerLightColors as colors } from '@/constants/passenger-light-theme';
+import { controls } from '@/constants/ocevie';
+import { useThemeTokens } from '@/design-system';
+import { hapticRecognition } from '@/lib/haptics';
 
 import { MaterialIcon, type MaterialIconName } from './MaterialIcon';
 import { useMotionPreference } from './useMotionPreference';
@@ -30,6 +31,7 @@ export function PassengerButton({
   loading?: boolean;
   compact?: boolean;
 }) {
+  const { colors } = useThemeTokens();
   const scale = useSharedValue(1);
   const reduceMotion = useMotionPreference();
   const blocked = disabled || loading;
@@ -54,23 +56,21 @@ export function PassengerButton({
 
   const textColor = blocked
     ? loading && variant === 'filled'
-      ? entry.button.primaryText
-      : entry.disabled.text
+      ? colors.primaryActionText
+      : colors.textTertiary
     : variant === 'danger'
-      ? colors.error
+      ? colors.status.error.fg
       : variant === 'text' || variant === 'secondary'
-        ? colors.secondary
+        ? colors.accent
         : variant === 'premium'
-          ? colors.onTertiaryContainer
-          : colors.onPrimary;
+          ? '#061523'
+          : colors.primaryActionText;
 
   const rippleColor = variant === 'danger'
-    ? colors.errorContainer
+    ? colors.status.error.bg
     : variant === 'text' || variant === 'secondary'
-      ? entry.button.textRipple
-      : variant === 'premium'
-        ? entry.button.premiumRipple
-        : entry.button.primaryRipple;
+      ? colors.accentSoft
+      : 'rgba(255,255,255,0.18)';
 
   const displayLabel = loading ? (loadingLabel ?? 'Đang xử lý…') : label;
 
@@ -81,7 +81,12 @@ export function PassengerButton({
         accessibilityLabel={loading ? `${accessibilityLabel ?? label}, đang xử lý` : (accessibilityLabel ?? label)}
         accessibilityState={{ disabled: blocked, busy: loading }}
         disabled={blocked}
-        onPress={onPress}
+        onPress={() => {
+          if (variant === 'filled' || variant === 'premium' || variant === 'danger') {
+            hapticRecognition();
+          }
+          onPress();
+        }}
         onPressIn={() => {
           if (!shouldScale) return;
           scale.set(withTiming(motion.pressScale, { duration: motion.pressIn, easing: Easing.bezier(...motion.easeOut) }));
@@ -93,15 +98,19 @@ export function PassengerButton({
         android_ripple={{ color: rippleColor }}
         style={({ pressed }) => [
           styles.base,
-          variant === 'text' ? styles.text : styles.filled,
-          variant === 'secondary' && styles.secondary,
-          variant === 'premium' && styles.premium,
-          variant === 'danger' && styles.danger,
+          variant === 'text'
+            ? styles.text
+            : [styles.filled, { backgroundColor: colors.primaryAction }],
+          variant === 'secondary' && { backgroundColor: colors.surface, borderWidth: 1.5, borderColor: colors.accent },
+          variant === 'premium' && { backgroundColor: colors.accentGold },
+          variant === 'danger' && { backgroundColor: colors.surface, borderWidth: 1.5, borderColor: colors.status.error.fg },
           compact && styles.compact,
-          disabled && !loading && variant !== 'text' && styles.disabled,
+          disabled && !loading && variant !== 'text' && { backgroundColor: colors.surfaceMuted, borderColor: colors.divider },
           loading && variant === 'filled' && styles.loadingFilled,
           blocked && variant === 'text' && styles.disabledText,
-          pressed && (variant === 'text' || variant === 'danger') && !blocked && (variant === 'danger' ? styles.pressedDanger : styles.pressed),
+          pressed && (variant === 'text' || variant === 'danger') && !blocked && {
+            backgroundColor: variant === 'danger' ? colors.status.error.bg : colors.accentSoft,
+          },
         ]}>
         <View style={styles.content}>
           {loading && (
@@ -150,16 +159,10 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     justifyContent: 'center',
   },
-  filled: { minHeight: controls.buttonHeight, paddingVertical: 14, backgroundColor: colors.primary },
-  secondary: { backgroundColor: colors.surface, borderWidth: 1.5, borderColor: brand.teal },
-  premium: { backgroundColor: colors.tertiaryContainer },
-  danger: { backgroundColor: colors.surface, borderWidth: 1.5, borderColor: colors.error },
+  filled: { minHeight: controls.buttonHeight, paddingVertical: 14 },
   text: { minHeight: controls.touch, paddingHorizontal: 12, paddingVertical: 8 },
   compact: { minHeight: controls.touch, paddingHorizontal: 16, paddingVertical: 10 },
-  disabled: { backgroundColor: entry.disabled.background, borderColor: entry.disabled.border },
   loadingFilled: { opacity: 0.9 },
   disabledText: { opacity: 0.55 },
-  pressed: { backgroundColor: colors.secondaryContainer },
-  pressedDanger: { backgroundColor: colors.errorContainer },
   label: { fontSize: 15, lineHeight: 22, fontWeight: '600', flexShrink: 1, textAlign: 'center' },
 });

@@ -17,7 +17,12 @@ import {
   loadEncryptedPassengerCache,
   saveEncryptedPassengerCache,
 } from '@/features/offline-clean-core/passenger-offline-cache';
-import { useSelectedTrip, type TripSelectionScope } from './passenger-trip-store';
+import {
+  hydrateScopedBookingId,
+  setScopedBookingId,
+  useSelectedTrip,
+  type TripSelectionScope,
+} from './passenger-trip-store';
 import { validateTripDetailMatch } from './passenger-services-model';
 import type { ChangePasswordRequest, PassengerProfileUpdateRequest } from './passenger-clean-core-types';
 
@@ -201,6 +206,8 @@ export function usePassengerHomeQuery() {
         { allowOfflineRead: isOfflineMode },
       ),
     enabled,
+    networkMode: isOfflineMode ? 'always' : 'online',
+    retry: isOfflineMode ? 0 : 1,
   });
   return {
     ...query,
@@ -225,6 +232,8 @@ export function usePassengerTripsQuery() {
         { allowOfflineRead: isOfflineMode },
       ),
     enabled,
+    networkMode: isOfflineMode ? 'always' : 'online',
+    retry: isOfflineMode ? 0 : 1,
   });
   return {
     ...query,
@@ -242,20 +251,44 @@ export function useActiveBookingId(): string | null {
   const home = usePassengerHomeQuery();
   const trips = usePassengerTripsQuery();
 
+  // MOB09-F02 (UX-01): Hydrate persisted trip selection for the exact (apiUrl, owner, signedInAt) scope.
+  const scopeApiUrl = scope?.apiUrl ?? null;
+  const scopeOwner = scope?.owner ?? null;
+  const scopeSignedInAt = scope?.signedInAt ?? null;
+  useEffect(() => {
+    if (!enabled || !scopeApiUrl || !scopeOwner || scopeSignedInAt === null) return;
+    void hydrateScopedBookingId({ apiUrl: scopeApiUrl, owner: scopeOwner, signedInAt: scopeSignedInAt });
+  }, [enabled, scopeApiUrl, scopeOwner, scopeSignedInAt]);
+
+  const validIds = useMemo(
+    () => (trips.isSuccess && trips.data ? new Set(trips.data.map(t => t.bookingId.toLowerCase())) : null),
+    [trips.data, trips.isSuccess],
+  );
+
+  // Gracefully clear stale/mismatched selection once authoritative (or cached offline) trips list loads.
+  useEffect(() => {
+    if (!enabled || !scope || !validIds || !storedScope || !storedBookingId) return;
+    const sameScope =
+      storedScope.apiUrl === scope.apiUrl
+      && storedScope.owner.toLowerCase() === scope.owner.toLowerCase()
+      && storedScope.signedInAt === scope.signedInAt;
+    if (sameScope && !validIds.has(storedBookingId.toLowerCase())) {
+      setScopedBookingId(scope, null);
+    }
+  }, [enabled, scope, storedBookingId, storedScope, validIds]);
+
   if (!enabled || !scope) return null;
-  if (!trips.isSuccess) return null;
+  if (!trips.isSuccess || !validIds) return null;
 
   const list = trips.data;
   if (!list || list.length === 0) return null;
-
-  const validIds = new Set(list.map(t => t.bookingId.toLowerCase()));
 
   // Revalidate stored selection against a successfully loaded, non-empty trips list.
   if (
     storedScope
     && storedBookingId
     && storedScope.apiUrl === scope.apiUrl
-    && storedScope.owner === scope.owner
+    && storedScope.owner.toLowerCase() === scope.owner.toLowerCase()
     && storedScope.signedInAt === scope.signedInAt
     && validIds.has(storedBookingId.toLowerCase())
   ) {
@@ -330,6 +363,8 @@ export function useTripDetailQuery(bookingId: string | null | undefined) {
         { allowOfflineRead: isOfflineMode },
       ),
     enabled: enabled && Boolean(bookingId),
+    networkMode: isOfflineMode ? 'always' : 'online',
+    retry: isOfflineMode ? 0 : 1,
   });
   // Guarantee response.bookingId strictly matches the requested bookingId.
   const matched = validateTripDetailMatch(query.data?.data, bookingId);
@@ -356,11 +391,11 @@ export function useMyBookingsQuery() {
 }
 
 export function useBookingDetailQuery(bookingId: string | null | undefined) {
-  const { enabled, scope } = usePassengerScope();
+  const { enabled, isOfflineMode, scope } = usePassengerScope();
   return useQuery({
     queryKey: ccPassengerKey(scope, 'booking-detail', bookingId ?? 'none'),
     queryFn: ({ signal }) => runInVerifiedPassengerScope(scope, s => getBookingDetail(bookingId!, signal, s.owner)),
-    enabled: enabled && Boolean(bookingId),
+    enabled: enabled && !isOfflineMode && Boolean(bookingId),
   });
 }
 

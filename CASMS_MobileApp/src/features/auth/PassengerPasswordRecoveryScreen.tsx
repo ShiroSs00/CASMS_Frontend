@@ -2,11 +2,11 @@ import { useRouter } from 'expo-router';
 import { useRef, useState } from 'react';
 import { ScrollView, StyleSheet, Text, type TextInputInstance, View } from 'react-native';
 
-import { OutlinedField } from '@/components/passenger/OutlinedField';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { PassengerScaffold } from '@/components/passenger/PassengerScaffold';
+import { StatusBanner } from '@/components/passenger/StatusBanner';
 import { ui } from '@/components/passenger/PassengerUI';
-import { appEntryTokens as entry, spacing } from '@/constants/ocevie';
+import { AppInput, BentoCard, PrimaryButton, space, typography, useThemeTokens } from '@/design-system';
 
 import {
   GENERIC_RECOVERY_MESSAGE,
@@ -21,6 +21,7 @@ type Step = 'request' | 'reset' | 'done';
 
 export function PassengerPasswordRecoveryScreen() {
   const router = useRouter();
+  const { colors } = useThemeTokens();
   const [step, setStep] = useState<Step>('request');
   const [phone, setPhone] = useState('');
   const [code, setCode] = useState('');
@@ -86,37 +87,29 @@ export function PassengerPasswordRecoveryScreen() {
   }
 
   return (
-    <PassengerScaffold title="Khôi phục mật khẩu">
+    <PassengerScaffold title="Khôi phục mật khẩu" detail>
       <ScrollView contentContainerStyle={ui.content} keyboardShouldPersistTaps="handled">
-        {notice && step === 'reset' && (
-          <View style={styles.notice}>
-            <Text style={styles.noticeText} accessibilityLiveRegion="polite">{notice}</Text>
-          </View>
-        )}
-        {errorMessage && (
-          <View style={styles.errorNotice}>
-            <Text style={styles.errorText} accessibilityRole="alert" accessibilityLiveRegion="polite">
-              {errorMessage}
-            </Text>
-          </View>
-        )}
+        {notice && step === 'reset' && <StatusBanner tone="info" message={notice} />}
+        {errorMessage && <StatusBanner tone="error" message={errorMessage} />}
 
         {step === 'request' && (
-          <View style={styles.section}>
-            <Text style={ui.body}>
-              Nhập số điện thoại đã đăng ký tài khoản hành khách OceVie để gửi yêu cầu đặt lại mật khẩu.
+          <BentoCard variant="glass" density="spacious">
+            <Text style={[typography.body, { color: colors.textSecondary }]}>
+              Nhập số điện thoại đã đăng ký để nhận mã đặt lại mật khẩu.
             </Text>
-            <OutlinedField
+            <AppInput
               label="Số điện thoại"
               value={phone}
               onChangeText={value => { setPhone(value); setErrorMessage(undefined); }}
+              icon="person"
+              keyboardType="phone-pad"
               error={touched.phone ? phoneError : undefined}
               disabled={busy}
               inputRef={phoneRef}
               onBlur={() => setTouched(value => ({ ...value, phone: true }))}
               onSubmitEditing={() => { void handleRequestRecovery(); }}
             />
-            <PassengerButton
+            <PrimaryButton
               label="Gửi yêu cầu khôi phục"
               loadingLabel="Đang gửi yêu cầu…"
               loading={busy}
@@ -128,25 +121,24 @@ export function PassengerPasswordRecoveryScreen() {
               disabled={busy}
               onPress={() => { setErrorMessage(undefined); setStep('reset'); }}
             />
-          </View>
+          </BentoCard>
         )}
 
         {step === 'reset' && (
-          <View style={styles.section}>
-            <Text style={ui.caption}>
-              Nếu không nhận được mã, vui lòng kiểm tra số điện thoại hoặc liên hệ bộ phận hỗ trợ OceVie.
-            </Text>
-            <OutlinedField
+          <BentoCard variant="glass" density="spacious">
+            <AppInput
               label="Số điện thoại"
               value={phone}
               onChangeText={value => { setPhone(value); setErrorMessage(undefined); }}
+              icon="person"
+              keyboardType="phone-pad"
               error={touched.phone ? phoneError : undefined}
               disabled={busy}
               inputRef={phoneRef}
               onBlur={() => setTouched(value => ({ ...value, phone: true }))}
               onSubmitEditing={() => codeRef.current?.focus()}
             />
-            <OutlinedField
+            <AppInput
               label="Mã xác nhận"
               value={code}
               onChangeText={value => { setCode(value); setErrorMessage(undefined); }}
@@ -156,7 +148,7 @@ export function PassengerPasswordRecoveryScreen() {
               onBlur={() => setTouched(value => ({ ...value, code: true }))}
               onSubmitEditing={() => passwordRef.current?.focus()}
             />
-            <OutlinedField
+            <AppInput
               label="Mật khẩu mới"
               value={newPassword}
               onChangeText={value => { setNewPassword(value); setErrorMessage(undefined); }}
@@ -167,7 +159,7 @@ export function PassengerPasswordRecoveryScreen() {
               onBlur={() => setTouched(value => ({ ...value, newPassword: true }))}
               onSubmitEditing={() => confirmRef.current?.focus()}
             />
-            <OutlinedField
+            <AppInput
               label="Xác nhận mật khẩu mới"
               value={confirmPassword}
               onChangeText={value => { setConfirmPassword(value); setErrorMessage(undefined); }}
@@ -178,7 +170,7 @@ export function PassengerPasswordRecoveryScreen() {
               onBlur={() => setTouched(value => ({ ...value, confirmPassword: true }))}
               onSubmitEditing={() => { void handleResetPassword(); }}
             />
-            <PassengerButton
+            <PrimaryButton
               label="Đặt lại mật khẩu"
               loadingLabel="Đang cập nhật…"
               loading={busy}
@@ -190,20 +182,17 @@ export function PassengerPasswordRecoveryScreen() {
               disabled={busy}
               onPress={() => { setErrorMessage(undefined); setStep('request'); }}
             />
-          </View>
+          </BentoCard>
         )}
 
         {step === 'done' && (
           <View style={styles.section}>
-            <View style={styles.notice}>
-              <Text style={styles.noticeText} accessibilityLiveRegion="polite">
-                Mật khẩu đã được cập nhật. Vui lòng đăng nhập lại bằng mật khẩu mới.
-              </Text>
-            </View>
-            <PassengerButton
-              label="Quay về đăng nhập"
-              onPress={() => { router.replace('/login'); }}
+            <StatusBanner
+              tone="success"
+              title="Đã cập nhật mật khẩu"
+              message="Đăng nhập lại bằng mật khẩu mới của bạn."
             />
+            <PrimaryButton label="Quay về đăng nhập" onPress={() => { router.replace('/login'); }} />
           </View>
         )}
       </ScrollView>
@@ -212,33 +201,5 @@ export function PassengerPasswordRecoveryScreen() {
 }
 
 const styles = StyleSheet.create({
-  section: { gap: spacing.md },
-  notice: {
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    borderRadius: entry.radius.notice,
-    backgroundColor: entry.info.background,
-    borderWidth: 1,
-    borderColor: entry.info.border,
-  },
-  noticeText: {
-    ...entry.typography.body,
-    fontSize: 14,
-    lineHeight: 20,
-    color: entry.info.foreground,
-  },
-  errorNotice: {
-    paddingHorizontal: 16,
-    paddingVertical: 14,
-    borderRadius: entry.radius.notice,
-    backgroundColor: entry.error.background,
-    borderWidth: 1,
-    borderColor: entry.error.border,
-  },
-  errorText: {
-    ...entry.typography.body,
-    fontSize: 14,
-    lineHeight: 20,
-    color: entry.error.foreground,
-  },
+  section: { gap: space.md },
 });

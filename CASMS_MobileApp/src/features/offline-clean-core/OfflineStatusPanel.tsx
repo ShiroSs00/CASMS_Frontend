@@ -1,8 +1,20 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { PassengerButton } from '@/components/passenger/PassengerButton';
-import { brand, controls, lightTheme, spacing, typeScale } from '@/constants/ocevie';
+import { StatusBanner } from '@/components/passenger/StatusBanner';
+import {
+  BentoCard,
+  BentoCell,
+  BentoRow,
+  SecondaryButton,
+  StatusBadge,
+  type StatusBadgeTone,
+  radii,
+  space,
+  typography,
+  useThemeTokens,
+} from '@/design-system';
+import { hapticSelection } from '@/lib/haptics';
 
 export type OfflineSyncBadgeState =
   | 'ONLINE'
@@ -24,6 +36,23 @@ export function offlineStatusLabel(state: OfflineSyncBadgeState): string {
     case 'NEEDS_REVIEW': return 'Cần đối soát';
     case 'SYNCED': return 'Đã đồng bộ';
     case 'SESSION_EXPIRED': return 'Phiên ngoại tuyến đã hết hạn';
+  }
+}
+
+function statusBadgeTone(state: OfflineSyncBadgeState): { tone: StatusBadgeTone; live: boolean } {
+  switch (state) {
+    case 'ONLINE':
+    case 'SYNCED':
+      return { tone: 'success', live: state === 'ONLINE' };
+    case 'SYNCING':
+    case 'SAVED_ON_DEVICE':
+      return { tone: 'info', live: state === 'SYNCING' };
+    case 'OFFLINE':
+    case 'UNCERTAIN':
+    case 'NEEDS_REVIEW':
+      return { tone: 'warning', live: false };
+    case 'SESSION_EXPIRED':
+      return { tone: 'error', live: false };
   }
 }
 
@@ -52,9 +81,8 @@ export type OfflineStatusPanelProps = {
 };
 
 /**
- * G5.2 + MOB062-F06 + MOB07.5/07.6:
- * Compact-by-default, expandable operational status panel following OceVie tokens & >=44dp touch targets.
- * Strictly avoids displaying raw JWTs, device tokens, session tokens, or QR credentials.
+ * Compact-by-default, expandable operational status panel built with compact Bento tokens
+ * & >=48dp touch targets. Never displays raw JWTs, device tokens, session tokens, or QR credentials.
  */
 export function OfflineStatusPanel({
   connectionState,
@@ -71,84 +99,97 @@ export function OfflineStatusPanel({
   onManualRetry,
   unresolvedItems = [],
 }: OfflineStatusPanelProps) {
+  const { colors } = useThemeTokens();
   const hasAttention =
     pendingCount > 0 || uncertainCount > 0 || reviewRequiredCount > 0 || Boolean(safeErrorMessage);
   const [expanded, setExpanded] = useState<boolean>(defaultExpanded ?? hasAttention);
-
-  const isWarning =
-    connectionState === 'OFFLINE'
-    || connectionState === 'UNCERTAIN'
-    || connectionState === 'NEEDS_REVIEW'
-    || connectionState === 'SESSION_EXPIRED';
+  const badge = statusBadgeTone(connectionState);
 
   return (
-    <View style={styles.card} accessibilityRole="summary">
+    <BentoCard variant="glass" density="compact" style={styles.card}>
       <Pressable
-        onPress={() => setExpanded(prev => !prev)}
+        onPress={() => {
+          hapticSelection();
+          setExpanded(prev => !prev);
+        }}
         accessibilityRole="button"
         accessibilityState={{ expanded }}
         accessibilityLabel={`${offlineStatusLabel(connectionState)}. ${expanded ? 'Thu gọn chi tiết đồng bộ' : 'Xem chi tiết đồng bộ'}`}
         style={styles.headerTouchRow}>
         <View style={styles.headerLeft}>
-          <Text style={[styles.badge, isWarning ? styles.badgeWarn : styles.badgeOk]}>
-            {offlineStatusLabel(connectionState)}
-          </Text>
-          <Text style={styles.compactSummary}>
+          <StatusBadge label={offlineStatusLabel(connectionState)} tone={badge.tone} live={badge.live} size="sm" />
+          <Text style={[typography.caption, { color: colors.textSecondary }]}>
             Chờ: {pendingCount} · Chưa rõ: {uncertainCount} · Đối soát: {reviewRequiredCount}
           </Text>
         </View>
-        <Text style={styles.toggleText}>{expanded ? 'Thu gọn' : 'Chi tiết'}</Text>
+        <Text style={[typography.caption, { color: colors.accent, fontWeight: '700' }]}>
+          {expanded ? 'Thu gọn' : 'Chi tiết'}
+        </Text>
       </Pressable>
 
-      {safeErrorMessage && (
-        <Text style={styles.errorText} accessibilityRole="alert">
-          {safeErrorMessage}
-        </Text>
-      )}
+      {safeErrorMessage && <StatusBanner tone="error" message={safeErrorMessage} />}
 
       {expanded && (
-        <View style={styles.detailsBody}>
-          <View style={styles.metricsRow}>
-            <View style={styles.metric}>
-              <Text style={styles.metricValue}>{pendingCount}</Text>
-              <Text style={styles.caption}>Lưu trên máy</Text>
-            </View>
-            <View style={styles.metric}>
-              <Text style={styles.metricValue}>{uncertainCount}</Text>
-              <Text style={styles.caption}>Chưa xác nhận</Text>
-            </View>
-            <View style={styles.metric}>
-              <Text style={styles.metricValue}>{confirmedCount}</Text>
-              <Text style={styles.caption}>Đã đồng bộ</Text>
-            </View>
-            <View style={styles.metric}>
-              <Text style={styles.metricValue}>{reviewRequiredCount}</Text>
-              <Text style={styles.caption}>Cần đối soát</Text>
-            </View>
-          </View>
+        <View style={[styles.detailsBody, { borderTopColor: colors.divider }]}>
+          <BentoRow gap={8}>
+            <BentoCell>
+              <View style={[styles.metricBox, { backgroundColor: colors.surfaceMuted }]}>
+                <Text style={[typography.metric, { color: colors.textPrimary }]}>{pendingCount}</Text>
+                <Text style={[typography.micro, { color: colors.textSecondary }]}>Lưu trên máy</Text>
+              </View>
+            </BentoCell>
+            <BentoCell>
+              <View style={[styles.metricBox, { backgroundColor: colors.surfaceMuted }]}>
+                <Text style={[typography.metric, { color: colors.textPrimary }]}>{uncertainCount}</Text>
+                <Text style={[typography.micro, { color: colors.textSecondary }]}>Chưa xác nhận</Text>
+              </View>
+            </BentoCell>
+          </BentoRow>
+          <BentoRow gap={8}>
+            <BentoCell>
+              <View style={[styles.metricBox, { backgroundColor: colors.surfaceMuted }]}>
+                <Text style={[typography.metric, { color: colors.textPrimary }]}>{confirmedCount}</Text>
+                <Text style={[typography.micro, { color: colors.textSecondary }]}>Đã đồng bộ</Text>
+              </View>
+            </BentoCell>
+            <BentoCell>
+              <View style={[styles.metricBox, { backgroundColor: colors.surfaceMuted }]}>
+                <Text style={[typography.metric, { color: colors.textPrimary }]}>{reviewRequiredCount}</Text>
+                <Text style={[typography.micro, { color: colors.textSecondary }]}>Cần đối soát</Text>
+              </View>
+            </BentoCell>
+          </BentoRow>
 
           {lastUpdatedLabel && (
-            <Text style={styles.caption}>Dữ liệu cập nhật lần cuối: {lastUpdatedLabel}</Text>
+            <Text style={[typography.caption, { color: colors.textSecondary }]}>
+              Cập nhật lần cuối: {lastUpdatedLabel}
+            </Text>
           )}
           {sessionExpiryLabel && (
-            <Text style={styles.caption}>Hạn phiên ngoại tuyến: {sessionExpiryLabel}</Text>
+            <Text style={[typography.caption, { color: colors.textSecondary }]}>
+              Hạn phiên ngoại tuyến: {sessionExpiryLabel}
+            </Text>
           )}
           {lastSyncLabel && (
-            <Text style={styles.caption}>Đồng bộ thành công gần nhất: {lastSyncLabel}</Text>
+            <Text style={[typography.caption, { color: colors.textSecondary }]}>
+              Đồng bộ thành công gần nhất: {lastSyncLabel}
+            </Text>
           )}
 
           {unresolvedItems.length > 0 && (
             <View style={styles.unresolvedBox}>
-              <Text style={styles.unresolvedHeading}>Giao dịch cần xác nhận / đối soát ({unresolvedItems.length})</Text>
+              <Text style={[typography.label, { color: colors.textPrimary }]}>
+                Giao dịch cần xác nhận / đối soát ({unresolvedItems.length})
+              </Text>
               {unresolvedItems.slice(0, 5).map(item => (
-                <View key={item.localTxId} style={styles.unresolvedRow}>
-                  <Text style={styles.caption}>
+                <View key={item.localTxId} style={[styles.unresolvedRow, { borderTopColor: colors.divider }]}>
+                  <Text style={[typography.caption, { color: colors.textSecondary }]}>
                     {item.label} · {item.state}
                   </Text>
                   {item.canRetry && item.onRetry && (
-                    <PassengerButton
+                    <SecondaryButton
                       label="Gửi lại đúng mã cũ"
-                      variant="secondary"
+                      compact
                       disabled={syncing}
                       onPress={item.onRetry}
                     />
@@ -159,9 +200,9 @@ export function OfflineStatusPanel({
           )}
 
           {onManualRetry && (pendingCount > 0 || uncertainCount > 0) && (
-            <PassengerButton
+            <SecondaryButton
               label={syncing ? 'Đang đồng bộ…' : 'Đồng bộ lại ngay'}
-              variant="secondary"
+              compact
               loading={syncing}
               disabled={syncing}
               onPress={onManualRetry}
@@ -169,98 +210,46 @@ export function OfflineStatusPanel({
           )}
         </View>
       )}
-    </View>
+    </BentoCard>
   );
 }
 
 const styles = StyleSheet.create({
   card: {
-    backgroundColor: lightTheme.surface,
-    borderRadius: controls.cardRadius,
-    borderWidth: 1,
-    borderColor: lightTheme.border,
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.sm,
-    gap: spacing.xs,
+    marginBottom: space.sm,
   },
   headerTouchRow: {
-    minHeight: 44,
+    minHeight: 48,
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: spacing.sm,
+    gap: space.xs,
   },
   headerLeft: {
     flex: 1,
     flexDirection: 'row',
     flexWrap: 'wrap',
     alignItems: 'center',
-    gap: spacing.xs,
-  },
-  badge: {
-    ...typeScale.caption,
-    fontWeight: '700',
-    paddingHorizontal: spacing.sm,
-    paddingVertical: 3,
-    borderRadius: 999,
-  },
-  badgeOk: {
-    color: '#0F6B4A',
-    backgroundColor: '#E7F6EF',
-  },
-  badgeWarn: {
-    color: '#9A3412',
-    backgroundColor: '#FEF3C7',
-  },
-  compactSummary: {
-    ...typeScale.caption,
-    color: lightTheme.textSecondary,
-  },
-  toggleText: {
-    ...typeScale.caption,
-    color: brand.navy,
-    fontWeight: '600',
+    gap: space.xs,
   },
   detailsBody: {
-    gap: spacing.sm,
-    paddingTop: spacing.xs,
+    gap: space.xs,
+    paddingTop: space.xs,
     borderTopWidth: 1,
-    borderTopColor: lightTheme.border,
   },
-  metricsRow: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    justifyContent: 'space-between',
-    gap: spacing.sm,
-  },
-  metric: {
-    minWidth: 72,
+  metricBox: {
+    borderRadius: radii.sm,
+    paddingHorizontal: space.sm,
+    paddingVertical: space.xs,
     gap: 2,
   },
-  metricValue: {
-    ...typeScale.title,
-    color: brand.navy,
-    fontWeight: '700',
-  },
-  caption: {
-    ...typeScale.caption,
-    color: lightTheme.textSecondary,
-  },
   unresolvedBox: {
-    gap: spacing.xs,
-    paddingTop: spacing.xs,
-  },
-  unresolvedHeading: {
-    ...typeScale.caption,
-    color: brand.navy,
-    fontWeight: '700',
+    gap: space.xs,
+    paddingTop: space.xs,
   },
   unresolvedRow: {
-    gap: spacing.xs,
-  },
-  errorText: {
-    ...typeScale.caption,
-    color: '#B42318',
-    fontWeight: '600',
+    gap: space.xs,
+    paddingTop: space.xs,
+    borderTopWidth: 1,
   },
 });

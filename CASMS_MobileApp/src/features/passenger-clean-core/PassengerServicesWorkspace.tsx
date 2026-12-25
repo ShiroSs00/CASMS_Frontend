@@ -1,9 +1,7 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
   AppState,
-  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -11,11 +9,30 @@ import {
   View,
 } from 'react-native';
 
-import { PassengerButton } from '@/components/passenger/PassengerButton';
+import {
+  TactilePressable,
+  VoyageLoadingSkeleton,
+  staggerDelay,
+} from '@/components/motion/MotionPrimitives';
+import { MaterialIcon, type MaterialIconName } from '@/components/passenger/MaterialIcon';
 import { PassengerScaffold } from '@/components/passenger/PassengerScaffold';
+import { StatusBanner } from '@/components/passenger/StatusBanner';
 import { EmptyState, PassengerSheet, SectionHeading, ui } from '@/components/passenger/PassengerUI';
-import { brand, controls, lightTheme, spacing, typeScale } from '@/constants/ocevie';
+import { VoyageEntrance } from '@/components/passenger/VoyageEntrance';
+import {
+  BentoCard,
+  BentoCell,
+  BentoRow,
+  SecondaryButton,
+  StatusBadge,
+  type StatusBadgeTone,
+  radii,
+  space,
+  typography,
+  useThemeTokens,
+} from '@/design-system';
 import { ApiError } from '@/lib/api';
+import { checkinStatusLabel } from '@/lib/display-labels';
 
 import { useActiveBookingId, usePassengerScope, useTripDetailQuery } from './passenger-clean-core-hooks';
 import { OfflineCacheBanner } from './OfflineCacheBanner';
@@ -52,6 +69,19 @@ type SelectedEntitlementRef = {
   selectionSeq: number;
 };
 
+function groupIcon(key: EntitlementGroupKey): MaterialIconName {
+  if (key === 'SHORE_ACTIVITY') return 'sailing';
+  if (key === 'ONBOARD_ACTIVITY') return 'explore';
+  return 'room_service';
+}
+
+function entitlementTone(state: string): StatusBadgeTone {
+  if (state === 'ACTIVE_NOW') return 'success';
+  if (state === 'UPCOMING' || state === 'SCHEDULED_INFO') return 'info';
+  if (state === 'EXPIRED' || state === 'REVOKED_OR_INACTIVE') return 'neutral';
+  return 'warning';
+}
+
 function computeNextBoundaryDelayMs(entitlements: TripEntitlementDetail[] | undefined, nowMs: number): number {
   let nearestDelta = 30_000;
   for (const item of entitlements ?? []) {
@@ -76,6 +106,7 @@ export function CleanCoreServicesWorkspace({
   title?: string;
 }) {
   const router = useRouter();
+  const { colors } = useThemeTokens();
   const { scope } = usePassengerScope();
   const bookingId = useActiveBookingId();
   const selectionSeq = useSelectedTrip(s => s.selectionSeq);
@@ -84,7 +115,6 @@ export function CleanCoreServicesWorkspace({
   const [selectedRef, setSelectedRef] = useState<SelectedEntitlementRef | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
 
-  // FIX-R11: schedule timer at exact next validFrom/validTo expiration boundary + foreground AppState refresh.
   useEffect(() => {
     const delayMs = computeNextBoundaryDelayMs(detail.data?.entitlements, nowMs);
     const timer = setTimeout(() => {
@@ -117,7 +147,6 @@ export function CleanCoreServicesWorkspace({
     return [...map.entries()];
   }, [filtered]);
 
-  // FIX-R03 / FIX-R11: resolve live entitlement from validated current trip detail & current selectionSeq ONLY.
   const selected = useMemo(() => {
     if (!selectedRef || !bookingId || !scope || !detail.data) return null;
     if (
@@ -145,25 +174,22 @@ export function CleanCoreServicesWorkspace({
     <PassengerScaffold title={title}>
       <ScrollView
         contentContainerStyle={ui.content}
-        refreshControl={<RefreshControl refreshing={detail.isFetching} onRefresh={() => { if (bookingId) void detail.refetch(); }} />}>
+        refreshControl={<RefreshControl refreshing={detail.isFetching} tintColor={colors.accent} onRefresh={() => { if (bookingId) void detail.refetch(); }} />}>
         {!bookingId ? (
           <EmptyState
+            icon="room_service"
             title="Chưa chọn chuyến đi"
-            description="Hãy chọn một chuyến đi ở Trang chủ để xem quyền lợi, dịch vụ và hoạt động."
+            description="Chọn một chuyến đi ở Trang chủ để xem dịch vụ và quyền lợi."
           />
         ) : detail.isLoading && !detail.data ? (
-          <View style={styles.loading} accessibilityRole="progressbar">
-            <ActivityIndicator color={brand.navy} />
-            <Text style={ui.caption}>Đang tải dịch vụ & quyền lợi…</Text>
-          </View>
+          <VoyageLoadingSkeleton label="Đang tải dịch vụ & quyền lợi…" />
         ) : detail.error ? (
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>Chưa tải được dịch vụ</Text>
-            <Text style={ui.body} accessibilityRole="alert">
-              {detail.error instanceof ApiError ? detail.error.message : 'Vui lòng thử lại sau.'}
-            </Text>
-            <PassengerButton label="Thử lại" variant="secondary" onPress={() => { void detail.refetch(); }} />
-          </View>
+          <StatusBanner
+            tone="error"
+            title="Chưa tải được dịch vụ"
+            message={detail.error instanceof ApiError ? detail.error.message : 'Vui lòng thử lại.'}
+            action={<SecondaryButton label="Thử lại" compact onPress={() => { void detail.refetch(); }} />}
+          />
         ) : (
           <View style={styles.section}>
             <OfflineCacheBanner
@@ -171,100 +197,172 @@ export function CleanCoreServicesWorkspace({
               cachedAtMs={detail.cachedAtMs}
               staleNotice={detail.staleNotice}
             />
-            <PassengerButton
-              label="Xem gói & quyền lợi cá nhân"
-              variant="secondary"
-              onPress={() => router.push('/passenger-packages')}
-            />
+
+            <VoyageEntrance variant="hero">
+              <BentoCard
+                variant="hero"
+                density="spacious"
+                onPress={() => router.push('/passenger-packages')}>
+                <View style={styles.packageRow}>
+                  <View
+                    style={[
+                      styles.packageIconWrap,
+                      { backgroundColor: colors.accentGoldSoft, borderColor: colors.heroBorder },
+                    ]}>
+                    <MaterialIcon name="room_service" color={colors.accentGold} size={22} />
+                  </View>
+                  <View style={styles.packageTextCol}>
+                    <Text style={[typography.h3, { color: colors.textOnHero }]}>Gói & quyền lợi cá nhân</Text>
+                    <Text style={[typography.caption, { color: colors.textOnHeroSecondary }]}>
+                      {detail.data?.packageName ?? 'Xem chi tiết gói'} · {detail.data?.entitlements?.length ?? 0} quyền lợi
+                    </Text>
+                  </View>
+                  <MaterialIcon name="chevron_right" color={colors.accentGold} size={20} />
+                </View>
+              </BentoCard>
+            </VoyageEntrance>
 
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
               {FILTER_OPTIONS.map(opt => {
                 const active = filter === opt.key;
                 return (
-                  <Pressable
+                  <TactilePressable
                     key={opt.key}
                     accessibilityRole="button"
                     accessibilityState={{ selected: active }}
+                    haptic="selection"
                     onPress={() => setFilter(opt.key)}
-                    style={[styles.chip, active && styles.chipActive]}>
-                    <Text style={[styles.chipText, active && styles.chipTextActive]}>{opt.label}</Text>
-                  </Pressable>
+                    style={[
+                      styles.chip,
+                      {
+                        backgroundColor: active ? colors.primaryAction : colors.surface,
+                        borderColor: active ? colors.primaryAction : colors.border,
+                      },
+                    ]}>
+                    <Text
+                      style={[
+                        typography.caption,
+                        {
+                          color: active ? colors.primaryActionText : colors.textPrimary,
+                          fontWeight: active ? '700' : '600',
+                        },
+                      ]}>
+                      {opt.label}
+                    </Text>
+                  </TactilePressable>
                 );
               })}
             </ScrollView>
 
             {grouped.length === 0 ? (
               <EmptyState
+                icon="room_service"
                 title="Chưa có mục phù hợp"
-                description="Không có dịch vụ hoặc hoạt động nào khớp bộ lọc hiện tại cho chuyến đi này."
+                description="Không có dịch vụ hoặc hoạt động nào khớp bộ lọc hiện tại."
               />
             ) : (
               grouped.map(([groupKey, items]) => (
-                <View key={groupKey} style={styles.section}>
+                <View key={groupKey} style={styles.groupBlock}>
                   <SectionHeading title={ENTITLEMENT_GROUP_LABELS[groupKey]} />
-                  {items.map(item => {
+                  {items.map((item, idx) => {
                     const cls = classifyEntitlement(item, nowMs);
                     const isShore = groupKey === 'SHORE_ACTIVITY';
                     return (
-                      <Pressable
-                        key={item.entitlementId}
-                        accessibilityRole="button"
-                        onPress={() => {
-                          if (bookingId && scope) {
-                            setSelectedRef({
-                              entitlementId: item.entitlementId,
-                              bookingId,
-                              apiUrl: scope.apiUrl,
-                              owner: scope.owner,
-                              signedInAt: scope.signedInAt,
-                              selectionSeq,
-                            });
-                          }
-                        }}
-                        style={({ pressed }) => [styles.card, pressed && styles.pressed]}>
-                        <Text style={styles.cardTitle}>{item.offeringName}</Text>
-                        <Text style={styles.statusText}>
-                          {cls.label}
-                          {item.currentlyScheduled ? ' · Đang trong khung tổ chức' : ''}
-                        </Text>
-                        <Text style={ui.caption}>Nguồn: {entitlementSourceLabel(item.entitlementSource)}</Text>
-                        {item.locationSummary && (
-                          <Text style={ui.caption}>
-                            {isShore ? 'Điểm trên bờ: ' : 'Địa điểm: '}
-                            {item.locationSummary}
-                            {!isShore && item.deckCode ? ` · Tầng ${item.deckCode}` : ''}
-                          </Text>
-                        )}
-                        {item.validFrom && (
-                          <Text style={ui.caption}>
-                            Hiệu lực: {formatVietnamDateTime(item.validFrom)} → {formatVietnamDateTime(item.validTo)}
-                          </Text>
-                        )}
-                      </Pressable>
+                      <VoyageEntrance key={item.entitlementId} delay={staggerDelay(idx)}>
+                        <BentoCard
+                          variant="glass"
+                          density="spacious"
+                          onPress={() => {
+                            if (bookingId && scope) {
+                              setSelectedRef({
+                                entitlementId: item.entitlementId,
+                                bookingId,
+                                apiUrl: scope.apiUrl,
+                                owner: scope.owner,
+                                signedInAt: scope.signedInAt,
+                                selectionSeq,
+                              });
+                            }
+                          }}>
+                          <View style={styles.cardTopRow}>
+                            <View style={[styles.offeringIcon, { backgroundColor: colors.accentSoft }]}>
+                              <MaterialIcon name={groupIcon(groupKey)} color={colors.accent} size={20} />
+                            </View>
+                            <View style={styles.offeringHeaderText}>
+                              <Text style={[typography.h3, { color: colors.textPrimary }]}>{item.offeringName}</Text>
+                              <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                                Nguồn: {entitlementSourceLabel(item.entitlementSource)}
+                              </Text>
+                            </View>
+                            <MaterialIcon name="chevron_right" color={colors.textSecondary} size={20} />
+                          </View>
+
+                          <View style={styles.pillRow}>
+                            <StatusBadge
+                              label={cls.label}
+                              tone={entitlementTone(cls.key)}
+                              live={cls.key === 'ACTIVE_NOW' && Boolean(item.currentlyScheduled)}
+                            />
+                            {item.currentlyScheduled && (
+                              <StatusBadge label="Đang trong khung tổ chức" tone="gold" />
+                            )}
+                          </View>
+
+                          {item.locationSummary && (
+                            <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                              {isShore ? 'Điểm trên bờ: ' : 'Địa điểm: '}
+                              {item.locationSummary}
+                              {!isShore && item.deckCode ? ` · Tầng ${item.deckCode}` : ''}
+                            </Text>
+                          )}
+                          {item.validFrom && (
+                            <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                              Hiệu lực: {formatVietnamDateTime(item.validFrom)} → {formatVietnamDateTime(item.validTo)}
+                            </Text>
+                          )}
+                        </BentoCard>
+                      </VoyageEntrance>
                     );
                   })}
                 </View>
               ))
             )}
 
-            <View style={styles.card}>
-              <SectionHeading title="Lịch sử sử dụng & điểm danh" />
-              <Text style={ui.caption}>
-                Trạng thái đồng bộ: {syncCompletenessLabel(usage?.syncCompleteness)}
-              </Text>
+            <BentoCard variant="glass" density="spacious">
+              <View style={styles.cardTopRow}>
+                <Text style={[typography.h2, { color: colors.textPrimary, flex: 1 }]}>Lịch sử sử dụng & điểm danh</Text>
+                <StatusBadge label={syncCompletenessLabel(usage?.syncCompleteness)} tone="neutral" size="sm" />
+              </View>
               {usage?.lastSyncedAt && (
-                <Text style={ui.caption}>Cập nhật gần nhất: {formatVietnamDateTime(usage.lastSyncedAt)}</Text>
+                <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                  Cập nhật gần nhất: {formatVietnamDateTime(usage.lastSyncedAt)}
+                </Text>
               )}
-              <Text style={ui.body}>
-                Lượt dùng dịch vụ hợp lệ: {usage?.validUsageCount ?? 0}
-              </Text>
+
+              <BentoRow gap={12}>
+                <BentoCell>
+                  <View style={[styles.summaryBox, { backgroundColor: colors.surfaceMuted }]}>
+                    <Text style={[typography.metric, { color: colors.textPrimary }]}>{usage?.validUsageCount ?? 0}</Text>
+                    <Text style={[typography.caption, { color: colors.textSecondary }]}>Lượt dùng dịch vụ</Text>
+                  </View>
+                </BentoCell>
+                <BentoCell>
+                  <View style={[styles.summaryBox, { backgroundColor: colors.surfaceMuted }]}>
+                    <Text style={[typography.metric, { color: colors.textPrimary }]}>{usage?.attendanceCount ?? 0}</Text>
+                    <Text style={[typography.caption, { color: colors.textSecondary }]}>Lượt điểm danh</Text>
+                  </View>
+                </BentoCell>
+              </BentoRow>
+
               {(usage?.usageEvents?.length ?? 0) === 0 ? (
-                <Text style={ui.caption}>Chưa có sự kiện sử dụng dịch vụ được ghi nhận.</Text>
+                <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                  Chưa có sự kiện sử dụng dịch vụ.
+                </Text>
               ) : (
                 usage?.usageEvents.map(ev => (
-                  <View key={ev.usageEventId} style={styles.historyRow}>
-                    <Text style={ui.body}>{ev.offeringName}</Text>
-                    <Text style={ui.caption}>
+                  <View key={ev.usageEventId} style={[styles.historyRow, { borderTopColor: colors.divider }]}>
+                    <Text style={[typography.bodyStrong, { color: colors.textPrimary }]}>{ev.offeringName}</Text>
+                    <Text style={[typography.caption, { color: colors.textSecondary }]}>
                       {formatVietnamDateTime(ev.occurredAt)} · {ev.syncStatus}
                       {ev.locationSummary ? ` · ${ev.locationSummary}` : ''}
                     </Text>
@@ -272,34 +370,35 @@ export function CleanCoreServicesWorkspace({
                 ))
               )}
 
-              <View style={styles.divider} />
-              <Text style={ui.body}>
-                Lượt điểm danh hoạt động: {usage?.attendanceCount ?? 0}
-              </Text>
+              <View style={[styles.divider, { backgroundColor: colors.divider }]} />
               {(usage?.attendanceEvents?.length ?? 0) === 0 ? (
-                <Text style={ui.caption}>Chưa có sự kiện điểm danh hoạt động được ghi nhận.</Text>
+                <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                  Chưa có sự kiện điểm danh hoạt động.
+                </Text>
               ) : (
                 usage?.attendanceEvents.map(ev => (
-                  <View key={ev.attendanceId} style={styles.historyRow}>
-                    <Text style={ui.body}>{ev.offeringName}</Text>
-                    <Text style={ui.caption}>
+                  <View key={ev.attendanceId} style={[styles.historyRow, { borderTopColor: colors.divider }]}>
+                    <Text style={[typography.bodyStrong, { color: colors.textPrimary }]}>{ev.offeringName}</Text>
+                    <Text style={[typography.caption, { color: colors.textSecondary }]}>
                       {formatVietnamDateTime(ev.occurredAt)} · {ev.attendanceStatus}
                       {ev.locationContext ? ` · ${ev.locationContext}` : ''}
                     </Text>
                   </View>
                 ))
               )}
-            </View>
+            </BentoCard>
 
             {regulations.length > 0 && (
-              <View style={styles.section}>
+              <View style={styles.groupBlock}>
                 <SectionHeading title="Quy định dành cho hành khách" />
                 {regulations.map(reg => (
-                  <View key={`${reg.code}-${reg.version}`} style={styles.card}>
-                    <Text style={styles.cardTitle}>{reg.title}</Text>
-                    <Text style={ui.caption}>{reg.scopeKind} · Phiên bản {reg.version}</Text>
-                    <Text style={ui.body}>{reg.body}</Text>
-                  </View>
+                  <BentoCard key={`${reg.code}-${reg.version}`} variant="glass" density="spacious">
+                    <Text style={[typography.h3, { color: colors.textPrimary }]}>{reg.title}</Text>
+                    <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                      {reg.scopeKind} · Phiên bản {reg.version}
+                    </Text>
+                    <Text style={[typography.body, { color: colors.textSecondary }]}>{reg.body}</Text>
+                  </BentoCard>
                 ))}
               </View>
             )}
@@ -313,23 +412,34 @@ export function CleanCoreServicesWorkspace({
         onClose={() => setSelectedRef(null)}>
         {selected && (
           <View style={styles.section}>
-            <Text style={styles.statusText}>{classifyEntitlement(selected, nowMs).label}</Text>
-            {selected.description && <Text style={ui.body}>{selected.description}</Text>}
-            <Text style={ui.caption}>Nguồn quyền lợi: {entitlementSourceLabel(selected.entitlementSource)}</Text>
-            {selected.locationSummary && (
-              <Text style={ui.caption}>
-                {selectedGroup === 'SHORE_ACTIVITY' ? 'Điểm trên bờ: ' : 'Địa điểm: '}
-                {selected.locationSummary}
-                {selectedGroup !== 'SHORE_ACTIVITY' && selected.deckCode ? ` · Tầng ${selected.deckCode}` : ''}
+            <StatusBadge
+              label={classifyEntitlement(selected, nowMs).label}
+              tone={entitlementTone(classifyEntitlement(selected, nowMs).key)}
+            />
+            {selected.description && (
+              <Text style={[typography.body, { color: colors.textSecondary }]}>{selected.description}</Text>
+            )}
+            <View style={[styles.detailMetaBox, { backgroundColor: colors.surfaceMuted }]}>
+              <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                Nguồn quyền lợi: {entitlementSourceLabel(selected.entitlementSource)}
               </Text>
-            )}
-            {selected.usageConditions && (
-              <Text style={ui.caption}>Điều kiện sử dụng: {selected.usageConditions}</Text>
-            )}
+              {selected.locationSummary && (
+                <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                  {selectedGroup === 'SHORE_ACTIVITY' ? 'Điểm trên bờ: ' : 'Địa điểm: '}
+                  {selected.locationSummary}
+                  {selectedGroup !== 'SHORE_ACTIVITY' && selected.deckCode ? ` · Tầng ${selected.deckCode}` : ''}
+                </Text>
+              )}
+              {selected.usageConditions && (
+                <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                  Điều kiện: {selected.usageConditions}
+                </Text>
+              )}
+            </View>
             {selectedGroup !== 'SHORE_ACTIVITY' && (selected.modelAreaId || selected.deckCode) && (
-              <PassengerButton
+              <SecondaryButton
                 label="Xem vị trí trên bản đồ tàu"
-                variant="secondary"
+                icon="explore"
                 onPress={() => {
                   setSelectedRef(null);
                   router.push({
@@ -343,29 +453,34 @@ export function CleanCoreServicesWorkspace({
               />
             )}
             {selected.scheduledWindows.length > 0 && (
-              <View style={styles.section}>
+              <View style={styles.groupBlock}>
                 <SectionHeading title="Khung giờ tổ chức" />
                 {selected.scheduledWindows.map(win => (
-                  <Text key={win.windowId} style={ui.caption}>
-                    Khung {win.seq}: {formatVietnamDateTime(win.startsAt)} → {formatVietnamDateTime(win.endsAt)} (Sức chứa: {win.capacity})
-                  </Text>
+                  <View key={win.windowId} style={[styles.windowRow, { backgroundColor: colors.surfaceMuted }]}>
+                    <Text style={[typography.bodyStrong, { color: colors.textPrimary }]}>Khung {win.seq}</Text>
+                    <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                      {formatVietnamDateTime(win.startsAt)} → {formatVietnamDateTime(win.endsAt)} · Sức chứa {win.capacity}
+                    </Text>
+                  </View>
                 ))}
               </View>
             )}
             {selectedMenus.length > 0 && (
-              <View style={styles.section}>
+              <View style={styles.groupBlock}>
                 <SectionHeading title="Thực đơn liên quan" />
                 {selectedMenus.map(menu => (
-                  <View key={menu.menuId} style={styles.historyRow}>
-                    <Text style={styles.cardTitle}>
+                  <View key={menu.menuId} style={[styles.menuCard, { backgroundColor: colors.surfaceMuted }]}>
+                    <Text style={[typography.h3, { color: colors.textPrimary }]}>
                       {menu.menuName} (v{menu.version})
                     </Text>
-                    <Text style={ui.caption}>{menuProvenanceLabel(menu.menuProvenance)}</Text>
+                    <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                      {menuProvenanceLabel(menu.menuProvenance)}
+                    </Text>
                     {menu.items
                       .slice()
                       .sort((a, b) => a.sortOrder - b.sortOrder)
                       .map(mi => (
-                        <Text key={mi.menuItemId} style={ui.body}>
+                        <Text key={mi.menuItemId} style={[typography.body, { color: colors.textPrimary }]}>
                           • {mi.displayName}
                           {mi.portionDescription ? ` (${mi.portionDescription})` : ''}
                           {!mi.enabled ? ' — Tạm ngừng' : ''}
@@ -383,23 +498,22 @@ export function CleanCoreServicesWorkspace({
 }
 
 export function CleanCorePackagesScreen() {
+  const { colors } = useThemeTokens();
   const bookingId = useActiveBookingId();
   const detail = useTripDetailQuery(bookingId);
   const data = detail.data;
 
   return (
-    <PassengerScaffold title="Gói & quyền lợi">
+    <PassengerScaffold title="Gói & quyền lợi" detail>
       <ScrollView
         contentContainerStyle={ui.content}
-        refreshControl={<RefreshControl refreshing={detail.isFetching} onRefresh={() => { if (bookingId) void detail.refetch(); }} />}>
+        refreshControl={<RefreshControl refreshing={detail.isFetching} tintColor={colors.accent} onRefresh={() => { if (bookingId) void detail.refetch(); }} />}>
         {!bookingId ? (
-          <EmptyState title="Chưa chọn chuyến đi" description="Hãy chọn một chuyến đi để xem quyền lợi cá nhân." />
+          <EmptyState icon="room_service" title="Chưa chọn chuyến đi" description="Chọn một chuyến đi để xem quyền lợi cá nhân." />
         ) : detail.isLoading && !data ? (
-          <View style={styles.loading} accessibilityRole="progressbar">
-            <ActivityIndicator color={brand.navy} />
-          </View>
+          <VoyageLoadingSkeleton label="Đang tải gói và quyền lợi…" />
         ) : detail.error ? (
-          <EmptyState title="Chưa tải được quyền lợi" description="Vui lòng thử lại sau." />
+          <EmptyState icon="error" title="Chưa tải được quyền lợi" description="Vui lòng thử lại sau." />
         ) : (
           <View style={styles.section}>
             <OfflineCacheBanner
@@ -407,26 +521,31 @@ export function CleanCorePackagesScreen() {
               cachedAtMs={detail.cachedAtMs}
               staleNotice={detail.staleNotice}
             />
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>{data?.packageName ?? 'Quyền lợi cá nhân'}</Text>
-              <Text style={ui.caption}>
-                Số quyền lợi đang gắn: {data?.entitlements?.length ?? 0}
-              </Text>
-              {data?.isBooker && !data?.isParticipant && (
-                <Text style={ui.caption}>
-                  Bạn là người đặt chỗ và không có quyền lợi cá nhân trực tiếp trên chuyến này.
+            <VoyageEntrance variant="hero">
+              <BentoCard variant="hero" density="spacious">
+                <StatusBadge label={`${data?.entitlements?.length ?? 0} quyền lợi đang gắn`} tone="gold" />
+                <Text style={[typography.h1, { color: colors.textOnHero }]}>
+                  {data?.packageName ?? 'Quyền lợi cá nhân'}
                 </Text>
-              )}
-            </View>
+                {data?.isBooker && !data?.isParticipant && (
+                  <Text style={[typography.caption, { color: colors.textOnHeroSecondary }]}>
+                    Tài khoản người đặt chỗ không gắn quyền lợi cá nhân trực tiếp trên chuyến này.
+                  </Text>
+                )}
+              </BentoCard>
+            </VoyageEntrance>
             {(data?.managedCompanions?.length ?? 0) > 0 && (
-              <View style={styles.card}>
+              <BentoCard variant="glass" density="spacious">
                 <SectionHeading title="Người đi cùng do bạn quản lý" />
                 {data?.managedCompanions.map(comp => (
-                  <Text key={comp.bookingPassengerId} style={ui.body}>
-                    {comp.fullName} · Check-in: {comp.checkinStatus} · {comp.activeEntitlementCount} quyền lợi
-                  </Text>
+                  <View key={comp.bookingPassengerId} style={[styles.historyRow, { borderTopColor: colors.divider }]}>
+                    <Text style={[typography.bodyStrong, { color: colors.textPrimary }]}>{comp.fullName}</Text>
+                    <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                      Check-in: {checkinStatusLabel(comp.checkinStatus)} · {comp.activeEntitlementCount} quyền lợi
+                    </Text>
+                  </View>
                 ))}
-              </View>
+              </BentoCard>
             )}
           </View>
         )}
@@ -436,34 +555,59 @@ export function CleanCorePackagesScreen() {
 }
 
 const styles = StyleSheet.create({
-  section: { gap: spacing.sm },
-  loading: { alignItems: 'center', justifyContent: 'center', paddingVertical: 32, gap: spacing.sm },
-  filterRow: { flexDirection: 'row', gap: spacing.xs, paddingVertical: 4 },
+  section: { gap: space.md },
+  groupBlock: { gap: space.xs },
+  packageRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.sm,
+  },
+  packageIconWrap: {
+    width: 44,
+    height: 44,
+    borderRadius: radii.sm,
+    borderWidth: 1,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  packageTextCol: { flex: 1, minWidth: 0, gap: 2 },
+  filterRow: { flexDirection: 'row', gap: space.xs, paddingVertical: 2 },
   chip: {
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    borderRadius: 999,
-    backgroundColor: lightTheme.surface,
+    paddingHorizontal: space.md,
+    paddingVertical: 10,
+    borderRadius: radii.pill,
     borderWidth: 1,
-    borderColor: lightTheme.divider,
   },
-  chipActive: {
-    backgroundColor: brand.navy,
-    borderColor: brand.navy,
+  cardTopRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  offeringIcon: {
+    width: 40,
+    height: 40,
+    borderRadius: radii.sm,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
-  chipText: { ...typeScale.caption, color: lightTheme.textSecondary, fontWeight: '600' },
-  chipTextActive: { color: brand.pearl },
-  card: {
-    backgroundColor: lightTheme.surface,
-    borderRadius: controls.cardRadius,
-    borderWidth: 1,
-    borderColor: lightTheme.divider,
-    padding: spacing.md,
+  offeringHeaderText: { flex: 1, minWidth: 0, gap: 2 },
+  pillRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 6 },
+  summaryBox: {
+    borderRadius: radii.md,
+    padding: space.sm,
+    gap: 2,
+  },
+  historyRow: { gap: 2, paddingTop: space.xs, borderTopWidth: 1 },
+  divider: { height: 1, marginVertical: space.xxs },
+  detailMetaBox: {
+    borderRadius: radii.md,
+    padding: space.sm,
     gap: 4,
   },
-  pressed: { opacity: 0.8 },
-  cardTitle: { ...typeScale.section, color: brand.navy },
-  statusText: { ...typeScale.caption, color: brand.teal, fontWeight: '700' },
-  historyRow: { gap: 2, paddingTop: 4 },
-  divider: { height: 1, backgroundColor: lightTheme.divider, marginVertical: spacing.xs },
+  windowRow: {
+    borderRadius: radii.sm,
+    padding: space.sm,
+    gap: 2,
+  },
+  menuCard: {
+    borderRadius: radii.md,
+    padding: space.sm,
+    gap: 6,
+  },
 });

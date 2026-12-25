@@ -1,6 +1,6 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
 import { useFocusEffect, useRouter } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   AppState,
@@ -15,7 +15,8 @@ import { OutlinedField } from '@/components/passenger/OutlinedField';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { PassengerScaffold } from '@/components/passenger/PassengerScaffold';
 import { PassengerSheet, SectionHeading, ui } from '@/components/passenger/PassengerUI';
-import { brand, controls, lightTheme, spacing, typeScale } from '@/constants/ocevie';
+import { brand, spacing } from '@/constants/ocevie';
+import { type DesignTokens, useThemeTokens } from '@/design-system';
 import { ApiError, getApiUrl } from '@/lib/api';
 import { OfflineStatusPanel } from '@/features/offline-clean-core/OfflineStatusPanel';
 import { captureOfflineServiceUsage } from '@/features/offline-clean-core/offline-capture';
@@ -60,6 +61,8 @@ import {
 
 export function PosDeviceWorkspace() {
   const router = useRouter();
+  const tokens = useThemeTokens();
+  const styles = useMemo(() => createPosStyles(tokens), [tokens]);
   const deviceStatus = usePosDeviceStore(s => s.status);
   const credential = usePosDeviceStore(s => s.credential);
   const lastError = usePosDeviceStore(s => s.lastError);
@@ -448,7 +451,7 @@ export function PosDeviceWorkspace() {
       <ScrollView contentContainerStyle={ui.content}>
         <View style={styles.banner}>
           <Text style={styles.bannerTitle}>Xác thực thiết bị POS độc lập</Text>
-          <Text style={ui.caption}>
+          <Text style={styles.bannerSubtitle}>
             Chế độ này sử dụng khóa thiết bị (X-Pos-Device-Token), tách biệt hoàn toàn với phiên đăng nhập hành khách và không thực hiện thu tiền/bán lẻ.
           </Text>
         </View>
@@ -473,13 +476,13 @@ export function PosDeviceWorkspace() {
         {deviceStatus === 'restoring' ? (
           <View style={styles.loading}>
             <ActivityIndicator color={brand.navy} />
-            <Text style={ui.caption}>Đang kiểm tra trạng thái thiết bị POS…</Text>
+            <Text style={styles.captionText}>Đang kiểm tra trạng thái thiết bị POS…</Text>
           </View>
         ) : deviceStatus !== 'paired' || !credential ? (
           <View style={styles.card}>
             <SectionHeading title={deviceStatus === 'expired' ? 'Khóa thiết bị POS đã hết hạn' : 'Ghép nối thiết bị POS'} />
             {lastError && <Text style={styles.errorText} accessibilityRole="alert">{lastError}</Text>}
-            <Text style={ui.body}>
+            <Text style={styles.bodyText}>
               Dán gói cấu hình khóa thiết bị đã được cấp bởi Quản lý vận hành hoặc Quản lý tàu (định dạng cục bộ v1, cùng môi trường máy chủ).
             </Text>
             <OutlinedField
@@ -509,9 +512,9 @@ export function PosDeviceWorkspace() {
           <View style={styles.section}>
             <View style={styles.card}>
               <SectionHeading title="Thiết bị POS đang hoạt động" />
-              <Text style={ui.caption}>Mã thiết bị: {credential.deviceId}</Text>
-              <Text style={ui.caption}>Mã tàu: {credential.shipId}</Text>
-              <Text style={ui.caption}>Hạn khóa: {credential.expiresAt}</Text>
+              <Text style={styles.captionText}>Mã thiết bị: {credential.deviceId}</Text>
+              <Text style={styles.captionText}>Mã tàu: {credential.shipId}</Text>
+              <Text style={styles.captionText}>Hạn khóa: {credential.expiresAt}</Text>
               <PassengerButton
                 label="Hủy ghép nối cục bộ"
                 variant="secondary"
@@ -572,11 +575,11 @@ export function PosDeviceWorkspace() {
             <View style={styles.card}>
               <SectionHeading title="Chuẩn bị hoạt động ngoại tuyến" />
               {offlineBundle ? (
-                <Text style={ui.caption}>
+                <Text style={styles.captionText}>
                   Snapshot v{offlineBundle.session.snapshotVersion} · Hạn ghi nhận: {offlineBundle.session.captureValidUntil} · Hạn tải lên: {offlineBundle.session.uploadValidUntil}
                 </Text>
               ) : (
-                <Text style={ui.caption}>Chưa có snapshot ngoại tuyến đã xác minh cho chuyến đi này.</Text>
+                <Text style={styles.captionText}>Chưa có snapshot ngoại tuyến đã xác minh cho chuyến đi này.</Text>
               )}
               <PassengerButton
                 label={preparingOffline ? 'Đang tải & xác minh chữ ký…' : 'Chuẩn bị sử dụng ngoại tuyến'}
@@ -592,7 +595,7 @@ export function PosDeviceWorkspace() {
             {isOnline && activeCruiseId && offlineBundle && (
               <View style={styles.card}>
                 <SectionHeading title="Đối soát hoàn tất nguồn thiết bị POS" />
-                <Text style={ui.caption}>
+                <Text style={styles.captionText}>
                   Chỉ gửi ACK sau khi quản lý vận hành xác nhận chuyến đi đã COMPLETED và mọi giao dịch thiết bị đã đồng bộ. Máy chủ sẽ kiểm tra trạng thái COMPLETED khi tiếp nhận ACK.
                 </Text>
                 <View style={{ gap: spacing.xs }}>
@@ -630,13 +633,13 @@ export function PosDeviceWorkspace() {
 
             <View style={styles.card}>
               <SectionHeading title="Ghi nhận sử dụng dịch vụ" />
-              <Text style={ui.caption}>
+              <Text style={styles.captionText}>
                 Ngữ cảnh cấu hình cục bộ — máy chủ sẽ xác minh quyền lợi, check-in và phạm vi thiết bị khi xác nhận.
               </Text>
               {hasLockedCruise ? (
                 <View style={styles.noticeBox}>
                   <Text style={styles.rowTitle}>Chuyến đi đã khóa theo thiết bị POS</Text>
-                  <Text style={ui.caption}>Mã chuyến: {credential.cruiseId}</Text>
+                  <Text style={styles.captionText}>Mã chuyến: {credential.cruiseId}</Text>
                 </View>
               ) : (
                 <OutlinedField
@@ -656,6 +659,7 @@ export function PosDeviceWorkspace() {
                       const active = offeringIdInput.toLowerCase() === off.cruiseOfferingId.toLowerCase();
                       return (
                         <Pressable
+                          hitSlop={4}
                           key={off.cruiseOfferingId}
                           accessibilityRole="button"
                           onPress={() => {
@@ -679,6 +683,7 @@ export function PosDeviceWorkspace() {
                           const active = productIdInput.toLowerCase() === mi.productId.toLowerCase();
                           return (
                             <Pressable
+                              hitSlop={4}
                               key={mi.productId}
                               accessibilityRole="button"
                               onPress={() => updateFormField(setProductIdInput, mi.productId)}
@@ -741,7 +746,7 @@ export function PosDeviceWorkspace() {
                   </View>
                 ) : (
                   <View style={styles.noticeBox}>
-                    <Text style={ui.body}>Cần quyền truy cập máy ảnh để quét mã QR hành khách.</Text>
+                    <Text style={styles.bodyText}>Cần quyền truy cập máy ảnh để quét mã QR hành khách.</Text>
                     <PassengerButton label="Cấp quyền máy ảnh" onPress={() => { void requestPermission(); }} />
                   </View>
                 )
@@ -760,7 +765,7 @@ export function PosDeviceWorkspace() {
               {scannedQr && (
                 <View style={styles.noticeBox}>
                   <Text style={styles.rowTitle}>Đã quét mã QR (chưa xác minh danh tính hành khách)</Text>
-                  <Text style={ui.caption}>
+                  <Text style={styles.captionText}>
                     Chuyến: {activeCruiseId || 'Chưa chọn'} · Dịch vụ: {offeringIdInput.trim() || 'Chưa chọn'}
                   </Text>
                   {!isOnline && offlineBundle ? (
@@ -776,7 +781,7 @@ export function PosDeviceWorkspace() {
                     <PassengerButton label="Khóa yêu cầu để xác nhận" onPress={handlePrepareUsageIntent} />
                   ) : (
                     <>
-                      <Text style={ui.caption}>
+                      <Text style={styles.captionText}>
                         Mã idempotency cố định: {pendingIntent.request.clientEventId.slice(0, 8)}… · Số mục: {pendingIntent.request.items.length}
                       </Text>
                       <PassengerButton
@@ -823,7 +828,7 @@ export function PosDeviceWorkspace() {
                     <Text style={styles.rowTitle}>
                       Sự kiện {u.id.slice(0, 8)}… {u.reversed ? '(Đã hoàn tác)' : ''}
                     </Text>
-                    <Text style={ui.caption}>
+                    <Text style={styles.captionText}>
                       Trạng thái: {u.syncStatus} · {u.occurredAt}
                     </Text>
                     {!u.reversed && (
@@ -862,7 +867,7 @@ export function PosDeviceWorkspace() {
         visible={reverseTarget !== null}
         title="Xác nhận hoàn tác sử dụng dịch vụ"
         onClose={() => setReverseTarget(null)}>
-        <Text style={ui.body}>
+        <Text style={styles.bodyText}>
           Hoàn tác sự kiện sử dụng dịch vụ (không phải hoàn tiền tài chính). Vui lòng nhập lý do cụ thể.
         </Text>
         <OutlinedField
@@ -886,55 +891,69 @@ export function PosDeviceWorkspace() {
   );
 }
 
-const styles = StyleSheet.create({
-  section: { gap: spacing.md },
-  loading: { paddingVertical: spacing.xl, alignItems: 'center', gap: spacing.sm },
-  banner: {
-    backgroundColor: lightTheme.surfaceHover,
-    borderRadius: controls.cardRadius,
-    borderWidth: 1,
-    borderColor: lightTheme.border,
-    padding: spacing.md,
-    gap: 4,
-    marginBottom: spacing.md,
-  },
-  bannerTitle: { ...typeScale.body, fontWeight: '700', color: brand.navy },
-  card: {
-    backgroundColor: lightTheme.surface,
-    borderRadius: controls.cardRadius,
-    borderWidth: 1,
-    borderColor: lightTheme.border,
-    padding: spacing.md,
-    gap: spacing.sm,
-    marginBottom: spacing.md,
-  },
-  noticeBox: {
-    backgroundColor: lightTheme.surfaceHover,
-    borderRadius: controls.radius,
-    padding: spacing.md,
-    gap: spacing.sm,
-  },
-  scannerBox: { gap: spacing.sm },
-  camera: { width: '100%', height: 240, borderRadius: controls.radius, overflow: 'hidden' },
-  listRow: {
-    paddingVertical: spacing.xs,
-    borderTopWidth: 1,
-    borderTopColor: lightTheme.border,
-    gap: 4,
-  },
-  rowTitle: { ...typeScale.body, fontWeight: '600', color: lightTheme.text },
-  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.xs },
-  chip: {
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
-    borderRadius: 999,
-    borderWidth: 1,
-    borderColor: lightTheme.border,
-    backgroundColor: lightTheme.surface,
-  },
-  chipActive: { backgroundColor: brand.navy, borderColor: brand.navy },
-  chipText: { ...typeScale.caption, color: lightTheme.text },
-  chipTextActive: { color: '#FFFFFF', fontWeight: '600' },
-  errorText: { ...typeScale.caption, color: '#B42318' },
-  infoText: { ...typeScale.caption, color: '#0F6B4A' },
-});
+function createPosStyles(tokens: DesignTokens) {
+  const { colors, radii, space, typography, elevation } = tokens;
+  return StyleSheet.create({
+    section: { gap: space.sm },
+    loading: { paddingVertical: space.xl, alignItems: 'center', gap: space.xs },
+    banner: {
+      backgroundColor: colors.heroSurface,
+      borderRadius: radii.lg,
+      borderCurve: 'continuous',
+      borderWidth: 1,
+      borderColor: colors.heroBorder,
+      padding: space.md,
+      gap: 4,
+      marginBottom: space.sm,
+      ...elevation.bento,
+    },
+    bannerTitle: { ...typography.h3, color: colors.textOnHero },
+    bannerSubtitle: { ...typography.caption, color: colors.textOnHeroSecondary },
+    card: {
+      backgroundColor: colors.glassSurface,
+      borderRadius: radii.lg,
+      borderCurve: 'continuous',
+      borderWidth: 1,
+      borderColor: colors.glassBorder,
+      padding: space.md,
+      gap: space.xs,
+      marginBottom: space.sm,
+      ...elevation.card,
+    },
+    noticeBox: {
+      backgroundColor: colors.surfaceMuted,
+      borderRadius: radii.md,
+      padding: space.sm,
+      gap: space.xs,
+    },
+    scannerBox: { gap: space.xs },
+    camera: { width: '100%', height: 240, borderRadius: radii.md, overflow: 'hidden' },
+    listRow: {
+      paddingVertical: space.xs,
+      borderTopWidth: 1,
+      borderTopColor: colors.divider,
+      gap: 4,
+    },
+    rowTitle: { ...typography.bodyStrong, color: colors.textPrimary },
+    bodyText: { ...typography.body, color: colors.textSecondary },
+    captionText: { ...typography.caption, color: colors.textSecondary },
+    chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs },
+    chip: {
+      minHeight: 48,
+      minWidth: 48,
+      paddingHorizontal: space.md,
+      paddingVertical: 12,
+      borderRadius: radii.pill,
+      borderWidth: 1,
+      borderColor: colors.borderStrong,
+      backgroundColor: colors.surface,
+      justifyContent: 'center',
+      alignItems: 'center',
+    },
+    chipActive: { backgroundColor: colors.primaryAction, borderColor: colors.primaryAction },
+    chipText: { ...typography.caption, color: colors.textPrimary, fontWeight: '600' },
+    chipTextActive: { color: colors.primaryActionText, fontWeight: '700' },
+    errorText: { ...typography.caption, color: colors.status.error.fg },
+    infoText: { ...typography.caption, color: colors.status.success.fg },
+  });
+}

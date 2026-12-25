@@ -1,9 +1,7 @@
 import { useRouter } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import {
-  ActivityIndicator,
   AppState,
-  Pressable,
   RefreshControl,
   ScrollView,
   StyleSheet,
@@ -12,11 +10,28 @@ import {
 } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 
+import {
+  TactilePressable,
+  VoyageLoadingSkeleton,
+} from '@/components/motion/MotionPrimitives';
+import { MaterialIcon } from '@/components/passenger/MaterialIcon';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { PassengerScaffold } from '@/components/passenger/PassengerScaffold';
+import { StatusBanner } from '@/components/passenger/StatusBanner';
 import { EmptyState, PassengerSheet, SectionHeading, ui } from '@/components/passenger/PassengerUI';
-import { brand, controls, lightTheme, spacing, typeScale } from '@/constants/ocevie';
+import { VoyageEntrance } from '@/components/passenger/VoyageEntrance';
+import {
+  PrimaryButton,
+  SecondaryButton,
+  StatusBadge,
+  type StatusBadgeTone,
+  radii,
+  space,
+  typography,
+  useThemeTokens,
+} from '@/design-system';
 import { ApiError } from '@/lib/api';
+import { checkinStatusLabel } from '@/lib/display-labels';
 
 import {
   isVerifiedPassengerScope,
@@ -81,8 +96,28 @@ function isUncertainPostSendError(error: unknown): boolean {
   );
 }
 
+function qrStatePill(state: string): { label: string; tone: StatusBadgeTone; live: boolean } {
+  switch (state) {
+    case 'ACTIVE_WITH_TOKEN':
+      return { label: 'Thẻ QR đang hoạt động', tone: 'gold', live: true };
+    case 'ACTIVE_NO_RAW_TOKEN':
+      return { label: 'Đang hiệu lực trên máy chủ', tone: 'gold', live: false };
+    case 'UNCERTAIN':
+      return { label: 'Cần đối chiếu trạng thái', tone: 'warning', live: false };
+    case 'EXPIRED':
+      return { label: 'Đã hết hạn', tone: 'error', live: false };
+    case 'REVOKED':
+      return { label: 'Đã thu hồi', tone: 'error', live: false };
+    case 'NO_CREDENTIAL':
+      return { label: 'Chưa cấp thẻ QR', tone: 'info', live: false };
+    default:
+      return { label: 'Chưa đủ điều kiện', tone: 'neutral', live: false };
+  }
+}
+
 export function PassengerQrWorkspace() {
   const router = useRouter();
+  const { colors, elevation } = useThemeTokens();
   const { scope } = usePassengerScope();
   const bookingId = useActiveBookingId();
   const detail = useTripDetailQuery(bookingId);
@@ -151,7 +186,6 @@ export function PassengerQrWorkspace() {
   const uncertainMutation = currentKey ? (uncertainMap[currentKey] ?? null) : null;
   const pendingAction = currentKey ? (inFlightMap[currentKey] ?? null) : null;
 
-  // Countdown tick + purge expired tokens + foreground reconciliation.
   useEffect(() => {
     const timer = setInterval(() => {
       const now = Date.now();
@@ -184,7 +218,6 @@ export function PassengerQrWorkspace() {
         uncertain: Boolean(uncertainMutation),
       });
     }
-    // FIX-R05: PersonalTripDetailView.qrMetadata is self-specific; never copy onto companions.
     if (storedEntry && storedEntry.status.toUpperCase() === 'ACTIVE' && storedEntry.expiresAtMs > nowMs) {
       return 'ACTIVE_WITH_TOKEN' as const;
     }
@@ -195,7 +228,6 @@ export function PassengerQrWorkspace() {
     return status === 'APPROVED' || status === 'IN_PROGRESS' ? ('UNCERTAIN' as const) : ('NOT_ELIGIBLE' as const);
   }, [activeTarget, detail.data?.cruiseStatus, detail.dataUpdatedAt, nowMs, qrMetadata, scope, storedEntry, uncertainMutation]);
 
-  // G0.1: Use single production resolveQrPermissions with exact Backend actions (ISSUE_QR / ROTATE_QR / REVOKE_QR).
   const { canIssue, canRevoke } = useMemo(
     () =>
       resolveQrPermissions({
@@ -211,8 +243,8 @@ export function PassengerQrWorkspace() {
 
   const effectiveExpiresAt = storedEntry?.expiresAt ?? (activeTarget?.isSelf ? (qrMetadata?.activeCredentialExpiresAt ?? null) : null);
   const countdownText = formatCountdown(effectiveExpiresAt, nowMs);
+  const badge = qrStatePill(displayState);
 
-  // FIX-R11 + FIX-08 + FIX-18: Consume response-specific requestStartedAtMs directly from refetch result (never a global map).
   async function handleReconcile() {
     if (!bookingId || !scope || !isVerifiedPassengerScope(scope)) return;
     const originScope = { ...scope };
@@ -257,22 +289,21 @@ export function PassengerQrWorkspace() {
       setNowMs(Date.now());
       setActionNotice({
         tone: 'info',
-        text: 'Đã cấp mã QR hành khách mới. Mã cũ (nếu có) đã được thay thế trên máy chủ.',
+        text: 'Đã cấp mã QR mới. Mã cũ (nếu có) đã được thay thế.',
       });
       void detail.refetch();
     } catch (error) {
       if (!isVerifiedPassengerScope(originScope)) return;
       if (isUncertainPostSendError(error)) {
-        // FIX-R04: hide obsolete token and require reconciliation before next mutation.
         markQrScopeUncertain(targetQrScope, 'issue');
         setActionNotice({
           tone: 'error',
-          text: 'Chưa xác nhận được kết quả cấp mã QR do lỗi mạng. Mã cũ đã được ẩn — vui lòng làm mới trạng thái trước khi thao tác tiếp.',
+          text: 'Chưa nhận xác nhận từ máy chủ. Hãy làm mới trạng thái trước khi thao tác tiếp.',
         });
       } else {
         setActionNotice({
           tone: 'error',
-          text: error instanceof ApiError ? error.message : 'Không thể cấp mã QR lúc này. Vui lòng thử lại sau.',
+          text: error instanceof ApiError ? error.message : 'Không thể cấp mã QR lúc này.',
         });
       }
     } finally {
@@ -291,7 +322,6 @@ export function PassengerQrWorkspace() {
       setActionNotice({ tone: 'error', text: 'Ngữ cảnh chuyến đi đã thay đổi; hủy thu hồi mã QR.' });
       return;
     }
-    // G0.3: Revalidate live permission before executing immutable revoke intent.
     const livePerms = resolveQrPermissions({
       isSelf: (detail.data?.myBookingPassengerId ?? '').toLowerCase() === immutableTarget.qrScope.bookingPassengerId.toLowerCase(),
       scopeValid: isVerifiedPassengerScope(scope),
@@ -316,7 +346,7 @@ export function PassengerQrWorkspace() {
       );
       clearScopedQrToken(targetQrScope);
       clearQrScopeUncertain(targetQrScope);
-      setActionNotice({ tone: 'info', text: 'Đã thu hồi mã QR hành khách trên hệ thống.' });
+      setActionNotice({ tone: 'info', text: 'Đã thu hồi mã QR hành khách.' });
       void detail.refetch();
     } catch (error) {
       if (!isVerifiedPassengerScope(originScope)) return;
@@ -324,7 +354,7 @@ export function PassengerQrWorkspace() {
         markQrScopeUncertain(targetQrScope, 'revoke');
         setActionNotice({
           tone: 'error',
-          text: 'Chưa xác nhận được kết quả thu hồi do lỗi mạng. Mã hiển thị cục bộ đã được ẩn — vui lòng làm mới trạng thái.',
+          text: 'Chưa xác nhận kết quả thu hồi. Vui lòng làm mới trạng thái.',
         });
       } else {
         setActionNotice({
@@ -338,12 +368,13 @@ export function PassengerQrWorkspace() {
   }
 
   return (
-    <PassengerScaffold title="Thẻ hành khách QR">
+    <PassengerScaffold title="Thẻ hành khách QR" detail>
       <ScrollView
         contentContainerStyle={ui.content}
         refreshControl={
           <RefreshControl
             refreshing={detail.isFetching}
+            tintColor={colors.accent}
             onRefresh={() => {
               void handleReconcile();
             }}
@@ -352,194 +383,222 @@ export function PassengerQrWorkspace() {
         {!bookingId ? (
           <View style={styles.section}>
             <EmptyState
+              icon="qr_code_2"
               title="Chưa chọn chuyến đi"
-              description="Hãy chọn một chuyến đi để quản lý và hiển thị thẻ QR hành khách."
+              description="Chọn một chuyến đi để quản lý thẻ QR hành khách."
             />
-            <PassengerButton label="Chọn chuyến đi" onPress={() => router.push('/select-voyage')} />
+            <PrimaryButton label="Chọn chuyến đi" icon="directions_boat" onPress={() => router.push('/select-voyage')} />
           </View>
         ) : detail.isLoading && !detail.data ? (
-          <View style={styles.loading} accessibilityRole="progressbar">
-            <ActivityIndicator color={brand.navy} />
-            <Text style={ui.caption}>Đang tải thông tin thẻ hành khách…</Text>
-          </View>
+          <VoyageLoadingSkeleton label="Đang tải thông tin thẻ hành khách…" />
         ) : detail.error ? (
-          <View style={styles.card}>
-            <Text style={styles.cardTitle}>Chưa tải được trạng thái thẻ QR</Text>
-            <Text style={ui.body} accessibilityRole="alert">
-              {detail.error instanceof ApiError
-                ? detail.error.message
-                : 'Không thể kết nối máy chủ để xác minh thẻ hành khách. Không thể cấp hoặc thu hồi QR khi ngoại tuyến.'}
-            </Text>
-            <PassengerButton label="Thử lại" variant="secondary" onPress={() => { void handleReconcile(); }} />
-          </View>
+          <StatusBanner
+            tone="error"
+            title="Chưa tải được thẻ QR"
+            message={detail.error instanceof ApiError ? detail.error.message : 'Cần kết nối mạng để xác minh thẻ QR.'}
+            action={<SecondaryButton label="Thử lại" compact onPress={() => { void handleReconcile(); }} />}
+          />
         ) : !activeTarget ? (
           <EmptyState
+            icon="person"
             title="Không tìm thấy hồ sơ hành khách"
-            description="Tài khoản này chưa được liên kết với hành khách cụ thể trên chuyến đi hiện tại."
+            description="Tài khoản này chưa gắn hành khách trên chuyến đi hiện tại."
           />
         ) : (
           <View style={styles.section}>
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>{detail.data?.cruiseTitle}</Text>
-              <Text style={ui.caption}>
-                Mã đặt chỗ: {detail.data?.bookingCode}
-                {detail.data?.shipSummary?.name ? ` · ${detail.data.shipSummary.name}` : ''}
-              </Text>
-            </View>
-
             {targets.length > 1 && (
-              <View style={styles.section}>
+              <View style={styles.switcherSection}>
                 <SectionHeading title="Chọn hành khách" />
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chipRow}>
                   {targets.map(target => {
                     const selected = target.bookingPassengerId === activeTarget.bookingPassengerId;
                     return (
-                      <Pressable
+                      <TactilePressable
                         key={target.bookingPassengerId}
                         accessibilityRole="button"
                         accessibilityState={{ selected }}
+                        haptic="selection"
                         onPress={() => {
                           setSelectedPassengerId(target.bookingPassengerId);
                           setRevokeDialogTarget(null);
                           setActionNotice(null);
                         }}
-                        style={[styles.chip, selected && styles.chipSelected]}>
-                        <Text style={[styles.chipText, selected && styles.chipTextSelected]}>
+                        style={[
+                          styles.chip,
+                          {
+                            backgroundColor: selected ? colors.primaryAction : colors.surface,
+                            borderColor: selected ? colors.primaryAction : colors.border,
+                          },
+                        ]}>
+                        <Text
+                          style={[
+                            typography.caption,
+                            {
+                              color: selected ? colors.primaryActionText : colors.textPrimary,
+                              fontWeight: selected ? '700' : '600',
+                            },
+                          ]}>
                           {target.fullName}
                           {target.isSelf ? ' (Bạn)' : ''}
                         </Text>
-                      </Pressable>
+                      </TactilePressable>
                     );
                   })}
                 </ScrollView>
               </View>
             )}
 
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>{activeTarget.fullName}</Text>
-              <Text style={ui.caption}>
-                Cabin: {activeTarget.cabinCode ?? 'Chưa phân cabin'}
-                {activeTarget.checkinStatus ? ` · Check-in: ${activeTarget.checkinStatus}` : ''}
-              </Text>
-
-              {displayState === 'ACTIVE_WITH_TOKEN' && storedEntry ? (
-                <View style={styles.qrFrame} accessibilityLabel="Mã QR hành khách đang hoạt động">
-                  <View style={styles.qrQuietZone}>
-                    <QRCode value={storedEntry.qrToken} size={220} color="#000000" backgroundColor="#FFFFFF" />
+            <VoyageEntrance variant="hero">
+              <View
+                style={[
+                  styles.passCard,
+                  elevation.bento,
+                  { backgroundColor: colors.glassSurface, borderColor: colors.glassBorder },
+                ]}>
+                {/* Maritime Hero Header */}
+                <View style={[styles.passHeader, { backgroundColor: colors.heroSurface }]}>
+                  <View style={styles.passHeaderTop}>
+                    <StatusBadge label={badge.label} tone={badge.tone} live={badge.live} />
+                    <Text style={[styles.passCode, { color: colors.accentGold }]}>{detail.data?.bookingCode}</Text>
                   </View>
-                  <Text style={styles.statusOk}>Thẻ QR đang hoạt động</Text>
-                  <Text style={ui.caption}>
-                    Hết hạn: {formatVietnamDateTime(storedEntry.expiresAt)}
-                    {countdownText ? ` · ${countdownText}` : ''}
+                  <Text style={[typography.h2, { color: colors.textOnHero }]} numberOfLines={2}>
+                    {detail.data?.cruiseTitle}
                   </Text>
-                  <Text style={ui.caption}>Xuất trình mã này tại quầy dịch vụ hoặc điểm điểm danh trên tàu.</Text>
-                </View>
-              ) : displayState === 'UNCERTAIN' ? (
-                <View style={styles.noticeBox}>
-                  <Text style={styles.cardTitle}>
-                    {uncertainMutation
-                      ? 'Cần đối chiếu trạng thái thẻ QR'
-                      : 'Chưa xác minh được trạng thái thẻ QR'}
-                  </Text>
-                  <Text style={ui.body}>
-                    {uncertainMutation
-                      ? 'Thao tác trước đó chưa nhận được xác nhận từ máy chủ. Hãy làm mới trạng thái trước khi cấp lại hoặc thu hồi.'
-                      : !activeTarget.isSelf
-                        ? 'Hệ thống hiện chưa cung cấp trạng thái thẻ QR riêng cho hành khách đi cùng. Bạn có thể cấp mã mới trực tiếp hoặc thu hồi nếu cần.'
-                        : 'Trạng thái thẻ QR từ máy chủ chưa rõ ràng. Vui lòng làm mới trạng thái.'}
-                  </Text>
-                </View>
-              ) : displayState === 'ACTIVE_NO_RAW_TOKEN' ? (
-                <View style={styles.noticeBox}>
-                  <Text style={styles.cardTitle}>Thẻ QR đang hoạt động trên máy chủ</Text>
-                  <Text style={ui.body}>
-                    Vì lý do bảo mật, mã QR gốc chỉ được trả về tại thời điểm cấp và không được lưu trữ lâu dài trên thiết bị.
-                    Bạn có thể cấp lại mã QR mới để hiển thị ngay trên màn hình này (mã cũ sẽ tự động bị thay thế).
-                  </Text>
-                  {effectiveExpiresAt && (
-                    <Text style={ui.caption}>
-                      Hạn hiệu lực hiện tại: {formatVietnamDateTime(effectiveExpiresAt)}
-                      {countdownText ? ` · ${countdownText}` : ''}
+                  <View style={styles.passShipRow}>
+                    <MaterialIcon name="directions_boat" color={colors.accentGold} size={16} />
+                    <Text style={[typography.caption, { color: colors.textOnHeroSecondary, flex: 1 }]} numberOfLines={1}>
+                      {detail.data?.shipSummary?.name ?? 'OceVie Cruises'}
                     </Text>
+                  </View>
+                </View>
+
+                {/* Perforated Ticket Divider */}
+                <View style={[styles.perforationRow, { backgroundColor: colors.surface }]} accessible={false}>
+                  <View style={[styles.notchLeft, { backgroundColor: colors.background }]} />
+                  <View style={[styles.dashedLine, { borderColor: colors.divider }]} />
+                  <View style={[styles.notchRight, { backgroundColor: colors.background }]} />
+                </View>
+
+                {/* Passenger Identity & QR Body */}
+                <View style={[styles.passBody, { backgroundColor: colors.surface }]}>
+                  <View style={styles.passengerBar}>
+                    <View style={styles.passengerCol}>
+                      <Text style={[typography.micro, { color: colors.textSecondary }]}>Hành khách</Text>
+                      <Text style={[typography.h2, { color: colors.textPrimary }]}>{activeTarget.fullName}</Text>
+                    </View>
+                    <View
+                      style={[
+                        styles.cabinBadge,
+                        { backgroundColor: colors.accentGoldSoft, borderColor: colors.accentGold },
+                      ]}>
+                      <Text style={[typography.micro, { color: colors.accentGoldText }]}>Cabin</Text>
+                      <Text style={[typography.h3, { color: colors.textPrimary }]}>{activeTarget.cabinCode ?? '—'}</Text>
+                    </View>
+                  </View>
+
+                  {activeTarget.checkinStatus && (
+                    <View style={[styles.checkinRow, { borderColor: colors.divider }]}>
+                      <Text style={[typography.caption, { color: colors.textSecondary }]}>Trạng thái check-in</Text>
+                      <StatusBadge label={checkinStatusLabel(activeTarget.checkinStatus)} tone="info" />
+                    </View>
                   )}
-                </View>
-              ) : displayState === 'EXPIRED' ? (
-                <View style={styles.noticeBox}>
-                  <Text style={styles.cardTitle}>Thẻ QR đã hết hạn</Text>
-                  <Text style={ui.body}>Mã QR trước đó đã quá thời hạn sử dụng. Hãy cấp mã mới nếu chuyến đi vẫn còn điều kiện.</Text>
-                </View>
-              ) : displayState === 'REVOKED' ? (
-                <View style={styles.noticeBox}>
-                  <Text style={styles.cardTitle}>Thẻ QR đã bị thu hồi</Text>
-                  <Text style={ui.body}>Mã QR trước đó không còn hiệu lực. Bạn có thể cấp mã mới khi cần sử dụng.</Text>
-                </View>
-              ) : displayState === 'NO_CREDENTIAL' ? (
-                <View style={styles.noticeBox}>
-                  <Text style={styles.cardTitle}>Chưa có thẻ QR</Text>
-                  <Text style={ui.body}>
-                    Chuyến đi đủ điều kiện cấp thẻ QR hành khách. Nhấn nút bên dưới để cấp mã QR trực tiếp từ máy chủ.
-                  </Text>
-                </View>
-              ) : (
-                <View style={styles.noticeBox}>
-                  <Text style={styles.cardTitle}>Chưa đủ điều kiện cấp thẻ QR</Text>
-                  <Text style={ui.body}>
-                    Thẻ QR hành khách chỉ khả dụng khi chuyến đi đã được phê duyệt hoặc đang diễn ra và hành khách đủ điều kiện.
-                  </Text>
-                </View>
-              )}
 
-              {actionNotice && (
-                <Text
-                  accessibilityRole="alert"
-                  style={actionNotice.tone === 'error' ? styles.errorText : styles.infoText}>
-                  {actionNotice.text}
-                </Text>
-              )}
+                  {displayState === 'ACTIVE_WITH_TOKEN' && storedEntry ? (
+                    <View style={styles.qrFrame} accessibilityLabel="Mã QR hành khách đang hoạt động">
+                      {/* Pure white optical quiet zone preserved even in Dark Mode for scanner accuracy */}
+                      <View style={styles.qrQuietZone}>
+                        <QRCode value={storedEntry.qrToken} size={220} color="#000000" backgroundColor="#FFFFFF" />
+                      </View>
+                      {countdownText && <StatusBadge label={countdownText} tone="success" live />}
+                      <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                        Hết hạn: {formatVietnamDateTime(storedEntry.expiresAt)}
+                      </Text>
+                    </View>
+                  ) : displayState === 'UNCERTAIN' ? (
+                    <StatusBanner
+                      tone="warning"
+                      title={uncertainMutation ? 'Chưa xác nhận thao tác' : 'Chưa rõ trạng thái thẻ'}
+                      message={
+                        uncertainMutation
+                          ? 'Làm mới trạng thái trước khi thao tác tiếp.'
+                          : !activeTarget.isSelf
+                            ? 'Bạn có thể cấp mã mới hoặc thu hồi trực tiếp.'
+                            : 'Kéo xuống hoặc nhấn làm mới để kiểm tra lại.'
+                      }
+                    />
+                  ) : displayState === 'ACTIVE_NO_RAW_TOKEN' ? (
+                    <StatusBanner
+                      tone="info"
+                      title="Thẻ QR đang hiệu lực"
+                      message={
+                        effectiveExpiresAt
+                          ? `Hết hạn ${formatVietnamDateTime(effectiveExpiresAt)}. Cấp lại mã mới để hiển thị trên thiết bị này.`
+                          : 'Nhấn cấp lại mã mới để hiển thị trực tiếp trên thiết bị này.'
+                      }
+                    />
+                  ) : displayState === 'EXPIRED' ? (
+                    <StatusBanner tone="warning" title="Thẻ QR đã hết hạn" message="Cấp mã mới để tiếp tục sử dụng." />
+                  ) : displayState === 'REVOKED' ? (
+                    <StatusBanner tone="error" title="Thẻ QR đã thu hồi" message="Cấp mã mới khi cần sử dụng lại." />
+                  ) : displayState === 'NO_CREDENTIAL' ? (
+                    <StatusBanner tone="info" title="Chưa có thẻ QR" message="Nhấn bên dưới để tạo thẻ QR hành khách." />
+                  ) : (
+                    <StatusBanner tone="info" title="Chưa mở cấp thẻ QR" message="Thẻ QR khả dụng khi chuyến đi được duyệt hoặc đang khởi hành." />
+                  )}
 
-              <View style={styles.actions}>
-                {canIssue && (
-                  <PassengerButton
-                    label={
-                      pendingAction === 'issue'
-                        ? 'Đang cấp mã QR…'
-                        : displayState === 'ACTIVE_WITH_TOKEN' || displayState === 'ACTIVE_NO_RAW_TOKEN'
-                          ? 'Cấp lại mã QR mới'
-                          : 'Cấp mã QR hành khách'
-                    }
-                    loading={pendingAction === 'issue'}
-                    disabled={pendingAction !== null || Boolean(uncertainMutation)}
-                    onPress={() => {
-                      void handleIssueQr();
-                    }}
-                  />
-                )}
+                  {actionNotice && (
+                    <StatusBanner
+                      tone={actionNotice.tone === 'error' ? 'error' : 'success'}
+                      message={actionNotice.text}
+                    />
+                  )}
 
-                {canRevoke && currentQrScope && (
-                  <PassengerButton
-                    label={pendingAction === 'revoke' ? 'Đang thu hồi…' : 'Thu hồi mã QR'}
-                    variant="secondary"
-                    loading={pendingAction === 'revoke'}
-                    disabled={pendingAction !== null || Boolean(uncertainMutation)}
-                    onPress={() =>
-                      setRevokeDialogTarget({
-                        qrScope: { ...currentQrScope },
-                        fullName: activeTarget.fullName,
-                      })
-                    }
-                  />
-                )}
+                  <View style={styles.actions}>
+                    {canIssue && (
+                      <PrimaryButton
+                        label={
+                          pendingAction === 'issue'
+                            ? 'Đang cấp mã QR…'
+                            : displayState === 'ACTIVE_WITH_TOKEN' || displayState === 'ACTIVE_NO_RAW_TOKEN'
+                              ? 'Cấp lại mã QR mới'
+                              : 'Cấp mã QR hành khách'
+                        }
+                        icon="qr_code_2"
+                        loading={pendingAction === 'issue'}
+                        disabled={pendingAction !== null || Boolean(uncertainMutation)}
+                        onPress={() => {
+                          void handleIssueQr();
+                        }}
+                      />
+                    )}
 
-                <PassengerButton
-                  label="Làm mới trạng thái"
-                  variant="text"
-                  disabled={pendingAction !== null || detail.isFetching}
-                  onPress={() => {
-                    void handleReconcile();
-                  }}
-                />
+                    {canRevoke && currentQrScope && (
+                      <SecondaryButton
+                        label={pendingAction === 'revoke' ? 'Đang thu hồi…' : 'Thu hồi mã QR'}
+                        tone="danger"
+                        loading={pendingAction === 'revoke'}
+                        disabled={pendingAction !== null || Boolean(uncertainMutation)}
+                        onPress={() =>
+                          setRevokeDialogTarget({
+                            qrScope: { ...currentQrScope },
+                            fullName: activeTarget.fullName,
+                          })
+                        }
+                      />
+                    )}
+
+                    <PassengerButton
+                      label="Làm mới trạng thái"
+                      variant="text"
+                      disabled={pendingAction !== null || detail.isFetching}
+                      onPress={() => {
+                        void handleReconcile();
+                      }}
+                    />
+                  </View>
+                </View>
               </View>
-            </View>
+            </VoyageEntrance>
           </View>
         )}
       </ScrollView>
@@ -550,19 +609,19 @@ export function PassengerQrWorkspace() {
         onClose={() => setRevokeDialogTarget(null)}>
         {revokeDialogTarget && (
           <>
-            <Text style={ui.body}>
-              Thu hồi sẽ vô hiệu hóa ngay mã QR hiện tại của {revokeDialogTarget.fullName}. Bạn sẽ cần cấp mã mới nếu muốn sử dụng lại.
+            <Text style={[typography.body, { color: colors.textSecondary }]}>
+              Thu hồi sẽ vô hiệu hóa ngay mã QR hiện tại của {revokeDialogTarget.fullName}.
             </Text>
             <View style={styles.sheetActions}>
-              <PassengerButton
+              <PrimaryButton
                 label="Xác nhận thu hồi"
+                tone="danger"
                 onPress={() => {
                   void handleRevokeQr(revokeDialogTarget);
                 }}
               />
-              <PassengerButton
+              <SecondaryButton
                 label="Hủy"
-                variant="secondary"
                 onPress={() => setRevokeDialogTarget(null)}
               />
             </View>
@@ -574,53 +633,104 @@ export function PassengerQrWorkspace() {
 }
 
 const styles = StyleSheet.create({
-  section: { gap: spacing.md },
-  loading: { paddingVertical: spacing.xl, alignItems: 'center', gap: spacing.sm },
-  card: {
-    backgroundColor: lightTheme.surface,
-    borderRadius: controls.cardRadius,
-    borderWidth: 1,
-    borderColor: lightTheme.border,
-    padding: spacing.md,
-    gap: spacing.sm,
-  },
-  cardTitle: { ...typeScale.title, color: lightTheme.text },
-  chipRow: { gap: spacing.xs },
+  section: { gap: space.md },
+  switcherSection: { gap: space.xs },
+  chipRow: { gap: space.xs, paddingVertical: 2 },
   chip: {
-    paddingHorizontal: spacing.md,
-    paddingVertical: spacing.xs,
-    borderRadius: 999,
+    paddingHorizontal: space.md,
+    paddingVertical: 10,
+    borderRadius: radii.pill,
     borderWidth: 1,
-    borderColor: lightTheme.border,
-    backgroundColor: lightTheme.surface,
   },
-  chipSelected: {
-    backgroundColor: brand.navy,
-    borderColor: brand.navy,
+  passCard: {
+    borderRadius: radii.bento,
+    borderCurve: 'continuous',
+    borderWidth: 1,
+    overflow: 'hidden',
   },
-  chipText: { ...typeScale.caption, color: lightTheme.text },
-  chipTextSelected: { color: '#FFFFFF', fontWeight: '600' },
+  passHeader: {
+    padding: space.lg,
+    gap: space.xs,
+  },
+  passHeaderTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.xs,
+  },
+  passCode: {
+    fontSize: 12,
+    lineHeight: 16,
+    fontWeight: '700',
+    letterSpacing: 0.8,
+    fontVariant: ['tabular-nums'],
+  },
+  passShipRow: { flexDirection: 'row', alignItems: 'center', gap: 6 },
+  perforationRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: -1,
+    height: 22,
+  },
+  notchLeft: {
+    width: 12,
+    height: 22,
+    borderTopRightRadius: 11,
+    borderBottomRightRadius: 11,
+    marginLeft: -1,
+  },
+  notchRight: {
+    width: 12,
+    height: 22,
+    borderTopLeftRadius: 11,
+    borderBottomLeftRadius: 11,
+    marginRight: -1,
+  },
+  dashedLine: {
+    flex: 1,
+    height: 1,
+    borderWidth: 1,
+    borderStyle: 'dashed',
+    marginHorizontal: 8,
+  },
+  passBody: {
+    paddingHorizontal: space.lg,
+    paddingTop: space.xs,
+    paddingBottom: space.lg,
+    gap: space.sm,
+  },
+  passengerBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.sm,
+  },
+  passengerCol: { flex: 1, minWidth: 0, gap: 2 },
+  cabinBadge: {
+    borderWidth: 1,
+    borderRadius: radii.sm,
+    paddingHorizontal: space.sm,
+    paddingVertical: 6,
+    alignItems: 'center',
+  },
+  checkinRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingVertical: space.xs,
+    borderTopWidth: 1,
+    borderBottomWidth: 1,
+  },
   qrFrame: {
     alignItems: 'center',
-    gap: spacing.sm,
-    paddingVertical: spacing.md,
+    gap: space.xs,
+    paddingVertical: space.sm,
   },
   qrQuietZone: {
     backgroundColor: '#FFFFFF',
-    padding: spacing.lg,
-    borderRadius: controls.cardRadius,
-    borderWidth: 1,
-    borderColor: lightTheme.border,
+    padding: 18,
+    borderRadius: radii.lg,
   },
-  statusOk: { ...typeScale.body, fontWeight: '600', color: '#0F6B4A' },
-  noticeBox: {
-    backgroundColor: lightTheme.surfaceHover,
-    borderRadius: controls.radius,
-    padding: spacing.md,
-    gap: spacing.xs,
-  },
-  actions: { gap: spacing.sm, marginTop: spacing.xs },
-  sheetActions: { gap: spacing.sm, marginTop: spacing.md },
-  errorText: { ...typeScale.caption, color: '#B42318' },
-  infoText: { ...typeScale.caption, color: '#0F6B4A' },
+  actions: { gap: space.xs, marginTop: space.xxs },
+  sheetActions: { gap: space.xs, marginTop: space.sm },
 });

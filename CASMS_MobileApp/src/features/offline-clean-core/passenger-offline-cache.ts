@@ -29,12 +29,99 @@ export type OfflinePassengerQrCacheEntry = {
   status: 'ACTIVE';
 };
 
+export type OfflineSnapshotHealth =
+  | 'COMPLETE'
+  | 'PARTIAL_TRIPS_ONLY'
+  | 'PARTIAL_HOME_ONLY'
+  | 'MISSING'
+  | 'EXPIRED'
+  | 'CORRUPTED';
+
+export type OfflineSnapshotInspection = {
+  status: OfflineSnapshotHealth;
+  tripsReady: boolean;
+  homeReady: boolean;
+  cachedAtMs: number | null;
+  tripCount: number;
+  reason: string;
+};
+
+type EntryReadOutcome<T> =
+  | { state: 'VALID'; data: T; cachedAtMs: number }
+  | { state: 'MISSING' }
+  | { state: 'EXPIRED' }
+  | { state: 'CORRUPTED'; reason: string };
+
 function cacheAad(scope: PassengerCacheScope, key: string): string {
   return `${NAMESPACE}|${scope.apiUrl}|${scope.ownerUserId.toLowerCase()}|${key}`;
 }
 
 function scopedKey(scope: PassengerCacheScope, logicalKey: string): string {
   return `${scope.apiUrl}|${scope.ownerUserId.toLowerCase()}|${logicalKey}`;
+}
+
+function isValidCachedTimestamp(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0;
+}
+
+function isValidTripsPayload(data: unknown): data is Array<{ bookingId: string; cruiseId: string }> {
+  if (!Array.isArray(data)) return false;
+  return data.every(item => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
+    const rec = item as Record<string, unknown>;
+    return (
+      typeof rec.bookingId === 'string' && rec.bookingId.trim().length > 0
+      && typeof rec.cruiseId === 'string' && rec.cruiseId.trim().length > 0
+    );
+  });
+}
+
+function isValidHomePayload(data: unknown): data is Record<string, unknown> {
+  return Boolean(data && typeof data === 'object' && !Array.isArray(data));
+}
+
+/**
+ * Shared validated encrypted cache reader enforcing:
+ * - exact api_url and principal_id match
+ * - expiration check (expires_at_ms)
+ * - authenticated decryption + AAD verification
+ * - finite valid cachedAtMs
+ * - optional payload structure validation
+ */
+async function readValidatedEntry<T>(
+  scope: PassengerCacheScope,
+  logicalKey: string,
+  nowMs: number,
+  validateData?: (data: unknown) => data is T,
+): Promise<EntryReadOutcome<T>> {
+  const db = await getEncryptedSqliteDriver();
+  const entryKey = scopedKey(scope, logicalKey);
+  const row = await db.getFirstAsync<SqliteRow>(
+    'SELECT * FROM kv_encrypted WHERE namespace = ? AND entry_key = ?',
+    [NAMESPACE, entryKey],
+  );
+  if (!row) return { state: 'MISSING' };
+  if (row.api_url !== scope.apiUrl || String(row.principal_id) !== scope.ownerUserId.toLowerCase()) {
+    return { state: 'CORRUPTED', reason: 'Dữ liệu lưu tạm ngoại tuyến không khớp tài khoản hoặc môi trường máy chủ.' };
+  }
+  if (typeof row.expires_at_ms === 'number' && row.expires_at_ms <= nowMs) {
+    return { state: 'EXPIRED' };
+  }
+  try {
+    const decoded = await decryptVaultJson<{ data: unknown; cachedAtMs: unknown }>(
+      String(row.ciphertext_b64),
+      cacheAad(scope, entryKey),
+    );
+    if (!decoded || typeof decoded !== 'object' || !isValidCachedTimestamp(decoded.cachedAtMs)) {
+      return { state: 'CORRUPTED', reason: 'Dữ liệu lưu tạm ngoại tuyến có mốc thời gian không hợp lệ.' };
+    }
+    if (validateData && !validateData(decoded.data)) {
+      return { state: 'CORRUPTED', reason: 'Cấu trúc dữ liệu lưu tạm ngoại tuyến không hợp lệ.' };
+    }
+    return { state: 'VALID', data: decoded.data as T, cachedAtMs: decoded.cachedAtMs };
+  } catch {
+    return { state: 'CORRUPTED', reason: 'Không thể giải mã dữ liệu ngoại tuyến (bản lưu tạm bị hỏng).' };
+  }
 }
 
 /**
@@ -65,28 +152,13 @@ export async function loadEncryptedPassengerCache<T>(
   logicalKey: string,
   nowMs = Date.now(),
 ): Promise<CachedPassengerRecord<T> | null> {
-  const db = await getEncryptedSqliteDriver();
-  const entryKey = scopedKey(scope, logicalKey);
-  const row = await db.getFirstAsync<SqliteRow>(
-    'SELECT * FROM kv_encrypted WHERE namespace = ? AND entry_key = ?',
-    [NAMESPACE, entryKey],
-  );
-  if (!row) return null;
-  if (row.api_url !== scope.apiUrl || String(row.principal_id) !== scope.ownerUserId.toLowerCase()) {
-    return null;
-  }
-  if (typeof row.expires_at_ms === 'number' && row.expires_at_ms <= nowMs) {
-    return null;
-  }
-  const decoded = await decryptVaultJson<{ data: T; cachedAtMs: number }>(
-    String(row.ciphertext_b64),
-    cacheAad(scope, entryKey),
-  );
-  const isStale = nowMs - decoded.cachedAtMs > STALE_THRESHOLD_MS;
+  const outcome = await readValidatedEntry<T>(scope, logicalKey, nowMs);
+  if (outcome.state !== 'VALID') return null;
+  const isStale = nowMs - outcome.cachedAtMs > STALE_THRESHOLD_MS;
   return {
-    data: decoded.data,
-    cachedAtMs: decoded.cachedAtMs,
-    cachedAtIso: new Date(decoded.cachedAtMs).toISOString(),
+    data: outcome.data,
+    cachedAtMs: outcome.cachedAtMs,
+    cachedAtIso: new Date(outcome.cachedAtMs).toISOString(),
     isStale,
     staleNotice: 'Dữ liệu lưu tạm ngoại tuyến — trạng thái quyền lợi và lịch trình có thể chưa phản ánh cập nhật mới nhất từ máy chủ.',
   };
@@ -126,6 +198,94 @@ export async function loadOfflinePassengerQrCache(
   return {
     entry: cached.data,
     disclaimer: 'Mã QR đang hiển thị từ bộ nhớ mã hóa ngoại tuyến. Việc hiển thị ngoại tuyến không đảm bảo máy chủ vẫn chấp nhận nếu mã đã bị thu hồi từ thiết bị khác.',
+  };
+}
+
+/**
+ * MOB09.2-R02 & R03: Accurately distinguishes complete, partial (trips-only / home-only),
+ * missing, expired, and corrupted passenger offline cache data with full metadata/AAD/timestamp/shape validation.
+ */
+export async function inspectPassengerOfflineSnapshot(
+  scope: PassengerCacheScope,
+  nowMs = Date.now(),
+): Promise<OfflineSnapshotInspection> {
+  const trips = await readValidatedEntry(scope, 'trips', nowMs, isValidTripsPayload);
+  const home = await readValidatedEntry(scope, 'home', nowMs, isValidHomePayload);
+
+  if (trips.state === 'CORRUPTED') {
+    return {
+      status: 'CORRUPTED',
+      tripsReady: false,
+      homeReady: false,
+      cachedAtMs: null,
+      tripCount: 0,
+      reason: trips.reason,
+    };
+  }
+  if (home.state === 'CORRUPTED') {
+    return {
+      status: 'CORRUPTED',
+      tripsReady: false,
+      homeReady: false,
+      cachedAtMs: null,
+      tripCount: 0,
+      reason: home.reason,
+    };
+  }
+
+  if (trips.state === 'VALID' && home.state === 'VALID') {
+    return {
+      status: 'COMPLETE',
+      tripsReady: true,
+      homeReady: true,
+      cachedAtMs: Math.max(trips.cachedAtMs, home.cachedAtMs),
+      tripCount: trips.data.length,
+      reason: trips.data.length > 0
+        ? `Dữ liệu ngoại tuyến đầy đủ đã sẵn sàng (${trips.data.length} chuyến đi, chế độ chỉ đọc).`
+        : 'Dữ liệu ngoại tuyến hợp lệ đã sẵn sàng (chưa có chuyến đi nào được gán).',
+    };
+  }
+
+  if (trips.state === 'VALID') {
+    return {
+      status: 'PARTIAL_TRIPS_ONLY',
+      tripsReady: true,
+      homeReady: false,
+      cachedAtMs: trips.cachedAtMs,
+      tripCount: trips.data.length,
+      reason: 'Có danh sách chuyến đi ngoại tuyến (chế độ chỉ đọc một phần; thiếu dữ liệu tổng quan).',
+    };
+  }
+
+  if (home.state === 'VALID') {
+    return {
+      status: 'PARTIAL_HOME_ONLY',
+      tripsReady: false,
+      homeReady: true,
+      cachedAtMs: home.cachedAtMs,
+      tripCount: 0,
+      reason: 'Chỉ có dữ liệu tổng quan ngoại tuyến; thiếu danh sách chuyến đi nên chưa thể mở không gian chuyến đi đầy đủ.',
+    };
+  }
+
+  if (trips.state === 'EXPIRED' || home.state === 'EXPIRED') {
+    return {
+      status: 'EXPIRED',
+      tripsReady: false,
+      homeReady: false,
+      cachedAtMs: null,
+      tripCount: 0,
+      reason: 'Bản lưu tạm ngoại tuyến đã hết hạn. Vui lòng kết nối mạng để tải lại dữ liệu.',
+    };
+  }
+
+  return {
+    status: 'MISSING',
+    tripsReady: false,
+    homeReady: false,
+    cachedAtMs: null,
+    tripCount: 0,
+    reason: 'Chưa có dữ liệu chuyến đi được lưu ngoại tuyến cho tài khoản này. Vui lòng kết nối mạng để tải dữ liệu trước.',
   };
 }
 
