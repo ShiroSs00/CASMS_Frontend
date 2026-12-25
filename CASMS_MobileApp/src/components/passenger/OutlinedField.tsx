@@ -1,10 +1,10 @@
 import { useState, type Ref } from 'react';
-import { Pressable, StyleSheet, Text, TextInput, type TextInputInstance, View } from 'react-native';
+import { type KeyboardTypeOptions, Pressable, StyleSheet, Text, TextInput, type TextInputInstance, View } from 'react-native';
 
 import { controls } from '@/constants/ocevie';
 import { useThemeTokens } from '@/design-system';
 
-import { MaterialIcon } from './MaterialIcon';
+import { MaterialIcon, type MaterialIconName } from './MaterialIcon';
 
 export function OutlinedField({
   label,
@@ -13,6 +13,8 @@ export function OutlinedField({
   helper = '',
   placeholder,
   error,
+  icon,
+  keyboardType,
   password = false,
   username = false,
   disabled = false,
@@ -27,6 +29,8 @@ export function OutlinedField({
   helper?: string;
   placeholder?: string;
   error?: string;
+  icon?: MaterialIconName;
+  keyboardType?: KeyboardTypeOptions;
   password?: boolean;
   username?: boolean;
   disabled?: boolean;
@@ -63,7 +67,7 @@ export function OutlinedField({
       <Text style={[typography.label, { color: disabled ? colors.textTertiary : colors.textPrimary }]}>{label}</Text>
       <View style={[styles.field, { borderRadius: radii.md, borderColor, backgroundColor: fieldBackground }]}>
         <MaterialIcon
-          name={password ? 'lock' : username ? 'person' : 'mail'}
+          name={password ? 'lock' : icon ?? (username ? 'person' : 'mail')}
           color={iconColor}
           size={20}
         />
@@ -83,9 +87,9 @@ export function OutlinedField({
           accessibilityState={{ disabled }}
           autoCapitalize="none"
           autoCorrect={false}
-          keyboardType={password || username ? 'default' : 'email-address'}
-          autoComplete={password ? 'current-password' : username ? 'username' : 'email'}
-          textContentType={password ? 'password' : username ? 'username' : 'emailAddress'}
+          keyboardType={keyboardType ?? (password || username || icon ? 'default' : 'email-address')}
+          autoComplete={password ? 'current-password' : username ? 'username' : icon ? 'off' : 'email'}
+          textContentType={password ? 'password' : username ? 'username' : icon ? 'none' : 'emailAddress'}
           secureTextEntry={password && !visible}
           returnKeyType={password ? 'go' : 'next'}
           submitBehavior={password ? 'blurAndSubmit' : 'submit'}

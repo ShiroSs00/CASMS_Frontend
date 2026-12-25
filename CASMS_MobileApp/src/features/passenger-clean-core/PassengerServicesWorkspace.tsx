@@ -8,16 +8,18 @@ import {
   Text,
   View,
 } from 'react-native';
+import Animated from 'react-native-reanimated';
 
 import {
+  SPRING_LAYOUT_TRANSITION,
   TactilePressable,
   VoyageLoadingSkeleton,
-  staggerDelay,
 } from '@/components/motion/MotionPrimitives';
 import { MaterialIcon, type MaterialIconName } from '@/components/passenger/MaterialIcon';
 import { PassengerScaffold } from '@/components/passenger/PassengerScaffold';
 import { StatusBanner } from '@/components/passenger/StatusBanner';
 import { EmptyState, PassengerSheet, SectionHeading, ui } from '@/components/passenger/PassengerUI';
+import { useMotionPreference } from '@/components/passenger/useMotionPreference';
 import { VoyageEntrance } from '@/components/passenger/VoyageEntrance';
 import {
   BentoCard,
@@ -107,6 +109,7 @@ export function CleanCoreServicesWorkspace({
 }) {
   const router = useRouter();
   const { colors } = useThemeTokens();
+  const reduced = useMotionPreference();
   const { scope } = usePassengerScope();
   const bookingId = useActiveBookingId();
   const selectionSeq = useSelectedTrip(s => s.selectionSeq);
@@ -261,17 +264,20 @@ export function CleanCoreServicesWorkspace({
                 description="Không có dịch vụ hoặc hoạt động nào khớp bộ lọc hiện tại."
               />
             ) : (
-              grouped.map(([groupKey, items]) => (
-                <View key={groupKey} style={styles.groupBlock}>
-                  <SectionHeading title={ENTITLEMENT_GROUP_LABELS[groupKey]} />
-                  {items.map((item, idx) => {
-                    const cls = classifyEntitlement(item, nowMs);
-                    const isShore = groupKey === 'SHORE_ACTIVITY';
-                    return (
-                      <VoyageEntrance key={item.entitlementId} delay={staggerDelay(idx)}>
+              <Animated.View layout={reduced ? undefined : SPRING_LAYOUT_TRANSITION} style={styles.section}>
+                {grouped.map(([groupKey, items]) => (
+                  <Animated.View key={groupKey} layout={reduced ? undefined : SPRING_LAYOUT_TRANSITION} style={styles.groupBlock}>
+                    <SectionHeading title={ENTITLEMENT_GROUP_LABELS[groupKey]} />
+                    {items.map((item, idx) => {
+                      const cls = classifyEntitlement(item, nowMs);
+                      const isShore = groupKey === 'SHORE_ACTIVITY';
+                      return (
                         <BentoCard
+                          key={item.entitlementId}
                           variant="glass"
                           density="spacious"
+                          staggerIndex={idx}
+                          animateLayout
                           onPress={() => {
                             if (bookingId && scope) {
                               setSelectedRef({
@@ -321,11 +327,11 @@ export function CleanCoreServicesWorkspace({
                             </Text>
                           )}
                         </BentoCard>
-                      </VoyageEntrance>
-                    );
-                  })}
-                </View>
-              ))
+                      );
+                    })}
+                  </Animated.View>
+                ))}
+              </Animated.View>
             )}
 
             <BentoCard variant="glass" density="spacious">

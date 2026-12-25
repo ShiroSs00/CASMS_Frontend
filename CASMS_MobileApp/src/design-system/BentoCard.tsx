@@ -1,20 +1,31 @@
-import { type ReactNode } from 'react';
+import { LinearGradient } from 'expo-linear-gradient';
+import { type ReactNode, useMemo } from 'react';
 import { type StyleProp, StyleSheet, View, type ViewStyle } from 'react-native';
+import Animated, { Easing, FadeInDown, LinearTransition } from 'react-native-reanimated';
 
 import { TactilePressable } from '@/components/motion/MotionPrimitives';
-import { motion } from '@/constants/motion';
+import { useMotionPreference } from '@/components/passenger/useMotionPreference';
+import { motion, staggerDelay } from '@/constants/motion';
 
 import { useThemeTokens } from './ThemeContext';
 
 export type BentoCardVariant = 'default' | 'glass' | 'hero' | 'tinted';
 export type BentoDensity = 'spacious' | 'compact';
 
+const EASE_OUT = Easing.bezier(...motion.easeOut);
+const SPRING_LAYOUT = LinearTransition.springify().damping(20).stiffness(200);
+
 /**
- * Performance-safe Bento Grid card for ScrollView / FlatList items.
+ * Flagship performance-safe Bento Grid card.
  *
- * Guardrail: NEVER mounts a real-time BlurView. Simulates subtle glassmorphism
- * using semi-transparent rgba backgrounds, 1px translucent borders, and soft shadows.
- * Supports spacious Customer rhythm and compact POS density.
+ * - Fixes Android Light Mode double-frame halo: uses a single crisp opaque surface
+ *   (`colors.surface` in Light, `colors.surfaceElevated` in Dark) + 1px hairline border
+ *   instead of stacking Android `elevation` over translucent rgba.
+ * - `variant="hero"` renders a rich maritime `LinearGradient` with a subtle champagne-gold
+ *   top accent hairline.
+ * - Supports optional staggered `FadeInDown` entrance & `LinearTransition.springify()` layout
+ *   animations, respecting system Reduced Motion.
+ * - NEVER mounts real-time `BlurView` inside ScrollView / FlatList items.
  */
 export function BentoCard({
   children,
@@ -23,6 +34,8 @@ export function BentoCard({
   onPress,
   disabled = false,
   accessibilityLabel,
+  staggerIndex,
+  animateLayout = false,
   style,
 }: {
   children: ReactNode;
@@ -31,67 +44,100 @@ export function BentoCard({
   onPress?: () => void;
   disabled?: boolean;
   accessibilityLabel?: string;
+  /** Optional index for staggered FadeInDown entrance (skipped when Reduced Motion is active). */
+  staggerIndex?: number;
+  /** Enables Reanimated LinearTransition.springify() for dynamic expand/filter reflows. */
+  animateLayout?: boolean;
   style?: StyleProp<ViewStyle>;
 }) {
   const { colors, radii, space, elevation } = useThemeTokens();
+  const reduced = useMotionPreference();
+  const isDark = colors.scheme === 'dark';
 
-  const surfaceStyle: ViewStyle =
-    variant === 'hero'
+  const entering = useMemo(() => {
+    if (reduced || staggerIndex === undefined) return undefined;
+    return FadeInDown.duration(260).delay(staggerDelay(staggerIndex, 40, 200)).easing(EASE_OUT);
+  }, [reduced, staggerIndex]);
+
+  const layoutAnim = !reduced && animateLayout ? SPRING_LAYOUT : undefined;
+
+  const padding = density === 'compact' ? space.md : space.lg;
+  const gap = density === 'compact' ? space.xs : space.sm;
+  const radius = variant === 'hero' ? radii.bento : radii.lg;
+
+  const isHero = variant === 'hero';
+  const surfaceStyle: ViewStyle = isHero
+    ? {
+        backgroundColor: colors.heroSurface,
+        borderColor: colors.heroBorder,
+        ...elevation.bento,
+      }
+    : variant === 'tinted'
       ? {
-          backgroundColor: colors.heroSurface,
-          borderColor: colors.heroBorder,
-          ...elevation.bento,
+          backgroundColor: colors.accentSoft,
+          borderColor: isDark ? colors.glassBorder : colors.border,
+          ...elevation.none,
         }
-      : variant === 'tinted'
-        ? {
-            backgroundColor: colors.accentSoft,
-            borderColor: colors.glassBorder,
-            ...elevation.none,
-          }
-        : variant === 'default'
-          ? {
-              backgroundColor: colors.surface,
-              borderColor: colors.divider,
-              ...elevation.card,
-            }
-          : {
-              // Simulated glass: translucent rgba + 1px hairline border + soft depth
-              backgroundColor: colors.glassSurface,
-              borderColor: colors.glassBorder,
-              ...elevation.bento,
-            };
+      : {
+          // Single crisp surface eliminates Android translucent-rgba + elevation inner box bleed
+          backgroundColor: isDark ? colors.surfaceElevated : colors.surface,
+          borderColor: isDark ? colors.glassBorder : colors.border,
+          ...(variant === 'glass' ? elevation.bento : elevation.card),
+        };
 
-  const cardStyle: StyleProp<ViewStyle> = [
+  const innerContent = isHero ? (
+    <LinearGradient
+      colors={colors.heroGradient}
+      start={{ x: 0, y: 0 }}
+      end={{ x: 1, y: 1 }}
+      style={[styles.heroGradient, { padding, gap }]}>
+      <View
+        accessible={false}
+        pointerEvents="none"
+        style={[styles.goldTopHairline, { backgroundColor: colors.accentGold }]}
+      />
+      {children}
+    </LinearGradient>
+  ) : (
+    children
+  );
+
+  const frameStyle: StyleProp<ViewStyle> = [
     styles.base,
     {
-      borderRadius: variant === 'hero' ? radii.bento : radii.lg,
-      padding: density === 'compact' ? space.md : space.lg,
-      gap: density === 'compact' ? space.xs : space.sm,
+      borderRadius: radius,
+      ...(isHero ? {} : { padding, gap }),
     },
     surfaceStyle,
     style,
   ];
 
-  if (onPress) {
+  const cardNode = onPress ? (
+    <TactilePressable
+      accessibilityRole="button"
+      accessibilityLabel={accessibilityLabel}
+      disabled={disabled}
+      scaleTo={motion.pressScale}
+      haptic="selection"
+      onPress={onPress}
+      style={frameStyle}>
+      {innerContent}
+    </TactilePressable>
+  ) : (
+    <View style={frameStyle} accessibilityLabel={accessibilityLabel}>
+      {innerContent}
+    </View>
+  );
+
+  if (entering || layoutAnim) {
     return (
-      <TactilePressable
-        accessibilityRole="button"
-        accessibilityLabel={accessibilityLabel}
-        disabled={disabled}
-        scaleTo={motion.cardPressScale}
-        haptic="selection"
-        onPress={onPress}
-        style={cardStyle}>
-        {children}
-      </TactilePressable>
+      <Animated.View entering={entering} layout={layoutAnim}>
+        {cardNode}
+      </Animated.View>
     );
   }
 
-  return (
-    <View style={cardStyle} accessibilityLabel={accessibilityLabel}>
-      {children}
-    </View>
-  );
+  return cardNode;
 }
 
 /**
@@ -129,6 +175,18 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderCurve: 'continuous',
     overflow: 'hidden',
+  },
+  heroGradient: {
+    position: 'relative',
+    width: '100%',
+  },
+  goldTopHairline: {
+    position: 'absolute',
+    top: 0,
+    left: 24,
+    right: 24,
+    height: 1.5,
+    opacity: 0.55,
   },
   row: {
     flexDirection: 'row',

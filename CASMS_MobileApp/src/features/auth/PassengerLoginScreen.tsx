@@ -1,10 +1,11 @@
 import type { Href } from 'expo-router';
 import * as SplashScreen from 'expo-splash-screen';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   Keyboard,
   KeyboardAvoidingView,
   Platform,
+  Pressable,
   ScrollView,
   type ScrollViewInstance,
   StyleSheet,
@@ -23,13 +24,17 @@ import {
   AppInput,
   darkColors,
   PrimaryButton,
-  SecondaryButton,
   useThemeTokens,
 } from '@/design-system';
 import { usePassengerNavigation } from '@/hooks/use-passenger-navigation';
+import { hapticRecognition } from '@/lib/haptics';
 
 import { mapLoginError, validateLogin, type LoginCredentials, type LoginStatus } from './login-model';
 import { authActions, useAuth } from './session-store';
+
+const POS_TRIGGER_TAPS = 5;
+const POS_TRIGGER_WINDOW_MS = 2000;
+const POS_TRIGGER_LONG_PRESS_MS = 1500;
 
 export function PassengerLoginScreen({
   initialStatus = 'default',
@@ -52,6 +57,42 @@ export function PassengerLoginScreen({
   const usernameRef = useRef<TextInputInstance>(null);
   const passwordRef = useRef<TextInputInstance>(null);
   const submitting = useRef(false);
+  const logoTapCountRef = useRef(0);
+  const logoTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (logoTapTimerRef.current !== null) {
+        clearTimeout(logoTapTimerRef.current);
+        logoTapTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  function openPosDeviceMode() {
+    if (busy) return;
+    logoTapCountRef.current = 0;
+    if (logoTapTimerRef.current !== null) {
+      clearTimeout(logoTapTimerRef.current);
+      logoTapTimerRef.current = null;
+    }
+    hapticRecognition();
+    nav.openDetail('/pos-device' as Href);
+  }
+
+  function handleBrandPress() {
+    if (busy) return;
+    logoTapCountRef.current += 1;
+    if (logoTapTimerRef.current !== null) clearTimeout(logoTapTimerRef.current);
+    if (logoTapCountRef.current >= POS_TRIGGER_TAPS) {
+      openPosDeviceMode();
+      return;
+    }
+    logoTapTimerRef.current = setTimeout(() => {
+      logoTapCountRef.current = 0;
+      logoTapTimerRef.current = null;
+    }, POS_TRIGGER_WINDOW_MS);
+  }
 
   function ensureFormVisible() {
     setTimeout(() => {
@@ -124,7 +165,7 @@ export function PassengerLoginScreen({
         <ScrollView
           ref={scrollRef}
           style={styles.flex}
-          contentContainerStyle={[styles.content, { paddingBottom: Math.max(insets.bottom + space.xl, 40) }]}
+          contentContainerStyle={styles.content}
           keyboardShouldPersistTaps="handled"
           keyboardDismissMode="on-drag"
           automaticallyAdjustKeyboardInsets
@@ -132,11 +173,20 @@ export function PassengerLoginScreen({
           <View style={styles.hero}>
             <View style={styles.heroArcOuter} accessible={false} pointerEvents="none" />
             <View style={styles.heroArcInner} accessible={false} pointerEvents="none" />
-            <OceVieBrand variant="horizontal" dark scale={1.1} />
+            {/* Hidden staff POS trigger: long-press 1.5s or 5 consecutive taps on brand logo */}
+            <Pressable
+              disabled={busy}
+              delayLongPress={POS_TRIGGER_LONG_PRESS_MS}
+              onPress={handleBrandPress}
+              onLongPress={openPosDeviceMode}
+              hitSlop={12}
+              style={styles.brandTrigger}>
+              <OceVieBrand variant="horizontal" dark scale={1.1} />
+            </Pressable>
             <View style={styles.hairline} accessible={false} />
           </View>
 
-          <VoyageEntrance variant="hero" delay={40}>
+          <VoyageEntrance variant="hero" delay={40} style={styles.sheetWrap}>
             <View
               style={[
                 styles.sheet,
@@ -147,6 +197,7 @@ export function PassengerLoginScreen({
                   borderTopRightRadius: radii.sheet,
                   borderColor: colors.glassBorder,
                   paddingHorizontal: space.xl,
+                  paddingBottom: Math.max(insets.bottom + space.xl, 36),
                   gap: space.lg,
                 },
               ]}>
@@ -218,14 +269,6 @@ export function PassengerLoginScreen({
               </View>
 
               <View style={styles.footer}>
-                <View style={styles.posBtnWrap}>
-                  <SecondaryButton
-                    label="Chế độ thiết bị POS"
-                    icon="qr_code"
-                    disabled={busy}
-                    onPress={() => { nav.openDetail('/pos-device' as Href); }}
-                  />
-                </View>
                 <PassengerButton
                   label="Hỗ trợ đăng nhập"
                   variant="text"
@@ -254,11 +297,15 @@ const styles = StyleSheet.create({
   hero: {
     position: 'relative',
     paddingHorizontal: 24,
-    paddingTop: 26,
+    paddingTop: 28,
     paddingBottom: 24,
     alignItems: 'center',
     gap: 10,
     overflow: 'hidden',
+  },
+  brandTrigger: {
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   heroArcOuter: {
     position: 'absolute',
@@ -285,12 +332,16 @@ const styles = StyleSheet.create({
     backgroundColor: darkColors.accentGold,
     opacity: 0.9,
   },
+  sheetWrap: {
+    flexGrow: 1,
+    flex: 1,
+  },
   sheet: {
+    flex: 1,
     flexGrow: 1,
     borderCurve: 'continuous',
     borderTopWidth: 1,
     paddingTop: 14,
-    paddingBottom: 32,
   },
   sheetHandle: {
     width: 38,
@@ -306,10 +357,6 @@ const styles = StyleSheet.create({
   },
   footer: {
     alignItems: 'center',
-    gap: 8,
     marginTop: 4,
-  },
-  posBtnWrap: {
-    width: '100%',
   },
 });

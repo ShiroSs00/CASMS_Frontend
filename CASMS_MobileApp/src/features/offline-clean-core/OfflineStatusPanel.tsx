@@ -1,7 +1,10 @@
 import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
+import Animated, { FadeIn } from 'react-native-reanimated';
 
+import { SPRING_LAYOUT_TRANSITION } from '@/components/motion/MotionPrimitives';
 import { StatusBanner } from '@/components/passenger/StatusBanner';
+import { useMotionPreference } from '@/components/passenger/useMotionPreference';
 import {
   BentoCard,
   BentoCell,
@@ -100,13 +103,14 @@ export function OfflineStatusPanel({
   unresolvedItems = [],
 }: OfflineStatusPanelProps) {
   const { colors } = useThemeTokens();
+  const reduced = useMotionPreference();
   const hasAttention =
     pendingCount > 0 || uncertainCount > 0 || reviewRequiredCount > 0 || Boolean(safeErrorMessage);
   const [expanded, setExpanded] = useState<boolean>(defaultExpanded ?? hasAttention);
   const badge = statusBadgeTone(connectionState);
 
   return (
-    <BentoCard variant="glass" density="compact" style={styles.card}>
+    <BentoCard variant="glass" density="compact" animateLayout style={styles.card}>
       <Pressable
         onPress={() => {
           hapticSelection();
@@ -130,7 +134,10 @@ export function OfflineStatusPanel({
       {safeErrorMessage && <StatusBanner tone="error" message={safeErrorMessage} />}
 
       {expanded && (
-        <View style={[styles.detailsBody, { borderTopColor: colors.divider }]}>
+        <Animated.View
+          entering={reduced ? undefined : FadeIn.duration(160)}
+          layout={reduced ? undefined : SPRING_LAYOUT_TRANSITION}
+          style={[styles.detailsBody, { borderTopColor: colors.divider }]}>
           <BentoRow gap={8}>
             <BentoCell>
               <View style={[styles.metricBox, { backgroundColor: colors.surfaceMuted }]}>
@@ -208,7 +215,7 @@ export function OfflineStatusPanel({
               onPress={onManualRetry}
             />
           )}
-        </View>
+        </Animated.View>
       )}
     </BentoCard>
   );

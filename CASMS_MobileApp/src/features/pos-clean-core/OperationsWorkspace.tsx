@@ -1,4 +1,5 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -16,6 +17,7 @@ import { resolveOperationalGuardDecision } from '@/features/auth/passenger-guard
 import { workspaceRoleLabel } from '@/features/auth/workspace-navigation';
 import { ApiError, getApiUrl } from '@/lib/api';
 import { attendanceStatusLabel, checkinStatusLabel } from '@/lib/display-labels';
+import { hapticSelection, hapticSuccess } from '@/lib/haptics';
 import { OfflineStatusPanel } from '@/features/offline-clean-core/OfflineStatusPanel';
 import { buildOfflineOperationalViewModel } from '@/features/offline-clean-core/offline-workspace-viewmodel';
 import {
@@ -630,6 +632,7 @@ function OperationsWorkspaceContent() {
         setCheckinConfirm(null);
         setCheckinNote('');
         await refreshHumanJournalAndBundle();
+        hapticSuccess();
         setNotice({ tone: 'info', text: 'Đã lưu trên thiết bị (check-in ngoại tuyến chờ đồng bộ, chưa xác nhận trên máy chủ).' });
       } else {
         const res = await checkInCruisePassenger(immutable.cruiseId, immutable.entry.bookingPassengerId, checkinNote);
@@ -639,6 +642,7 @@ function OperationsWorkspaceContent() {
         setCheckinConfirm(null);
         setCheckinNote('');
         await refreshHumanJournalAndBundle();
+        hapticSuccess();
         setNotice({ tone: 'info', text: `Đã check-in hành khách (${checkinStatusLabel(res.checkinStatus)}).` });
       }
     } catch (error) {
@@ -660,6 +664,7 @@ function OperationsWorkspaceContent() {
       setScannedQr(validated);
       setPendingAttendance(null);
       setNotice(null);
+      hapticSuccess();
     } catch {
       setNotice({ tone: 'error', text: 'Mã QR không hợp lệ hoặc không phải mã hành khách OceVie.' });
     }
@@ -704,6 +709,7 @@ function OperationsWorkspaceContent() {
         setPendingAttendance(null);
         scanLockedRef.current = false;
         await refreshHumanJournalAndBundle();
+        hapticSuccess();
         setNotice({ tone: 'info', text: 'Đã lưu trên thiết bị (điểm danh ngoại tuyến chờ đồng bộ).' });
       } else {
         const view = await submitAttendanceIntent(intent);
@@ -711,6 +717,7 @@ function OperationsWorkspaceContent() {
         setPendingAttendance(null);
         scanLockedRef.current = false;
         await refreshHumanJournalAndBundle();
+        hapticSuccess();
         setNotice({
           tone: 'info',
           text: `Điểm danh thành công (${view.locationContext} · ${attendanceStatusLabel(view.attendanceStatus)}).`,
@@ -772,6 +779,7 @@ function OperationsWorkspaceContent() {
         return;
       }
       setIssuedCredential(res);
+      hapticSuccess();
       setNotice({ tone: 'info', text: 'Đã cấp khóa thiết bị POS mới. Hãy ghép nối ngay hoặc bàn giao một lần bên dưới.' });
     } catch (error) {
       if (!screenFocusedRef.current) return;
@@ -849,7 +857,12 @@ function OperationsWorkspaceContent() {
   return (
     <PassengerScaffold title="Vận hành chuyến đi">
       <ScrollView contentContainerStyle={ui.content}>
-        <View style={styles.opsHero}>
+        <LinearGradient
+          colors={tokens.colors.heroGradient}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={styles.opsHero}>
+          <View style={styles.goldTopHairline} accessible={false} pointerEvents="none" />
           <View style={styles.opsHeroTop}>
             <StatusBadge
               label={isOnline ? 'Trực tuyến' : 'Ngoại tuyến'}
@@ -870,12 +883,13 @@ function OperationsWorkspaceContent() {
               />
             </View>
           )}
-        </View>
+        </LinearGradient>
 
         {notice && (
           <View style={{ marginBottom: spacing.md }}>
             <StatusBanner
               tone={notice.tone === 'error' ? 'error' : 'success'}
+              animatedSuccess={notice.tone === 'info'}
               message={notice.text}
             />
           </View>
@@ -943,6 +957,7 @@ function OperationsWorkspaceContent() {
                   hitSlop={4}
                   key={b.session.sessionId}
                   onPress={() => {
+                    hapticSelection();
                     setSelectedCruiseId(b.session.cruiseId);
                     setOfflineBundle(b);
                   }}
@@ -962,6 +977,7 @@ function OperationsWorkspaceContent() {
                   <View style={{ gap: spacing.xs }}>
                     <OutlinedField
                       label="Tìm hành khách trong snapshot (tên viết tắt)"
+                      icon="search"
                       value={searchText}
                       onChangeText={setSearchText}
                       placeholder="VD: N.V.A."
@@ -1133,7 +1149,10 @@ function OperationsWorkspaceContent() {
                       hitSlop={4}
                       key={c.id}
                       accessibilityRole="button"
-                      onPress={() => handleSelectCruise(c.id)}
+                      onPress={() => {
+                        hapticSelection();
+                        handleSelectCruise(c.id);
+                      }}
                       style={[styles.chip, active && styles.chipActive]}>
                       <Text style={[styles.chipText, active && styles.chipTextActive]}>
                         {c.title} ({c.status})
@@ -1166,6 +1185,7 @@ function OperationsWorkspaceContent() {
               <>
                 <OutlinedField
                   label="Tìm tên, mã đặt chỗ hoặc cabin"
+                  icon="search"
                   value={searchText}
                   onChangeText={setSearchText}
                   onBlur={() => {}}
@@ -1207,6 +1227,7 @@ function OperationsWorkspaceContent() {
                       key={off.id}
                       accessibilityRole="button"
                       onPress={() => {
+                        hapticSelection();
                         setSelectedOfferingId(off.id);
                         setSelectedWindowId(null);
                         setPendingAttendance(null);
@@ -1228,6 +1249,7 @@ function OperationsWorkspaceContent() {
                       key={win.id}
                       accessibilityRole="button"
                       onPress={() => {
+                        hapticSelection();
                         setSelectedWindowId(win.id);
                         setPendingAttendance(null);
                       }}
@@ -1321,6 +1343,7 @@ function OperationsWorkspaceContent() {
                       key={s.id}
                       accessibilityRole="button"
                       onPress={() => {
+                        hapticSelection();
                         setSelectedShipId(s.id);
                         setSelectedDeviceId(null);
                         setDevices([]);
@@ -1343,6 +1366,7 @@ function OperationsWorkspaceContent() {
                       key={d.id}
                       accessibilityRole="button"
                       onPress={() => {
+                        hapticSelection();
                         setSelectedDeviceId(d.id);
                         setIssuedCredential(null);
                       }}
@@ -1357,6 +1381,8 @@ function OperationsWorkspaceContent() {
             )}
             <OutlinedField
               label="Thời hạn khóa (1–720 giờ)"
+              icon="schedule"
+              keyboardType="number-pad"
               value={ttlHours}
               onChangeText={setTtlHours}
               onBlur={() => {}}
@@ -1440,6 +1466,7 @@ function OperationsWorkspaceContent() {
             </Text>
             <OutlinedField
               label="Ghi chú check-in (tùy chọn)"
+              icon="assignment_ind"
               value={checkinNote}
               onChangeText={setCheckinNote}
               onBlur={() => {}}
@@ -1500,9 +1527,11 @@ function OperationsWorkspaceContent() {
 
 function createOpsStyles(tokens: DesignTokens) {
   const { colors, radii, space, typography, elevation } = tokens;
+  const isDark = colors.scheme === 'dark';
   return StyleSheet.create({
     opsHero: {
-      backgroundColor: colors.heroSurface,
+      position: 'relative',
+      overflow: 'hidden',
       borderRadius: radii.bento,
       borderCurve: 'continuous',
       borderWidth: 1,
@@ -1511,6 +1540,15 @@ function createOpsStyles(tokens: DesignTokens) {
       gap: space.xxs + 2,
       marginBottom: space.sm,
       ...elevation.bento,
+    },
+    goldTopHairline: {
+      position: 'absolute',
+      top: 0,
+      left: 20,
+      right: 20,
+      height: 1.5,
+      backgroundColor: colors.accentGold,
+      opacity: 0.65,
     },
     opsHeroTop: {
       flexDirection: 'row',
@@ -1522,11 +1560,11 @@ function createOpsStyles(tokens: DesignTokens) {
     opsHeroTitle: { ...typography.h2, color: colors.textOnHero },
     opsHeroSub: { ...typography.caption, color: colors.textOnHeroSecondary },
     card: {
-      backgroundColor: colors.glassSurface,
+      backgroundColor: isDark ? colors.surfaceElevated : colors.surface,
       borderRadius: radii.lg,
       borderCurve: 'continuous',
       borderWidth: 1,
-      borderColor: colors.glassBorder,
+      borderColor: isDark ? colors.glassBorder : colors.border,
       padding: space.md,
       gap: space.xs,
       marginBottom: space.sm,

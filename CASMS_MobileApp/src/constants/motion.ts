@@ -73,7 +73,11 @@ export function rubberbandOffset(overshoot: number, dimension: number, constant 
 /**
  * Computes a bounded stagger delay for list/section entrances (clamped so deep items never lag).
  */
-export function staggerDelay(index: number, stepMs = motion.staggerStep, capMs = motion.staggerCap): number {
+export function staggerDelay(
+  index: number,
+  stepMs: number = motion.staggerStep,
+  capMs: number = motion.staggerCap,
+): number {
   if (!Number.isFinite(index) || index <= 0) return 0;
   return Math.min(Math.floor(index) * stepMs, capMs);
 }

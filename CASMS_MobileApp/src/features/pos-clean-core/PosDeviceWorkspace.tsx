@@ -1,4 +1,5 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
+import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -14,10 +15,12 @@ import {
 import { OutlinedField } from '@/components/passenger/OutlinedField';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { PassengerScaffold } from '@/components/passenger/PassengerScaffold';
+import { StatusBanner } from '@/components/passenger/StatusBanner';
 import { PassengerSheet, SectionHeading, ui } from '@/components/passenger/PassengerUI';
 import { brand, spacing } from '@/constants/ocevie';
 import { type DesignTokens, useThemeTokens } from '@/design-system';
 import { ApiError, getApiUrl } from '@/lib/api';
+import { hapticSelection, hapticSuccess } from '@/lib/haptics';
 import { OfflineStatusPanel } from '@/features/offline-clean-core/OfflineStatusPanel';
 import { captureOfflineServiceUsage } from '@/features/offline-clean-core/offline-capture';
 import {
@@ -318,6 +321,7 @@ export function PosDeviceWorkspace() {
       setPendingIntent(null);
       scanLockedRef.current = false;
       await refreshJournalAndBundle();
+      hapticSuccess();
       setPairNotice({ tone: 'info', text: 'Đã lưu trên thiết bị (mã hóa cục bộ, chờ đồng bộ khi có mạng).' });
     } catch (error) {
       setPairNotice({
@@ -343,6 +347,7 @@ export function PosDeviceWorkspace() {
       const parsed = parseDeviceBootstrapPayload(bootstrapJson.trim());
       await posDeviceActions.pair(parsed);
       setBootstrapJson('');
+      hapticSuccess();
       setPairNotice({ tone: 'info', text: 'Đã ghép nối thiết bị POS thành công.' });
     } catch (error) {
       setPairNotice({
@@ -372,6 +377,7 @@ export function PosDeviceWorkspace() {
       setScannedQr(validatedQr);
       setPendingIntent(null);
       setPairNotice(null);
+      hapticSuccess();
     } catch {
       setPairNotice({ tone: 'error', text: 'Mã QR không hợp lệ hoặc không phải mã hành khách OceVie.' });
     }
@@ -412,6 +418,7 @@ export function PosDeviceWorkspace() {
       setPendingIntent(null);
       scanLockedRef.current = false;
       await refreshJournalAndBundle();
+      hapticSuccess();
       setPairNotice({
         tone: 'info',
         text: `Đã ghi nhận sử dụng dịch vụ thành công (mã sự kiện: ${view.id.slice(0, 8)}…).`,
@@ -449,12 +456,17 @@ export function PosDeviceWorkspace() {
   return (
     <PassengerScaffold title="Chế độ thiết bị POS">
       <ScrollView contentContainerStyle={ui.content}>
-        <View style={styles.banner}>
+        <LinearGradient
+          colors={tokens.colors.heroGradient}
+          start={{ x: 0, y: 0 }}
+          end={{ x: 1, y: 1 }}
+          style={styles.banner}>
+          <View style={styles.goldTopHairline} accessible={false} pointerEvents="none" />
           <Text style={styles.bannerTitle}>Xác thực thiết bị POS độc lập</Text>
           <Text style={styles.bannerSubtitle}>
             Chế độ này sử dụng khóa thiết bị (X-Pos-Device-Token), tách biệt hoàn toàn với phiên đăng nhập hành khách và không thực hiện thu tiền/bán lẻ.
           </Text>
-        </View>
+        </LinearGradient>
 
         {persistenceNotice && (
           <View style={styles.card}>
@@ -487,6 +499,7 @@ export function PosDeviceWorkspace() {
             </Text>
             <OutlinedField
               label="Gói cấu hình thiết bị (JSON)"
+              icon="vpn_key"
               value={bootstrapJson}
               onChangeText={setBootstrapJson}
               placeholder='{"formatVersion":1,"credentialId":"...","deviceId":"...","shipId":"...","deviceToken":"...","expiresAt":"..."}'
@@ -494,9 +507,11 @@ export function PosDeviceWorkspace() {
               onSubmitEditing={() => {}}
             />
             {pairNotice && (
-              <Text style={pairNotice.tone === 'error' ? styles.errorText : styles.infoText} accessibilityRole="alert">
-                {pairNotice.text}
-              </Text>
+              <StatusBanner
+                tone={pairNotice.tone === 'error' ? 'error' : 'success'}
+                animatedSuccess={pairNotice.tone === 'info'}
+                message={pairNotice.text}
+              />
             )}
             <PassengerButton
               label={pairing ? 'Đang lưu khóa thiết bị…' : 'Kích hoạt thiết bị POS'}
@@ -644,6 +659,7 @@ export function PosDeviceWorkspace() {
               ) : (
                 <OutlinedField
                   label="Mã chuyến đi (cruiseId)"
+                  icon="directions_boat"
                   value={cruiseIdInput}
                   onChangeText={v => updateFormField(setCruiseIdInput, v)}
                   placeholder="UUID chuyến đang diễn ra"
@@ -663,6 +679,7 @@ export function PosDeviceWorkspace() {
                           key={off.cruiseOfferingId}
                           accessibilityRole="button"
                           onPress={() => {
+                            hapticSelection();
                             updateFormField(setOfferingIdInput, off.cruiseOfferingId);
                             setProductIdInput('');
                           }}
@@ -686,7 +703,10 @@ export function PosDeviceWorkspace() {
                               hitSlop={4}
                               key={mi.productId}
                               accessibilityRole="button"
-                              onPress={() => updateFormField(setProductIdInput, mi.productId)}
+                              onPress={() => {
+                                hapticSelection();
+                                updateFormField(setProductIdInput, mi.productId);
+                              }}
                               style={[styles.chip, active && styles.chipActive]}>
                               <Text style={[styles.chipText, active && styles.chipTextActive]}>{mi.displayName}</Text>
                             </Pressable>
@@ -700,6 +720,7 @@ export function PosDeviceWorkspace() {
                 <>
                   <OutlinedField
                     label="Mã dịch vụ trên chuyến (cruiseOfferingId)"
+                    icon="room_service"
                     value={offeringIdInput}
                     onChangeText={v => updateFormField(setOfferingIdInput, v)}
                     placeholder="UUID dịch vụ trên tàu"
@@ -708,6 +729,7 @@ export function PosDeviceWorkspace() {
                   />
                   <OutlinedField
                     label="Mã sản phẩm thực đơn (productId, tùy chọn)"
+                    icon="qr_code_2"
                     value={productIdInput}
                     onChangeText={v => updateFormField(setProductIdInput, v)}
                     placeholder="UUID sản phẩm (nếu dịch vụ yêu cầu)"
@@ -719,6 +741,8 @@ export function PosDeviceWorkspace() {
               {productIdInput.trim().length > 0 && (
                 <OutlinedField
                   label="Số lượng nguyên dương (1–100)"
+                  icon="assignment_ind"
+                  keyboardType="number-pad"
                   value={quantityInput}
                   onChangeText={v => updateFormField(setQuantityInput, v)}
                   onBlur={() => {}}
@@ -814,9 +838,11 @@ export function PosDeviceWorkspace() {
               )}
 
               {pairNotice && (
-                <Text style={pairNotice.tone === 'error' ? styles.errorText : styles.infoText} accessibilityRole="alert">
-                  {pairNotice.text}
-                </Text>
+                <StatusBanner
+                  tone={pairNotice.tone === 'error' ? 'error' : 'success'}
+                  animatedSuccess={pairNotice.tone === 'info'}
+                  message={pairNotice.text}
+                />
               )}
             </View>
 
@@ -872,6 +898,7 @@ export function PosDeviceWorkspace() {
         </Text>
         <OutlinedField
           label="Lý do hoàn tác"
+          icon="assignment_ind"
           value={reverseReason}
           onChangeText={setReverseReason}
           placeholder="Ví dụ: Quét nhầm dịch vụ"
@@ -893,11 +920,13 @@ export function PosDeviceWorkspace() {
 
 function createPosStyles(tokens: DesignTokens) {
   const { colors, radii, space, typography, elevation } = tokens;
+  const isDark = colors.scheme === 'dark';
   return StyleSheet.create({
     section: { gap: space.sm },
     loading: { paddingVertical: space.xl, alignItems: 'center', gap: space.xs },
     banner: {
-      backgroundColor: colors.heroSurface,
+      position: 'relative',
+      overflow: 'hidden',
       borderRadius: radii.lg,
       borderCurve: 'continuous',
       borderWidth: 1,
@@ -907,14 +936,23 @@ function createPosStyles(tokens: DesignTokens) {
       marginBottom: space.sm,
       ...elevation.bento,
     },
+    goldTopHairline: {
+      position: 'absolute',
+      top: 0,
+      left: 20,
+      right: 20,
+      height: 1.5,
+      backgroundColor: colors.accentGold,
+      opacity: 0.65,
+    },
     bannerTitle: { ...typography.h3, color: colors.textOnHero },
     bannerSubtitle: { ...typography.caption, color: colors.textOnHeroSecondary },
     card: {
-      backgroundColor: colors.glassSurface,
+      backgroundColor: isDark ? colors.surfaceElevated : colors.surface,
       borderRadius: radii.lg,
       borderCurve: 'continuous',
       borderWidth: 1,
-      borderColor: colors.glassBorder,
+      borderColor: isDark ? colors.glassBorder : colors.border,
       padding: space.md,
       gap: space.xs,
       marginBottom: space.sm,

@@ -1,5 +1,6 @@
 import { type ReactNode, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { LottieFeedback } from '@/components/motion/LottieFeedback';
 import { brand, contentLayout, controls, lightTheme, spacing, typeScale } from '@/constants/ocevie';
 import { useThemeTokens } from '@/design-system';
 import { usePassengerLayout } from '@/hooks/use-passenger-layout';
@@ -15,7 +16,13 @@ export function SectionHeading({ title, action, onPress }: { title: string; acti
 }
 export function EmptyState({ icon = 'explore', title, description, action, onPress }: { icon?: MaterialIconName; title: string; description?: string; action?: string; onPress?: () => void }) {
   const { colors } = useThemeTokens();
-  return <View style={ui.empty}><View style={[ui.emptyIcon, { backgroundColor: colors.surfaceMuted }]}><MaterialIcon name={icon} size={32} color={colors.accent} /></View>
+  const useLottieEmpty = icon === 'explore' || icon === 'sailing' || icon === 'directions_boat';
+  return <View style={ui.empty}>
+    {useLottieEmpty ? (
+      <LottieFeedback kind="empty" size={68} />
+    ) : (
+      <View style={[ui.emptyIcon, { backgroundColor: colors.surfaceMuted }]}><MaterialIcon name={icon} size={32} color={colors.accent} /></View>
+    )}
     <Text accessibilityRole="header" style={[ui.emptyTitle, { color: colors.textPrimary }]}>{title}</Text>{!!description && <Text style={[ui.emptyCopy, { color: colors.textSecondary }]}>{description}</Text>}
     {action && onPress && <PassengerButton label={action} onPress={onPress} variant="secondary" />}
   </View>;

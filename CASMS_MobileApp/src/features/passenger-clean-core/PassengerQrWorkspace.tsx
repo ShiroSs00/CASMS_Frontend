@@ -1,3 +1,4 @@
+import { LinearGradient } from 'expo-linear-gradient';
 import { useRouter } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import {
@@ -9,8 +10,19 @@ import {
   View,
 } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
+import Animated, {
+  Easing,
+  FadeIn,
+  useAnimatedStyle,
+  useSharedValue,
+  withDelay,
+  withRepeat,
+  withSequence,
+  withTiming,
+} from 'react-native-reanimated';
 
 import {
+  SPRING_LAYOUT_TRANSITION,
   TactilePressable,
   VoyageLoadingSkeleton,
 } from '@/components/motion/MotionPrimitives';
@@ -19,6 +31,7 @@ import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { PassengerScaffold } from '@/components/passenger/PassengerScaffold';
 import { StatusBanner } from '@/components/passenger/StatusBanner';
 import { EmptyState, PassengerSheet, SectionHeading, ui } from '@/components/passenger/PassengerUI';
+import { useMotionPreference } from '@/components/passenger/useMotionPreference';
 import { VoyageEntrance } from '@/components/passenger/VoyageEntrance';
 import {
   PrimaryButton,
@@ -32,6 +45,7 @@ import {
 } from '@/design-system';
 import { ApiError } from '@/lib/api';
 import { checkinStatusLabel } from '@/lib/display-labels';
+import { parseVoyageTitle } from '@/lib/voyage-title';
 
 import {
   isVerifiedPassengerScope,
@@ -118,9 +132,32 @@ function qrStatePill(state: string): { label: string; tone: StatusBadgeTone; liv
 export function PassengerQrWorkspace() {
   const router = useRouter();
   const { colors, elevation } = useThemeTokens();
+  const reduced = useMotionPreference();
   const { scope } = usePassengerScope();
   const bookingId = useActiveBookingId();
   const detail = useTripDetailQuery(bookingId);
+
+  const sheenX = useSharedValue(-180);
+  useEffect(() => {
+    if (reduced) {
+      sheenX.value = -180;
+      return;
+    }
+    sheenX.value = withRepeat(
+      withSequence(
+        withTiming(420, { duration: 1350, easing: Easing.inOut(Easing.cubic) }),
+        withDelay(3200, withTiming(-180, { duration: 0 })),
+      ),
+      -1,
+      false,
+    );
+  }, [reduced, sheenX]);
+
+  const sheenStyle = useAnimatedStyle(() => ({
+    transform: [{ translateX: sheenX.value }, { rotate: '18deg' }],
+  }));
+
+  const parsedTitle = useMemo(() => parseVoyageTitle(detail.data?.cruiseTitle), [detail.data?.cruiseTitle]);
 
   const [selectedPassengerId, setSelectedPassengerId] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState<number>(() => Date.now());
@@ -449,28 +486,46 @@ export function PassengerQrWorkspace() {
             )}
 
             <VoyageEntrance variant="hero">
-              <View
+              <Animated.View
+                key={activeTarget.bookingPassengerId}
+                entering={reduced ? undefined : FadeIn.duration(220)}
+                layout={reduced ? undefined : SPRING_LAYOUT_TRANSITION}
                 style={[
                   styles.passCard,
                   elevation.bento,
-                  { backgroundColor: colors.glassSurface, borderColor: colors.glassBorder },
+                  { backgroundColor: colors.surface, borderColor: colors.border },
                 ]}>
-                {/* Maritime Hero Header */}
-                <View style={[styles.passHeader, { backgroundColor: colors.heroSurface }]}>
+                {/* Maritime Luxury Gradient Header with subtle champagne-gold sheen */}
+                <LinearGradient
+                  colors={colors.heroGradient}
+                  start={{ x: 0, y: 0 }}
+                  end={{ x: 1, y: 1 }}
+                  style={styles.passHeader}>
+                  <View style={[styles.goldTopHairline, { backgroundColor: colors.accentGold }]} accessible={false} pointerEvents="none" />
+                  {!reduced && (
+                    <Animated.View style={[styles.passSheen, sheenStyle]} accessible={false} pointerEvents="none" />
+                  )}
                   <View style={styles.passHeaderTop}>
                     <StatusBadge label={badge.label} tone={badge.tone} live={badge.live} />
                     <Text style={[styles.passCode, { color: colors.accentGold }]}>{detail.data?.bookingCode}</Text>
                   </View>
-                  <Text style={[typography.h2, { color: colors.textOnHero }]} numberOfLines={2}>
-                    {detail.data?.cruiseTitle}
-                  </Text>
+                  <View style={styles.passTitleRow}>
+                    <Text style={[typography.h2, { color: colors.textOnHero, flexShrink: 1 }]} numberOfLines={2}>
+                      {parsedTitle.shipTitle}
+                    </Text>
+                    {parsedTitle.durationBadge && (
+                      <View style={[styles.durationPill, { backgroundColor: colors.accentGoldSoft, borderColor: colors.accentGold }]}>
+                        <Text style={[styles.durationPillText, { color: colors.accentGold }]}>{parsedTitle.durationBadge}</Text>
+                      </View>
+                    )}
+                  </View>
                   <View style={styles.passShipRow}>
-                    <MaterialIcon name="directions_boat" color={colors.accentGold} size={16} />
+                    <MaterialIcon name={parsedTitle.routeSubtitle ? 'location_on' : 'directions_boat'} color={colors.accentGold} size={15} />
                     <Text style={[typography.caption, { color: colors.textOnHeroSecondary, flex: 1 }]} numberOfLines={1}>
-                      {detail.data?.shipSummary?.name ?? 'OceVie Cruises'}
+                      {parsedTitle.routeSubtitle ?? detail.data?.shipSummary?.name ?? 'OceVie Cruises'}
                     </Text>
                   </View>
-                </View>
+                </LinearGradient>
 
                 {/* Perforated Ticket Divider */}
                 <View style={[styles.perforationRow, { backgroundColor: colors.surface }]} accessible={false}>
@@ -597,7 +652,7 @@ export function PassengerQrWorkspace() {
                     />
                   </View>
                 </View>
-              </View>
+              </Animated.View>
             </VoyageEntrance>
           </View>
         )}
@@ -651,6 +706,43 @@ const styles = StyleSheet.create({
   passHeader: {
     padding: space.lg,
     gap: space.xs,
+    position: 'relative',
+    overflow: 'hidden',
+  },
+  goldTopHairline: {
+    position: 'absolute',
+    top: 0,
+    left: 20,
+    right: 20,
+    height: 1.5,
+    opacity: 0.7,
+    borderBottomLeftRadius: 2,
+    borderBottomRightRadius: 2,
+  },
+  passSheen: {
+    position: 'absolute',
+    top: -40,
+    bottom: -40,
+    width: 72,
+    backgroundColor: 'rgba(226, 190, 76, 0.14)',
+  },
+  passTitleRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: space.xs,
+    flexWrap: 'wrap',
+  },
+  durationPill: {
+    paddingHorizontal: 8,
+    paddingVertical: 2,
+    borderRadius: radii.pill,
+    borderWidth: 1,
+  },
+  durationPillText: {
+    fontSize: 11,
+    lineHeight: 15,
+    fontWeight: '700',
+    letterSpacing: 0.4,
   },
   passHeaderTop: {
     flexDirection: 'row',

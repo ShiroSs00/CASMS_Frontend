@@ -1,6 +1,9 @@
 import { type ReactNode } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import Animated, { FadeIn } from 'react-native-reanimated';
 
+import { LottieFeedback } from '@/components/motion/LottieFeedback';
+import { useMotionPreference } from '@/components/passenger/useMotionPreference';
 import { useThemeTokens } from '@/design-system';
 
 import { MaterialIcon, type MaterialIconName } from './MaterialIcon';
@@ -17,14 +20,17 @@ export function StatusBanner({
   message,
   icon,
   action,
+  animatedSuccess = false,
 }: {
   tone?: StatusBannerTone;
   title?: string;
   message?: string | null;
   icon?: MaterialIconName;
   action?: ReactNode;
+  animatedSuccess?: boolean;
 }) {
   const { colors, radii, space } = useThemeTokens();
+  const reduced = useMotionPreference();
   if (!title && !message) return null;
 
   const statusKey = tone === 'offline' ? 'info' : tone;
@@ -40,7 +46,8 @@ export function StatusBanner({
   const isAlert = tone === 'error' || tone === 'warning' || tone === 'offline';
 
   return (
-    <View
+    <Animated.View
+      entering={reduced ? undefined : FadeIn.duration(160)}
       style={[
         styles.container,
         {
@@ -53,15 +60,19 @@ export function StatusBanner({
       ]}
       accessibilityRole={isAlert ? 'alert' : undefined}
       accessibilityLiveRegion={isAlert ? 'polite' : undefined}>
-      <View style={[styles.iconWrap, { backgroundColor: colors.glassHighlight }]}>
-        <MaterialIcon name={icon ?? defaultIcon} color={token.fg} size={17} />
-      </View>
+      {tone === 'success' && animatedSuccess ? (
+        <LottieFeedback kind="success" size={30} loop={false} />
+      ) : (
+        <View style={[styles.iconWrap, { backgroundColor: colors.glassHighlight }]}>
+          <MaterialIcon name={icon ?? defaultIcon} color={token.fg} size={17} />
+        </View>
+      )}
       <View style={styles.body}>
         {!!title && <Text style={[styles.title, { color: colors.textPrimary }]}>{title}</Text>}
         {!!message && <Text style={[styles.message, { color: token.fg }]}>{message}</Text>}
         {action ? <View style={styles.action}>{action}</View> : null}
       </View>
-    </View>
+    </Animated.View>
   );
 }
 

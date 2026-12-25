@@ -12,6 +12,8 @@ import {
 import Animated, {
   cancelAnimation,
   Easing,
+  FadeInDown,
+  LinearTransition,
   useAnimatedStyle,
   useSharedValue,
   withDelay,
@@ -214,19 +216,34 @@ export function ShimmerBlock({
 }
 
 /**
- * Pre-composed luxury skeleton for Voyage Home / Detail screens.
+ * Pre-composed luxury Bento skeleton matching Hero + 2x2 Bento Grid + Spotlight card.
  */
 export function VoyageLoadingSkeleton({ label = 'Đang tải dữ liệu…' }: { label?: string }) {
   return (
     <View style={styles.skeletonWrap} accessibilityRole="progressbar" accessibilityLabel={label}>
-      <ShimmerBlock height={192} radius={22} />
+      <ShimmerBlock height={204} radius={24} />
       <View style={styles.skeletonRow}>
-        <ShimmerBlock height={94} radius={18} delay={80} style={{ flex: 1 }} />
-        <ShimmerBlock height={94} radius={18} delay={140} style={{ flex: 1 }} />
+        <ShimmerBlock height={106} radius={20} delay={60} style={{ flex: 1 }} />
+        <ShimmerBlock height={106} radius={20} delay={110} style={{ flex: 1 }} />
       </View>
-      <ShimmerBlock height={116} radius={18} delay={180} />
+      <View style={styles.skeletonRow}>
+        <ShimmerBlock height={106} radius={20} delay={150} style={{ flex: 1 }} />
+        <ShimmerBlock height={106} radius={20} delay={190} style={{ flex: 1 }} />
+      </View>
+      <ShimmerBlock height={96} radius={20} delay={220} />
     </View>
   );
+}
+
+/** Shared Reanimated 4 spring layout transition for deck switches, filters, and expandables. */
+export const SPRING_LAYOUT_TRANSITION = LinearTransition.springify().damping(20).stiffness(200);
+
+/** Creates a fast, subtle staggered FadeInDown entering animation (respecting Reduced Motion). */
+export function createStaggeredEntrance(index: number, reduced = false) {
+  if (reduced) return undefined;
+  return FadeInDown.duration(260)
+    .delay(staggerDelay(index, 40, 200))
+    .easing(Easing.bezier(...motion.easeOut));
 }
 
 /**

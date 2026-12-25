@@ -65,6 +65,7 @@ export type SemanticColors = {
   accentGoldSoft: string;
   /** Signature deep maritime hero card */
   heroSurface: string;
+  heroGradient: readonly [string, string, string];
   heroSurfaceInset: string;
   heroBorder: string;
   /** Semantic status palette */
@@ -110,8 +111,9 @@ export const lightColors: SemanticColors = {
   accentGoldText: '#7A5915',
   accentGoldSoft: '#F7EFD9',
   heroSurface: brand.navy,
+  heroGradient: ['#061A2B', '#0B2A4A', '#0E4860'] as const,
   heroSurfaceInset: 'rgba(6, 26, 43, 0.44)',
-  heroBorder: 'rgba(212, 175, 55, 0.24)',
+  heroBorder: 'rgba(212, 175, 55, 0.28)',
   status: {
     success: { fg: '#146C43', bg: '#EAF6EF', border: '#BEE5CE', dot: '#146C43' },
     warning: { fg: '#8F4F00', bg: '#FFF4DD', border: '#F0D59B', dot: '#B86A00' },
@@ -155,8 +157,9 @@ export const darkColors: SemanticColors = {
   accentGoldText: '#F1D476',
   accentGoldSoft: 'rgba(226, 190, 76, 0.16)',
   heroSurface: '#0B243B',
+  heroGradient: ['#07192A', '#0C2842', '#104057'] as const,
   heroSurfaceInset: 'rgba(6, 21, 35, 0.56)',
-  heroBorder: 'rgba(226, 190, 76, 0.28)',
+  heroBorder: 'rgba(226, 190, 76, 0.30)',
   status: {
     success: { fg: '#6EE0A8', bg: 'rgba(34, 165, 102, 0.16)', border: 'rgba(110, 224, 168, 0.30)', dot: '#6EE0A8' },
     warning: { fg: '#F7C66A', bg: 'rgba(224, 152, 24, 0.16)', border: 'rgba(247, 198, 106, 0.30)', dot: '#F7C66A' },
@@ -213,17 +216,17 @@ export function getElevations(scheme: ColorSchemeMode): Record<'none' | 'card' |
     none: {},
     card: {
       shadowColor: '#040F1A',
-      shadowOffset: { width: 0, height: 3 },
-      shadowOpacity: isDark ? 0.28 : 0.05,
-      shadowRadius: 10,
-      elevation: isDark ? 3 : 2,
+      shadowOffset: { width: 0, height: 2 },
+      shadowOpacity: isDark ? 0.26 : 0.05,
+      shadowRadius: 8,
+      elevation: isDark ? 3 : 1,
     },
     bento: {
       shadowColor: '#040F1A',
       shadowOffset: { width: 0, height: 6 },
-      shadowOpacity: isDark ? 0.34 : 0.08,
-      shadowRadius: 16,
-      elevation: isDark ? 5 : 3,
+      shadowOpacity: isDark ? 0.34 : 0.07,
+      shadowRadius: 14,
+      elevation: isDark ? 5 : 2,
     },
     floating: {
       shadowColor: '#040F1A',

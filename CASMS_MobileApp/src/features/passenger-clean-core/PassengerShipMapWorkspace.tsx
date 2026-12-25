@@ -8,17 +8,20 @@ import {
   Text,
   View,
 } from 'react-native';
+import Animated from 'react-native-reanimated';
 
 import {
+  SPRING_LAYOUT_TRANSITION,
   TactilePressable,
   VoyageLoadingSkeleton,
   staggerDelay,
 } from '@/components/motion/MotionPrimitives';
-import { MaterialIcon } from '@/components/passenger/MaterialIcon';
+import { MaterialIcon, type MaterialIconName } from '@/components/passenger/MaterialIcon';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { PassengerScaffold } from '@/components/passenger/PassengerScaffold';
 import { StatusBanner } from '@/components/passenger/StatusBanner';
 import { EmptyState, SectionHeading, ui } from '@/components/passenger/PassengerUI';
+import { useMotionPreference } from '@/components/passenger/useMotionPreference';
 import { VoyageEntrance } from '@/components/passenger/VoyageEntrance';
 import {
   BentoCard,
@@ -56,9 +59,21 @@ type ScopedViewerSelection = {
   webglUnavailable: boolean;
 };
 
+function areaSemanticIcon(areaType: string | null | undefined, displayName: string | null | undefined): MaterialIconName {
+  const haystack = `${areaType ?? ''} ${displayName ?? ''}`.toLowerCase();
+  if (/spa|wellness|massage|sauna|gym|fitness/.test(haystack)) return 'spa';
+  if (/reception|lễ tân|le tan|lobby|sảnh|sanh|concierge/.test(haystack)) return 'concierge';
+  if (/technical|kỹ thuật|ky thuat|engine|máy|utility|crew|hậu cần|hau can|hệ thống|storage|kho/.test(haystack)) return 'build';
+  if (/restaurant|dining|nhà hàng|nha hang|bar|cafe|cà phê|lounge|ẩm thực|buffet|bếp/.test(haystack)) return 'restaurant';
+  if (/service|dịch vụ|dich vu|shop|boutique|store/.test(haystack)) return 'room_service';
+  if (/deck|boong|pool|hồ bơi|ho boi|sun|ngoài trời/.test(haystack)) return 'sailing';
+  return 'explore';
+}
+
 export function PassengerShipMapWorkspace() {
   const router = useRouter();
   const { colors } = useThemeTokens();
+  const reduced = useMotionPreference();
   const params = useLocalSearchParams<{ deckCode?: string; areaId?: string }>();
   const { scope, isOfflineMode } = usePassengerScope();
   const bookingId = useActiveBookingId();
@@ -386,54 +401,57 @@ export function PassengerShipMapWorkspace() {
                   </ScrollView>
 
                   {activeDeck && activeDeck.areas.length > 0 && (
-                    <BentoCard variant="glass" density="spacious">
-                      <View style={styles.sectionHeaderRow}>
-                        <Text style={[typography.h2, { color: colors.textPrimary }]}>
-                          Khu vực tầng {activeDeck.deckCode}
-                        </Text>
-                        <StatusBadge label={`${activeDeck.areas.length} khu vực`} tone="neutral" />
-                      </View>
-                      {activeDeck.areas.map(area => {
-                        const candidate = resolveAreaNodeCandidate(area);
-                        const isHighlighted = Boolean(candidate && scopedSelection.nodeName === candidate);
-                        return (
-                          <TactilePressable
-                            key={area.modelAreaId}
-                            accessibilityRole="button"
-                            haptic={candidate && canRender3D ? 'selection' : 'none'}
-                            onPress={() => {
-                              if (candidate && canRender3D) {
-                                setSelectionState({
-                                  ...scopedSelection,
-                                  deckCode: activeDeck.deckCode,
-                                  nodeName: candidate,
-                                  unmatchedNode: null,
-                                });
-                              }
-                            }}
-                            style={[
-                              styles.listRow,
-                              { borderTopColor: colors.divider },
-                              isHighlighted && { backgroundColor: colors.accentGoldSoft, paddingHorizontal: space.xs, borderRadius: radii.sm },
-                            ]}>
-                            <View style={[styles.rowIconWrap, { backgroundColor: colors.accentSoft }]}>
-                              <MaterialIcon
-                                name="explore"
-                                color={isHighlighted ? colors.accentGoldText : colors.accent}
-                                size={18}
-                              />
-                            </View>
-                            <View style={styles.rowTextCol}>
-                              <Text style={[typography.bodyStrong, { color: colors.textPrimary }]}>{area.displayName}</Text>
-                              <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                                {areaTypeLabel(area.areaType)}
-                                {area.capacity ? ` · Sức chứa ${area.capacity}` : ''}
-                              </Text>
-                            </View>
-                          </TactilePressable>
-                        );
-                      })}
-                    </BentoCard>
+                    <Animated.View layout={reduced ? undefined : SPRING_LAYOUT_TRANSITION}>
+                      <BentoCard variant="glass" density="spacious" animateLayout>
+                        <View style={styles.sectionHeaderRow}>
+                          <Text style={[typography.h2, { color: colors.textPrimary }]}>
+                            Khu vực tầng {activeDeck.deckCode}
+                          </Text>
+                          <StatusBadge label={`${activeDeck.areas.length} khu vực`} tone="neutral" />
+                        </View>
+                        {activeDeck.areas.map(area => {
+                          const candidate = resolveAreaNodeCandidate(area);
+                          const isHighlighted = Boolean(candidate && scopedSelection.nodeName === candidate);
+                          const iconName = areaSemanticIcon(area.areaType, area.displayName);
+                          return (
+                            <TactilePressable
+                              key={area.modelAreaId}
+                              accessibilityRole="button"
+                              haptic={candidate && canRender3D ? 'selection' : 'none'}
+                              onPress={() => {
+                                if (candidate && canRender3D) {
+                                  setSelectionState({
+                                    ...scopedSelection,
+                                    deckCode: activeDeck.deckCode,
+                                    nodeName: candidate,
+                                    unmatchedNode: null,
+                                  });
+                                }
+                              }}
+                              style={[
+                                styles.listRow,
+                                { borderTopColor: colors.divider },
+                                isHighlighted && { backgroundColor: colors.accentGoldSoft, paddingHorizontal: space.xs, borderRadius: radii.sm },
+                              ]}>
+                              <View style={[styles.rowIconWrap, { backgroundColor: isHighlighted ? colors.accentGoldSoft : colors.accentSoft }]}>
+                                <MaterialIcon
+                                  name={iconName}
+                                  color={isHighlighted ? colors.accentGoldText : colors.accent}
+                                  size={18}
+                                />
+                              </View>
+                              <View style={styles.rowTextCol}>
+                                <Text style={[typography.bodyStrong, { color: colors.textPrimary }]}>{area.displayName}</Text>
+                                <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                                  {areaTypeLabel(area.areaType)}
+                                  {area.capacity ? ` · Sức chứa ${area.capacity}` : ''}
+                                </Text>
+                              </View>
+                            </TactilePressable>
+                          );
+                        })}
+                      </BentoCard>
+                    </Animated.View>
                   )}
                 </View>
               </VoyageEntrance>

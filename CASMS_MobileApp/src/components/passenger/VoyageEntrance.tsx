@@ -1,4 +1,5 @@
 import { type ReactNode, useEffect, useRef } from 'react';
+import { type StyleProp, type ViewStyle } from 'react-native';
 import Animated, {
   cancelAnimation,
   Easing,
@@ -19,11 +20,13 @@ export function VoyageEntrance({
   delay = 0,
   duration = motion.entrance,
   variant = 'slide',
+  style,
 }: {
   children: ReactNode;
   delay?: number;
   duration?: number;
   variant?: 'slide' | 'scale' | 'hero';
+  style?: StyleProp<ViewStyle>;
 }) {
   const reduced = useMotionPreference();
   const completed = useRef(reduced);
@@ -66,5 +69,5 @@ export function VoyageEntrance({
     return { width: '100%', opacity: value, transform: [{ translateY }] };
   });
 
-  return <Animated.View style={animatedStyle}>{children}</Animated.View>;
+  return <Animated.View style={[animatedStyle, style]}>{children}</Animated.View>;
 }
