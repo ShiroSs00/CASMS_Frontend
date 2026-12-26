@@ -2,6 +2,7 @@ import { ed25519 } from '@noble/curves/ed25519.js';
 import { utf8ToBytes } from '@noble/hashes/utils.js';
 
 import { ApiError } from '@/lib/api';
+import { isObject, isTrimmedUuid as isUuid } from '@/lib/validators';
 
 import { base64ToBytes, sha256Hex } from './crypto-vault';
 
@@ -9,16 +10,6 @@ import { base64ToBytes, sha256Hex } from './crypto-vault';
 const ED25519_SPKI_PREFIX = new Uint8Array([
   0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
 ]);
-
-const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-
-function isUuid(v: unknown): v is string {
-  return typeof v === 'string' && UUID_PATTERN.test(v.trim());
-}
-
-function isObject(v: unknown): v is Record<string, unknown> {
-  return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
-}
 
 export type TrustedSnapshotPublicKey = {
   keyId: string;

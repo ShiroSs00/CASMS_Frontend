@@ -1,3 +1,7 @@
+import { isUuid } from '@/lib/validators';
+
+export { isUuid };
+
 export const HUMAN_ROLES = [
   'ADMIN',
   'CRUISE_MANAGER',
@@ -13,7 +17,6 @@ export const HUMAN_ROLES = [
 export type HumanRole = (typeof HUMAN_ROLES)[number];
 
 const HUMAN_ROLE_SET = new Set<string>(HUMAN_ROLES);
-const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const EXPECTED_ISSUER = 'casms-be01a';
 
 export type AccessTokenDto = {
@@ -57,10 +60,6 @@ export type Session = {
 
 export function isHumanRole(value: unknown): value is HumanRole {
   return typeof value === 'string' && HUMAN_ROLE_SET.has(value);
-}
-
-export function isUuid(value: unknown): value is string {
-  return typeof value === 'string' && UUID_PATTERN.test(value);
 }
 
 function decodeBase64Url(segment: string): string {
@@ -257,12 +256,4 @@ export function readSession(raw: string | null, includeExpired = false): Session
       effectivePermissions: null,
     },
   };
-}
-
-export function readPermissions(value: unknown): string[] | null {
-  if (value === undefined || value === null) return null;
-  if (!Array.isArray(value) || !value.every(item => typeof item === 'string')) {
-    throw new Error('Danh sách quyền không hợp lệ.');
-  }
-  return [...new Set(value)];
 }

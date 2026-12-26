@@ -9,7 +9,7 @@ import { OutlinedField } from '@/components/passenger/OutlinedField';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { PassengerScaffold } from '@/components/passenger/PassengerScaffold';
 import { StatusBanner } from '@/components/passenger/StatusBanner';
-import { EmptyState, PassengerSheet, SectionHeading, ui } from '@/components/passenger/PassengerUI';
+import { EmptyState, SectionHeading, ui } from '@/components/passenger/PassengerUI';
 import { spacing } from '@/constants/ocevie';
 import { type DesignTokens, StatusBadge, useThemeTokens } from '@/design-system';
 import { authActions, useAuth } from '@/features/auth/session-store';
@@ -80,30 +80,16 @@ import {
   type OperationalShipSummary,
 } from './pos-provisioning-api';
 
+import {
+  CheckinConfirmSheet,
+  ProvisionDeviceConfirmSheet,
+  RevokeDeviceConfirmSheet,
+  type ImmutableCheckinConfirm,
+  type ImmutableProvisionConfirm,
+  type ImmutableRevokeDeviceConfirm,
+} from './OperationsModals';
+
 type OpsTab = 'checkin' | 'attendance' | 'provisioning';
-
-type ImmutableCheckinConfirm = {
-  cruiseId: string;
-  cruiseTitle: string;
-  entry: ManifestPassengerEntry;
-};
-
-type ImmutableProvisionConfirm = {
-  shipId: string;
-  shipName: string;
-  deviceId: string;
-  deviceName: string;
-  actorUserId: string;
-  ttlHours: number;
-};
-
-type ImmutableRevokeDeviceConfirm = {
-  shipId: string;
-  shipName: string;
-  deviceId: string;
-  deviceName: string;
-  actorUserId: string;
-};
 
 /**
  * FIX-18: Wrapper keyed by (apiUrl, userId, signedInAt) so switching accounts or environments
@@ -1455,72 +1441,32 @@ function OperationsWorkspaceContent() {
         />
       </ScrollView>
 
-      <PassengerSheet
-        visible={checkinConfirm !== null}
-        title="Xác nhận check-in hành khách"
-        onClose={() => setCheckinConfirm(null)}>
-        {checkinConfirm && (
-          <>
-            <Text style={styles.bodyText}>
-              Xác nhận check-in cho {checkinConfirm.entry.fullName} ({checkinConfirm.entry.bookingCode}) trên chuyến {checkinConfirm.cruiseTitle}.
-            </Text>
-            <OutlinedField
-              label="Ghi chú check-in (tùy chọn)"
-              icon="assignment_ind"
-              value={checkinNote}
-              onChangeText={setCheckinNote}
-              onBlur={() => {}}
-              onSubmitEditing={() => {}}
-            />
-            <PassengerButton
-              label={checkingIn ? 'Đang xác nhận…' : 'Xác nhận check-in'}
-              loading={checkingIn}
-              disabled={checkingIn}
-              onPress={() => {
-                void handleConfirmCheckin(checkinConfirm);
-              }}
-            />
-          </>
-        )}
-      </PassengerSheet>
+      <CheckinConfirmSheet
+        target={checkinConfirm}
+        note={checkinNote}
+        onChangeNote={setCheckinNote}
+        submitting={checkingIn}
+        onConfirm={target => {
+          void handleConfirmCheckin(target);
+        }}
+        onClose={() => setCheckinConfirm(null)}
+      />
 
-      <PassengerSheet
-        visible={confirmProvisionTarget !== null}
-        title="Xác nhận cấp / xoay vòng khóa POS"
-        onClose={() => setConfirmProvisionTarget(null)}>
-        {confirmProvisionTarget && (
-          <>
-            <Text style={styles.bodyText}>
-              Cấp khóa mới ({confirmProvisionTarget.ttlHours} giờ) cho thiết bị {confirmProvisionTarget.deviceName} trên tàu {confirmProvisionTarget.shipName} sẽ tự động vô hiệu hóa khóa cũ đang hoạt động (nếu có).
-            </Text>
-            <PassengerButton
-              label="Xác nhận cấp khóa mới"
-              onPress={() => {
-                void handleConfirmProvisionDevice(confirmProvisionTarget);
-              }}
-            />
-          </>
-        )}
-      </PassengerSheet>
+      <ProvisionDeviceConfirmSheet
+        target={confirmProvisionTarget}
+        onConfirm={target => {
+          void handleConfirmProvisionDevice(target);
+        }}
+        onClose={() => setConfirmProvisionTarget(null)}
+      />
 
-      <PassengerSheet
-        visible={confirmRevokeDeviceTarget !== null}
-        title="Xác nhận thu hồi khóa POS"
-        onClose={() => setConfirmRevokeDeviceTarget(null)}>
-        {confirmRevokeDeviceTarget && (
-          <>
-            <Text style={styles.bodyText}>
-              Thu hồi khóa trên máy chủ cho thiết bị {confirmRevokeDeviceTarget.deviceName} (tàu {confirmRevokeDeviceTarget.shipName}) sẽ chấm dứt quyền ghi nhận dịch vụ của khóa hiện hành.
-            </Text>
-            <PassengerButton
-              label="Xác nhận thu hồi"
-              onPress={() => {
-                void handleConfirmRevokeDevice(confirmRevokeDeviceTarget);
-              }}
-            />
-          </>
-        )}
-      </PassengerSheet>
+      <RevokeDeviceConfirmSheet
+        target={confirmRevokeDeviceTarget}
+        onConfirm={target => {
+          void handleConfirmRevokeDevice(target);
+        }}
+        onClose={() => setConfirmRevokeDeviceTarget(null)}
+      />
     </PassengerScaffold>
   );
 }

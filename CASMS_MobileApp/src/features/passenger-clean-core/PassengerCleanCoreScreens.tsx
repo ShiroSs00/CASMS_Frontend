@@ -1,6 +1,6 @@
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
-import { useMemo, useRef, useState } from 'react';
+import { useMemo } from 'react';
 import {
   RefreshControl,
   ScrollView,
@@ -19,13 +19,11 @@ import Animated, {
 import { resolveDestinationMedia, resolveVoyageHeroMedia } from '../../assets/media';
 import { resolveImageSource } from '../../assets/media-source';
 import {
-  SlidingSegmentedControl,
   TactilePressable,
   VoyageLoadingSkeleton,
   staggerDelay,
 } from '@/components/motion/MotionPrimitives';
 import { MaterialIcon, type MaterialIconName } from '@/components/passenger/MaterialIcon';
-import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { PassengerScaffold } from '@/components/passenger/PassengerScaffold';
 import { StatusBanner } from '@/components/passenger/StatusBanner';
 import {
@@ -38,94 +36,39 @@ import { useMotionPreference } from '@/components/passenger/useMotionPreference'
 import { VoyageEntrance } from '@/components/passenger/VoyageEntrance';
 import { spacing } from '@/constants/ocevie';
 import {
-  AppInput,
-  BentoCard,
   EditorialCarouselCard,
   GlassContainer,
   LuxuryImageHero,
   PrimaryButton,
   SecondaryButton,
   StatusBadge,
-  type StatusBadgeTone,
-  type ThemePreference,
   radii,
   space,
   typography,
-  useDesignSystem,
   useThemeTokens,
 } from '@/design-system';
-import { authActions, useAuth } from '@/features/auth/session-store';
-import { ApiError, getApiUrl } from '@/lib/api';
+import { useAuth } from '@/features/auth/session-store';
 import { checkinStatusLabel } from '@/lib/display-labels';
 import { formatEditorialTimePair, parseVoyageTitle } from '@/lib/voyage-title';
 
 import {
-  bookingStatusLabel,
-  formatVnd,
-  paymentStatusLabel,
   timingStatusLabel,
   tripStatusLabel,
 } from './passenger-clean-core-api';
 import {
   useActiveBookingId,
-  useBookingDetailQuery,
-  useChangePassengerPasswordMutation,
-  useMyBookingsQuery,
   usePassengerHomeQuery,
-  usePassengerProfileQuery,
   usePassengerScope,
   usePassengerTripsQuery,
   useTripDetailQuery,
-  useUpdatePassengerProfileMutation,
 } from './passenger-clean-core-hooks';
 import { formatVietnamDateTime, resolveNextStop } from './passenger-services-model';
 import { OfflineCacheBanner } from './OfflineCacheBanner';
 import { setScopedBookingId } from './passenger-trip-store';
+import { ErrorBlock, isSameLiveScope, timingTone, tripStatusTone } from './passenger-screen-helpers';
 
-const THEME_OPTIONS: readonly { key: ThemePreference; label: string }[] = [
-  { key: 'system', label: 'Hệ thống' },
-  { key: 'light', label: 'Sáng' },
-  { key: 'dark', label: 'Tối' },
-];
-
-function tripStatusTone(status: string | null | undefined): { tone: StatusBadgeTone; live: boolean } {
-  const s = (status ?? '').toUpperCase();
-  if (s === 'IN_PROGRESS') return { tone: 'gold', live: true };
-  if (s === 'APPROVED' || s === 'OPEN') return { tone: 'gold', live: false };
-  if (s === 'COMPLETED') return { tone: 'info', live: false };
-  if (s === 'CANCELLED') return { tone: 'error', live: false };
-  return { tone: 'neutral', live: false };
-}
-
-function timingTone(status: string | null | undefined): StatusBadgeTone {
-  const s = (status ?? '').toUpperCase();
-  if (s === 'DELAYED' || s === 'LATE' || s === 'DELAYED_ESTIMATE' || s === 'ACTUAL_DELAYED') return 'warning';
-  if (s === 'ON_TIME' || s === 'ON_SCHEDULE' || s === 'ARRIVED' || s === 'DEPARTED' || s === 'ACTUAL_RECORDED') return 'success';
-  if (s === 'CANCELLED') return 'error';
-  return 'info';
-}
-
-function initialsFromName(name: string | null | undefined): string {
-  const clean = (name ?? '').trim();
-  if (!clean) return 'OV';
-  const parts = clean.split(/\s+/).filter(Boolean);
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0] ?? ''}${parts[parts.length - 1][0] ?? ''}`.toUpperCase();
-}
-
-function ErrorBlock({ error, onRetry }: { error: unknown; onRetry: () => void }) {
-  const message = error instanceof ApiError
-    ? error.message
-    : 'Không thể tải dữ liệu. Vui lòng thử lại.';
-  return (
-    <StatusBanner
-      tone="error"
-      title="Chưa tải được dữ liệu"
-      message={message}
-      action={<SecondaryButton label="Thử lại" compact onPress={onRetry} />}
-    />
-  );
-}
+export { CleanCoreAccountScreen } from './PassengerAccountScreen';
+export { CleanCoreBookingDetailScreen, CleanCoreBookingsListScreen } from './PassengerBookingsScreens';
 
 function ActionDockItem({
   icon,
@@ -156,18 +99,6 @@ function ActionDockItem({
         {label}
       </Text>
     </TactilePressable>
-  );
-}
-
-function isSameLiveScope(expected: { apiUrl: string; owner: string; signedInAt: number } | null): boolean {
-  if (!expected) return false;
-  const state = useAuth.getState();
-  return (
-    state.status === 'authenticated'
-    && Boolean(state.session)
-    && state.session!.user.id === expected.owner
-    && state.session!.signedInAt === expected.signedInAt
-    && getApiUrl() === expected.apiUrl
   );
 }
 
@@ -927,390 +858,6 @@ export function CleanCoreItineraryScreen() {
           )}
         </Animated.ScrollView>
       </View>
-    </PassengerScaffold>
-  );
-}
-
-export function CleanCoreBookingsListScreen() {
-  const router = useRouter();
-  const { colors } = useThemeTokens();
-  const bookings = useMyBookingsQuery();
-
-  return (
-    <PassengerScaffold title="Đặt chỗ của tôi" detail>
-      <ScrollView
-        contentContainerStyle={ui.content}
-        refreshControl={<RefreshControl refreshing={bookings.isFetching} onRefresh={() => { void bookings.refetch(); }} tintColor={colors.accent} />}>
-        {bookings.isLoading && !bookings.data ? (
-          <VoyageLoadingSkeleton label="Đang tải danh sách đặt chỗ…" />
-        ) : bookings.error ? (
-          <ErrorBlock error={bookings.error} onRetry={() => { void bookings.refetch(); }} />
-        ) : (bookings.data?.length ?? 0) === 0 ? (
-          <EmptyState
-            icon="assignment_ind"
-            title="Chưa có đặt chỗ"
-            description="Chưa có đặt chỗ nào gắn với tài khoản này."
-          />
-        ) : (
-          <View style={styles.section}>
-            {bookings.data?.map((booking, index) => (
-              <VoyageEntrance key={booking.id} delay={staggerDelay(index)}>
-                <BentoCard variant="glass" density="spacious">
-                  <View style={styles.cardHeaderRow}>
-                    <StatusBadge label={bookingStatusLabel(booking.bookingStatus)} tone="info" />
-                    <StatusBadge label={paymentStatusLabel(booking.paymentStatus)} tone="neutral" />
-                  </View>
-                  <Text style={[typography.h2, { color: colors.textPrimary }]}>{booking.cruiseTitle ?? booking.bookingCode}</Text>
-                  <Text style={[typography.caption, { color: colors.textSecondary }]}>Mã đặt chỗ: {booking.bookingCode}</Text>
-                  <View style={[styles.amountStrip, { borderTopColor: colors.divider }]}>
-                    <Text style={[typography.caption, { color: colors.textSecondary }]}>Tổng giá trị</Text>
-                    <Text style={[typography.bodyStrong, { color: colors.textPrimary, fontVariant: ['tabular-nums'] }]}>
-                      {formatVnd(booking.totalAmountVnd)}
-                    </Text>
-                  </View>
-                  <SecondaryButton
-                    label="Xem chi tiết đặt chỗ"
-                    icon="chevron_right"
-                    onPress={() => router.push({ pathname: '/passenger-bookings/[bookingId]', params: { bookingId: booking.id } })}
-                  />
-                </BentoCard>
-              </VoyageEntrance>
-            ))}
-          </View>
-        )}
-      </ScrollView>
-    </PassengerScaffold>
-  );
-}
-
-export function CleanCoreBookingDetailScreen({ bookingId }: { bookingId: string | undefined }) {
-  const { colors } = useThemeTokens();
-  const booking = useBookingDetailQuery(bookingId);
-
-  return (
-    <PassengerScaffold title="Chi tiết đặt chỗ" detail>
-      <ScrollView
-        contentContainerStyle={ui.content}
-        refreshControl={<RefreshControl refreshing={booking.isFetching} onRefresh={() => { if (bookingId) void booking.refetch(); }} tintColor={colors.accent} />}>
-        {!bookingId ? (
-          <EmptyState title="Thiếu mã đặt chỗ" description="Không tìm thấy mã đặt chỗ hợp lệ." />
-        ) : booking.isLoading && !booking.data ? (
-          <VoyageLoadingSkeleton label="Đang tải chi tiết đặt chỗ…" />
-        ) : booking.error ? (
-          <ErrorBlock error={booking.error} onRetry={() => { void booking.refetch(); }} />
-        ) : booking.data ? (
-          <View style={styles.section}>
-            <VoyageEntrance variant="hero">
-              <BentoCard variant="hero" density="spacious">
-                <View style={styles.cardHeaderRow}>
-                  <StatusBadge label={bookingStatusLabel(booking.data.bookingStatus)} tone="gold" />
-                  <Text style={[styles.heroCode, { color: colors.accentGold }]}>{booking.data.bookingCode}</Text>
-                </View>
-                <Text style={[typography.h2, { color: colors.textOnHero }]}>
-                  {booking.data.cruiseTitle ?? booking.data.bookingCode}
-                </Text>
-                <Text style={[typography.caption, { color: colors.textOnHeroSecondary }]}>
-                  Gói: {booking.data.packageName ?? 'Chưa cập nhật'} · {paymentStatusLabel(booking.data.paymentStatus)}
-                </Text>
-                <View
-                  style={[
-                    styles.heroCabinStrip,
-                    { backgroundColor: colors.heroSurfaceInset, borderColor: colors.heroBorder },
-                  ]}>
-                  <View style={styles.heroCabinItem}>
-                    <Text style={[typography.micro, { color: colors.textOnHeroSecondary }]}>Tổng cộng</Text>
-                    <Text style={[typography.caption, { color: colors.textOnHero, fontWeight: '700' }]}>
-                      {formatVnd(booking.data.totalAmountVnd)}
-                    </Text>
-                  </View>
-                  <View style={styles.heroCabinItem}>
-                    <Text style={[typography.micro, { color: colors.textOnHeroSecondary }]}>Đã thanh toán</Text>
-                    <Text style={[typography.caption, { color: colors.textOnHero, fontWeight: '700' }]}>
-                      {formatVnd(booking.data.paidAmountVnd)}
-                    </Text>
-                  </View>
-                </View>
-              </BentoCard>
-            </VoyageEntrance>
-
-            <BentoCard variant="glass" density="spacious">
-              <SectionHeading title="Phòng / Cabin" />
-              {booking.data.rooms.length === 0 ? (
-                <Text style={[typography.caption, { color: colors.textSecondary }]}>Chưa có thông tin phòng.</Text>
-              ) : (
-                booking.data.rooms.map(room => (
-                  <View key={room.id} style={[styles.listRow, { borderTopColor: colors.divider }]}>
-                    <Text style={[typography.bodyStrong, { color: colors.textPrimary, flex: 1 }]}>
-                      {room.cabinCode ? `Cabin ${room.cabinCode}` : 'Chưa gán số'}
-                      {room.cabinTypeName ? ` · ${room.cabinTypeName}` : ''}
-                    </Text>
-                    <Text style={[typography.bodyStrong, { color: colors.textPrimary, fontVariant: ['tabular-nums'] }]}>
-                      {formatVnd(room.roomPriceSnapshotVnd)}
-                    </Text>
-                  </View>
-                ))
-              )}
-            </BentoCard>
-
-            <BentoCard variant="glass" density="spacious">
-              <SectionHeading title="Hành khách" />
-              {booking.data.passengers.length === 0 ? (
-                <Text style={[typography.caption, { color: colors.textSecondary }]}>Chưa có danh sách hành khách.</Text>
-              ) : (
-                booking.data.passengers.map(p => (
-                  <View key={p.id} style={[styles.listRow, { borderTopColor: colors.divider }]}>
-                    <Text style={[typography.bodyStrong, { color: colors.textPrimary, flex: 1 }]}>{p.fullName}</Text>
-                    <StatusBadge label={checkinStatusLabel(p.checkinStatus)} tone="info" />
-                  </View>
-                ))
-              )}
-            </BentoCard>
-          </View>
-        ) : null}
-      </ScrollView>
-    </PassengerScaffold>
-  );
-}
-
-export function CleanCoreAccountScreen() {
-  const router = useRouter();
-  const { preference, setPreference, tokens } = useDesignSystem();
-  const { colors } = tokens;
-  const { scope } = usePassengerScope();
-  const session = useAuth(state => state.session);
-  const profile = usePassengerProfileQuery();
-  const updateProfile = useUpdatePassengerProfileMutation();
-  const changePassword = useChangePassengerPasswordMutation();
-
-  const [fullNameDraft, setFullNameDraft] = useState('');
-  const [emailDraft, setEmailDraft] = useState('');
-  const [profileNotice, setProfileNotice] = useState<string>();
-  const [editingProfile, setEditingProfile] = useState(false);
-
-  const [currentPassword, setCurrentPassword] = useState('');
-  const [newPassword, setNewPassword] = useState('');
-  const [confirmPassword, setConfirmPassword] = useState('');
-  const [passwordNotice, setPasswordNotice] = useState<string>();
-  const [loggingOut, setLoggingOut] = useState(false);
-
-  const profileLockRef = useRef(false);
-  const passwordLockRef = useRef(false);
-
-  function startEdit() {
-    setFullNameDraft(profile.data?.fullName ?? '');
-    setEmailDraft(profile.data?.personalEmail ?? '');
-    setProfileNotice(undefined);
-    setEditingProfile(true);
-  }
-
-  async function saveProfile() {
-    if (profileLockRef.current || !profile.data || !scope) return;
-    const trimmedName = fullNameDraft.trim();
-    const trimmedEmail = emailDraft.trim();
-    if (trimmedName.length > 200) {
-      setProfileNotice('Họ và tên tối đa 200 ký tự.');
-      return;
-    }
-    if (trimmedEmail.length > 254) {
-      setProfileNotice('Email tối đa 254 ký tự.');
-      return;
-    }
-    const originatingScope = scope;
-    if (!isSameLiveScope(originatingScope)) return;
-
-    profileLockRef.current = true;
-    setProfileNotice(undefined);
-    try {
-      await updateProfile.mutateAsync({
-        revision: profile.data.revision,
-        fullName: trimmedName || null,
-        dateOfBirth: profile.data.dateOfBirth,
-        nationality: profile.data.nationality,
-        personalEmail: trimmedEmail || null,
-      });
-      if (!isSameLiveScope(originatingScope)) return;
-      setEditingProfile(false);
-      setProfileNotice('Đã cập nhật thông tin hồ sơ.');
-    } catch (error) {
-      if (!isSameLiveScope(originatingScope)) return;
-      if (error instanceof ApiError && error.status === 409) {
-        void profile.refetch();
-        setProfileNotice('Hồ sơ vừa được cập nhật nơi khác. Vui lòng kiểm tra lại và lưu.');
-      } else {
-        setProfileNotice(error instanceof ApiError ? error.message : 'Không thể cập nhật hồ sơ lúc này.');
-      }
-    } finally {
-      profileLockRef.current = false;
-    }
-  }
-
-  async function submitPasswordChange() {
-    if (passwordLockRef.current || !scope) return;
-    if (!currentPassword || !newPassword) {
-      setPasswordNotice('Vui lòng nhập đầy đủ mật khẩu hiện tại và mật khẩu mới.');
-      return;
-    }
-    if (newPassword.length > 72 || currentPassword.length > 72) {
-      setPasswordNotice('Mật khẩu vượt quá độ dài tối đa 72 ký tự.');
-      return;
-    }
-    if (newPassword !== confirmPassword) {
-      setPasswordNotice('Mật khẩu xác nhận không khớp.');
-      return;
-    }
-    const originatingScope = scope;
-    if (!isSameLiveScope(originatingScope)) return;
-
-    passwordLockRef.current = true;
-    setPasswordNotice(undefined);
-    try {
-      await changePassword.mutateAsync({ currentPassword, newPassword });
-      if (!isSameLiveScope(originatingScope)) return;
-      setCurrentPassword('');
-      setNewPassword('');
-      setConfirmPassword('');
-      await authActions.logout();
-    } catch (error) {
-      if (!isSameLiveScope(originatingScope)) return;
-      setPasswordNotice(error instanceof ApiError ? error.message : 'Không thể đổi mật khẩu lúc này.');
-    } finally {
-      passwordLockRef.current = false;
-    }
-  }
-
-  const displayName = profile.data?.fullName ?? session?.user.username ?? 'Hành khách';
-
-  return (
-    <PassengerScaffold title="Tài khoản">
-      <ScrollView
-        contentContainerStyle={ui.content}
-        refreshControl={<RefreshControl refreshing={profile.isFetching} onRefresh={() => { void profile.refetch(); }} tintColor={colors.accent} />}>
-        {profile.isLoading && !profile.data ? (
-          <VoyageLoadingSkeleton label="Đang tải hồ sơ hành khách…" />
-        ) : profile.error ? (
-          <ErrorBlock error={profile.error} onRetry={() => { void profile.refetch(); }} />
-        ) : (
-          <VoyageEntrance variant="hero">
-            <View style={styles.editorialProfileSection}>
-              <View style={styles.profileHeader}>
-                <View style={[styles.avatar, { backgroundColor: colors.heroSurface, borderColor: colors.accentGold }]}>
-                  <Text style={[styles.avatarText, { color: colors.textOnHero }]}>{initialsFromName(displayName)}</Text>
-                </View>
-                <View style={styles.profileInfo}>
-                  <Text style={[typography.h1, { color: colors.textPrimary }]}>{displayName}</Text>
-                  <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                    @{profile.data?.username ?? session?.user.username}
-                  </Text>
-                </View>
-              </View>
-
-              <View style={[styles.profileMetaList, { borderTopColor: colors.divider }]}>
-                <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                  Số điện thoại: {profile.data?.normalizedPhone ?? 'Chưa cập nhật'}
-                </Text>
-                <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                  Email: {profile.data?.personalEmail ?? 'Chưa cập nhật'}
-                </Text>
-              </View>
-
-              {profileNotice && (
-                <StatusBanner
-                  tone={profileNotice.startsWith('Đã cập nhật') ? 'success' : 'error'}
-                  message={profileNotice}
-                />
-              )}
-              {profile.data && !editingProfile && (
-                <SecondaryButton label="Chỉnh sửa hồ sơ" onPress={startEdit} />
-              )}
-              {editingProfile && (
-                <View style={styles.form}>
-                  <AppInput
-                    label="Họ và tên"
-                    value={fullNameDraft}
-                    onChangeText={setFullNameDraft}
-                    icon="person"
-                    autoCapitalize="words"
-                  />
-                  <AppInput
-                    label="Email cá nhân"
-                    value={emailDraft}
-                    onChangeText={setEmailDraft}
-                    icon="mail"
-                    keyboardType="email-address"
-                    onSubmitEditing={() => { void saveProfile(); }}
-                  />
-                  <PrimaryButton label="Lưu hồ sơ" loading={updateProfile.isPending} onPress={() => { void saveProfile(); }} />
-                  <PassengerButton label="Hủy" variant="text" onPress={() => setEditingProfile(false)} />
-                </View>
-              )}
-            </View>
-          </VoyageEntrance>
-        )}
-
-        {/* Borderless Appearance section */}
-        <VoyageEntrance delay={staggerDelay(1)}>
-          <View style={[styles.editorialDividerSection, { borderTopColor: colors.divider }]}>
-            <SectionHeading title="Giao diện" />
-            <SlidingSegmentedControl
-              items={THEME_OPTIONS}
-              selected={preference}
-              onSelect={setPreference}
-              tone={colors.scheme === 'dark' ? 'navy' : 'light'}
-            />
-          </View>
-        </VoyageEntrance>
-
-        {/* Borderless Account utilities */}
-        <VoyageEntrance delay={staggerDelay(2)}>
-          <View style={[styles.borderlessList, { borderTopColor: colors.divider }]}>
-            <ActionRow title="Đặt chỗ của tôi" icon="assignment_ind" onPress={() => router.push('/passenger-bookings')} />
-            <ActionRow title="Gói & quyền lợi cá nhân" icon="room_service" onPress={() => router.push('/passenger-packages')} />
-            <ActionRow title="Hỗ trợ hành khách" icon="support_agent" onPress={() => router.push('/support')} />
-          </View>
-        </VoyageEntrance>
-
-        {/* Borderless Security section */}
-        <VoyageEntrance delay={staggerDelay(3)}>
-          <View style={[styles.editorialDividerSection, { borderTopColor: colors.divider }]}>
-            <SectionHeading title="Đổi mật khẩu" />
-            <AppInput
-              label="Mật khẩu hiện tại"
-              value={currentPassword}
-              onChangeText={setCurrentPassword}
-              password
-            />
-            <AppInput
-              label="Mật khẩu mới"
-              value={newPassword}
-              onChangeText={setNewPassword}
-              password
-            />
-            <AppInput
-              label="Xác nhận mật khẩu mới"
-              value={confirmPassword}
-              onChangeText={setConfirmPassword}
-              password
-              onSubmitEditing={() => { void submitPasswordChange(); }}
-            />
-            {passwordNotice && <StatusBanner tone="error" message={passwordNotice} />}
-            <SecondaryButton
-              label="Đổi mật khẩu & đăng nhập lại"
-              loading={changePassword.isPending}
-              onPress={() => { void submitPasswordChange(); }}
-            />
-          </View>
-        </VoyageEntrance>
-
-        <SecondaryButton
-          label="Đăng xuất"
-          tone="danger"
-          loading={loggingOut}
-          onPress={() => {
-            setLoggingOut(true);
-            void authActions.logout().finally(() => setLoggingOut(false));
-          }}
-        />
-      </ScrollView>
     </PassengerScaffold>
   );
 }

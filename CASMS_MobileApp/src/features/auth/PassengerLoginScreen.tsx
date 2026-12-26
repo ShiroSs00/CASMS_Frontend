@@ -61,12 +61,17 @@ export function PassengerLoginScreen({
   const submitting = useRef(false);
   const logoTapCountRef = useRef(0);
   const logoTapTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const scrollTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     return () => {
       if (logoTapTimerRef.current !== null) {
         clearTimeout(logoTapTimerRef.current);
         logoTapTimerRef.current = null;
+      }
+      if (scrollTimerRef.current !== null) {
+        clearTimeout(scrollTimerRef.current);
+        scrollTimerRef.current = null;
       }
     };
   }, []);
@@ -97,7 +102,11 @@ export function PassengerLoginScreen({
   }
 
   function ensureFormVisible() {
-    setTimeout(() => {
+    if (scrollTimerRef.current !== null) {
+      clearTimeout(scrollTimerRef.current);
+    }
+    scrollTimerRef.current = setTimeout(() => {
+      scrollTimerRef.current = null;
       scrollRef.current?.scrollTo({ y: 120, animated: true });
     }, 80);
   }

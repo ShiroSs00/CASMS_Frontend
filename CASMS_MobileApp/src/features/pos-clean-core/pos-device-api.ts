@@ -16,17 +16,10 @@ import {
   usePosDeviceStore,
 } from './device-credential-store';
 
-const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+import { isObject, isTrimmedUuid as isUuid } from '@/lib/validators';
+
 const OPAQUE_QR_PATTERN = /^[A-Za-z0-9._-]{4,256}$/;
 const ISO_TIMESTAMP_PATTERN = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/;
-
-function isUuid(v: unknown): v is string {
-  return typeof v === 'string' && UUID_PATTERN.test(v.trim());
-}
-
-function isObject(v: unknown): v is Record<string, unknown> {
-  return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
-}
 
 /** FIX-R06 (A09): Strict opaque QR validation (rejects URLs, whitespace, schemes, empty/oversized input). */
 export function validateOpaqueQrToken(raw: string): string {

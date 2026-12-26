@@ -20,7 +20,7 @@ import {
 } from '@/design-system';
 import { authActions, useAuth } from '@/features/auth/session-store';
 import { resolveUnifiedAuthState } from '@/features/auth/passenger-guard-decision';
-import { isPassengerWorkspace, loginLink, workspaceRoleLabel } from '@/features/auth/workspace-navigation';
+import { isPassengerWorkspace, landingLink, loginLink, workspaceRoleLabel } from '@/features/auth/workspace-navigation';
 import { resolveOperationalCapabilities } from '@/features/pos-clean-core/operations-api';
 import { SessionRestoreUnavailableView } from './SessionRestoreUnavailableView';
 
@@ -85,7 +85,7 @@ export function PassengerLoadingScreen() {
 
   if (activeOfflineSession) {
     if (isPassengerWorkspace(activeOfflineSession.user)) {
-      return <Redirect href="/home" />;
+      return <Redirect href={landingLink(activeOfflineSession.user, returnTo, bookingId) ?? '/home'} />;
     }
     if (resolveOperationalCapabilities(activeOfflineSession.user.role).canAccessWorkspace) {
       return <Redirect href={'/operations' as Href} />;
@@ -103,7 +103,7 @@ export function PassengerLoadingScreen() {
   const roleLabel = workspaceRoleLabel(session.user.roles);
 
   if (isPassenger) {
-    return <Redirect href="/home" />;
+    return <Redirect href={landingLink(session.user, returnTo, bookingId) ?? '/home'} />;
   }
   if (opsCaps.canAccessWorkspace) {
     return <Redirect href={'/operations' as Href} />;

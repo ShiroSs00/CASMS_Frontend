@@ -12,15 +12,7 @@ import type {
   QrWorkspaceMetadata,
 } from './passenger-clean-core-types';
 
-const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-
-function isUuid(value: unknown): value is string {
-  return typeof value === 'string' && UUID_PATTERN.test(value);
-}
-
-function isObject(value: unknown): value is Record<string, unknown> {
-  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
-}
+import { isObject, isUuid } from '@/lib/validators';
 
 function isNullableString(value: unknown): boolean {
   return value === null || value === undefined || typeof value === 'string';
@@ -36,7 +28,7 @@ function contractError(detail: string): ApiError {
 
 export function assertBookingUuid(bookingId: string): string {
   const trimmed = bookingId.trim();
-  if (!UUID_PATTERN.test(trimmed)) {
+  if (!isUuid(trimmed)) {
     throw new ApiError('Mã chuyến đặt không hợp lệ.', 400, 'INVALID_BOOKING_ID');
   }
   return trimmed;

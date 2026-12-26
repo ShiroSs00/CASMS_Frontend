@@ -1,4 +1,5 @@
 import { api, ApiError, getApiUrl } from '@/lib/api';
+import { isObject, isTrimmedUuid as isUuid } from '@/lib/validators';
 import { useAuth } from '@/features/auth/session-store';
 import type { HumanRole } from '@/features/auth/session-model';
 import { decryptVaultJson, encryptVaultJson } from '@/features/offline-clean-core/crypto-vault';
@@ -67,16 +68,6 @@ export async function clearProvisioningUncertaintyMarker(shipId: string, deviceI
   await runSerializedDbTransaction(db, async tx => {
     await tx.runAsync('DELETE FROM kv_encrypted WHERE namespace = ? AND entry_key = ?', [PROVISIONING_GUARD_NS, key]);
   });
-}
-
-const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-
-function isUuid(v: unknown): v is string {
-  return typeof v === 'string' && UUID_PATTERN.test(v.trim());
-}
-
-function isObject(v: unknown): v is Record<string, unknown> {
-  return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 }
 
 /** Exact match: TripOpsDtos.DeviceCredentialResponse */

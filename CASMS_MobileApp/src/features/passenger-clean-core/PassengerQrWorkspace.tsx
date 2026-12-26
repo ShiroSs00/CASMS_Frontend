@@ -11,6 +11,7 @@ import {
 } from 'react-native';
 import QRCode from 'react-native-qrcode-svg';
 import Animated, {
+  cancelAnimation,
   Easing,
   FadeIn,
   useAnimatedStyle,
@@ -37,7 +38,6 @@ import {
   PrimaryButton,
   SecondaryButton,
   StatusBadge,
-  type StatusBadgeTone,
   radii,
   space,
   typography,
@@ -72,62 +72,13 @@ import {
   type QrTokenScope,
 } from './passenger-qr-api';
 import { formatVietnamDateTime } from './passenger-services-model';
-
-type PassengerTarget = {
-  bookingPassengerId: string;
-  fullName: string;
-  cabinCode: string | null;
-  checkinStatus: string | null;
-  isSelf: boolean;
-};
-
-type ImmutableRevokeDialogTarget = {
-  qrScope: QrTokenScope;
-  fullName: string;
-};
-
-function formatCountdown(expiresAtIso: string | null, nowMs: number): string | null {
-  if (!expiresAtIso) return null;
-  const expMs = Date.parse(expiresAtIso);
-  if (!Number.isFinite(expMs)) return null;
-  const diffSec = Math.floor((expMs - nowMs) / 1000);
-  if (diffSec <= 0) return 'Đã hết hạn';
-  const days = Math.floor(diffSec / 86400);
-  const hours = Math.floor((diffSec % 86400) / 3600);
-  const mins = Math.floor((diffSec % 3600) / 60);
-  const secs = diffSec % 60;
-  if (days > 0) return `Còn ${days} ngày ${hours} giờ`;
-  if (hours > 0) return `Còn ${hours} giờ ${mins} phút`;
-  return `Còn ${mins} phút ${secs} giây`;
-}
-
-function isUncertainPostSendError(error: unknown): boolean {
-  return error instanceof ApiError && (
-    error.status === 0
-    || error.code === 'NETWORK_ERROR'
-    || error.code === 'TIMEOUT'
-    || error.code === 'CONTRACT_VIOLATION'
-  );
-}
-
-function qrStatePill(state: string): { label: string; tone: StatusBadgeTone; live: boolean } {
-  switch (state) {
-    case 'ACTIVE_WITH_TOKEN':
-      return { label: 'Thẻ QR đang hoạt động', tone: 'gold', live: true };
-    case 'ACTIVE_NO_RAW_TOKEN':
-      return { label: 'Đang hiệu lực trên máy chủ', tone: 'gold', live: false };
-    case 'UNCERTAIN':
-      return { label: 'Cần đối chiếu trạng thái', tone: 'warning', live: false };
-    case 'EXPIRED':
-      return { label: 'Đã hết hạn', tone: 'error', live: false };
-    case 'REVOKED':
-      return { label: 'Đã thu hồi', tone: 'error', live: false };
-    case 'NO_CREDENTIAL':
-      return { label: 'Chưa cấp thẻ QR', tone: 'info', live: false };
-    default:
-      return { label: 'Chưa đủ điều kiện', tone: 'neutral', live: false };
-  }
-}
+import {
+  formatCountdown,
+  isUncertainPostSendError,
+  qrStatePill,
+  type ImmutableRevokeDialogTarget,
+  type PassengerTarget,
+} from './passenger-qr-view-model';
 
 export function PassengerQrWorkspace() {
   const router = useRouter();
@@ -140,6 +91,7 @@ export function PassengerQrWorkspace() {
   const sheenX = useSharedValue(-180);
   useEffect(() => {
     if (reduced) {
+      cancelAnimation(sheenX);
       sheenX.value = -180;
       return;
     }
@@ -151,6 +103,9 @@ export function PassengerQrWorkspace() {
       -1,
       false,
     );
+    return () => {
+      cancelAnimation(sheenX);
+    };
   }, [reduced, sheenX]);
 
   const sheenStyle = useAnimatedStyle(() => ({
@@ -223,6 +178,8 @@ export function PassengerQrWorkspace() {
   const uncertainMutation = currentKey ? (uncertainMap[currentKey] ?? null) : null;
   const pendingAction = currentKey ? (inFlightMap[currentKey] ?? null) : null;
 
+  const { refetch: refetchTripDetail } = detail;
+
   useEffect(() => {
     const timer = setInterval(() => {
       const now = Date.now();
@@ -235,7 +192,7 @@ export function PassengerQrWorkspace() {
         setNowMs(now);
         purgeExpiredQrTokens(now);
         if (bookingId && isVerifiedPassengerScope(scope)) {
-          void detail.refetch();
+          void refetchTripDetail();
         }
       }
     });
@@ -243,7 +200,7 @@ export function PassengerQrWorkspace() {
       clearInterval(timer);
       sub.remove();
     };
-  }, [bookingId, detail, scope]);
+  }, [bookingId, refetchTripDetail, scope]);
 
   const qrMetadata = activeTarget?.isSelf ? (detail.data?.qrMetadata ?? null) : null;
   const displayState = useMemo(() => {

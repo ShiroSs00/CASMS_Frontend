@@ -17,7 +17,7 @@ import {
   VoyageLoadingSkeleton,
   staggerDelay,
 } from '@/components/motion/MotionPrimitives';
-import { MaterialIcon, type MaterialIconName } from '@/components/passenger/MaterialIcon';
+import { MaterialIcon } from '@/components/passenger/MaterialIcon';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { PassengerScaffold } from '@/components/passenger/PassengerScaffold';
 import { StatusBanner } from '@/components/passenger/StatusBanner';
@@ -54,6 +54,7 @@ import {
   resolveAreaNodeCandidate,
   type ShipMapCachedResult,
 } from './passenger-ship-map-api';
+import { areaSemanticIcon } from './ship-map-view-model';
 
 type ScopedViewerSelection = {
   assetKey: string;
@@ -62,17 +63,6 @@ type ScopedViewerSelection = {
   unmatchedNode: string | null;
   webglUnavailable: boolean;
 };
-
-function areaSemanticIcon(areaType: string | null | undefined, displayName: string | null | undefined): MaterialIconName {
-  const haystack = `${areaType ?? ''} ${displayName ?? ''}`.toLowerCase();
-  if (/spa|wellness|massage|sauna|gym|fitness/.test(haystack)) return 'spa';
-  if (/reception|lễ tân|le tan|lobby|sảnh|sanh|concierge/.test(haystack)) return 'concierge';
-  if (/technical|kỹ thuật|ky thuat|engine|máy|utility|crew|hậu cần|hau can|hệ thống|storage|kho/.test(haystack)) return 'build';
-  if (/restaurant|dining|nhà hàng|nha hang|bar|cafe|cà phê|lounge|ẩm thực|buffet|bếp/.test(haystack)) return 'restaurant';
-  if (/service|dịch vụ|dich vu|shop|boutique|store/.test(haystack)) return 'room_service';
-  if (/deck|boong|pool|hồ bơi|ho boi|sun|ngoài trời/.test(haystack)) return 'sailing';
-  return 'explore';
-}
 
 export function PassengerShipMapWorkspace() {
   const router = useRouter();

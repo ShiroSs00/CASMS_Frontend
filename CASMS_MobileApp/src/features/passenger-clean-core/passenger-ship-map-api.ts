@@ -1,4 +1,5 @@
 import { api, ApiError, getApiUrl } from '@/lib/api';
+import { isObject, isUuid } from '@/lib/validators';
 import { registerSessionCleanup, useAuth } from '@/features/auth/session-store';
 import { isPassengerWorkspace } from '@/features/auth/workspace-navigation';
 import {
@@ -14,7 +15,6 @@ import {
 import type { TripSelectionScope } from './passenger-trip-store';
 import type { TripCacheMetadata, TripOfferingWindowView } from './passenger-clean-core-types';
 
-const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const SHA256_PATTERN = /^[0-9a-f]{64}$/i;
 const KNOWN_ASSET_AVAILABILITY = new Set(['AVAILABLE', 'NO_ASSET', 'PASSENGER_SAFE_ASSET_PENDING']);
 export const MAX_SHIP_GLB_BYTES = 24 * 1024 * 1024; // 24 MB cap
@@ -92,10 +92,6 @@ export type ShipMapView = {
   cacheMetadata: TripCacheMetadata | null;
 };
 
-function isUuid(v: unknown): v is string {
-  return typeof v === 'string' && UUID_PATTERN.test(v);
-}
-
 function isNullableUuid(v: unknown): boolean {
   return v === null || v === undefined || isUuid(v);
 }
@@ -106,10 +102,6 @@ function isNullableString(v: unknown): boolean {
 
 function isFiniteNumber(v: unknown): v is number {
   return typeof v === 'number' && Number.isFinite(v);
-}
-
-function isObject(v: unknown): v is Record<string, unknown> {
-  return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 }
 
 function contractError(detail: string): ApiError {
@@ -480,7 +472,7 @@ export async function getPassengerShipMap(
   expectedCruiseId?: string | null,
   signal?: AbortSignal,
 ): Promise<ShipMapView> {
-  if (!UUID_PATTERN.test(bookingId.trim())) {
+  if (!isUuid(bookingId.trim())) {
     throw new ApiError('Mã đặt chỗ không hợp lệ.', 400, 'INVALID_BOOKING_ID');
   }
   const raw = await api.request<unknown>(`/passenger/me/trips/${bookingId.trim()}/ship-map`, {
@@ -559,7 +551,7 @@ export async function getPassengerShipMapWithOfflineCache(params: {
   const { bookingId, expectedCruiseId, signal, fetcher = getPassengerShipMap } = params;
   const trimmedBooking = bookingId.trim();
   const trimmedCruise = expectedCruiseId.trim();
-  if (!UUID_PATTERN.test(trimmedBooking) || !UUID_PATTERN.test(trimmedCruise)) {
+  if (!isUuid(trimmedBooking) || !isUuid(trimmedCruise)) {
     throw new ApiError('Thông tin chuyến đi không hợp lệ.', 400, 'INVALID_ID');
   }
 
@@ -671,7 +663,7 @@ export async function fetchAuthenticatedShipMapAssetBase64(params: {
   fetchImpl?: typeof fetch;
 }): Promise<string> {
   const { bookingId, modelVersionId, expectedAssetSha256, expectedByteLength, signal, fetchImpl = fetch } = params;
-  if (!UUID_PATTERN.test(bookingId) || !UUID_PATTERN.test(modelVersionId)) {
+  if (!isUuid(bookingId) || !isUuid(modelVersionId)) {
     throw new ApiError('Thông tin mô hình tàu không hợp lệ.', 400, 'INVALID_ID');
   }
   if (!SHA256_PATTERN.test(expectedAssetSha256)) {

@@ -6,7 +6,8 @@ import { usePosDeviceStore } from '@/features/pos-clean-core/device-credential-s
 
 import { listRetainedOfflineSessions } from './offline-session-api';
 import { syncOfflineJournalBatch, type SyncRunSummary } from './offline-sync-engine';
-import { recoverInterruptedTransactions } from './transaction-journal';
+import { pruneExpiredPassengerOfflineCache } from './passenger-offline-cache';
+import { pruneSettledJournalHistory, recoverInterruptedTransactions } from './transaction-journal';
 
 export type ConnectivityStatus = 'ONLINE' | 'OFFLINE' | 'BACKEND_UNAVAILABLE' | 'AUTH_REQUIRED';
 
@@ -69,6 +70,7 @@ export async function initializeOfflineRuntime(): Promise<number> {
     startupInitPromise = (async () => {
       try {
         const recovered = await recoverInterruptedTransactions();
+        await pruneExpiredPassengerOfflineCache().catch(() => 0);
         useOfflineLifecycleStore.setState({ startupRecovered: true });
         return recovered;
       } catch (error) {
@@ -215,6 +217,11 @@ export function triggerForegroundOfflineSync(options?: {
           }
           if (summaries.some(s => s.authFailed)) break;
         }
+        await pruneSettledJournalHistory({
+          apiUrl,
+          principalType: 'DEVICE',
+          principalId: deviceState.credential.deviceId,
+        }).catch(() => 0);
       }
 
       const authState = useAuth.getState();
@@ -230,6 +237,11 @@ export function triggerForegroundOfflineSync(options?: {
           }
           if (summaries.some(s => s.authFailed)) break;
         }
+        await pruneSettledJournalHistory({
+          apiUrl,
+          principalType: 'HUMAN',
+          principalId: authState.session.user.id,
+        }).catch(() => 0);
       }
 
       const anyAuthFailed = summaries.some(s => s.authFailed);

@@ -64,7 +64,7 @@ function isValidCachedTimestamp(value: unknown): value is number {
   return typeof value === 'number' && Number.isFinite(value) && value > 0;
 }
 
-function isValidTripsPayload(data: unknown): data is Array<{ bookingId: string; cruiseId: string }> {
+function isValidTripsPayload(data: unknown): data is { bookingId: string; cruiseId: string }[] {
   if (!Array.isArray(data)) return false;
   return data.every(item => {
     if (!item || typeof item !== 'object' || Array.isArray(item)) return false;
@@ -297,4 +297,21 @@ export async function clearPassengerOfflineCache(scope: PassengerCacheScope): Pr
       [NAMESPACE, scope.apiUrl, scope.ownerUserId.toLowerCase()],
     );
   });
+}
+
+/**
+ * Removes only expired passenger read-only cache rows (`expires_at_ms <= nowMs`).
+ * Never touches valid passenger cache entries, offline auth grants, or operational journals.
+ */
+export async function pruneExpiredPassengerOfflineCache(nowMs = Date.now()): Promise<number> {
+  const db = await getEncryptedSqliteDriver();
+  let deleted = 0;
+  await runSerializedDbTransaction(db, async tx => {
+    const res = await tx.runAsync(
+      'DELETE FROM kv_encrypted WHERE namespace = ? AND expires_at_ms IS NOT NULL AND expires_at_ms <= ?',
+      [NAMESPACE, nowMs],
+    );
+    deleted = res.changes;
+  });
+  return deleted;
 }
