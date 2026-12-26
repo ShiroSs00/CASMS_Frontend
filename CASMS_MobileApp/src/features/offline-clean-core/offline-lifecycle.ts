@@ -206,42 +206,50 @@ export function triggerForegroundOfflineSync(options?: {
       const MAX_DRAIN_PASSES = 10;
       const deviceState = usePosDeviceStore.getState();
       if (deviceState.status === 'paired' && deviceState.credential && deviceState.credential.expiresAtMs > Date.now()) {
+        let deviceAuthFailed = false;
         const deviceSessions = await listRetainedOfflineSessions(apiUrl, 'DEVICE', deviceState.credential.deviceId);
         for (const bundle of deviceSessions) {
           for (let pass = 0; pass < MAX_DRAIN_PASSES; pass++) {
             const res = await syncOfflineJournalBatch(bundle, { fetchImpl: options?.fetchImpl });
             if (res.sent > 0) summaries.push(res);
+            if (res.authFailed) deviceAuthFailed = true;
             if (res.authFailed || res.sent === 0 || (res.confirmed === 0 && res.rejected === 0 && res.needsReview === 0)) {
               break;
             }
           }
-          if (summaries.some(s => s.authFailed)) break;
+          if (deviceAuthFailed) break;
         }
-        await pruneSettledJournalHistory({
-          apiUrl,
-          principalType: 'DEVICE',
-          principalId: deviceState.credential.deviceId,
-        }).catch(() => 0);
+        if (!deviceAuthFailed) {
+          await pruneSettledJournalHistory({
+            apiUrl,
+            principalType: 'DEVICE',
+            principalId: deviceState.credential.deviceId,
+          }).catch(() => 0);
+        }
       }
 
       const authState = useAuth.getState();
       if (authState.status === 'authenticated' && authState.mode === 'live' && authState.session && authState.session.expiresAt > Date.now()) {
+        let humanAuthFailed = false;
         const humanSessions = await listRetainedOfflineSessions(apiUrl, 'HUMAN', authState.session.user.id);
         for (const bundle of humanSessions) {
           for (let pass = 0; pass < MAX_DRAIN_PASSES; pass++) {
             const res = await syncOfflineJournalBatch(bundle, { fetchImpl: options?.fetchImpl });
             if (res.sent > 0) summaries.push(res);
+            if (res.authFailed) humanAuthFailed = true;
             if (res.authFailed || res.sent === 0 || (res.confirmed === 0 && res.rejected === 0 && res.needsReview === 0)) {
               break;
             }
           }
-          if (summaries.some(s => s.authFailed)) break;
+          if (humanAuthFailed) break;
         }
-        await pruneSettledJournalHistory({
-          apiUrl,
-          principalType: 'HUMAN',
-          principalId: authState.session.user.id,
-        }).catch(() => 0);
+        if (!humanAuthFailed) {
+          await pruneSettledJournalHistory({
+            apiUrl,
+            principalType: 'HUMAN',
+            principalId: authState.session.user.id,
+          }).catch(() => 0);
+        }
       }
 
       const anyAuthFailed = summaries.some(s => s.authFailed);

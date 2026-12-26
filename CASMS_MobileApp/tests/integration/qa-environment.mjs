@@ -1,6 +1,52 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { registerHooks } from 'node:module';
 import { createApiClient, resolveApiUrl } from '../../src/lib/api/api-client.ts';
+
+let qaNodeHarnessInstalled = false;
+
+/**
+ * Installs lightweight Node-compatible stubs for Expo/React Native native modules
+ * so Clean Core TypeScript adapters and session-store can run cleanly under Node
+ * without bypassing any production auth/validation guards.
+ */
+export function installQaNodeHarness() {
+  if (qaNodeHarnessInstalled) return;
+  qaNodeHarnessInstalled = true;
+  const fx = src => ({ url: `data:text/javascript,${encodeURIComponent(src)}`, shortCircuit: true });
+  registerHooks({
+    resolve(specifier, ctx, next) {
+      if (specifier === 'react-native') {
+        return fx("export const Platform = { OS: 'android' }; export const AppState = { addEventListener: () => ({ remove() {} }) };");
+      }
+      if (specifier === 'expo-secure-store') {
+        return fx(
+          'const store = new Map(); export const WHEN_UNLOCKED_THIS_DEVICE_ONLY = 6; '
+          + 'export async function getItemAsync(k) { return store.has(k) ? store.get(k) : null; } '
+          + 'export async function setItemAsync(k, v) { store.set(k, v); } '
+          + 'export async function deleteItemAsync(k) { store.delete(k); }',
+        );
+      }
+      if (specifier === 'expo-crypto') {
+        return fx('import { randomBytes } from "node:crypto"; export const getRandomBytes = (n) => new Uint8Array(randomBytes(n));');
+      }
+      if (specifier === 'expo-sqlite') {
+        return fx('export async function openDatabaseAsync() { throw new Error("qa-node-sqlite-unavailable"); }');
+      }
+      if (specifier === 'expo-file-system' || specifier === 'expo-file-system/legacy') {
+        return fx(
+          'export const documentDirectory = null; export const cacheDirectory = null; '
+          + 'export async function getInfoAsync() { return { exists: false }; } '
+          + 'export async function makeDirectoryAsync() {} '
+          + 'export async function readAsStringAsync() { throw new Error("qa-node-fs-unavailable"); } '
+          + 'export async function writeAsStringAsync() {} '
+          + 'export async function deleteAsync() {}',
+        );
+      }
+      return next(specifier, ctx);
+    },
+  });
+}
 
 export function readQaConfig(env = process.env) {
   let url;
@@ -43,6 +89,28 @@ export async function loginQa(client, role, env = process.env) {
   } catch (error) {
     if (error.status === 0) throw new Error(`BLOCKED_BY_ENVIRONMENT: Mất kết nối API QA khi đăng nhập ${role}.`);
     throw new Error(`BLOCKED_BY_BACKEND: QA không xác thực được ${role}. Kiểm tra tài khoản, trạng thái và contract đăng nhập.`);
+  }
+}
+
+/**
+ * Single-login verified session helper for active Clean Core adapters that read `useAuth`.
+ * Calls the production `authActions.login(username, password)` once (no double login, no guard bypass).
+ */
+export async function loginQaVerifiedSession(role, { authActions, useAuth }, env = process.env) {
+  const username = env[`CASMS_MOBILE_QA_${role}_USERNAME`]?.trim();
+  const password = env[`CASMS_MOBILE_QA_${role}_PASSWORD`];
+  if (!username || !password) throw new Error(`BLOCKED_BY_ENVIRONMENT: Thiếu thông tin đăng nhập QA cho ${role}.`);
+  try {
+    await authActions.login(username, password);
+    const state = useAuth.getState();
+    if (state.status !== 'authenticated' || !state.session) {
+      throw new Error(`BLOCKED_BY_BACKEND: Phiên xác thực ${role} không đạt trạng thái authenticated.`);
+    }
+    return state.session;
+  } catch (error) {
+    if (error?.message?.startsWith('BLOCKED_BY_')) throw error;
+    if (error?.status === 0) throw new Error(`BLOCKED_BY_ENVIRONMENT: Mất kết nối API QA khi đăng nhập ${role}.`);
+    throw new Error(`BLOCKED_BY_BACKEND: QA không xác thực được ${role} qua authActions.login (${error?.message ?? 'unknown'}).`);
   }
 }
 

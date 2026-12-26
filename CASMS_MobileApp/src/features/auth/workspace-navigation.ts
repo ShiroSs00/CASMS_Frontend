@@ -52,13 +52,26 @@ const routesWithBooking = [
   '/check-in', '/passenger-services', '/passenger-activities', '/passenger-packages', '/passenger-qr',
 ] as const;
 const bookingIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const bookingDetailPathPattern = /^\/passenger-bookings\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
+
+function normalizeBookingIdParam(bookingId: unknown): string | undefined {
+  const raw = Array.isArray(bookingId) ? bookingId[0] : bookingId;
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim();
+  return bookingIdPattern.test(trimmed) ? trimmed : undefined;
+}
 
 export function workspaceLink(path: unknown, bookingId?: unknown): Href | undefined {
   if (typeof path !== 'string') return;
+  const detailMatch = bookingDetailPathPattern.exec(path);
+  if (detailMatch) {
+    return { pathname: '/passenger-bookings/[bookingId]', params: { bookingId: detailMatch[1] } };
+  }
   if (passengerRoutes.has(path)) {
     const route = routesWithBooking.find(value => value === path);
-    if (route && typeof bookingId === 'string' && bookingIdPattern.test(bookingId)) {
-      return { pathname: route, params: { bookingId } };
+    const validBookingId = normalizeBookingIdParam(bookingId);
+    if (route && validBookingId) {
+      return { pathname: route, params: { bookingId: validBookingId } };
     }
     return path as Href;
   }
@@ -66,6 +79,7 @@ export function workspaceLink(path: unknown, bookingId?: unknown): Href | undefi
 
 export function loginLink(status: string, path: string, bookingId?: unknown): Href {
   const target = workspaceLink(path, bookingId);
+  const validBookingId = normalizeBookingIdParam(bookingId);
   return {
     pathname: '/login',
     params: {
@@ -73,10 +87,8 @@ export function loginLink(status: string, path: string, bookingId?: unknown): Hr
       ...(target && status === 'anonymous'
         ? {
             returnTo: path,
-            ...(routesWithBooking.some(value => value === path)
-              && typeof bookingId === 'string'
-              && bookingIdPattern.test(bookingId)
-              ? { bookingId }
+            ...(routesWithBooking.some(value => value === path) && validBookingId
+              ? { bookingId: validBookingId }
               : {}),
           }
         : {}),
@@ -87,7 +99,12 @@ export function loginLink(status: string, path: string, bookingId?: unknown): Hr
 export function landingLink(user: WorkspaceUserLike | undefined, path?: unknown, bookingId?: unknown): Href | null {
   const destination = workspaceDestination(user);
   const target = workspaceLink(path, bookingId);
-  if (destination === '/home' && target && typeof path === 'string' && passengerRoutes.has(path)) {
+  if (
+    destination === '/home'
+    && target
+    && typeof path === 'string'
+    && (passengerRoutes.has(path) || bookingDetailPathPattern.test(path))
+  ) {
     return target;
   }
   return destination;

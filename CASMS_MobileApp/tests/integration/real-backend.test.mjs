@@ -1,86 +1,100 @@
 /**
  * Clean Core Passenger read-only real-backend integration suite.
- * Uses the active Clean Core Passenger API adapters (zero legacy imports,
- * zero production mutations). Requires explicit QA confirmation env vars.
+ * Uses the actual Clean Core Passenger API adapters & production authActions.login
+ * (zero legacy imports, zero duplicate logins, zero production mutations).
+ * Requires explicit QA confirmation env vars.
  */
 import assert from 'node:assert/strict';
-import { before, test } from 'node:test';
+import { after, before, test } from 'node:test';
 
-import { loginQa, qaTransport, readQaConfig, verifyQaFixture, verifyQaReadiness } from './qa-environment.mjs';
+import {
+  installQaNodeHarness,
+  loginQaVerifiedSession,
+  readQaConfig,
+  verifyQaFixture,
+  verifyQaReadiness,
+} from './qa-environment.mjs';
 
+installQaNodeHarness();
 const url = readQaConfig();
 process.env.EXPO_PUBLIC_API_URL = url;
 
 const { api } = await import('../../src/lib/api/index.ts');
-const {
-  fetchMyBookings,
-  fetchPassengerHome,
-  fetchPassengerProfile,
-  fetchPassengerTrips,
-  fetchTripDetail,
-} = await import('../../src/features/passenger-clean-core/passenger-clean-core-api.ts');
-const { fetchShipMapMetadata } = await import('../../src/features/passenger-clean-core/passenger-ship-map-api.ts');
+const { authActions, useAuth } = await import('../../src/features/auth/session-store.ts');
 const { isUuid } = await import('../../src/features/auth/session-model.ts');
+const {
+  getPassengerHome,
+  getPassengerProfile,
+  getPassengerTripDetail,
+  listMyBookings,
+  listPassengerTrips,
+} = await import('../../src/features/passenger-clean-core/passenger-clean-core-api.ts');
+const { getPassengerShipMap } = await import('../../src/features/passenger-clean-core/passenger-ship-map-api.ts');
 
-const transport = qaTransport(url);
-let me;
+let session;
 let trips = [];
+let firstDetail = null;
 
 before(async () => {
   await verifyQaReadiness(url);
-  me = await loginQa(transport, 'PASSENGER');
-  const loginRes = await transport.request('/auth/login', {
-    method: 'POST',
-    authenticated: false,
-    body: {
-      username: process.env.CASMS_MOBILE_QA_PASSENGER_USERNAME?.trim(),
-      password: process.env.CASMS_MOBILE_QA_PASSENGER_PASSWORD,
-    },
-  });
-  api.setToken(loginRes.accessToken);
+  session = await loginQaVerifiedSession('PASSENGER', { authActions, useAuth });
   await verifyQaFixture(async () => {
-    assert.ok(isUuid(me.id ?? me.userId), 'Authenticated passenger identity must expose a valid UUID');
-    const role = String(me.role ?? me.roles?.[0] ?? '').toUpperCase();
-    assert.equal(role, 'PASSENGER');
+    assert.ok(isUuid(session.user.id), 'Authenticated passenger identity must expose a valid UUID');
+    assert.equal(session.user.role, 'PASSENGER');
   });
+});
+
+after(async () => {
+  await authActions.logout().catch(() => {});
 });
 
 test('Clean Core Passenger home, trips, bookings and profile read-only adapters match live contract', async () => {
-  const home = await fetchPassengerHome();
+  const home = await getPassengerHome(undefined, session.user.id);
   assert.equal(typeof home.currentTripConflict, 'boolean');
 
-  trips = await fetchPassengerTrips();
+  trips = await listPassengerTrips();
   assert.ok(Array.isArray(trips));
 
-  const bookings = await fetchMyBookings();
+  const bookings = await listMyBookings(undefined, session.user.id);
   assert.ok(Array.isArray(bookings));
 
-  const profile = await fetchPassengerProfile();
+  const profile = await getPassengerProfile(undefined, session.user.id);
   assert.ok(typeof profile.username === 'string' && profile.username.length > 0);
 });
 
-test('Clean Core Passenger trip detail and ship-map metadata match live contract when a trip exists', async () => {
-  if (trips.length === 0) return;
+test('Clean Core Passenger trip detail and ship-map metadata match live contract', async t => {
+  if (trips.length === 0) {
+    t.skip('BLOCKED_BY_DATABASE: Tài khoản QA PASSENGER chưa có chuyến đi được gán để kiểm tra trip detail và ship-map.');
+    return;
+  }
   const active = trips[0];
   assert.ok(isUuid(active.bookingId));
 
-  const detail = await fetchTripDetail(active.bookingId);
-  assert.equal(detail.bookingId.toLowerCase(), active.bookingId.toLowerCase());
-  assert.ok(Array.isArray(detail.itinerary));
-  assert.ok(Array.isArray(detail.entitlements));
+  firstDetail = await getPassengerTripDetail(active.bookingId);
+  assert.equal(firstDetail.bookingId.toLowerCase(), active.bookingId.toLowerCase());
+  assert.ok(Array.isArray(firstDetail.itinerary));
+  assert.ok(Array.isArray(firstDetail.entitlements));
 
-  const shipMap = await fetchShipMapMetadata(active.bookingId, detail.cruiseId);
+  const shipMap = await getPassengerShipMap(active.bookingId, firstDetail.cruiseId);
   assert.equal(shipMap.bookingId.toLowerCase(), active.bookingId.toLowerCase());
   assert.ok(Array.isArray(shipMap.decks));
 });
 
-test('Clean Core Passenger is denied access to internal Operations and Ship endpoints', async () => {
+test('Clean Core Passenger is denied access to real Backend-protected Operations manifest and POS device endpoints', async t => {
+  if (!firstDetail || !isUuid(firstDetail.cruiseId)) {
+    t.skip('BLOCKED_BY_DATABASE: Thiếu cruiseId thực tế từ chuyến đi của hành khách để kiểm tra từ chối quyền trên endpoint thật.');
+    return;
+  }
+  // Real Backend manifest endpoint used by operations-api.ts: GET /api/internal/cruises/{cruiseId}/bookings
   await assert.rejects(
-    api.request('/internal/cruises'),
+    api.request(`/internal/cruises/${firstDetail.cruiseId}/bookings`),
     error => error?.status === 401 || error?.status === 403,
   );
-  await assert.rejects(
-    api.request('/internal/ships'),
-    error => error?.status === 401 || error?.status === 403,
-  );
+  // Real Backend POS devices endpoint used by pos-provisioning-api.ts: GET /api/ships/{shipId}/pos-devices
+  if (firstDetail.shipId && isUuid(firstDetail.shipId)) {
+    await assert.rejects(
+      api.request(`/ships/${firstDetail.shipId}/pos-devices`),
+      error => error?.status === 401 || error?.status === 403,
+    );
+  }
 });

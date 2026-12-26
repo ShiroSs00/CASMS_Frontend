@@ -726,27 +726,145 @@ export async function findJournalRecordByClientEventId(
   );
 }
 
+const OFFLINE_SESSION_KV_NS = 'offline_session_v2';
+
+function isCheckinOperationKind(kind: TxOperationKind): boolean {
+  return kind === 'OFFLINE_CHECK_IN' || kind === 'ONLINE_CHECK_IN';
+}
+
+async function collectProtectedCheckinCruisesInTx(
+  tx: SqliteTxExecutor,
+  apiUrl: string,
+  nowMs: number,
+): Promise<{ activeSessionCruiseIds: Set<string>; protectAllCheckins: boolean }> {
+  const activeSessionCruiseIds = new Set<string>();
+  let protectAllCheckins = false;
+  const rows = await tx.getAllAsync<SqliteRow>(
+    'SELECT entry_key, expires_at_ms, ciphertext_b64 FROM kv_encrypted WHERE namespace = ? AND api_url = ?',
+    [OFFLINE_SESSION_KV_NS, apiUrl],
+  );
+  for (const row of rows) {
+    const expiresAtMs = row.expires_at_ms === null || row.expires_at_ms === undefined
+      ? null
+      : Number(row.expires_at_ms);
+    if (expiresAtMs !== null && Number.isFinite(expiresAtMs) && expiresAtMs <= nowMs) {
+      continue;
+    }
+    try {
+      const entryKey = String(row.entry_key);
+      const bundle = await decryptVaultJson<{
+        session?: { cruiseId?: unknown; uploadValidUntil?: unknown };
+        snapshot?: { metadata?: { cruiseId?: unknown; captureValidUntil?: unknown } };
+      }>(String(row.ciphertext_b64), `${OFFLINE_SESSION_KV_NS}|${entryKey}`);
+      const captureUntil = typeof bundle?.snapshot?.metadata?.captureValidUntil === 'string'
+        ? Date.parse(bundle.snapshot.metadata.captureValidUntil)
+        : Number.NaN;
+      const uploadUntil = typeof bundle?.session?.uploadValidUntil === 'string'
+        ? Date.parse(bundle.session.uploadValidUntil)
+        : Number.NaN;
+      const stillValid =
+        (!Number.isFinite(captureUntil) && !Number.isFinite(uploadUntil))
+        || (Number.isFinite(captureUntil) && captureUntil > nowMs)
+        || (Number.isFinite(uploadUntil) && uploadUntil > nowMs);
+      if (!stillValid) continue;
+      const cruiseId =
+        typeof bundle?.session?.cruiseId === 'string'
+          ? bundle.session.cruiseId.trim().toLowerCase()
+          : typeof bundle?.snapshot?.metadata?.cruiseId === 'string'
+            ? bundle.snapshot.metadata.cruiseId.trim().toLowerCase()
+            : '';
+      if (cruiseId) {
+        activeSessionCruiseIds.add(cruiseId);
+      } else {
+        // Fail closed: retained session lacks cruiseId metadata.
+        protectAllCheckins = true;
+      }
+    } catch {
+      // Fail closed: cannot verify which cruise a retained session covers.
+      protectAllCheckins = true;
+    }
+  }
+  return { activeSessionCruiseIds, protectAllCheckins };
+}
+
 /**
- * Bounded audit history maintenance: deletes ONLY oldest settled (CONFIRMED / REJECTED) records
- * beyond SETTLED_HISTORY_LIMIT, NEVER deleting any unresolved record or reconciliation_ledger rows.
+ * Bounded audit history maintenance (MOB-10.1 R01 hardened):
+ * - Evaluates state, cross-principal (HUMAN + DEVICE) dependencies, and retained offline sessions
+ *   atomically INSIDE a serialized SQLite transaction.
+ * - NEVER deletes any unresolved record or reconciliation_ledger rows.
+ * - NEVER deletes any check-in record still referenced by an unresolved record (any principal/session)
+ *   or belonging to a cruise with an active/retained offline session snapshot.
  */
 export async function pruneSettledJournalHistory(scope: {
   apiUrl: string;
   principalType: TxPrincipalType;
   principalId: string;
   maxSettled?: number;
+  nowMs?: number;
 }): Promise<number> {
   const limit = Math.max(10, scope.maxSettled ?? SETTLED_HISTORY_LIMIT);
-  const records = await listScopedJournalRecords(scope);
-  const settled = records
-    .filter(r => !UNRESOLVED_STATES.has(r.state))
-    .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
-  if (settled.length <= limit) return 0;
-  const toDelete = settled.slice(limit);
+  const nowMs = scope.nowMs ?? Date.now();
   const db = await getEncryptedSqliteDriver();
   let deleted = 0;
+
   await runSerializedDbTransaction(db, async tx => {
-    for (const rec of toDelete) {
+    // Re-read ALL journal rows for this apiUrl inside the serialized transaction so
+    // cross-principal (HUMAN <-> DEVICE), cross-session dependencies, and concurrent state
+    // transitions are evaluated atomically before any DELETE.
+    const allRows = await tx.getAllAsync<SqliteRow>(
+      'SELECT * FROM tx_journal WHERE api_url = ?',
+      [scope.apiUrl],
+    );
+    const allRecords: JournalRecord[] = [];
+    for (const row of allRows) {
+      allRecords.push(await decodeRow(row));
+    }
+
+    const referencedLocalTxIds = new Set<string>();
+    const cruisesWithUnindexedPendingCheckinDep = new Set<string>();
+    for (const rec of allRecords) {
+      if (!UNRESOLVED_STATES.has(rec.state)) continue;
+      const depTxId = typeof rec.payload.pendingCheckinLocalTxId === 'string'
+        ? rec.payload.pendingCheckinLocalTxId.trim()
+        : '';
+      if (depTxId) {
+        referencedLocalTxIds.add(depTxId.toLowerCase());
+      } else if (rec.payload.pendingCheckinDependency === true) {
+        cruisesWithUnindexedPendingCheckinDep.add(rec.cruiseId.toLowerCase());
+      }
+    }
+
+    const { activeSessionCruiseIds, protectAllCheckins } = await collectProtectedCheckinCruisesInTx(
+      tx,
+      scope.apiUrl,
+      nowMs,
+    );
+
+    const scopedSettled = allRecords
+      .filter(
+        r =>
+          r.principalType === scope.principalType
+          && r.principalId.toLowerCase() === scope.principalId.toLowerCase()
+          && !UNRESOLVED_STATES.has(r.state),
+      )
+      .sort((a, b) => b.updatedAtMs - a.updatedAtMs);
+
+    if (scopedSettled.length <= limit) return;
+    const candidates = scopedSettled.slice(limit);
+
+    for (const rec of candidates) {
+      if (UNRESOLVED_STATES.has(rec.state)) continue;
+      if (referencedLocalTxIds.has(rec.localTxId.toLowerCase())) continue;
+      if (isCheckinOperationKind(rec.operationKind)) {
+        if (
+          protectAllCheckins
+          || activeSessionCruiseIds.has(rec.cruiseId.toLowerCase())
+          || cruisesWithUnindexedPendingCheckinDep.has(rec.cruiseId.toLowerCase())
+        ) {
+          continue;
+        }
+      }
+
       if (rec.clientEventId && rec.serverReceived) {
         await tx.runAsync(
           `INSERT OR REPLACE INTO reconciliation_ledger (
@@ -763,9 +881,13 @@ export async function pruneSettledJournalHistory(scope: {
           ],
         );
       }
-      const res = await tx.runAsync('DELETE FROM tx_journal WHERE local_tx_id = ?', [rec.localTxId]);
+      const res = await tx.runAsync(
+        `DELETE FROM tx_journal WHERE local_tx_id = ? AND state IN ('CONFIRMED', 'REJECTED')`,
+        [rec.localTxId],
+      );
       deleted += res.changes;
     }
   });
+
   return deleted;
 }

@@ -1,4 +1,4 @@
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import {
   AppState,
@@ -106,10 +106,12 @@ export function CleanCoreServicesWorkspace({
   title?: string;
 }) {
   const router = useRouter();
+  const { bookingId: routeBookingId } = useLocalSearchParams<{ bookingId?: string | string[] }>();
+  const requestedBookingId = Array.isArray(routeBookingId) ? routeBookingId[0] : routeBookingId;
   const { colors } = useThemeTokens();
   const reduced = useMotionPreference();
   const { scope } = usePassengerScope();
-  const bookingId = useActiveBookingId();
+  const bookingId = useActiveBookingId(requestedBookingId);
   const selectionSeq = useSelectedTrip(s => s.selectionSeq);
   const detail = useTripDetailQuery(bookingId);
   const [filter, setFilter] = useState<ServicesFilter>(initialFilter);
@@ -505,8 +507,10 @@ export function CleanCoreServicesWorkspace({
 }
 
 export function CleanCorePackagesScreen() {
+  const { bookingId: routeBookingId } = useLocalSearchParams<{ bookingId?: string | string[] }>();
+  const requestedBookingId = Array.isArray(routeBookingId) ? routeBookingId[0] : routeBookingId;
   const { colors } = useThemeTokens();
-  const bookingId = useActiveBookingId();
+  const bookingId = useActiveBookingId(requestedBookingId);
   const detail = useTripDetailQuery(bookingId);
   const data = detail.data;
 

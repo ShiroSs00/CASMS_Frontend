@@ -3,6 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { useAuth } from '@/features/auth/session-store';
 import { isPassengerWorkspace } from '@/features/auth/workspace-navigation';
 import { ApiError, getApiUrl } from '@/lib/api';
+import { isTrimmedUuid } from '@/lib/validators';
 import {
   changePassengerPassword,
   getBookingDetail,
@@ -244,7 +245,67 @@ export function usePassengerTripsQuery() {
   };
 }
 
-export function useActiveBookingId(): string | null {
+/**
+ * MOB-10.1 R04: Resolves the active bookingId for a passenger screen while strictly verifying
+ * any deep-link `requestedBookingId` against the current principal's authorized trips list
+ * (online or authorized offline cache).
+ * - Foreign or invalid UUID deep-links are NEVER used.
+ * - Valid deep-links are returned directly WITHOUT mutating the user's persisted selection.
+ */
+export function resolveAuthorizedBookingId(params: {
+  enabled: boolean;
+  scope: TripSelectionScope | null;
+  tripsSuccess: boolean;
+  trips: readonly { bookingId: string }[] | undefined;
+  storedScope: TripSelectionScope | null;
+  storedBookingId: string | null;
+  home?: {
+    currentTripConflict?: boolean;
+    currentTrip?: { bookingId?: string } | null;
+    nearestUpcomingTrip?: { bookingId?: string } | null;
+  } | null;
+  requestedBookingId?: string | null;
+}): string | null {
+  const { enabled, scope, tripsSuccess, trips, storedScope, storedBookingId, home, requestedBookingId } = params;
+  if (!enabled || !scope || !tripsSuccess || !trips || trips.length === 0) return null;
+
+  const canonicalByLower = new Map<string, string>();
+  for (const trip of trips) {
+    canonicalByLower.set(trip.bookingId.toLowerCase(), trip.bookingId);
+  }
+
+  if (typeof requestedBookingId === 'string' && isTrimmedUuid(requestedBookingId)) {
+    const matched = canonicalByLower.get(requestedBookingId.trim().toLowerCase());
+    if (matched) return matched;
+  }
+
+  if (
+    storedScope
+    && storedBookingId
+    && storedScope.apiUrl === scope.apiUrl
+    && storedScope.owner.toLowerCase() === scope.owner.toLowerCase()
+    && storedScope.signedInAt === scope.signedInAt
+  ) {
+    const matchedStored = canonicalByLower.get(storedBookingId.toLowerCase());
+    if (matchedStored) return matchedStored;
+  }
+
+  // Never auto-select when Backend reports multiple conflicting active trips.
+  if (home?.currentTripConflict) return null;
+
+  if (home?.currentTrip?.bookingId) {
+    const matchedCurrent = canonicalByLower.get(home.currentTrip.bookingId.toLowerCase());
+    if (matchedCurrent) return matchedCurrent;
+  }
+  if (home?.nearestUpcomingTrip?.bookingId) {
+    const matchedUpcoming = canonicalByLower.get(home.nearestUpcomingTrip.bookingId.toLowerCase());
+    if (matchedUpcoming) return matchedUpcoming;
+  }
+  if (trips.length === 1) return trips[0].bookingId;
+  return null;
+}
+
+export function useActiveBookingId(requestedBookingId?: string | null): string | null {
   const { enabled, scope } = usePassengerScope();
   const storedScope = useSelectedTrip(state => state.scope);
   const storedBookingId = useSelectedTrip(state => state.bookingId);
@@ -277,35 +338,16 @@ export function useActiveBookingId(): string | null {
     }
   }, [enabled, scope, storedBookingId, storedScope, validIds]);
 
-  if (!enabled || !scope) return null;
-  if (!trips.isSuccess || !validIds) return null;
-
-  const list = trips.data;
-  if (!list || list.length === 0) return null;
-
-  // Revalidate stored selection against a successfully loaded, non-empty trips list.
-  if (
-    storedScope
-    && storedBookingId
-    && storedScope.apiUrl === scope.apiUrl
-    && storedScope.owner.toLowerCase() === scope.owner.toLowerCase()
-    && storedScope.signedInAt === scope.signedInAt
-    && validIds.has(storedBookingId.toLowerCase())
-  ) {
-    return storedBookingId;
-  }
-
-  // Never auto-select when Backend reports multiple conflicting active trips.
-  if (home.data?.currentTripConflict) return null;
-
-  if (home.data?.currentTrip?.bookingId && validIds.has(home.data.currentTrip.bookingId.toLowerCase())) {
-    return home.data.currentTrip.bookingId;
-  }
-  if (home.data?.nearestUpcomingTrip?.bookingId && validIds.has(home.data.nearestUpcomingTrip.bookingId.toLowerCase())) {
-    return home.data.nearestUpcomingTrip.bookingId;
-  }
-  if (list.length === 1) return list[0].bookingId;
-  return null;
+  return resolveAuthorizedBookingId({
+    enabled,
+    scope,
+    tripsSuccess: trips.isSuccess,
+    trips: trips.data,
+    storedScope,
+    storedBookingId,
+    home: home.data,
+    requestedBookingId,
+  });
 }
 
 export function useTripDetailQuery(bookingId: string | null | undefined) {
