@@ -4,7 +4,7 @@ import { ActivityIndicator, ScrollView, View } from 'react-native';
 
 import { PassengerScaffold } from '@/components/passenger/PassengerScaffold';
 import { EmptyState, ui } from '@/components/passenger/PassengerUI';
-import { passengerLightColors as colors } from '@/constants/passenger-light-theme';
+import { useThemeTokens } from '@/design-system';
 import { SessionRestoreUnavailableView } from '@/features/launch/SessionRestoreUnavailableView';
 import { useAuth } from './session-store';
 import { loginLink } from './workspace-navigation';
@@ -17,6 +17,7 @@ export { resolvePassengerGuardDecision, type PassengerGuardDecision };
  * and PASSENGER role BEFORE mounting any business screen or data hook.
  */
 export function VerifiedPassengerGuard({ children }: { children: ReactNode }) {
+  const { colors } = useThemeTokens();
   const status = useAuth(state => state.status);
   const mode = useAuth(state => state.mode);
   const session = useAuth(state => state.session);
@@ -31,13 +32,13 @@ export function VerifiedPassengerGuard({ children }: { children: ReactNode }) {
   });
   if (decision === 'loading') {
     return (
-      <View style={{ flex: 1, backgroundColor: colors.surface, alignItems: 'center', justifyContent: 'center' }}>
-        <ActivityIndicator accessibilityLabel="Đang khôi phục phiên" />
+      <View style={{ flex: 1, backgroundColor: colors.background, alignItems: 'center', justifyContent: 'center' }}>
+        <ActivityIndicator color={colors.accent} accessibilityLabel="Đang khôi phục phiên" />
       </View>
     );
   }
   if (decision === 'restore-unavailable') {
-    return <SessionRestoreUnavailableView tone="light" />;
+    return <SessionRestoreUnavailableView tone={colors.scheme === 'dark' ? 'dark' : 'light'} />;
   }
   if (decision === 'login') {
     const loginState = status === 'authenticated' ? 'expired' : status;

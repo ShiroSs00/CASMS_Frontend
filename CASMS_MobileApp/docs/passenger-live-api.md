@@ -1,18 +1,17 @@
-# Tích hợp API Passenger Mobile
+# Tích hợp API Passenger Mobile (Clean Core)
 
-OceVie Mobile phục vụ hành khách sau khi đặt chỗ trên Web. API base đến từ `EXPO_PUBLIC_API_URL`. Xem [cấu hình theo thiết bị](../README.md) và [điều kiện QA](real-api-qa.md).
+OceVie Mobile phục vụ hành khách sau khi đặt chỗ trên Web Booking. API base đến từ `EXPO_PUBLIC_API_URL`. Xem [README](../README.md) và [hướng dẫn QA](real-api-qa.md).
 
-| Nhóm | Contract Mobile đang dùng |
+| Nhóm | Endpoint Clean Core hiện hành |
 |---|---|
-| Phiên | POST `/auth/login`, POST `/auth/refresh`, GET `/auth/me`. Logout dọn phiên và cache cục bộ. |
-| Đặt chỗ | GET `/booking`, GET `/booking/{id}`, GET `/payment/booking/{id}`. Hướng dẫn liên hệ nhân viên đặt chỗ nếu cần hủy. Trạng thái và lý do hủy lấy từ chi tiết booking. |
-| Chuyến và lịch trình | GET `/itineraries/mine`, `/itineraries/{id}`, ngày/điểm dừng/lịch sử trong adapter, GET `/cruise/{id}` cho tập thông tin chuyến đã chọn. |
-| Dịch vụ | GET danh mục, availability và schedule. GET/POST `/servicepackage/requests`, PUT theo ID, POST hủy theo ID và GET khôi phục theo operation key. |
-| Hoạt động | GET `/activities`, availability, tour theo điểm dừng. POST đăng ký hoạt động/tour, PUT cập nhật và POST trạng thái theo contract hiện có. |
-| Gói | GET danh mục/benefit/assignment. Thao tác với assignment theo quyền và điều kiện draft hiện hành. |
-| Check-in | GET status và POST start/complete theo bookingPassengerId khi đủ quyền. |
-| Thông báo | GET `/notifications`, PATCH `/notifications/{id}/read`. |
+| Phiên & định danh | `POST /auth/login`, `POST /auth/refresh`, `GET /auth/me` (JWT `sub` khớp `Identity.id`, `role === 'PASSENGER'`). |
+| Trang chủ & chuyến đi | `GET /passenger/me/home`, `GET /passenger/me/trips`, `GET /passenger/me/trips/{bookingId}`. |
+| Đặt chỗ & hồ sơ | `GET /passenger/me/bookings`, `GET /passenger/me/bookings/{bookingId}`, `GET /passenger/me/profile`, `PUT /passenger/me/profile`, `POST /auth/change-password`. |
+| Thẻ hành khách QR | Cấp/thu hồi QR theo phạm vi `(bookingId, bookingPassengerId)` thông qua adapter `passenger-qr-api.ts`; xác minh trạng thái từ `GET /passenger/me/trips/{bookingId}`. |
+| Bản đồ tàu 3D | `GET /passenger/me/trips/{bookingId}/ship-map` (metadata tầng/khu vực/cabin/dịch vụ) và `GET /passenger/me/trips/{bookingId}/ship-map/asset` (GLB có kiểm SHA-256 & kích thước). |
 
-FE giữ riêng userId, passengerId và bookingPassengerId. Quyền đến từ `/auth/me` của chính tài khoản. Session native được ràng buộc với API URL. Thay tài khoản hoặc logout dọn query cache. Lỗi 403 giữ phiên còn hạn. Mutation dịch vụ và POS giữ cơ chế chống ghi lặp và theo dõi kết quả chưa xác nhận.
+## Nguyên tắc bảo mật & ngoại tuyến
 
-Múi giờ của từng ngày và dữ liệu cảng lấy từ API. Cảng thiếu múi giờ hiển thị UTC có nhãn. Tiền tệ dựa trên response của từng bản ghi. QR nhận thẻ, NFC, Passenger Spending thật và SSE còn nằm ở các phase sau. [Backend handoff](../../docs/audits/mobile-phase-a0-fe/CASMS_BACKEND_HANDOFF.md).
+- Mọi phiên, lựa chọn chuyến đi và cache mã hóa SQLite được cô lập theo `(apiUrl, userId, signedInAt)`.
+- Chế độ ngoại tuyến là **chỉ đọc** cho hành khách; đăng nhập lần đầu luôn yêu cầu internet và không bao giờ gia hạn giả hạn JWT.
+- Hết hạn hoặc logout dọn phiên live và cache nhạy cảm; dữ liệu journal vận hành chưa đồng bộ (nếu có) không bao giờ bị mất.

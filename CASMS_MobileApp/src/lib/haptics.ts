@@ -28,13 +28,3 @@ export function hapticRecognition(): void {
 export function hapticSuccess(): void {
   runSafeHaptic(() => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success));
 }
-
-/** Recoverable warning or pending-state block. */
-export function hapticWarning(): void {
-  runSafeHaptic(() => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Warning));
-}
-
-/** Confirmed failure or rejected operation. */
-export function hapticFailure(): void {
-  runSafeHaptic(() => Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error));
-}

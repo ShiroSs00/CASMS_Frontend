@@ -22,18 +22,11 @@ import {
   type IntentLifecycleState,
 } from './pos-device-api';
 
-const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+import { isObject, isTrimmedUuid as isUuid } from '@/lib/validators';
+
 const VALID_LOCATION_CONTEXTS = new Set(['ONBOARD', 'ONSHORE']);
 // FIX-09: Exact Clean Core Backend literal from TripOperationsService.java:1066 ('ATTENDED').
 const VALID_ATTENDANCE_STATUSES = new Set(['ATTENDED']);
-
-function isUuid(v: unknown): v is string {
-  return typeof v === 'string' && UUID_PATTERN.test(v.trim());
-}
-
-function isObject(v: unknown): v is Record<string, unknown> {
-  return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
-}
 
 export type OperationalCapabilities = {
   canAccessWorkspace: boolean;

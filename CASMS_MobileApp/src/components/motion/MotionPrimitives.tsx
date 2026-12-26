@@ -12,7 +12,6 @@ import {
 import Animated, {
   cancelAnimation,
   Easing,
-  FadeInDown,
   LinearTransition,
   useAnimatedStyle,
   useSharedValue,
@@ -237,48 +236,6 @@ export function VoyageLoadingSkeleton({ label = 'Đang tải dữ liệu…' }: 
 
 /** Shared Reanimated 4 spring layout transition for deck switches, filters, and expandables. */
 export const SPRING_LAYOUT_TRANSITION = LinearTransition.springify().damping(20).stiffness(200);
-
-/** Creates a fast, subtle staggered FadeInDown entering animation (respecting Reduced Motion). */
-export function createStaggeredEntrance(index: number, reduced = false) {
-  if (reduced) return undefined;
-  return FadeInDown.duration(260)
-    .delay(staggerDelay(index, 40, 200))
-    .easing(Easing.bezier(...motion.easeOut));
-}
-
-/**
- * Semantic OceVie status pill badge with optional live breathing beacon.
- */
-export type StatusPillTone = 'gold' | 'teal' | 'navy' | 'success' | 'warning' | 'error' | 'neutral';
-
-export function StatusPill({
-  label,
-  tone = 'teal',
-  live = false,
-}: {
-  label: string;
-  tone?: StatusPillTone;
-  live?: boolean;
-}) {
-  const { colors } = useThemeTokens();
-  const palette =
-    tone === 'gold'
-      ? { bg: colors.accentGoldSoft, fg: colors.accentGoldText, border: colors.accentGold, dot: colors.accentGold }
-      : tone === 'teal'
-        ? { bg: colors.accentSoft, fg: colors.accent, border: colors.glassBorder, dot: colors.accent }
-        : tone === 'navy'
-          ? colors.status.neutral
-          : colors.status[tone];
-
-  return (
-    <View style={[styles.pill, { backgroundColor: palette.bg, borderColor: palette.border }]}>
-      {live && <PulseBeacon color={palette.dot} size={6} active />}
-      <Text style={[styles.pillText, { color: palette.fg }]} numberOfLines={1}>
-        {label}
-      </Text>
-    </View>
-  );
-}
 
 /**
  * Animated sliding segmented control — measures each segment once via onLayout,

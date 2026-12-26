@@ -2,10 +2,10 @@ import * as SecureStore from 'expo-secure-store';
 import { Platform } from 'react-native';
 import { create } from 'zustand';
 import { ApiError, getApiUrl } from '@/lib/api';
+import { isTrimmedUuid as isUuid } from '@/lib/validators';
 
 const DEVICE_STORAGE_KEY = 'ocevie.pos.device.v1';
 const DEVICE_INVALIDATED_MARKER_KEY = 'ocevie.pos.device.invalidated.v1';
-const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 export type PosDeviceCredential = {
   apiUrl: string;
@@ -134,10 +134,6 @@ function secureWriteOptions(): SecureStore.SecureStoreOptions | undefined {
     return { keychainAccessible: SecureStore.WHEN_UNLOCKED_THIS_DEVICE_ONLY };
   }
   return undefined;
-}
-
-function isUuid(v: unknown): v is string {
-  return typeof v === 'string' && UUID_PATTERN.test(v.trim());
 }
 
 export function validateDeviceCredential(

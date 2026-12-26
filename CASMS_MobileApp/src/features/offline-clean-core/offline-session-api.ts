@@ -1,4 +1,5 @@
 import { ApiError, getApiUrl } from '@/lib/api';
+import { isObject, isTrimmedUuid as isUuid } from '@/lib/validators';
 import { useAuth } from '@/features/auth/session-store';
 import type { HumanRole } from '@/features/auth/session-model';
 import {
@@ -22,7 +23,6 @@ const SESSION_NS = 'offline_session_v2';
 const PENDING_SESSION_NS = 'offline_pending_session_v1';
 const PREP_MARKER_NS = 'offline_prep_marker_v1';
 const KEYRING_NS = 'offline_keyring_v1';
-const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
 export type OfflinePrepUncertaintyMarker = {
   state: 'UNKNOWN_CREATION_OUTCOME';
@@ -122,14 +122,6 @@ export async function verifyBundleFromTrustedRepository(bundle: PersistedOffline
 }
 
 const activePreparationLocks = new Set<string>();
-
-function isUuid(v: unknown): v is string {
-  return typeof v === 'string' && UUID_PATTERN.test(v.trim());
-}
-
-function isObject(v: unknown): v is Record<string, unknown> {
-  return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
-}
 
 /** Exact match: TripOpsDtos.OfflineSessionView */
 export type OfflineSessionView = {

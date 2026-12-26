@@ -16,7 +16,7 @@ import { OutlinedField } from '@/components/passenger/OutlinedField';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { PassengerScaffold } from '@/components/passenger/PassengerScaffold';
 import { StatusBanner } from '@/components/passenger/StatusBanner';
-import { PassengerSheet, SectionHeading, ui } from '@/components/passenger/PassengerUI';
+import { SectionHeading, ui } from '@/components/passenger/PassengerUI';
 import { brand, spacing } from '@/constants/ocevie';
 import { type DesignTokens, useThemeTokens } from '@/design-system';
 import { ApiError, getApiUrl } from '@/lib/api';
@@ -61,6 +61,8 @@ import {
   type FrozenUsageIntent,
   type ServiceUsageView,
 } from './pos-device-api';
+
+import { PosReversalSheet } from './PosReversalSheet';
 
 export function PosDeviceWorkspace() {
   const router = useRouter();
@@ -889,31 +891,16 @@ export function PosDeviceWorkspace() {
         )}
       </ScrollView>
 
-      <PassengerSheet
-        visible={reverseTarget !== null}
-        title="Xác nhận hoàn tác sử dụng dịch vụ"
-        onClose={() => setReverseTarget(null)}>
-        <Text style={styles.bodyText}>
-          Hoàn tác sự kiện sử dụng dịch vụ (không phải hoàn tiền tài chính). Vui lòng nhập lý do cụ thể.
-        </Text>
-        <OutlinedField
-          label="Lý do hoàn tác"
-          icon="assignment_ind"
-          value={reverseReason}
-          onChangeText={setReverseReason}
-          placeholder="Ví dụ: Quét nhầm dịch vụ"
-          onBlur={() => {}}
-          onSubmitEditing={() => {}}
-        />
-        <PassengerButton
-          label={reversing ? 'Đang hoàn tác…' : 'Xác nhận hoàn tác'}
-          loading={reversing}
-          disabled={reversing || !reverseReason.trim()}
-          onPress={() => {
-            void handleConfirmReverse();
-          }}
-        />
-      </PassengerSheet>
+      <PosReversalSheet
+        target={reverseTarget}
+        reason={reverseReason}
+        onChangeReason={setReverseReason}
+        reversing={reversing}
+        onConfirm={() => {
+          void handleConfirmReverse();
+        }}
+        onClose={() => setReverseTarget(null)}
+      />
     </PassengerScaffold>
   );
 }

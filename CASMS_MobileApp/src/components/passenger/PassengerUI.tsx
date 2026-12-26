@@ -1,10 +1,7 @@
-import { type ReactNode, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, TextInput, View } from 'react-native';
+import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { LottieFeedback } from '@/components/motion/LottieFeedback';
 import { brand, contentLayout, controls, lightTheme, spacing, typeScale } from '@/constants/ocevie';
 import { useThemeTokens } from '@/design-system';
-import { usePassengerLayout } from '@/hooks/use-passenger-layout';
-import { hapticSelection } from '@/lib/haptics';
 import { MaterialIcon, type MaterialIconName } from './MaterialIcon';
 import { PassengerButton } from './PassengerButton';
 
@@ -27,19 +24,6 @@ export function EmptyState({ icon = 'explore', title, description, action, onPre
     {action && onPress && <PassengerButton label={action} onPress={onPress} variant="secondary" />}
   </View>;
 }
-export function Disclosure({ title, children }: { title: string; children: ReactNode }) {
-  const { colors } = useThemeTokens();
-  const [open, setOpen] = useState(false);
-  return <View style={{ gap: open ? spacing.md : 0 }}>
-    <Pressable accessibilityRole="button" accessibilityState={{ expanded: open }} onPress={() => setOpen(!open)} style={ui.disclosure}>
-      <Text style={[ui.body, { color: colors.textPrimary, flex: 1 }]}>{title}</Text><MaterialIcon name={open ? 'expand_less' : 'expand_more'} color={colors.accent} size={20} />
-    </Pressable>{open ? children : null}
-  </View>;
-}
-export function AmountRow({ label, value, prominent = false }: { label: string; value: string; prominent?: boolean }) {
-  const { colors } = useThemeTokens();
-  return <View style={ui.amountRow}><Text style={[ui.body, { color: colors.textSecondary }]}>{label}</Text><Text selectable style={[prominent ? ui.amount : ui.amountValue, { color: colors.textPrimary }]}>{value}</Text></View>;
-}
 export function ActionRow({ title, subtitle, icon, onPress, badge }: { title: string; subtitle?: string; icon: MaterialIconName; onPress: () => void; badge?: string }) {
   const { colors } = useThemeTokens();
   return <Pressable accessibilityRole="button" accessibilityLabel={title} onPress={onPress} style={({ pressed }) => [ui.actionRow, { borderBottomColor: colors.divider }, pressed && { backgroundColor: colors.accentSoft }]}>
@@ -51,48 +35,6 @@ export function ActionRow({ title, subtitle, icon, onPress, badge }: { title: st
     {!!badge && <View style={[ui.actionBadge, { backgroundColor: colors.accentGoldSoft }]}><Text style={[ui.actionBadgeText, { color: colors.accentGoldText }]}>{badge}</Text></View>}
     <MaterialIcon name="chevron_right" color={colors.textSecondary} size={20} />
   </Pressable>;
-}
-export function SearchField({ value, onChangeText, placeholder }: { value: string; onChangeText: (value: string) => void; placeholder: string }) {
-  const [focused, setFocused] = useState(false);
-  return <View style={{ gap: spacing.sm }}><Text style={ui.caption}>{placeholder}</Text><View style={[ui.search, focused && { borderColor: brand.teal }]}><MaterialIcon name="search" color={lightTheme.textSecondary} size={22} />
-    <TextInput accessibilityLabel={placeholder} placeholder={placeholder} placeholderTextColor={lightTheme.placeholder}
-      value={value} onChangeText={onChangeText} onFocus={() => setFocused(true)} onBlur={() => setFocused(false)} style={ui.searchInput} returnKeyType="search" autoCorrect={false} />
-    {!!value && <Pressable accessibilityRole="button" accessibilityLabel="Xóa tìm kiếm" onPress={() => onChangeText('')} style={ui.clear}><Text style={ui.link}>Xóa</Text></Pressable>}
-  </View></View>;
-}
-export function FilterChips<T extends string>({ items, selected, onSelect }: { items: readonly { key: T; label: string }[]; selected: T; onSelect: (key: T) => void }) {
-  const { isCompact } = usePassengerLayout();
-  const distribute = items.length >= 2 && items.length <= 3 && !isCompact;
-  if (distribute) {
-    return (
-      <View style={ui.chipsDistributed}>
-        {items.map(item => (
-          <Pressable
-            key={item.key}
-            accessibilityRole="button"
-            accessibilityState={{ selected: item.key === selected }}
-            onPress={() => {
-              if (item.key !== selected) hapticSelection();
-              onSelect(item.key);
-            }}
-            style={[ui.chip, ui.chipFlex, item.key === selected && ui.chipSelected]}>
-            <Text style={[ui.chipText, item.key === selected && ui.chipTextSelected]} numberOfLines={2}>
-              {item.label}
-            </Text>
-          </Pressable>
-        ))}
-      </View>
-    );
-  }
-  return <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ flexGrow: 0 }} contentContainerStyle={ui.chips}>
-    {items.map(item => <Pressable key={item.key} accessibilityRole="button" accessibilityState={{ selected: item.key === selected }}
-      onPress={() => {
-        if (item.key !== selected) hapticSelection();
-        onSelect(item.key);
-      }} style={[ui.chip, item.key === selected && ui.chipSelected]}>
-      <Text style={[ui.chipText, item.key === selected && ui.chipTextSelected]}>{item.label}</Text>
-    </Pressable>)}
-  </ScrollView>;
 }
 export { PassengerSheet } from './PassengerSheet';
 export const ui = StyleSheet.create({

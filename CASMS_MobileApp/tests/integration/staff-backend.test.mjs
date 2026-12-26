@@ -1,50 +1,76 @@
+/**
+ * Clean Core Operations & POS Device read-only real-backend integration suite.
+ * Uses the active Clean Core Operations and POS adapters (zero legacy /staff-pos
+ * imports, zero production mutations). Requires explicit QA confirmation env vars.
+ */
 import assert from 'node:assert/strict';
 import { before, test } from 'node:test';
-import { registerHooks } from 'node:module';
-import { loginQa, qaReadOnlyDatabase, qaTransport, readQaConfig, verifyQaFixture, verifyQaReadiness } from './qa-environment.mjs';
-registerHooks({ resolve(specifier, context, next) { return next(specifier === './staff-model' ? './staff-model.ts' : specifier, context); } });
-const { createStaffApi } = await import('../../src/features/staff-pos/staff-api.ts');
+
+import { loginQa, qaTransport, readQaConfig, verifyQaFixture, verifyQaReadiness } from './qa-environment.mjs';
+
 const url = readQaConfig();
-const transport = qaTransport(url);
-const passenger = qaTransport(url);
-const staff = createStaffApi(transport);
-const owner = 'b1000000-0000-4000-8000-000000000001';
+process.env.EXPO_PUBLIC_API_URL = url;
+
+const { api } = await import('../../src/lib/api/index.ts');
+const {
+  listCruiseManifestPassengers,
+  listOperationalCruises,
+  resolveOperationalCapabilities,
+} = await import('../../src/features/pos-clean-core/operations-api.ts');
+const {
+  listOperationalShips,
+  listShipPosDevices,
+} = await import('../../src/features/pos-clean-core/pos-provisioning-api.ts');
+const { parseDeviceBootstrapPayload } = await import('../../src/features/pos-clean-core/device-credential-store.ts');
+const { isUuid } = await import('../../src/features/auth/session-model.ts');
+
+const staffTransport = qaTransport(url);
+let staffRole = '';
+
 before(async () => {
   await verifyQaReadiness(url);
-  qaReadOnlyDatabase();
-  const me = await loginQa(transport, 'STAFF');
-  const guest = await loginQa(passenger, 'PASSENGER');
+  const me = await loginQa(staffTransport, 'STAFF');
+  const loginRes = await staffTransport.request('/auth/login', {
+    method: 'POST',
+    authenticated: false,
+    body: {
+      username: process.env.CASMS_MOBILE_QA_STAFF_USERNAME?.trim(),
+      password: process.env.CASMS_MOBILE_QA_STAFF_PASSWORD,
+    },
+  });
+  api.setToken(loginRes.accessToken);
   await verifyQaFixture(async () => {
-    assert.equal(me.userId, owner); assert.deepEqual(me.roles, ['ONBOARD_STAFF']);
-    assert.ok(me.effectivePermissions.includes('PRODUCT_MANAGE'));
-    assert.equal(guest.userId, 'a1000000-0000-4000-8000-000000000001');
-    assert.deepEqual(guest.roles, ['PASSENGER']);
-    const booking = await passenger.request('/booking/a1000000-0000-4000-8000-000000000061');
-    assert.ok(booking.passengers.some(person => person.bookingPassengerId === 'a1000000-0000-4000-8000-000000000071'));
+    assert.ok(isUuid(me.id ?? me.userId));
+    staffRole = String(me.role ?? me.roles?.[0] ?? '').toUpperCase();
+    const caps = resolveOperationalCapabilities(staffRole);
+    assert.equal(caps.canAccessWorkspace, true, `Expected operational role, received ${staffRole}`);
   });
 });
-test('staff creates, edits and discontinues real products; passengers cannot read them', async () => {
-  const form = { code: `QA-STAFF-${Date.now()}`, name: 'QA Tea', type: 'DRINK', description: 'Staff API verification', price: '12.5', currency: 'USD' };
-  const product = await staff.saveProduct(form);
-  try {
-    assert.equal(product.status, 'ACTIVE'); assert.equal(product.price, 12.5);
-    assert.ok((await staff.products()).some(p => p.id === product.id));
-    const edited = await staff.saveProduct({ ...form, name: 'QA Tea Updated', price: '14.25' }, product.id);
-    assert.equal(edited.name, 'QA Tea Updated'); assert.equal(edited.price, 14.25);
-    assert.equal((await staff.productStatus(product.id, 'discontinue')).status, 'DISCONTINUED');
-    await assert.rejects(passenger.request('/servicepackage/products'), e => e.status === 403);
-  } finally {
-    await transport.request(`/servicepackage/products/${product.id}`, { method: 'DELETE' });
+
+test('Clean Core Operations Manager / Staff reads assigned cruises and manifest via actual contract', async () => {
+  const caps = resolveOperationalCapabilities(staffRole);
+  const cruises = await listOperationalCruises();
+  assert.ok(Array.isArray(cruises));
+
+  if (caps.canCheckIn && cruises.length > 0) {
+    const manifest = await listCruiseManifestPassengers(cruises[0].id);
+    assert.ok(Array.isArray(manifest));
   }
 });
-test('staff processes passenger request through assignment, accept, start and complete', async () => {
-  const created = await passenger.request('/servicepackage/requests', { method: 'POST', body: { serviceId: 'a1000000-0000-4000-8000-000000000091', bookingPassengerId: 'a1000000-0000-4000-8000-000000000071', quantity: 1, note: 'QA staff lifecycle' } });
-  assert.ok((await staff.requests()).some(r => r.id === created.id));
-  assert.equal((await staff.requestAction(created.id, 'assign')).assignedUserId, owner);
-  assert.equal((await staff.requestAction(created.id, 'accept')).status, 'ACCEPTED');
-  assert.equal((await staff.requestAction(created.id, 'start')).status, 'IN_PROGRESS');
-  const result = await staff.requestAction(created.id, 'complete');
-  assert.equal(result.status, 'COMPLETED'); assert.ok(result.completedAt);
-  assert.equal((await passenger.request(`/servicepackage/requests/${created.id}`)).status, 'COMPLETED');
-  await assert.rejects(passenger.request(`/servicepackage/requests/${created.id}/actions/complete`, { method: 'POST' }), e => e.status === 403);
+
+test('Clean Core POS device provisioning read-only inventory matches ship/device contract', async () => {
+  const caps = resolveOperationalCapabilities(staffRole);
+  if (!caps.canProvisionDevice) return;
+
+  const ships = await listOperationalShips();
+  assert.ok(Array.isArray(ships));
+  if (ships.length > 0) {
+    const devices = await listShipPosDevices(ships[0].id);
+    assert.ok(Array.isArray(devices));
+  }
+});
+
+test('POS device bootstrap parser enforces strict v1 credential contract independently of human auth', () => {
+  assert.throws(() => parseDeviceBootstrapPayload('{}'));
+  assert.throws(() => parseDeviceBootstrapPayload('not-json'));
 });

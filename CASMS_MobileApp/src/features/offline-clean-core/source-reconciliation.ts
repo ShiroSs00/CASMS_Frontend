@@ -9,16 +9,9 @@ import {
   useTransactionJournalHealth,
 } from './transaction-journal';
 
+import { isObject, isTrimmedUuid as isUuid } from '@/lib/validators';
+
 const MAX_MANIFEST_EVENT_IDS = 5000;
-const UUID_PATTERN = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
-
-function isUuid(v: unknown): v is string {
-  return typeof v === 'string' && UUID_PATTERN.test(v.trim());
-}
-
-function isObject(v: unknown): v is Record<string, unknown> {
-  return Boolean(v) && typeof v === 'object' && !Array.isArray(v);
-}
 
 /** Exact match: OfflineSyncDtos.SourceCompletionRequest */
 export type SourceCompletionRequest = {

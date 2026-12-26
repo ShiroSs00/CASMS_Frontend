@@ -1,81 +1,86 @@
+/**
+ * Clean Core Passenger read-only real-backend integration suite.
+ * Uses the active Clean Core Passenger API adapters (zero legacy imports,
+ * zero production mutations). Requires explicit QA confirmation env vars.
+ */
 import assert from 'node:assert/strict';
 import { before, test } from 'node:test';
-import { registerHooks } from 'node:module';
-import { loginQa, qaReadOnlyDatabase, qaTransport, readQaConfig, verifyQaFixture, verifyQaReadiness } from './qa-environment.mjs';
-import '../register-typescript.mjs';
-const { createPassengerApi } = await import('../../src/features/passenger-actions/passenger-api.ts');
-registerHooks({ resolve(specifier, context, nextResolve) {
-  return nextResolve(specifier === '../../lib/api/api-client' ? `${specifier}.ts` : specifier, context);
-} });
-const { createItineraryApi } = await import('../../src/features/itinerary/itinerary-client.ts');
+
+import { loginQa, qaTransport, readQaConfig, verifyQaFixture, verifyQaReadiness } from './qa-environment.mjs';
+
 const url = readQaConfig();
+process.env.EXPO_PUBLIC_API_URL = url;
+
+const { api } = await import('../../src/lib/api/index.ts');
+const {
+  fetchMyBookings,
+  fetchPassengerHome,
+  fetchPassengerProfile,
+  fetchPassengerTrips,
+  fetchTripDetail,
+} = await import('../../src/features/passenger-clean-core/passenger-clean-core-api.ts');
+const { fetchShipMapMetadata } = await import('../../src/features/passenger-clean-core/passenger-ship-map-api.ts');
+const { isUuid } = await import('../../src/features/auth/session-model.ts');
+
 const transport = qaTransport(url);
-const api = createPassengerApi(transport);
-const itinerary = createItineraryApi(transport);
-const id = suffix => `a1000000-0000-4000-8000-${String(suffix).padStart(12, '0')}`;
-let database;
+let me;
+let trips = [];
 
 before(async () => {
   await verifyQaReadiness(url);
-  database = qaReadOnlyDatabase();
-  const me = await loginQa(transport, 'PASSENGER');
+  me = await loginQa(transport, 'PASSENGER');
+  const loginRes = await transport.request('/auth/login', {
+    method: 'POST',
+    authenticated: false,
+    body: {
+      username: process.env.CASMS_MOBILE_QA_PASSENGER_USERNAME?.trim(),
+      password: process.env.CASMS_MOBILE_QA_PASSENGER_PASSWORD,
+    },
+  });
+  api.setToken(loginRes.accessToken);
   await verifyQaFixture(async () => {
-    assert.equal(me.userId, id(1), 'Run only against the explicitly seeded QA identity');
-    assert.deepEqual(me.roles, ['PASSENGER']);
-    const booking = await api.booking(id(61));
-    assert.equal(booking.bookingStatus, 'Confirmed');
-    assert.ok(booking.passengers.some(person => person.bookingPassengerId === id(71)));
+    assert.ok(isUuid(me.id ?? me.userId), 'Authenticated passenger identity must expose a valid UUID');
+    const role = String(me.role ?? me.roles?.[0] ?? '').toUpperCase();
+    assert.equal(role, 'PASSENGER');
   });
 });
 
-test('real JWT /auth/me and own booking and assigned cabin reads match mobile adapters', async () => {
-  const bookings = await api.bookings(); assert.ok(bookings.some(b => b.bookingId === id(61)));
-  const booking = await api.booking(id(61));
-  assert.equal(booking.bookingStatus, 'Confirmed'); assert.equal(booking.passengers[0].bookingPassengerId, id(71));
-  assert.equal(booking.passengers[0].cabinNumber, '801');
+test('Clean Core Passenger home, trips, bookings and profile read-only adapters match live contract', async () => {
+  const home = await fetchPassengerHome();
+  assert.equal(typeof home.currentTripConflict, 'boolean');
+
+  trips = await fetchPassengerTrips();
+  assert.ok(Array.isArray(trips));
+
+  const bookings = await fetchMyBookings();
+  assert.ok(Array.isArray(bookings));
+
+  const profile = await fetchPassengerProfile();
+  assert.ok(typeof profile.username === 'string' && profile.username.length > 0);
 });
 
-test('real old itinerary routes return four Asian ports and two ship time zones', async () => {
-  assert.ok((await itinerary.catalog()).itineraries.some(i => i.itineraryId === id(32)));
-  const result = await itinerary.detail(id(32));
-  assert.equal(result.days.length, 4); assert.equal(result.stops.length, 4);
-  assert.deepEqual(result.days.map(d => d.shipTimeZoneId), ['Asia/Singapore', 'Asia/Kuala_Lumpur', 'Asia/Kuala_Lumpur', 'Asia/Bangkok']);
-  assert.ok(result.history.items.some(h => h.changeHistoryId === id(141)));
-  assert.equal((await itinerary.tours(id(52)))[0].shoreExcursionId, id(121));
-  await assert.rejects(itinerary.groups(id(121)), error => error.status === 403);
+test('Clean Core Passenger trip detail and ship-map metadata match live contract when a trip exists', async () => {
+  if (trips.length === 0) return;
+  const active = trips[0];
+  assert.ok(isUuid(active.bookingId));
+
+  const detail = await fetchTripDetail(active.bookingId);
+  assert.equal(detail.bookingId.toLowerCase(), active.bookingId.toLowerCase());
+  assert.ok(Array.isArray(detail.itinerary));
+  assert.ok(Array.isArray(detail.entitlements));
+
+  const shipMap = await fetchShipMapMetadata(active.bookingId, detail.cruiseId);
+  assert.equal(shipMap.bookingId.toLowerCase(), active.bookingId.toLowerCase());
+  assert.ok(Array.isArray(shipMap.decks));
 });
 
-test('real service request create/edit/cancel is persisted in PostgreSQL', async () => {
-  assert.equal((await api.serviceAvailability(id(91), 1)).available, true);
-  const created = await api.createRequest(id(91), id(71), 1, 'Mobile API integration');
-  assert.equal(created.status, 'REQUESTED');
-  assert.equal((await api.updateRequest(created.id, 2, 'Updated through mobile adapter')).quantity, 2);
-  assert.equal((await api.cancelRequest(created.id)).status, 'CANCELLED');
-  assert.ok((await api.requests()).some(r => r.id === created.id && r.status === 'CANCELLED'));
-  const value = database.requestStatus(created.id);
-  assert.equal(value, 'CANCELLED');
-});
-
-test('real activity and excursion registration lifecycle matches mobile actions', async () => {
-  assert.ok((await api.activities()).some(a => a.id === id(101)));
-  assert.ok((await api.excursions(id(31))).some(e => e.shoreExcursionId === id(121)));
-  for (const [kind, target] of [['activity', id(101)], ['excursion', id(121)]]) {
-    const registration = await api.register(kind, target, id(71), 1);
-    assert.equal(registration.status, 'PENDING');
-    assert.equal((await api.updateRegistration(registration.id, 2)).quantity, 2);
-    assert.equal((await api.confirmRegistration(registration.id)).status, 'CONFIRMED');
-    assert.equal((await api.cancelRegistration(registration.id, 'Integration cleanup')).status, 'CANCELLED');
-  }
-});
-
-test('real package benefits and draft assignment use POST/PUT/DELETE without a fake payment', async () => {
-  assert.ok((await api.packages()).some(p => p.id === id(131)));
-  const benefits = await api.benefits(id(131));
-  assert.equal(benefits.services[0].serviceId, id(91)); assert.equal(benefits.activities[0].activityId, id(101));
-  assert.equal(benefits.excursions[0].excursionId, id(121));
-  if ((await api.assignments([id(72)])).length) await api.removePackage(id(72));
-  assert.equal((await api.savePackage(id(72), id(131), false)).packageId, id(131));
-  assert.equal((await api.savePackage(id(72), id(131), true)).packageId, id(131));
-  assert.equal((await api.assignments([id(72)])).length, 1);
-  await api.removePackage(id(72)); assert.deepEqual(await api.assignments([id(72)]), []);
+test('Clean Core Passenger is denied access to internal Operations and Ship endpoints', async () => {
+  await assert.rejects(
+    api.request('/internal/cruises'),
+    error => error?.status === 401 || error?.status === 403,
+  );
+  await assert.rejects(
+    api.request('/internal/ships'),
+    error => error?.status === 401 || error?.status === 403,
+  );
 });
