@@ -1,4 +1,4 @@
-import { Redirect, usePathname } from 'expo-router';
+import { Redirect, useLocalSearchParams, usePathname } from 'expo-router';
 import { type ReactNode } from 'react';
 import { ActivityIndicator, ScrollView, View } from 'react-native';
 
@@ -24,6 +24,8 @@ export function VerifiedPassengerGuard({ children }: { children: ReactNode }) {
   const offlineResumedSession = useAuth(state => state.offlineResumedSession);
   const offlineAuthority = useAuth(state => state.offlineAuthority);
   const path = usePathname();
+  const params = useLocalSearchParams<{ bookingId?: string | string[] }>();
+  const rawBookingId = Array.isArray(params.bookingId) ? params.bookingId[0] : params.bookingId;
 
   const decision = resolvePassengerGuardDecision(status, session, undefined, {
     mode,
@@ -42,7 +44,7 @@ export function VerifiedPassengerGuard({ children }: { children: ReactNode }) {
   }
   if (decision === 'login') {
     const loginState = status === 'authenticated' ? 'expired' : status;
-    return <Redirect href={loginLink(loginState, path)} />;
+    return <Redirect href={loginLink(loginState, path, rawBookingId)} />;
   }
   if (decision === 'non-passenger') {
     return <Redirect href="/loading" />;

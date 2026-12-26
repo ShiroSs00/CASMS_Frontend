@@ -1,5 +1,5 @@
 import { LinearGradient } from 'expo-linear-gradient';
-import { useRouter } from 'expo-router';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useMemo, useState } from 'react';
 import {
   AppState,
@@ -82,10 +82,12 @@ import {
 
 export function PassengerQrWorkspace() {
   const router = useRouter();
+  const { bookingId: routeBookingId } = useLocalSearchParams<{ bookingId?: string | string[] }>();
+  const requestedBookingId = Array.isArray(routeBookingId) ? routeBookingId[0] : routeBookingId;
   const { colors, elevation } = useThemeTokens();
   const reduced = useMotionPreference();
   const { scope } = usePassengerScope();
-  const bookingId = useActiveBookingId();
+  const bookingId = useActiveBookingId(requestedBookingId);
   const detail = useTripDetailQuery(bookingId);
 
   const sheenX = useSharedValue(-180);
