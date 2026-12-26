@@ -52,7 +52,11 @@ export function SessionRestoreUnavailableView({ tone = 'dark' }: { tone?: 'dark'
   const isAuthorizedOfflineRole = isPassengerCandidate || isOpsCandidate;
   const sessionAuthorityValid = offlineAuthority?.state === 'OFFLINE_RESUMED_VALID' && Boolean(offlineResumedSession);
   const effectiveSnapshotInfo = sessionAuthorityValid && candidateUserId ? snapshotInfo : null;
-  const canResumeOffline = sessionAuthorityValid && isAuthorizedOfflineRole && effectiveSnapshotInfo?.status !== 'CORRUPTED';
+  const canResumeOffline =
+    sessionAuthorityValid
+    && isAuthorizedOfflineRole
+    && effectiveSnapshotInfo?.status !== 'CORRUPTED'
+    && effectiveSnapshotInfo?.status !== 'STORAGE_UNAVAILABLE';
 
   useEffect(() => {
     let active = true;

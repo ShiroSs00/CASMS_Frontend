@@ -35,7 +35,70 @@ export type OfflineSnapshotHealth =
   | 'PARTIAL_HOME_ONLY'
   | 'MISSING'
   | 'EXPIRED'
-  | 'CORRUPTED';
+  | 'CORRUPTED'
+  | 'WRITE_FAILED'
+  | 'STORAGE_UNAVAILABLE';
+
+export type PassengerCacheWriteDiagnostic = {
+  kind: 'WRITE_FAILED' | 'STORAGE_UNAVAILABLE';
+  code: string;
+  logicalKey: string;
+  recordedAtMs: number;
+};
+
+const lastWriteDiagnostics = new Map<string, PassengerCacheWriteDiagnostic>();
+
+function scopeDiagKey(scope: PassengerCacheScope): string {
+  return `${scope.apiUrl}|${scope.ownerUserId.toLowerCase()}`;
+}
+
+function classifyCacheStorageError(error: unknown): { kind: 'WRITE_FAILED' | 'STORAGE_UNAVAILABLE'; code: string } {
+  const code = error instanceof ApiError ? (error.code ?? 'CACHE_WRITE_ERROR') : 'CACHE_WRITE_ERROR';
+  if (
+    code === 'STORAGE_UNAVAILABLE'
+    || code === 'STORAGE_CORRUPT'
+    || code === 'STORAGE_FULL'
+    || code === 'STORAGE_MIGRATION_FAILED'
+    || code === 'MISSING_ENCRYPTION_KEY'
+    || code === 'CSPRNG_UNAVAILABLE'
+  ) {
+    return { kind: 'STORAGE_UNAVAILABLE', code };
+  }
+  return { kind: 'WRITE_FAILED', code };
+}
+
+export function recordPassengerCacheWriteSuccess(scope: PassengerCacheScope, logicalKey: string): void {
+  const key = scopeDiagKey(scope);
+  const existing = lastWriteDiagnostics.get(key);
+  if (existing && (existing.logicalKey === logicalKey || logicalKey === 'home' || logicalKey === 'trips')) {
+    lastWriteDiagnostics.delete(key);
+  }
+}
+
+export function recordPassengerCacheWriteFailure(
+  scope: PassengerCacheScope,
+  logicalKey: string,
+  error: unknown,
+): PassengerCacheWriteDiagnostic {
+  const classified = classifyCacheStorageError(error);
+  const diag: PassengerCacheWriteDiagnostic = {
+    kind: classified.kind,
+    code: classified.code,
+    logicalKey,
+    recordedAtMs: Date.now(),
+  };
+  lastWriteDiagnostics.set(scopeDiagKey(scope), diag);
+  console.warn(`[offline-cache] Failed to persist ${logicalKey} (${classified.kind}:${classified.code})`);
+  return diag;
+}
+
+export function getPassengerCacheWriteFailure(scope: PassengerCacheScope): PassengerCacheWriteDiagnostic | null {
+  return lastWriteDiagnostics.get(scopeDiagKey(scope)) ?? null;
+}
+
+export function __clearPassengerCacheDiagnosticsForTest(): void {
+  lastWriteDiagnostics.clear();
+}
 
 export type OfflineSnapshotInspection = {
   status: OfflineSnapshotHealth;
@@ -50,7 +113,8 @@ type EntryReadOutcome<T> =
   | { state: 'VALID'; data: T; cachedAtMs: number }
   | { state: 'MISSING' }
   | { state: 'EXPIRED' }
-  | { state: 'CORRUPTED'; reason: string };
+  | { state: 'CORRUPTED'; reason: string }
+  | { state: 'STORAGE_UNAVAILABLE'; reason: string };
 
 function cacheAad(scope: PassengerCacheScope, key: string): string {
   return `${NAMESPACE}|${scope.apiUrl}|${scope.ownerUserId.toLowerCase()}|${key}`;
@@ -94,12 +158,28 @@ async function readValidatedEntry<T>(
   nowMs: number,
   validateData?: (data: unknown) => data is T,
 ): Promise<EntryReadOutcome<T>> {
-  const db = await getEncryptedSqliteDriver();
+  let db;
+  try {
+    db = await getEncryptedSqliteDriver();
+  } catch {
+    return {
+      state: 'STORAGE_UNAVAILABLE',
+      reason: 'Bộ nhớ lưu tạm mã hóa trên thiết bị hiện không khả dụng.',
+    };
+  }
   const entryKey = scopedKey(scope, logicalKey);
-  const row = await db.getFirstAsync<SqliteRow>(
-    'SELECT * FROM kv_encrypted WHERE namespace = ? AND entry_key = ?',
-    [NAMESPACE, entryKey],
-  );
+  let row: SqliteRow | null;
+  try {
+    row = await db.getFirstAsync<SqliteRow>(
+      'SELECT * FROM kv_encrypted WHERE namespace = ? AND entry_key = ?',
+      [NAMESPACE, entryKey],
+    );
+  } catch {
+    return {
+      state: 'STORAGE_UNAVAILABLE',
+      reason: 'Không thể đọc bộ nhớ lưu tạm mã hóa trên thiết bị.',
+    };
+  }
   if (!row) return { state: 'MISSING' };
   if (row.api_url !== scope.apiUrl || String(row.principal_id) !== scope.ownerUserId.toLowerCase()) {
     return { state: 'CORRUPTED', reason: 'Dữ liệu lưu tạm ngoại tuyến không khớp tài khoản hoặc môi trường máy chủ.' };
@@ -212,6 +292,26 @@ export async function inspectPassengerOfflineSnapshot(
   const trips = await readValidatedEntry(scope, 'trips', nowMs, isValidTripsPayload);
   const home = await readValidatedEntry(scope, 'home', nowMs, isValidHomePayload);
 
+  if (trips.state === 'STORAGE_UNAVAILABLE') {
+    return {
+      status: 'STORAGE_UNAVAILABLE',
+      tripsReady: false,
+      homeReady: false,
+      cachedAtMs: null,
+      tripCount: 0,
+      reason: trips.reason,
+    };
+  }
+  if (home.state === 'STORAGE_UNAVAILABLE') {
+    return {
+      status: 'STORAGE_UNAVAILABLE',
+      tripsReady: false,
+      homeReady: false,
+      cachedAtMs: null,
+      tripCount: 0,
+      reason: home.reason,
+    };
+  }
   if (trips.state === 'CORRUPTED') {
     return {
       status: 'CORRUPTED',
@@ -279,6 +379,20 @@ export async function inspectPassengerOfflineSnapshot(
     };
   }
 
+  const writeFailure = getPassengerCacheWriteFailure(scope);
+  if (writeFailure) {
+    return {
+      status: writeFailure.kind,
+      tripsReady: false,
+      homeReady: false,
+      cachedAtMs: null,
+      tripCount: 0,
+      reason: writeFailure.kind === 'STORAGE_UNAVAILABLE'
+        ? `Bộ nhớ lưu tạm ngoại tuyến không khả dụng (${writeFailure.code}).`
+        : `Không thể ghi dữ liệu ngoại tuyến trước đó (${writeFailure.code}). Vui lòng kết nối mạng để tải lại.`,
+    };
+  }
+
   return {
     status: 'MISSING',
     tripsReady: false,
@@ -290,6 +404,7 @@ export async function inspectPassengerOfflineSnapshot(
 }
 
 export async function clearPassengerOfflineCache(scope: PassengerCacheScope): Promise<void> {
+  lastWriteDiagnostics.delete(scopeDiagKey(scope));
   const db = await getEncryptedSqliteDriver();
   await runSerializedDbTransaction(db, async tx => {
     await tx.runAsync(

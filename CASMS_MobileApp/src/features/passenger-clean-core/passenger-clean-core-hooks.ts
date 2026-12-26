@@ -16,6 +16,8 @@ import {
 } from './passenger-clean-core-api';
 import {
   loadEncryptedPassengerCache,
+  recordPassengerCacheWriteFailure,
+  recordPassengerCacheWriteSuccess,
   saveEncryptedPassengerCache,
 } from '@/features/offline-clean-core/passenger-offline-cache';
 import {
@@ -166,7 +168,12 @@ export async function fetchPassengerWithEncryptedCacheWithMeta<T>(
   }
   try {
     const fresh = await fetcher();
-    void saveEncryptedPassengerCache(cacheScope, cacheKey, fresh).catch(() => {});
+    void saveEncryptedPassengerCache(cacheScope, cacheKey, fresh).then(
+      () => recordPassengerCacheWriteSuccess(cacheScope, cacheKey),
+      err => {
+        recordPassengerCacheWriteFailure(cacheScope, cacheKey, err);
+      },
+    );
     return { data: fresh, fromOfflineCache: false, cachedAtMs: null, staleNotice: null };
   } catch (error) {
     if (isOfflineNetworkError(error)) {
@@ -380,7 +387,12 @@ export function useTripDetailQuery(bookingId: string | null | undefined) {
           try {
             // FIX-18: Propagate response-specific requestStartedAtMs and requestGeneration through the real query hook.
             const res = await getPassengerTripDetailWithMeta(bookingId!, signal);
-            void saveEncryptedPassengerCache(cacheScope, key, res.data).catch(() => {});
+            void saveEncryptedPassengerCache(cacheScope, key, res.data).then(
+              () => recordPassengerCacheWriteSuccess(cacheScope, key),
+              err => {
+                recordPassengerCacheWriteFailure(cacheScope, key, err);
+              },
+            );
             return { ...res, fromOfflineCache: false as const, cachedAtMs: null as number | null, staleNotice: null as string | null };
           } catch (error) {
             if (isOfflineNetworkError(error)) {
