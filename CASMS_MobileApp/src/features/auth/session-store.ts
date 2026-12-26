@@ -742,7 +742,16 @@ export const authActions = {
    */
   resumeOfflineWorkspace(options?: {
     nowMs?: number;
-    snapshotStatus?: 'COMPLETE' | 'PARTIAL_TRIPS_ONLY' | 'PARTIAL_HOME_ONLY' | 'AVAILABLE' | 'MISSING' | 'EXPIRED' | 'CORRUPTED';
+    snapshotStatus?:
+      | 'COMPLETE'
+      | 'PARTIAL_TRIPS_ONLY'
+      | 'PARTIAL_HOME_ONLY'
+      | 'AVAILABLE'
+      | 'MISSING'
+      | 'EXPIRED'
+      | 'CORRUPTED'
+      | 'WRITE_FAILED'
+      | 'STORAGE_UNAVAILABLE';
     expectedCandidate?: OfflineResumeCandidate | null;
   }): OfflineAuthDecision {
     const state = useAuth.getState();
@@ -803,7 +812,11 @@ export const authActions = {
       session: candidate,
       nowMs: now,
     });
-    if (decision.state === 'OFFLINE_RESUMED_VALID' && candidate && options?.snapshotStatus === 'CORRUPTED') {
+    if (
+      decision.state === 'OFFLINE_RESUMED_VALID'
+      && candidate
+      && (options?.snapshotStatus === 'CORRUPTED' || options?.snapshotStatus === 'STORAGE_UNAVAILABLE')
+    ) {
       const rejected: OfflineAuthDecision = {
         state: 'ONLINE_AUTH_REQUIRED',
         canAccessOfflineReadCache: false,

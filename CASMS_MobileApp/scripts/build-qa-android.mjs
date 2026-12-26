@@ -257,21 +257,132 @@ tasks.matching { it.name == "generateAutolinkingNewArchitectureFiles" }.configur
   };
 }
 
+/**
+ * MOB-11.1 F02: Brace-balanced Groovy block locator that skips comments and string literals
+ * so signingConfigs.release and buildTypes.release are patched unambiguously without
+ * ever mutating buildTypes.debug.
+ */
+function maskGroovyCommentsAndStrings(source) {
+  const chars = [...source];
+  let inSingle = false;
+  let inDouble = false;
+  let inLineComment = false;
+  let inBlockComment = false;
+  for (let i = 0; i < chars.length; i += 1) {
+    const ch = chars[i];
+    const next = chars[i + 1];
+    if (inLineComment) {
+      if (ch === '\n') inLineComment = false;
+      else chars[i] = ' ';
+      continue;
+    }
+    if (inBlockComment) {
+      if (ch === '*' && next === '/') {
+        chars[i] = ' ';
+        chars[i + 1] = ' ';
+        inBlockComment = false;
+        i += 1;
+      } else if (ch !== '\n') {
+        chars[i] = ' ';
+      }
+      continue;
+    }
+    if (inSingle) {
+      if (ch === '\\' && i + 1 < chars.length) { chars[i] = ' '; chars[i + 1] = ' '; i += 1; continue; }
+      if (ch === "'") inSingle = false;
+      chars[i] = ' ';
+      continue;
+    }
+    if (inDouble) {
+      if (ch === '\\' && i + 1 < chars.length) { chars[i] = ' '; chars[i + 1] = ' '; i += 1; continue; }
+      if (ch === '"') inDouble = false;
+      chars[i] = ' ';
+      continue;
+    }
+    if (ch === '/' && next === '/') { chars[i] = ' '; chars[i + 1] = ' '; inLineComment = true; i += 1; continue; }
+    if (ch === '/' && next === '*') { chars[i] = ' '; chars[i + 1] = ' '; inBlockComment = true; i += 1; continue; }
+    if (ch === "'") { chars[i] = ' '; inSingle = true; continue; }
+    if (ch === '"') { chars[i] = ' '; inDouble = true; continue; }
+  }
+  return chars.join('');
+}
+
+function findNamedGradleBlock(source, blockName, fromIndex = 0) {
+  const masked = maskGroovyCommentsAndStrings(source);
+  const re = new RegExp(`\\b${blockName}\\s*\\{`, 'g');
+  re.lastIndex = fromIndex;
+  const match = re.exec(masked);
+  if (!match) return null;
+  const openBrace = masked.indexOf('{', match.index);
+  let depth = 0;
+  for (let i = openBrace; i < masked.length; i += 1) {
+    if (masked[i] === '{') depth += 1;
+    else if (masked[i] === '}') {
+      depth -= 1;
+      if (depth === 0) {
+        return { start: match.index, openBrace, closeBrace: i };
+      }
+    }
+  }
+  throw new Error(`Unclosed Groovy block '${blockName}' in android/app/build.gradle.`);
+}
+
 export function patchAppGradleForQaRelease(appGradleContent, patch, isWindows) {
-  const withSigningConfig = appGradleContent.replace(
-    /signingConfigs\s*\{\s*debug\s*\{[\s\S]*?\}\s*\}/,
-    match => match.replace(/\}\s*$/, `${patch.signingBlock}\n    }`),
-  );
-  if (withSigningConfig === appGradleContent) {
-    throw new Error('Failed to inject release signingConfigs block into android/app/build.gradle.');
+  // 1. Inject release signingConfig inside `signingConfigs { ... }` without touching `debug { ... }`.
+  const signingConfigsBlock = findNamedGradleBlock(appGradleContent, 'signingConfigs');
+  if (!signingConfigsBlock) {
+    throw new Error('Failed to locate signingConfigs block in android/app/build.gradle.');
   }
-  const withReleaseSigning = withSigningConfig.replace(
-    /(release\s*\{[\s\S]*?)signingConfig signingConfigs\.debug/,
-    '$1signingConfig signingConfigs.release',
-  );
-  if (withReleaseSigning === withSigningConfig) {
-    throw new Error('Failed to switch release buildType from debug signing to signingConfigs.release.');
+  const signingConfigsInner = appGradleContent.slice(signingConfigsBlock.openBrace + 1, signingConfigsBlock.closeBrace);
+  if (!findNamedGradleBlock(signingConfigsInner, 'debug')) {
+    throw new Error('Failed to locate signingConfigs.debug block in android/app/build.gradle.');
   }
+  const withSigningConfig =
+    appGradleContent.slice(0, signingConfigsBlock.closeBrace)
+    + `${patch.signingBlock}\n    `
+    + appGradleContent.slice(signingConfigsBlock.closeBrace);
+
+  // 2. Locate `buildTypes { ... }` and patch ONLY `buildTypes.release.signingConfig`.
+  const buildTypesBlock = findNamedGradleBlock(withSigningConfig, 'buildTypes');
+  if (!buildTypesBlock) {
+    throw new Error('Failed to locate buildTypes block in android/app/build.gradle.');
+  }
+  const buildTypesSlice = withSigningConfig.slice(buildTypesBlock.openBrace + 1, buildTypesBlock.closeBrace);
+  const debugBuildType = findNamedGradleBlock(buildTypesSlice, 'debug');
+  const releaseBuildType = findNamedGradleBlock(buildTypesSlice, 'release');
+  if (!debugBuildType || !releaseBuildType) {
+    throw new Error('Failed to locate buildTypes.debug or buildTypes.release block in android/app/build.gradle.');
+  }
+
+  const releaseAbsStart = buildTypesBlock.openBrace + 1 + releaseBuildType.start;
+  const releaseAbsEnd = buildTypesBlock.openBrace + 1 + releaseBuildType.closeBrace + 1;
+  const releaseContent = withSigningConfig.slice(releaseAbsStart, releaseAbsEnd);
+  const updatedReleaseContent = releaseContent.replace(
+    /signingConfig\s+signingConfigs\.debug\b/,
+    'signingConfig signingConfigs.release',
+  );
+  if (updatedReleaseContent === releaseContent) {
+    throw new Error('Failed to switch buildTypes.release signingConfig from signingConfigs.debug to signingConfigs.release.');
+  }
+  const withReleaseSigning =
+    withSigningConfig.slice(0, releaseAbsStart)
+    + updatedReleaseContent
+    + withSigningConfig.slice(releaseAbsEnd);
+
+  // 3. Fail-closed post-conditions: debug untouched, release uses signingConfigs.release.
+  const verifyBuildTypes = findNamedGradleBlock(withReleaseSigning, 'buildTypes');
+  const verifyBtSlice = withReleaseSigning.slice(verifyBuildTypes.openBrace + 1, verifyBuildTypes.closeBrace);
+  const verifyDebug = findNamedGradleBlock(verifyBtSlice, 'debug');
+  const verifyRelease = findNamedGradleBlock(verifyBtSlice, 'release');
+  const debugAfter = verifyBtSlice.slice(verifyDebug.start, verifyDebug.closeBrace + 1);
+  const releaseAfter = verifyBtSlice.slice(verifyRelease.start, verifyRelease.closeBrace + 1);
+  if (!/signingConfig\s+signingConfigs\.debug\b/.test(debugAfter)) {
+    throw new Error('Post-condition failed: buildTypes.debug signingConfig was unexpectedly altered.');
+  }
+  if (!/signingConfig\s+signingConfigs\.release\b/.test(releaseAfter) || /signingConfig\s+signingConfigs\.debug\b/.test(releaseAfter)) {
+    throw new Error('Post-condition failed: buildTypes.release does not exclusively use signingConfigs.release.');
+  }
+
   if (!isWindows) return withReleaseSigning;
   const withCmake = withReleaseSigning.replace(
     /namespace 'com\.casms\.mobile'/,
