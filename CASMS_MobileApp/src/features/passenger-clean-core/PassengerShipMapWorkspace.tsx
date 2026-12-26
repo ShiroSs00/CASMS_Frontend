@@ -68,9 +68,10 @@ export function PassengerShipMapWorkspace() {
   const router = useRouter();
   const { colors } = useThemeTokens();
   const reduced = useMotionPreference();
-  const params = useLocalSearchParams<{ deckCode?: string; areaId?: string }>();
+  const params = useLocalSearchParams<{ bookingId?: string | string[]; deckCode?: string; areaId?: string }>();
+  const requestedBookingId = Array.isArray(params.bookingId) ? params.bookingId[0] : params.bookingId;
   const { scope, isOfflineMode } = usePassengerScope();
-  const bookingId = useActiveBookingId();
+  const bookingId = useActiveBookingId(requestedBookingId);
   const detail = useTripDetailQuery(bookingId);
 
   const viewerRef = useRef<ShipModelViewerHandle | null>(null);

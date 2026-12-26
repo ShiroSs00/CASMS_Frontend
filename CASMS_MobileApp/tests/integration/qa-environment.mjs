@@ -48,6 +48,20 @@ export function installQaNodeHarness() {
   });
 }
 
+const QA_UUID_RE = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/**
+ * MOB-10.2 R05: Resolves authoritative shipId from PersonalTripDetailView (`shipSummary.shipId`)
+ * or verified PassengerShipMapView (`shipId`). Never reads nonexistent root `detail.shipId`.
+ */
+export function resolveQaTripShipId(detail, shipMap) {
+  const fromSummary = typeof detail?.shipSummary?.shipId === 'string' ? detail.shipSummary.shipId.trim() : '';
+  if (QA_UUID_RE.test(fromSummary)) return fromSummary;
+  const fromShipMap = typeof shipMap?.shipId === 'string' ? shipMap.shipId.trim() : '';
+  if (QA_UUID_RE.test(fromShipMap)) return fromShipMap;
+  return null;
+}
+
 export function readQaConfig(env = process.env) {
   let url;
   try {
