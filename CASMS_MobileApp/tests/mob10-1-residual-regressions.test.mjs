@@ -450,7 +450,7 @@ test('MOB-10.1 R02 & R03: integration suites use real Clean Core exports, real n
     'getPassengerTripDetail',
     'getPassengerShipMap',
     '/internal/cruises/${firstDetail.cruiseId}/bookings',
-    '/ships/${firstDetail.shipId}/pos-devices',
+    '/ships/${shipId}/pos-devices',
   ]) {
     assert.ok(passengerSuite.includes(realExport), `real-backend.test.mjs must use ${realExport}`);
   }

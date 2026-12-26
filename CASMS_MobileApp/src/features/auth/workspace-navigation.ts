@@ -49,7 +49,7 @@ const passengerRoutes = new Set([
   '/passenger-packages', '/passenger-qr', '/check-in', '/passenger-bookings',
 ]);
 const routesWithBooking = [
-  '/check-in', '/passenger-services', '/passenger-activities', '/passenger-packages', '/passenger-qr',
+  '/check-in', '/passenger-services', '/passenger-activities', '/passenger-packages', '/passenger-qr', '/ship-explorer',
 ] as const;
 const bookingIdPattern = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const bookingDetailPathPattern = /^\/passenger-bookings\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/i;
@@ -59,6 +59,32 @@ function normalizeBookingIdParam(bookingId: unknown): string | undefined {
   if (typeof raw !== 'string') return undefined;
   const trimmed = raw.trim();
   return bookingIdPattern.test(trimmed) ? trimmed : undefined;
+}
+
+export function passengerPackagesLink(bookingId?: unknown): Href {
+  const validBookingId = normalizeBookingIdParam(bookingId);
+  return validBookingId
+    ? { pathname: '/passenger-packages', params: { bookingId: validBookingId } }
+    : '/passenger-packages';
+}
+
+export function shipExplorerLink(input?: {
+  bookingId?: unknown;
+  deckCode?: string | null;
+  areaId?: string | null;
+}): Href {
+  const validBookingId = normalizeBookingIdParam(input?.bookingId);
+  const deckCode = typeof input?.deckCode === 'string' && input.deckCode.trim() ? input.deckCode.trim() : undefined;
+  const areaId = typeof input?.areaId === 'string' && input.areaId.trim() ? input.areaId.trim() : undefined;
+  if (!validBookingId && !deckCode && !areaId) return '/ship-explorer';
+  return {
+    pathname: '/ship-explorer',
+    params: {
+      ...(validBookingId ? { bookingId: validBookingId } : {}),
+      ...(deckCode ? { deckCode } : {}),
+      ...(areaId ? { areaId } : {}),
+    },
+  };
 }
 
 export function workspaceLink(path: unknown, bookingId?: unknown): Href | undefined {

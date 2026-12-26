@@ -37,6 +37,7 @@ import {
   typography,
   useThemeTokens,
 } from '@/design-system';
+import { passengerPackagesLink, shipExplorerLink } from '@/features/auth/workspace-navigation';
 import { ApiError } from '@/lib/api';
 import { checkinStatusLabel } from '@/lib/display-labels';
 
@@ -206,7 +207,7 @@ export function CleanCoreServicesWorkspace({
                 accessibilityRole="button"
                 haptic="selection"
                 scaleTo={0.985}
-                onPress={() => router.push('/passenger-packages')}
+                onPress={() => router.push(passengerPackagesLink(bookingId))}
                 style={styles.fullBleedHeroWrap}>
                 <LuxuryImageHero media={MEDIA.fineDining} height={196}>
                   <View style={styles.packageHeroBody}>
@@ -451,13 +452,13 @@ export function CleanCoreServicesWorkspace({
                 icon="explore"
                 onPress={() => {
                   setSelectedRef(null);
-                  router.push({
-                    pathname: '/ship-explorer',
-                    params: {
-                      ...(selected.deckCode ? { deckCode: selected.deckCode } : {}),
-                      ...(selected.modelAreaId ? { areaId: selected.modelAreaId } : {}),
-                    },
-                  });
+                  router.push(
+                    shipExplorerLink({
+                      bookingId,
+                      deckCode: selected.deckCode,
+                      areaId: selected.modelAreaId,
+                    }),
+                  );
                 }}
               />
             )}
