@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useLocation } from 'react-router'
 import {
   Badge,
   Button,
@@ -39,6 +40,14 @@ export function PortOperationsWorkspacePage({
 }: {
   actorRole: 'STAFF_MANAGER' | 'ACTIVITY_SERVICE_MANAGER'
 }) {
+  const location = useLocation()
+  const requestedCruiseId = (() => {
+    const st = location.state as { selectedCruiseId?: unknown } | null
+    if (st && typeof st.selectedCruiseId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(st.selectedCruiseId)) {
+      return st.selectedCruiseId
+    }
+    return null
+  })()
   const [cruises, setCruises] = useState<readonly CruiseDetail[]>([])
   const [selectedCruiseId, setSelectedCruiseId] = useState('')
   const [timeline, setTimeline] = useState<OperationalTimelineView | null>(null)
@@ -94,7 +103,10 @@ export function PortOperationsWorkspacePage({
       .then(list => {
         if (!controller.signal.aborted) {
           setCruises(list)
-          const preferred = list.find(c => c.status === 'IN_PROGRESS') ?? list[0]
+          const matchedFromState = requestedCruiseId
+            ? list.find(c => c.id === requestedCruiseId) ?? null
+            : null
+          const preferred = matchedFromState ?? list.find(c => c.status === 'IN_PROGRESS') ?? list[0]
           setSelectedCruiseId(prev => (prev && list.some(c => c.id === prev) ? prev : preferred?.id ?? ''))
           setLoadingList(false)
         }
@@ -106,7 +118,7 @@ export function PortOperationsWorkspacePage({
         setLoadingList(false)
       })
     return () => controller.abort()
-  }, [])
+  }, [requestedCruiseId])
 
   useEffect(() => {
     if (!selectedCruiseId || !timelineKey) return

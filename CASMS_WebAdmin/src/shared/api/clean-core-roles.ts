@@ -33,25 +33,26 @@ export const WEBADMIN_CLEAN_CORE_ROLES = [
 export type WebAdminCleanCoreRole = (typeof WEBADMIN_CLEAN_CORE_ROLES)[number]
 
 export const CLEAN_CORE_ROLE_HOME: Readonly<Record<WebAdminCleanCoreRole, string>> = {
-  ADMIN: '/admin/users',
-  CRUISE_MANAGER: '/cm/cruises',
-  OPERATIONS_MANAGER: '/ops/fleet',
-  ACTIVITY_SERVICE_MANAGER: '/asm/suppliers',
-  SHIP_MANAGER: '/ship/fleet',
-  STAFF_MANAGER: '/staff',
-  FINANCE_OFFICER: '/finance/contracts',
-  SUPPLIER: '/supplier/offerings',
+  ADMIN: '/overview',
+  CRUISE_MANAGER: '/overview',
+  OPERATIONS_MANAGER: '/overview',
+  ACTIVITY_SERVICE_MANAGER: '/overview',
+  SHIP_MANAGER: '/overview',
+  STAFF_MANAGER: '/overview',
+  FINANCE_OFFICER: '/overview',
+  SUPPLIER: '/overview',
 }
 
 export const CLEAN_CORE_ROLE_ALLOWED_PATHS: Readonly<Record<WebAdminCleanCoreRole, readonly string[]>> = {
-  ADMIN: ['/admin', '/admin/users', '/admin/models'],
-  CRUISE_MANAGER: ['/cruise-manager', '/cm/cruises', '/cm/cruises/new', '/cm/templates', '/cm/route-legs', '/assignments/candidates'],
-  OPERATIONS_MANAGER: ['/ops', '/ops/fleet', '/ops/cabin-types', '/ops/ports', '/ops/route-legs', '/ops/cruises', '/assignments/candidates'],
-  ACTIVITY_SERVICE_MANAGER: ['/asm', '/asm/suppliers', '/asm/ship-activities', '/asm/placements', '/asm/ports', '/asm/cruises'],
-  SHIP_MANAGER: ['/ship', '/ship/fleet', '/ship/cabin-types'],
-  STAFF_MANAGER: ['/staff'],
-  FINANCE_OFFICER: ['/finance', '/finance/contracts'],
+  ADMIN: ['/overview', '/admin', '/admin/users', '/admin/models', '/admin/cabin-types'],
+  CRUISE_MANAGER: ['/overview', '/cruise-manager', '/cm/cruises', '/cm/cruises/new', '/cm/templates', '/cm/route-legs', '/assignments/candidates'],
+  OPERATIONS_MANAGER: ['/overview', '/ops', '/ops/fleet', '/ops/cabin-types', '/ops/ports', '/ops/route-legs', '/ops/cruises', '/assignments/candidates'],
+  ACTIVITY_SERVICE_MANAGER: ['/overview', '/asm', '/asm/suppliers', '/asm/ship-activities', '/asm/placements', '/asm/ports', '/asm/cruises'],
+  SHIP_MANAGER: ['/overview', '/ship', '/ship/fleet', '/ship/cabin-types'],
+  STAFF_MANAGER: ['/overview', '/staff'],
+  FINANCE_OFFICER: ['/overview', '/finance', '/finance/contracts'],
   SUPPLIER: [
+    '/overview',
     '/supplier',
     '/supplier/workspace',
     '/supplier/offerings',

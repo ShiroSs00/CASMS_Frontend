@@ -211,9 +211,9 @@ test('P02-B: Catalog snake_case decoding, exact VND, commission fraction, >3-mon
 })
 
 test('P02 Refinement: Supplier 5-route navigation paths & Shore Activity Location GET/PUT contract', async () => {
-  assert.equal(CLEAN_CORE_ROLE_HOME.SUPPLIER, '/supplier/offerings')
+  assert.equal(CLEAN_CORE_ROLE_HOME.SUPPLIER, '/overview')
   const supPaths = CLEAN_CORE_ROLE_ALLOWED_PATHS.SUPPLIER
-  for (const route of ['/supplier/offerings', '/supplier/products', '/supplier/menus', '/supplier/contracts', '/supplier/teams', '/supplier/workspace']) {
+  for (const route of ['/overview', '/supplier/offerings', '/supplier/products', '/supplier/menus', '/supplier/contracts', '/supplier/teams', '/supplier/workspace']) {
     assert.ok(supPaths.includes(route), `Missing SUPPLIER route ${route}`)
   }
 

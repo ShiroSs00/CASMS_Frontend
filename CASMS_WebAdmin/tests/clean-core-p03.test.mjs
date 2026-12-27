@@ -113,7 +113,7 @@ test('P03-01: V26/V28 Fleet delta (availability, model-binding, maintenance, cab
 })
 
 test('P03-02..07: Allowlist rejects /itinerary/commit typo, template pin, PUT itinerary, CF-09, If-Match, economics & lifecycle', async () => {
-  assert.equal(CLEAN_CORE_ROLE_HOME.CRUISE_MANAGER, '/cm/cruises')
+  assert.equal(CLEAN_CORE_ROLE_HOME.CRUISE_MANAGER, '/overview')
   assert.throws(() => validateCleanCoreRelativePath(`/cruises/${ID_1}/itinerary/commit`), /UNAPPROVED_CLEAN_CORE_PATH|chưa được đăng ký/i)
   assert.equal(validateCleanCoreRelativePath(`/cruises/${ID_1}/itinerary`), `/cruises/${ID_1}/itinerary`)
 

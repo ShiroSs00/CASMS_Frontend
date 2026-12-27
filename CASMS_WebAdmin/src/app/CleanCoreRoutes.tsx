@@ -1,6 +1,7 @@
-import { useCallback, useState } from 'react'
-import { CleanCoreShell, useCleanCoreAuth, type CleanCoreContextualNav } from '@/features/auth/clean-core'
-import { AdminUsersPage } from '@/features/admin-users'
+import { useCallback, useMemo, useState } from 'react'
+import { CleanCoreShell, useCleanCoreAuth, WEBADMIN_CLEAN_CORE_ROLES, type CleanCoreContextualNav } from '@/features/auth/clean-core'
+import { CleanCoreDashboardPage, type DashboardPorts } from '@/features/dashboard-clean-core'
+import { AdminUsersPage, listAdminUsers } from '@/features/admin-users'
 import { AssignmentCandidatePicker, AssignmentCandidatesPage } from '@/features/assignments'
 import { CleanCoreModelCanvas } from '@/features/ship-model-viewer/clean-core'
 import {
@@ -8,6 +9,7 @@ import {
   listAllAuthorizedDestinations,
   listAllAuthorizedPorts,
   listAllAuthorizedShips,
+  listShipMaintenanceBlocks,
   listShipsAvailability,
   OnboardPlacementsPage,
   PortsPage,
@@ -30,6 +32,11 @@ import {
   CreateCruisePage,
   CruisesListPage,
   CruiseStudioPage,
+  getCruiseDepartureReadiness,
+  getCruiseDetail,
+  getCruiseReadiness,
+  getOperationalTimeline,
+  listCruiseOfferings,
   PortOperationsWorkspacePage,
   RouteLegsPage,
   TemplatesPage,
@@ -47,6 +54,36 @@ const renderShipManagerCandidatePicker: CandidatePickerRenderer = ({ selectedId,
     onSelect={candidate => onSelect({ id: candidate.id, username: candidate.username })}
   />
 )
+
+const dashboardPorts: DashboardPorts = {
+  loadCruiseDetail: (cruiseId, signal) => getCruiseDetail({ cruiseId, signal }),
+  loadCruiseReadiness: (cruiseId, signal) => getCruiseReadiness({ cruiseId, signal }),
+  loadCruiseDepartureReadiness: (cruiseId, signal) => getCruiseDepartureReadiness({ cruiseId, signal }),
+  loadOperationalTimeline: (cruiseId, signal) => getOperationalTimeline({ cruiseId, signal }),
+  loadCruiseOfferings: (cruiseId, signal) => listCruiseOfferings({ cruiseId, signal }),
+  loadShipMaintenanceBlocks: (shipId, signal) => listShipMaintenanceBlocks({ shipId, signal }),
+  loadAdminUsers: ({ status, role, page, size, signal }) =>
+    listAdminUsers({ status, role, page, size, sort: 'username,asc', signal }),
+}
+
+export function CleanCoreOverviewRoute() {
+  const { status, session } = useCleanCoreAuth()
+  const sessionPort = useMemo(
+    () => (status === 'authenticated' && session
+      ? {
+          role: session.identity.role,
+          actorId: session.identity.id,
+          generation: session.generation,
+        }
+      : null),
+    [session, status],
+  )
+  return (
+    <CleanCoreShell allowedRoles={WEBADMIN_CLEAN_CORE_ROLES}>
+      <CleanCoreDashboardPage session={sessionPort} ports={dashboardPorts} />
+    </CleanCoreShell>
+  )
+}
 
 export function CleanCoreAdminUsersRoute() {
   const { session } = useCleanCoreAuth()

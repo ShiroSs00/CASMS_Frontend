@@ -57,9 +57,9 @@ export type PassengerHomeTripCard = {
   isParticipant: boolean
   isBooker: boolean
   myCabinCode: string | null
-  activeEntitlementCount: number
+  activeEntitlementCount: number | null
   qrEligible: boolean
-  managedCompanionCount: number
+  managedCompanionCount: number | null
 }
 
 export type PassengerHomeView = {
@@ -67,13 +67,13 @@ export type PassengerHomeView = {
   currentTrip: PassengerHomeTripCard | null
   currentTripConflict: boolean
   nearestUpcomingTrip: PassengerHomeTripCard | null
-  upcomingTripCount: number
-  completedTripCount: number
-  pendingClaimCount: number
-  managedCompanionCount: number
-  totalActiveEntitlementCount: number
-  qrEligibleTripCount: number
-  bookerOnlyBookingCount: number
+  upcomingTripCount: number | null
+  completedTripCount: number | null
+  pendingClaimCount: number | null
+  managedCompanionCount: number | null
+  totalActiveEntitlementCount: number | null
+  qrEligibleTripCount: number | null
+  bookerOnlyBookingCount: number | null
 }
 
 export type ManagedCompanionSummary = {
@@ -422,8 +422,43 @@ export function decodePassengerProfile(raw: unknown): PassengerProfileView {
   }
 }
 
+function optSafeInt(o: Record<string, unknown>, key: string): number | null {
+  const v = o[key]
+  if (v === null || v === undefined) return null
+  if (typeof v !== 'number' || !Number.isSafeInteger(v) || v < 0) {
+    throw new CleanCoreApiError({
+      message: 'Dữ liệu số đếm hành khách không hợp lệ.',
+      status: 502,
+      kind: 'malformed',
+      code: 'INVALID_PASSENGER_COUNT',
+    })
+  }
+  return v
+}
+
+function reqStrictBool(o: Record<string, unknown>, key: string, code: string): boolean {
+  const v = o[key]
+  if (typeof v !== 'boolean') {
+    throw new CleanCoreApiError({
+      message: 'Dữ liệu trạng thái hành khách không hợp lệ.',
+      status: 502,
+      kind: 'malformed',
+      code,
+    })
+  }
+  return v
+}
+
 function decodeHomeTripCard(raw: unknown): PassengerHomeTripCard | null {
-  if (!isRecord(raw) || typeof raw.bookingId !== 'string') return null
+  if (raw === null || raw === undefined) return null
+  if (!isRecord(raw) || typeof raw.bookingId !== 'string' || !STRICT_UUID.test(raw.bookingId)) {
+    throw new CleanCoreApiError({
+      message: 'Thẻ chuyến đi tổng quan không đúng định dạng.',
+      status: 502,
+      kind: 'malformed',
+      code: 'INVALID_PASSENGER_HOME_CARD',
+    })
+  }
   return {
     bookingId: raw.bookingId,
     bookingCode: str(raw, 'bookingCode'),
@@ -435,12 +470,12 @@ function decodeHomeTripCard(raw: unknown): PassengerHomeTripCard | null {
     returnAt: str(raw, 'returnAt'),
     shipName: str(raw, 'shipName'),
     modelVersionId: optStr(raw, 'modelVersionId'),
-    isParticipant: raw.isParticipant === true,
-    isBooker: raw.isBooker === true,
+    isParticipant: reqStrictBool(raw, 'isParticipant', 'INVALID_HOME_IS_PARTICIPANT'),
+    isBooker: reqStrictBool(raw, 'isBooker', 'INVALID_HOME_IS_BOOKER'),
     myCabinCode: optStr(raw, 'myCabinCode'),
-    activeEntitlementCount: num(raw, 'activeEntitlementCount', 0),
-    qrEligible: raw.qrEligible === true,
-    managedCompanionCount: num(raw, 'managedCompanionCount', 0),
+    activeEntitlementCount: optSafeInt(raw, 'activeEntitlementCount'),
+    qrEligible: reqStrictBool(raw, 'qrEligible', 'INVALID_HOME_QR_ELIGIBLE'),
+    managedCompanionCount: optSafeInt(raw, 'managedCompanionCount'),
   }
 }
 
@@ -489,15 +524,15 @@ export function getPassengerHome(params: { signal?: AbortSignal; fetchImpl?: typ
       return {
         profile: isRecord(raw.profile) ? decodePassengerProfile(raw.profile) : null,
         currentTrip: decodeHomeTripCard(raw.currentTrip),
-        currentTripConflict: raw.currentTripConflict === true,
+        currentTripConflict: reqStrictBool(raw, 'currentTripConflict', 'INVALID_HOME_TRIP_CONFLICT'),
         nearestUpcomingTrip: decodeHomeTripCard(raw.nearestUpcomingTrip),
-        upcomingTripCount: num(raw, 'upcomingTripCount', 0),
-        completedTripCount: num(raw, 'completedTripCount', 0),
-        pendingClaimCount: num(raw, 'pendingClaimCount', 0),
-        managedCompanionCount: num(raw, 'managedCompanionCount', 0),
-        totalActiveEntitlementCount: num(raw, 'totalActiveEntitlementCount', 0),
-        qrEligibleTripCount: num(raw, 'qrEligibleTripCount', 0),
-        bookerOnlyBookingCount: num(raw, 'bookerOnlyBookingCount', 0),
+        upcomingTripCount: optSafeInt(raw, 'upcomingTripCount'),
+        completedTripCount: optSafeInt(raw, 'completedTripCount'),
+        pendingClaimCount: optSafeInt(raw, 'pendingClaimCount'),
+        managedCompanionCount: optSafeInt(raw, 'managedCompanionCount'),
+        totalActiveEntitlementCount: optSafeInt(raw, 'totalActiveEntitlementCount'),
+        qrEligibleTripCount: optSafeInt(raw, 'qrEligibleTripCount'),
+        bookerOnlyBookingCount: optSafeInt(raw, 'bookerOnlyBookingCount'),
       }
     },
     fetchImpl: params.fetchImpl,
