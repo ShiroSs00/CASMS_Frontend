@@ -70,12 +70,13 @@ test('P01-A: Recognizes all 9 V25 HumanRoles, admits 8 in WebAdmin, rejects unkn
     err => err instanceof CleanCoreApiError && err.code === 'UNKNOWN_CLEAN_CORE_ROLE',
   )
 
-  assert.equal(CLEAN_CORE_ROLE_HOME.ADMIN, '/admin/users')
+  assert.equal(CLEAN_CORE_ROLE_HOME.ADMIN, '/overview')
+  assert.equal(safeCleanCoreStaffReturnTo('/overview', 'ADMIN'), '/overview')
   assert.equal(safeCleanCoreStaffReturnTo('/admin/users', 'ADMIN'), '/admin/users')
   assert.equal(safeCleanCoreStaffReturnTo('/assignments/candidates', 'OPERATIONS_MANAGER'), '/assignments/candidates')
   assert.equal(safeCleanCoreStaffReturnTo('/assignments/candidates', 'CRUISE_MANAGER'), '/assignments/candidates')
-  assert.equal(safeCleanCoreStaffReturnTo('/assignments/candidates', 'SHIP_MANAGER'), '/ship/fleet')
-  assert.equal(safeCleanCoreStaffReturnTo('/admin/users', 'OPERATIONS_MANAGER'), '/ops/fleet')
+  assert.equal(safeCleanCoreStaffReturnTo('/assignments/candidates', 'SHIP_MANAGER'), '/overview')
+  assert.equal(safeCleanCoreStaffReturnTo('/admin/users', 'OPERATIONS_MANAGER'), '/overview')
 })
 
 test('P01-A: Parses IamRuleViolationException blockers[] and canonical codes without raw HTML/SQL', () => {
@@ -403,7 +404,7 @@ test('P01-UX-00: getCleanCoreNavGroups covers all 8 roles with icons; breadcrumb
   const adminGroups = getCleanCoreNavGroups('ADMIN')
   assert.deepEqual(
     adminGroups[0].items.map(i => i.to),
-    ['/admin/users', '/admin/models', '/admin/cabin-types'],
+    ['/overview', '/admin/users', '/admin/models', '/admin/cabin-types'],
   )
   const adminCtCrumbs = buildCleanCoreBreadcrumbs({
     pathname: '/admin/cabin-types',
@@ -454,7 +455,7 @@ test('P01-UX-00: getCleanCoreNavGroups covers all 8 roles with icons; breadcrumb
     navGroups: cmGroups,
     isAllowed: false,
   })
-  assert.equal(deniedCrumbs[0].to, '/cm/cruises')
+  assert.equal(deniedCrumbs[0].to, '/overview')
   assert.equal(deniedCrumbs[1].label, 'Không có quyền truy cập')
 })
 

@@ -24,6 +24,7 @@ import {
   CleanCoreOpsFleetRoute,
   CleanCoreOpsPortsRoute,
   CleanCoreOpsRouteLegsRoute,
+  CleanCoreOverviewRoute,
   CleanCoreShipCabinTypesRoute,
   CleanCoreShipManagerFleetRoute,
   CleanCoreStaffOperationsRoute,
@@ -46,6 +47,7 @@ export function createCleanCoreAdminRouter() {
         { path: '/', Component: CleanCoreRootRedirect },
         { path: '/login', Component: CleanCoreLoginPage },
         { path: '/activate', Component: CleanCoreActivatePage },
+        { path: '/overview', Component: CleanCoreOverviewRoute },
         // ADMIN
         { path: '/admin', element: <Navigate to="/admin/users" replace /> },
         { path: '/admin/users', Component: CleanCoreAdminUsersRoute },

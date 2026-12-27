@@ -44,6 +44,7 @@ export function getCleanCoreNavGroups(role: WebAdminCleanCoreRole): readonly Cle
       return [{
         title: 'Quản trị',
         items: [
+          { to: '/overview', label: 'Tổng quan', icon: 'layoutGrid' },
           { to: '/admin/users', label: 'Quản lý tài khoản', icon: 'users' },
           { to: '/admin/models', label: 'Mô hình tàu', icon: 'ship' },
           { to: '/admin/cabin-types', label: 'Danh mục hạng phòng', icon: 'bedDouble' },
@@ -53,6 +54,7 @@ export function getCleanCoreNavGroups(role: WebAdminCleanCoreRole): readonly Cle
       return [{
         title: 'Vận hành',
         items: [
+          { to: '/overview', label: 'Tổng quan', icon: 'layoutGrid' },
           { to: '/ops/cruises', label: 'Phê duyệt & mở bán', icon: 'calendarCheck' },
           { to: '/ops/route-legs', label: 'Chặng di chuyển', icon: 'route' },
           { to: '/ops/fleet', label: 'Danh sách tàu', icon: 'anchor' },
@@ -65,6 +67,7 @@ export function getCleanCoreNavGroups(role: WebAdminCleanCoreRole): readonly Cle
       return [{
         title: 'Kế hoạch chuyến',
         items: [
+          { to: '/overview', label: 'Tổng quan', icon: 'layoutGrid' },
           { to: '/cm/cruises', label: 'Chuyến du thuyền', icon: 'calendarRange' },
           { to: '/cm/templates', label: 'Khung chuyến', icon: 'clipboardList' },
           { to: '/cm/route-legs', label: 'Tra cứu chặng', icon: 'route' },
@@ -75,6 +78,7 @@ export function getCleanCoreNavGroups(role: WebAdminCleanCoreRole): readonly Cle
       return [{
         title: 'Dịch vụ và đối tác',
         items: [
+          { to: '/overview', label: 'Tổng quan', icon: 'layoutGrid' },
           { to: '/asm/cruises', label: 'Chuyến phụ trách', icon: 'calendarCheck' },
           { to: '/asm/suppliers', label: 'Đối tác cung ứng', icon: 'building2' },
           { to: '/asm/ship-activities', label: 'Hoạt động trên tàu', icon: 'conciergeBell' },
@@ -86,6 +90,7 @@ export function getCleanCoreNavGroups(role: WebAdminCleanCoreRole): readonly Cle
       return [{
         title: 'Quản lý tàu',
         items: [
+          { to: '/overview', label: 'Tổng quan', icon: 'layoutGrid' },
           { to: '/ship/fleet', label: 'Tàu của tôi', icon: 'ship' },
           { to: '/ship/cabin-types', label: 'Danh mục hạng phòng', icon: 'bedDouble' },
         ],
@@ -93,17 +98,24 @@ export function getCleanCoreNavGroups(role: WebAdminCleanCoreRole): readonly Cle
     case 'STAFF_MANAGER':
       return [{
         title: 'Nhân sự chuyến',
-        items: [{ to: '/staff', label: 'Vận hành chuyến', icon: 'usersRound' }],
+        items: [
+          { to: '/overview', label: 'Tổng quan', icon: 'layoutGrid' },
+          { to: '/staff', label: 'Vận hành chuyến', icon: 'usersRound' },
+        ],
       }]
     case 'FINANCE_OFFICER':
       return [{
         title: 'Tài chính',
-        items: [{ to: '/finance/contracts', label: 'Hợp đồng và đơn giá', icon: 'wallet' }],
+        items: [
+          { to: '/overview', label: 'Tổng quan', icon: 'layoutGrid' },
+          { to: '/finance/contracts', label: 'Hợp đồng và đơn giá', icon: 'wallet' },
+        ],
       }]
     case 'SUPPLIER':
       return [{
         title: 'Không gian cung ứng',
         items: [
+          { to: '/overview', label: 'Tổng quan', icon: 'layoutGrid' },
           { to: '/supplier/offerings', label: 'Dịch vụ và hoạt động', icon: 'conciergeBell' },
           { to: '/supplier/products', label: 'Sản phẩm / món', icon: 'package' },
           { to: '/supplier/menus', label: 'Thực đơn', icon: 'bookOpen' },

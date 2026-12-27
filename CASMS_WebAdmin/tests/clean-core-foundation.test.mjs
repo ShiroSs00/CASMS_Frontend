@@ -197,13 +197,16 @@ test('F01-09, F01-10, F01-11: Session generation race & stale 401 never logs out
 })
 
 test('F01-13: safeCleanCoreStaffReturnTo rejects external, traversal, encoded & sensitive query URLs', () => {
+  assert.equal(safeCleanCoreStaffReturnTo('/overview', 'OPERATIONS_MANAGER'), '/overview')
   assert.equal(safeCleanCoreStaffReturnTo('/ops', 'OPERATIONS_MANAGER'), '/ops')
-  assert.equal(safeCleanCoreStaffReturnTo('/admin', 'OPERATIONS_MANAGER'), '/ops/fleet')
-  assert.equal(safeCleanCoreStaffReturnTo('https://evil.example/ops', 'OPERATIONS_MANAGER'), '/ops/fleet')
-  assert.equal(safeCleanCoreStaffReturnTo('//evil.example/ops', 'OPERATIONS_MANAGER'), '/ops/fleet')
-  assert.equal(safeCleanCoreStaffReturnTo('/ops?token=abc', 'OPERATIONS_MANAGER'), '/ops/fleet')
-  assert.equal(safeCleanCoreStaffReturnTo('/ops%2f..%2fadmin', 'OPERATIONS_MANAGER'), '/ops/fleet')
-  assert.equal(safeCleanCoreStaffReturnTo('/login', 'ADMIN'), '/admin/users')
+  assert.equal(safeCleanCoreStaffReturnTo('/ops/cruises', 'OPERATIONS_MANAGER'), '/ops/cruises')
+  assert.equal(safeCleanCoreStaffReturnTo('/admin', 'OPERATIONS_MANAGER'), '/overview')
+  assert.equal(safeCleanCoreStaffReturnTo('https://evil.example/ops', 'OPERATIONS_MANAGER'), '/overview')
+  assert.equal(safeCleanCoreStaffReturnTo('//evil.example/ops', 'OPERATIONS_MANAGER'), '/overview')
+  assert.equal(safeCleanCoreStaffReturnTo('/ops?token=abc', 'OPERATIONS_MANAGER'), '/overview')
+  assert.equal(safeCleanCoreStaffReturnTo('/ops?returnTo=/overview', 'OPERATIONS_MANAGER'), '/overview')
+  assert.equal(safeCleanCoreStaffReturnTo('/ops%2f..%2fadmin', 'OPERATIONS_MANAGER'), '/overview')
+  assert.equal(safeCleanCoreStaffReturnTo('/login', 'ADMIN'), '/overview')
 })
 
 test('F01-14, F01-15, F01-17, F01-18: Error normalization, path security, idempotency & revision helpers', async () => {

@@ -1,0 +1,494 @@
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { useNavigate } from 'react-router'
+import { Badge, Button, DataTable, Empty, Icon, Loading, Modal, Notice } from '@/shared/ui'
+import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
+import {
+  getCruiseManagerDashboard,
+  type CruiseManagerDashboardView,
+  type CruiseManagerItem,
+} from './dashboard-api'
+import {
+  cruiseStatusTone,
+  formatCruiseStatusLabel,
+  formatPercent,
+  formatSaleControlLabel,
+  formatVnDateTime,
+  formatVnShortDateTime,
+  formatVnd,
+} from './dashboard-format'
+import { buildCruiseOccupancyMetrics, prioritizeCruiseManagerItems } from './dashboard-logic'
+import {
+  ActionRow,
+  DashboardFreshnessBar,
+  FactList,
+  KpiTileStrip,
+  type KpiTileEntry,
+} from './DashboardPrimitives'
+import { HorizontalBarChart, ReadinessStepsChart } from './DashboardCharts'
+import styles from './Dashboard.module.css'
+
+type CmSnap = {
+  reqKey: string
+  data: CruiseManagerDashboardView | null
+  error: string | null
+  staleNotice: string | null
+}
+
+export function CruiseManagerOverviewView({ actorId }: { actorId: string }) {
+  const navigate = useNavigate()
+  const [reloadTick, setReloadTick] = useState(0)
+  const [snap, setSnap] = useState<CmSnap | null>(null)
+  const [selectedCruise, setSelectedCruise] = useState<CruiseManagerItem | null>(null)
+  const [tableSearch, setTableSearch] = useState('')
+  const [tableStatus, setTableStatus] = useState('')
+  const [onlyMissing, setOnlyMissing] = useState(false)
+  const reqSeqRef = useRef(0)
+
+  const reqKey = `${actorId}|${reloadTick}`
+  const loading = snap?.reqKey !== reqKey
+  const data = snap?.data ?? null
+  const error = snap?.reqKey === reqKey ? snap.error : null
+  const staleNotice = snap?.reqKey === reqKey ? snap.staleNotice : null
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const seq = ++reqSeqRef.current
+
+    getCruiseManagerDashboard({ signal: controller.signal })
+      .then(res => {
+        if (controller.signal.aborted || seq !== reqSeqRef.current) return
+        setSnap({ reqKey, data: res, error: null, staleNotice: null })
+      })
+      .catch(err => {
+        if (controller.signal.aborted || seq !== reqSeqRef.current) return
+        if (err instanceof CleanCoreApiError && err.kind === 'abort') return
+        const msg = err instanceof CleanCoreApiError ? err.message : 'Không thể tải tổng quan kế hoạch chuyến.'
+        setSnap(prev => ({
+          reqKey,
+          data: prev?.data ?? null,
+          error: msg,
+          staleNotice: prev?.data ? `Tải lại thất bại (${msg}). Đang hiển thị số liệu đã tải trước đó.` : null,
+        }))
+      })
+
+    return () => controller.abort()
+  }, [reqKey])
+
+  const cruises = useMemo(() => data?.cruises ?? [], [data])
+  const buckets = useMemo(() => prioritizeCruiseManagerItems(cruises), [cruises])
+  const draftTasks = useMemo(
+    () => [...buckets.returnedDrafts, ...buckets.incompleteDrafts],
+    [buckets.incompleteDrafts, buckets.returnedDrafts],
+  )
+  const trackingList = useMemo(
+    () => [...buckets.submitted, ...buckets.activeAndPast],
+    [buckets.activeAndPast, buckets.submitted],
+  )
+  const preDepartureList = useMemo(
+    () => cruises.filter(c => c.status === 'DRAFT' || c.status === 'PENDING_APPROVAL' || c.status === 'APPROVED'),
+    [cruises],
+  )
+  const filteredPreDepartureList = useMemo(() => {
+    const kw = tableSearch.trim().toLowerCase()
+    return preDepartureList.filter(c => {
+      if (tableStatus === 'RETURNED' && !(c.status === 'DRAFT' && c.latestReviewDecision === 'RETURNED')) return false
+      if (tableStatus && tableStatus !== 'RETURNED' && c.status !== tableStatus) return false
+      if (onlyMissing && !c.missingItinerary && !c.missingPricing && !c.missingTeams && c.blockerCount === 0) return false
+      if (kw && !c.code.toLowerCase().includes(kw) && !c.title.toLowerCase().includes(kw) && !c.shipCode.toLowerCase().includes(kw)) return false
+      return true
+    })
+  }, [onlyMissing, preDepartureList, tableSearch, tableStatus])
+
+  const kpiEntries: readonly KpiTileEntry[] = useMemo(() => {
+    if (!data) return []
+    return [
+      {
+        id: 'returned',
+        icon: 'triangleAlert',
+        label: 'Hồ sơ bị trả lại',
+        value: String(data.returnedCount),
+        caption: data.returnedCount > 0 ? 'Ưu tiên chỉnh sửa theo lý do trả lại' : 'Không có hồ sơ bị trả lại',
+        tone: data.returnedCount > 0 ? 'warning' : 'success',
+      },
+      {
+        id: 'drafts',
+        icon: 'clipboardList',
+        label: 'Bản nháp đang soạn',
+        value: String(data.draftCount),
+        caption: 'Bổ sung hải trình, giá phòng và đội trước khi gửi',
+        tone: data.draftCount > 0 ? 'info' : 'neutral',
+      },
+      {
+        id: 'pending',
+        icon: 'clock',
+        label: 'Đã gửi chờ duyệt',
+        value: String(data.pendingApprovalCount),
+        caption: `${data.approvedCount} đã duyệt · ${data.openSaleCount} đã bật bán`,
+        tone: 'info',
+      },
+      {
+        id: 'upcoming',
+        icon: 'calendarRange',
+        label: 'Sắp khởi hành / Đang chạy',
+        value: `${data.upcomingDepartureCount} / ${data.inProgressCount}`,
+        caption: `${data.completedCount} chuyến đã hoàn thành`,
+        tone: 'neutral',
+      },
+    ]
+  }, [data])
+
+  function missingSummary(item: CruiseManagerItem): string {
+    const missing: string[] = []
+    if (item.missingItinerary) missing.push('hải trình')
+    if (item.missingPricing) missing.push('giá phòng')
+    if (item.missingTeams) missing.push('đội nhân sự')
+    if (missing.length === 0) return 'Chưa ghi nhận cờ thiếu hạng mục bắt buộc trong tổng quan.'
+    return `Còn thiếu: ${missing.join(', ')}.`
+  }
+
+  return (
+    <div className={styles.dashboardRoot}>
+      <div className={styles.pageTop}>
+        <div className={styles.pageTitleBlock}>
+          <h1 className={styles.pageTitle}>Kế hoạch chuyến của tôi</h1>
+          <p className={styles.pageSubtitle}>
+            {data ? `${data.cruises.length} chuyến thuộc phạm vi phụ trách` : 'Theo dõi hồ sơ chuẩn bị chuyến được phân công'}
+          </p>
+        </div>
+
+        <div className={styles.headerControls}>
+          <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/cm/templates')}>
+            Khung chuyến
+          </Button>
+          <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/cm/route-legs')}>
+            Tra cứu chặng
+          </Button>
+          <Button type="button" tone="primary" autoWidth onClick={() => navigate('/cm/cruises/new')}>
+            <Icon name="plus" size={16} />
+            <span>Tạo chuyến mới</span>
+          </Button>
+        </div>
+      </div>
+
+      <DashboardFreshnessBar
+        meta={data?.meta ?? null}
+        staleNotice={staleNotice}
+        loading={loading}
+        onReload={() => setReloadTick(t => t + 1)}
+      />
+
+      {error && !data && (
+        <Notice tone="error" title="Chưa thể tải tổng quan kế hoạch chuyến">
+          <p style={{ margin: '0 0 10px' }}>{error}</p>
+          <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setReloadTick(t => t + 1)}>
+            Thử lại
+          </Button>
+        </Notice>
+      )}
+
+      {loading && !data ? (
+        <Loading label="Đang tải hồ sơ chuẩn bị chuyến…" />
+      ) : data && (
+        <>
+          <KpiTileStrip entries={kpiEntries} layout="row4" ariaLabel="Chỉ số chuẩn bị chuyến" />
+
+          <div className={styles.pairGrid}>
+            <section className={styles.card} aria-label="Biểu đồ trạng thái chuẩn bị hồ sơ trước chuyến">
+              <div className={styles.cardBody}>
+                <ReadinessStepsChart
+                  items={preDepartureList.map(item => ({
+                    cruiseId: item.cruiseId,
+                    code: item.code,
+                    title: item.title,
+                    shipCode: item.shipCode,
+                    missingItinerary: item.missingItinerary,
+                    missingPricing: item.missingPricing,
+                    missingTeams: item.missingTeams,
+                    blockerCount: item.blockerCount,
+                    isReturned: item.status === 'DRAFT' && item.latestReviewDecision === 'RETURNED',
+                  }))}
+                  onSelectCruiseId={id => {
+                    const found = cruises.find(c => c.cruiseId === id)
+                    if (found) setSelectedCruise(found)
+                  }}
+                />
+              </div>
+            </section>
+
+            <section className={styles.card} aria-label="Biểu đồ tỷ lệ lấp đầy khách theo chuyến">
+              <div className={styles.cardBody}>
+                {(() => {
+                  const occList = buildCruiseOccupancyMetrics(cruises)
+                  const topOcc = [...occList]
+                    .filter(m => m.occupancyPercent !== null)
+                    .sort((a, b) => (b.occupancyPercent ?? 0) - (a.occupancyPercent ?? 0))[0]
+                  return (
+                    <HorizontalBarChart
+                      title="Tỷ lệ lấp đầy khách theo chuyến"
+                      subtitle="Thanh đầy 100% tương ứng giới hạn hành khách tối đa của từng chuyến"
+                      unit="Đơn vị: hành khách"
+                      ariaLabel="Biểu đồ thanh ngang tỷ lệ lấp đầy hành khách theo chuyến"
+                      scaleLabels={['0%', '50%', '100% sức chứa']}
+                      summaryInsight={
+                        topOcc && topOcc.occupancyPercent !== null
+                          ? `Lấp đầy cao nhất: ${topOcc.code} đạt ${formatPercent(topOcc.occupancyPercent)} (${topOcc.confirmedPassengers}/${topOcc.maxPassengers} khách) · Bấm từng chuyến để xem chi tiết.`
+                          : 'Chưa có chuyến nào ghi nhận khách xác nhận trong phạm vi phụ trách.'
+                      }
+                      items={occList.map(m => ({
+                        id: m.cruiseId,
+                        label: m.code,
+                        sublabel: `${m.title} · Tàu ${m.shipCode}`,
+                        badgeText: formatCruiseStatusLabel(m.status),
+                        value: m.confirmedPassengers,
+                        maxValue: Math.max(m.maxPassengers, 1),
+                        formattedValue: m.occupancyPercent !== null
+                          ? `${m.confirmedPassengers}/${m.maxPassengers} khách (${formatPercent(m.occupancyPercent)})`
+                          : `${m.confirmedPassengers} / —`,
+                        tone: m.occupancyPercent !== null && m.occupancyPercent >= 80
+                          ? 'success'
+                          : m.confirmedPassengers > 0
+                            ? 'teal'
+                            : 'muted',
+                        detail: `${formatCruiseStatusLabel(m.status)} · còn trống ${Math.max(0, m.maxPassengers - m.confirmedPassengers)} chỗ`,
+                      }))}
+                      onSelectItem={item => {
+                        const found = cruises.find(c => c.cruiseId === item.id)
+                        if (found) setSelectedCruise(found)
+                      }}
+                    />
+                  )
+                })()}
+              </div>
+            </section>
+          </div>
+
+          <div className={styles.pairGrid}>
+            <section className={styles.card} aria-label="Hồ sơ cần hoàn thiện">
+              <div className={styles.cardHeader}>
+                <div className={styles.cardTitleGroup}>
+                  <h2 className={styles.cardTitle}>Cần hoàn thiện trước khi gửi</h2>
+                  <p className={styles.cardSubtitle}>Ưu tiên hồ sơ bị trả lại, tiếp theo là bản nháp thiếu hạng mục</p>
+                </div>
+                {buckets.returnedDrafts.length > 0 && (
+                  <Badge label={`${buckets.returnedDrafts.length} hồ sơ trả lại`} tone="warning" />
+                )}
+              </div>
+
+              {draftTasks.length === 0 ? (
+                <div className={styles.cardBody}>
+                  <Empty title="Không có bản nháp cần bổ sung">
+                    Bạn có thể tạo chuyến mới hoặc theo dõi các hồ sơ đã gửi duyệt bên cạnh.
+                  </Empty>
+                </div>
+              ) : (
+                <div className={styles.rowList}>
+                  {draftTasks.map(item => {
+                    const isReturned = item.latestReviewDecision === 'RETURNED'
+                    return (
+                      <ActionRow
+                        key={item.cruiseId}
+                        eyebrow={`${item.code} · Tàu ${item.shipCode} · Đi ${formatVnShortDateTime(item.departureAt)}`}
+                        eyebrowTone={isReturned ? 'warning' : 'info'}
+                        title={isReturned ? `Chỉnh sửa hồ sơ bị trả lại · ${item.title}` : `Hoàn thiện bản nháp · ${item.title}`}
+                        subtitle={
+                          isReturned && item.latestReviewReason
+                            ? `Lý do trả lại: ${item.latestReviewReason}`
+                            : missingSummary(item)
+                        }
+                        badgeLabel={isReturned ? 'Bị trả lại' : item.blockerCount > 0 ? `${item.blockerCount} mục thiếu` : 'Bản nháp'}
+                        badgeTone={isReturned ? 'warning' : item.blockerCount > 0 ? 'info' : 'neutral'}
+                        highlight={isReturned}
+                        onClick={() => setSelectedCruise(item)}
+                      />
+                    )
+                  })}
+                </div>
+              )}
+            </section>
+
+            <section className={styles.card} aria-label="Theo dõi hồ sơ sau khi gửi">
+              <div className={styles.cardHeader}>
+                <div className={styles.cardTitleGroup}>
+                  <h2 className={styles.cardTitle}>Theo dõi sau khi gửi</h2>
+                  <p className={styles.cardSubtitle}>Hồ sơ chờ phê duyệt, đã duyệt và đang vận hành</p>
+                </div>
+              </div>
+
+              {trackingList.length === 0 ? (
+                <div className={styles.cardBody}>
+                  <Empty title="Chưa có hồ sơ đã gửi duyệt">
+                    Các chuyến sau khi gửi duyệt sẽ xuất hiện tại đây.
+                  </Empty>
+                </div>
+              ) : (
+                <div className={styles.rowList}>
+                  {trackingList.slice(0, 8).map(item => (
+                    <ActionRow
+                      key={item.cruiseId}
+                      eyebrow={`${item.code} · Tàu ${item.shipCode}`}
+                      title={item.title}
+                      subtitle={`Đi ${formatVnShortDateTime(item.departureAt)} · ${item.confirmedPassengers} / ${item.maxPassengers} khách xác nhận · ${formatSaleControlLabel(item.saleControl)}`}
+                      badgeLabel={formatCruiseStatusLabel(item.status)}
+                      badgeTone={cruiseStatusTone(item.status)}
+                      onClick={() => setSelectedCruise(item)}
+                    />
+                  ))}
+                </div>
+              )}
+            </section>
+          </div>
+
+          <section className={styles.card} aria-label="Bảng hồ sơ trước chuyến">
+            <div className={styles.cardHeader}>
+              <div className={styles.cardTitleGroup}>
+                <h2 className={styles.cardTitle}>Hồ sơ trước chuyến theo phân công</h2>
+                <p className={styles.cardSubtitle}>Cờ thiếu chỉ cho biết còn hạng mục cần bổ sung; mở hồ sơ chuyến để xem chi tiết từng phần</p>
+              </div>
+              <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/cm/cruises')}>
+                Tất cả chuyến của tôi
+              </Button>
+            </div>
+
+            {preDepartureList.length > 0 && (
+              <div className={styles.filterInlineBar}>
+                <div className={styles.filterField} style={{ maxWidth: 280 }}>
+                  <label htmlFor="cm-table-q" className={styles.filterLabel}>Tìm mã chuyến hoặc hải trình</label>
+                  <input
+                    id="cm-table-q"
+                    type="search"
+                    className={styles.filterControlCompact}
+                    placeholder="Mã chuyến, tên hải trình, mã tàu…"
+                    value={tableSearch}
+                    onChange={e => setTableSearch(e.target.value)}
+                  />
+                </div>
+                <div className={styles.filterFieldCompact} style={{ maxWidth: 210 }}>
+                  <label htmlFor="cm-table-status" className={styles.filterLabel}>Trạng thái hồ sơ</label>
+                  <select
+                    id="cm-table-status"
+                    className={styles.filterControlCompact}
+                    value={tableStatus}
+                    onChange={e => setTableStatus(e.target.value)}
+                  >
+                    <option value="">Tất cả trước chuyến</option>
+                    <option value="RETURNED">Bị trả lại</option>
+                    <option value="DRAFT">Bản nháp</option>
+                    <option value="PENDING_APPROVAL">Chờ phê duyệt</option>
+                    <option value="APPROVED">Đã phê duyệt</option>
+                  </select>
+                </div>
+                <button
+                  type="button"
+                  className={`${styles.presetBtn} ${onlyMissing ? styles.presetBtnActive : ''}`.trim()}
+                  aria-pressed={onlyMissing}
+                  onClick={() => setOnlyMissing(v => !v)}
+                >
+                  Chỉ hồ sơ thiếu hạng mục
+                </button>
+                {(tableSearch || tableStatus || onlyMissing) && (
+                  <Button
+                    type="button"
+                    tone="secondary"
+                    size="compact"
+                    autoWidth
+                    onClick={() => {
+                      setTableSearch('')
+                      setTableStatus('')
+                      setOnlyMissing(false)
+                    }}
+                  >
+                    Xóa lọc
+                  </Button>
+                )}
+              </div>
+            )}
+
+            {filteredPreDepartureList.length === 0 ? (
+              <div className={styles.cardBody}>
+                <Empty title={preDepartureList.length === 0 ? 'Không có hồ sơ trước chuyến' : 'Không tìm thấy hồ sơ khớp bộ lọc'}>
+                  {preDepartureList.length === 0
+                    ? 'Tạo chuyến mới từ khung chuyến để bắt đầu lập kế hoạch.'
+                    : 'Thử xóa bộ lọc để xem toàn bộ hồ sơ trước chuyến được phân công.'}
+                </Empty>
+              </div>
+            ) : (
+              <DataTable
+                label="Danh sách hồ sơ trước chuyến"
+                numericColumns={[5]}
+                headers={['Chuyến & tàu', 'Khởi hành', 'Hải trình', 'Giá phòng', 'Đội nhân sự', 'Dự toán chi phí', 'Hạn đóng bán']}
+              >
+                {filteredPreDepartureList.map(item => (
+                  <tr key={item.cruiseId}>
+                    <td>
+                      <div className={styles.tableCellStack}>
+                        <button type="button" className={styles.inlineLinkBtn} onClick={() => navigate(`/cm/cruises/${item.cruiseId}`)}>
+                          <span>{item.code}</span>
+                          <Icon name="chevronRight" size={14} />
+                        </button>
+                        <span className={styles.tableCellSub}>{item.title} · Tàu {item.shipCode}</span>
+                      </div>
+                    </td>
+                    <td>{formatVnShortDateTime(item.departureAt)}</td>
+                    <td>
+                      <Badge label={item.missingItinerary ? 'Còn thiếu' : 'Đã có'} tone={item.missingItinerary ? 'warning' : 'success'} />
+                    </td>
+                    <td>
+                      <Badge label={item.missingPricing ? 'Còn thiếu' : 'Đã có'} tone={item.missingPricing ? 'warning' : 'success'} />
+                    </td>
+                    <td>
+                      <Badge label={item.missingTeams ? 'Còn thiếu' : 'Đã có'} tone={item.missingTeams ? 'warning' : 'success'} />
+                    </td>
+                    <td className={styles.numericCell}>{formatVnd(item.estimatedCostVnd)}</td>
+                    <td>{item.saleCloseAt ? formatVnShortDateTime(item.saleCloseAt) : 'Chưa đặt hạn'}</td>
+                  </tr>
+                ))}
+              </DataTable>
+            )}
+          </section>
+        </>
+      )}
+
+      {selectedCruise && (
+        <Modal
+          variant="drawer"
+          protectChanges={false}
+          title={`${selectedCruise.code} · ${selectedCruise.title}`}
+          description={`Tàu ${selectedCruise.shipCode} · ${formatCruiseStatusLabel(selectedCruise.status)}`}
+          onClose={() => setSelectedCruise(null)}
+          footer={
+            <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 10, width: '100%' }}>
+              <Button type="button" tone="secondary" autoWidth onClick={() => setSelectedCruise(null)}>
+                Đóng
+              </Button>
+              <Button type="button" tone="primary" autoWidth onClick={() => navigate(`/cm/cruises/${selectedCruise.cruiseId}`)}>
+                Mở hồ sơ chuyến
+              </Button>
+            </div>
+          }
+        >
+          <div className={styles.drawerBody}>
+            {selectedCruise.status === 'DRAFT' && selectedCruise.latestReviewDecision === 'RETURNED' && (
+              <Notice tone="warning" title="Hồ sơ bị trả lại">
+                {selectedCruise.latestReviewReason ?? 'Quản lý vận hành đã trả lại hồ sơ để chỉnh sửa; mở chi tiết chuyến để xem nhật ký duyệt.'}
+              </Notice>
+            )}
+            <FactList
+              items={[
+                { term: 'Khởi hành (giờ VN)', value: formatVnDateTime(selectedCruise.departureAt) },
+                { term: 'Trở về (giờ VN)', value: formatVnDateTime(selectedCruise.returnAt) },
+                { term: 'Lịch mở bán dự kiến', value: selectedCruise.saleOpenAt ? formatVnDateTime(selectedCruise.saleOpenAt) : 'Chưa thiết lập' },
+                { term: 'Hạn đóng bán dự kiến', value: selectedCruise.saleCloseAt ? formatVnDateTime(selectedCruise.saleCloseAt) : 'Chưa thiết lập' },
+                { term: 'Điều khiển bán', value: formatSaleControlLabel(selectedCruise.saleControl) },
+                { term: 'Khách đã xác nhận / giới hạn', value: `${selectedCruise.confirmedPassengers} / ${selectedCruise.maxPassengers}` },
+                { term: 'Chi phí dự toán', value: formatVnd(selectedCruise.estimatedCostVnd) },
+                { term: 'Doanh thu phòng dự kiến', value: formatVnd(selectedCruise.estimatedRoomRevenueVnd) },
+                { term: 'Doanh thu phòng đã xác nhận', value: formatVnd(selectedCruise.confirmedRoomRevenueVnd) },
+                { term: 'Hoa hồng đã xác nhận', value: formatVnd(selectedCruise.confirmedCommissionVnd) },
+              ]}
+            />
+          </div>
+        </Modal>
+      )}
+    </div>
+  )
+}
