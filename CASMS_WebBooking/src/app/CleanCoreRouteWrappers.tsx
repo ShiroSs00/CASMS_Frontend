@@ -55,7 +55,7 @@ export function CleanCoreBookingDetailRoute() {
 
 export function CleanCoreMyTripsRoute() {
   const { status, session } = useCleanCoreCustomerAuth()
-  return <CleanCoreMyTripsPage isAuthenticated={status === 'authenticated' && session !== null} />
+  return <CleanCoreMyTripsPage key={session?.identity.id} isAuthenticated={status === 'authenticated' && session !== null} />
 }
 
 class ShipMap3DErrorBoundary extends Component<

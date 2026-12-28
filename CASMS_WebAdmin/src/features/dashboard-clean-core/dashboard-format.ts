@@ -407,8 +407,21 @@ export function formatFinanceDateBasisLabel(basis: string): string {
       return 'Theo ngày xác minh giao dịch'
     case 'RECONCILIATION_CREATED_AT':
       return 'Theo ngày tạo hồ sơ đối soát'
+    case 'ALL_TIME':
+      return 'Toàn thời gian'
     default:
       return 'Theo kỳ truy vấn'
+  }
+}
+
+export function formatSupplierDateBasisLabel(basis: string | null | undefined): string {
+  switch (basis) {
+    case 'USAGE_OCCURRED':
+      return 'Theo ngày phát sinh sử dụng dịch vụ'
+    case 'PLANNED_DEPARTURE':
+      return 'Theo ngày khởi hành dự kiến của chuyến'
+    default:
+      return 'Theo ngày khởi hành dự kiến của chuyến'
   }
 }
 

@@ -532,8 +532,8 @@ test('FE-08 / R1.1-02 / T12: TimingIncidentCreateRequest uses exact BE fields (d
     cruiseId: CRUISE_ID,
     input: { baseRevision: 5, stopId: STOP_1, mode: 'DELTA', delayDeltaMinutes: 30 },
     fetchImpl: async () => jsonResponse({
-      cruiseId: CRUISE_ID, baseRevision: 5, stops: [],
-      affectedActivities: [{ offeringName: 'Kayak', impactReason: 'Cập cảng trễ 30 phút' }], warnings: [],
+      cruiseId: CRUISE_ID, targetStopId: STOP_1, feasible: true, projectedStops: [{ stopId: STOP_1 }],
+      projectedActivityImpacts: [{ offeringName: 'Kayak', impactReason: 'Cập cảng trễ 30 phút' }], downstreamConflicts: [],
     }),
   })
   assert.equal(preview.affectedActivities.length, 1)

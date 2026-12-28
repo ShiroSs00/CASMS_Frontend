@@ -55,6 +55,14 @@ export type FleetManifestSummary = {
   cabins: readonly FleetModelCabinManifest[]
 }
 
+export type FleetStandardEligibility = 'STANDARD_APPROVED' | 'STANDARD_DRAFT' | 'LEGACY_RESTRICTED'
+
+export const FLEET_STANDARD_ELIGIBILITY_LABELS: Readonly<Record<FleetStandardEligibility, string>> = {
+  STANDARD_APPROVED: 'Mẫu chuẩn đã duyệt',
+  STANDARD_DRAFT: 'Bản nháp mẫu chuẩn',
+  LEGACY_RESTRICTED: 'Phiên bản cũ hạn chế',
+}
+
 export type FleetModelVersion = {
   id: string
   modelId: string
@@ -62,6 +70,7 @@ export type FleetModelVersion = {
   manifestSha256: string
   manifest: FleetManifestSummary
   binaryAssetAvailable: boolean
+  standardEligibility: FleetStandardEligibility | null
 }
 
 export type FleetModel = {
@@ -494,8 +503,14 @@ export function decodeManifestSummary(raw: unknown): FleetManifestSummary {
   }
 }
 
+const VALID_STANDARD_ELIGIBILITIES = new Set<string>(['STANDARD_APPROVED', 'STANDARD_DRAFT', 'LEGACY_RESTRICTED'])
+
 export function decodeModelVersion(raw: unknown): FleetModelVersion {
   if (!isRecord(raw)) malformed('INVALID_MODEL_VERSION', 'Dữ liệu phiên bản mô hình không hợp lệ.')
+  const rawElig = optStr(raw, 'standardEligibility')
+  const standardEligibility = rawElig && VALID_STANDARD_ELIGIBILITIES.has(rawElig)
+    ? (rawElig as FleetStandardEligibility)
+    : null
   return {
     id: reqUuid(raw, 'id', 'INVALID_MODEL_VERSION_ID'),
     modelId: reqUuid(raw, 'modelId', 'INVALID_MODEL_ID'),
@@ -503,6 +518,7 @@ export function decodeModelVersion(raw: unknown): FleetModelVersion {
     manifestSha256: optStr(raw, 'manifestSha256') ?? '',
     manifest: decodeManifestSummary(raw.manifest),
     binaryAssetAvailable: Boolean(raw.binaryAssetAvailable),
+    standardEligibility,
   }
 }
 
@@ -1541,6 +1557,7 @@ export function createShipMaintenanceBlock(params: {
 export function cancelShipMaintenanceBlock(params: {
   shipId: string
   blockId: string
+  revision?: number
   signal?: AbortSignal
   fetchImpl?: typeof fetch
 }) {
@@ -1548,6 +1565,7 @@ export function cancelShipMaintenanceBlock(params: {
     method: 'POST',
     path: `/ships/${params.shipId}/maintenance-blocks/${params.blockId}/cancel`,
     auth: 'required',
+    ...(params.revision !== undefined ? { body: { revision: params.revision } } : {}),
     signal: params.signal,
     decode: raw => decodeMaintenanceBlock(raw),
     fetchImpl: params.fetchImpl,

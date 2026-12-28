@@ -34,7 +34,8 @@ import {
   patchOfferingWindow,
   previewOfferingWindow,
   refreshWeatherReferences,
-  replaceCruiseTeams,
+  pendingCruiseTeams,
+  type TeamSelection,
   resolveAuthoritativeCruiseRevision,
   revokeShoreConfirmation,
   type CoverageMode,
@@ -132,6 +133,7 @@ export function StudioResourcesTab({
   renderAsmPicker,
   renderOpsManagerPicker,
   onMutated,
+  onSaveTeams,
 }: {
   mode: 'resources' | 'program'
   actorMode?: 'cm' | 'asm' | 'ops'
@@ -158,6 +160,7 @@ export function StudioResourcesTab({
   renderAsmPicker?: PlanningCandidatePickerRenderer
   renderOpsManagerPicker?: OpsManagerPickerRenderer
   onMutated: (feedback: string) => Promise<void>
+  onSaveTeams: (teams: TeamSelection[]) => Promise<void>
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -365,25 +368,20 @@ export function StudioResourcesTab({
     }
   }
 
+  const selectedTeams: TeamSelection[] = []
+  const sc = shipCrewOptions.find(t => t.id === shipCrewTeamId)
+  const hk = housekeepingOptions.find(t => t.id === housekeepingTeamId)
+  if (sc) selectedTeams.push({ teamRole: 'SHIP_CREW', supplierTeamId: sc.id, contractId: sc.contractId })
+  if (hk) selectedTeams.push({ teamRole: 'HOUSEKEEPING_CREW', supplierTeamId: hk.id, contractId: hk.contractId })
+  const pending = pendingCruiseTeams(selectedTeams, cruise.teams)
+
   async function handleSaveTeams(e: FormEvent) {
     e.preventDefault()
-    if (busy) return
-    const nextTeams: { teamRole: TeamRole; supplierTeamId: string; contractId: string }[] = []
-    const sc = shipCrewOptions.find(t => t.id === shipCrewTeamId)
-    const hk = housekeepingOptions.find(t => t.id === housekeepingTeamId)
-    if (sc) nextTeams.push({ teamRole: 'SHIP_CREW', supplierTeamId: sc.id, contractId: sc.contractId })
-    if (hk) nextTeams.push({ teamRole: 'HOUSEKEEPING_CREW', supplierTeamId: hk.id, contractId: hk.contractId })
-    if (nextTeams.length === 0) {
-      setError('Vui lòng chọn ít nhất một đội ngũ thuê ngoài hợp lệ.')
-      return
-    }
+    if (busy || !canEditTeamsAndAssign || pending.length === 0) return
     setBusy(true)
     setError(null)
     try {
-      await replaceCruiseTeams({ cruiseId: cruise.id, teams: nextTeams, revision: cruise.revision })
-      await onMutated('Đã cập nhật đội ngũ thuê ngoài và đồng bộ chi phí quản lý chuyến.')
-    } catch (err) {
-      setError(err instanceof CleanCoreApiError ? err.message : 'Không thể cập nhật đội ngũ thuê ngoài.')
+      await onSaveTeams(pending)
     } finally {
       setBusy(false)
     }
@@ -1112,7 +1110,7 @@ export function StudioResourcesTab({
             <form className={styles.formStack} onSubmit={handleSaveTeams} noValidate>
               <div className={styles.formGrid}>
                 <Field htmlFor="team-ship" label="Đội thuyền viên vận hành (bao phủ suốt chuyến)">
-                  <select id="team-ship" value={shipCrewTeamId} onChange={e => setShipCrewTeamId(e.target.value)}>
+                  <select id="team-ship" disabled={busy} value={shipCrewTeamId} onChange={e => setShipCrewTeamId(e.target.value)}>
                     <option value="">— Chọn đội thuyền viên —</option>
                     {shipCrewOptions.map(t => (
                       <option key={t.id} value={t.id}>{t.name} ({t.headcount} người · {t.pricePerDayVnd === null ? 'Chưa công bố giá' : `${formatVndAmount(t.pricePerDayVnd)}/ngày`})</option>
@@ -1120,7 +1118,7 @@ export function StudioResourcesTab({
                   </select>
                 </Field>
                 <Field htmlFor="team-hk" label="Đội buồng phòng & phục vụ (bao phủ suốt chuyến)">
-                  <select id="team-hk" value={housekeepingTeamId} onChange={e => setHousekeepingTeamId(e.target.value)}>
+                  <select id="team-hk" disabled={busy} value={housekeepingTeamId} onChange={e => setHousekeepingTeamId(e.target.value)}>
                     <option value="">— Chọn đội buồng phòng —</option>
                     {housekeepingOptions.map(t => (
                       <option key={t.id} value={t.id}>{t.name} ({t.headcount} người · {t.pricePerDayVnd === null ? 'Chưa công bố giá' : `${formatVndAmount(t.pricePerDayVnd)}/ngày`})</option>
@@ -1129,7 +1127,10 @@ export function StudioResourcesTab({
                 </Field>
               </div>
               <div className={styles.actionRow}>
-                <Button type="submit" tone="primary" size="compact" autoWidth busy={busy}>Lưu đội ngũ thuê ngoài</Button>
+                <Button type="submit" tone="primary" size="compact" autoWidth busy={busy} disabled={!pending.length}>
+                  Lưu đội ngũ thuê ngoài
+                </Button>
+                {pending.length === 1 && <span role="status">Chưa lưu lựa chọn cho {TEAM_ROLE_LABELS[pending[0].teamRole]}.</span>}
               </div>
             </form>
           )}

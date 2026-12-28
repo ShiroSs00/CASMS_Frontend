@@ -30,6 +30,8 @@ import styles from './CleanCoreBooking.module.css'
 import overviewStyles from './CleanCoreMyTripsOverview.module.css'
 
 const PAGE_SIZE = 12
+// BE-29 merged on main (60e63fca): enabled by default; set VITE_ENABLE_CLAIM_BY_CODE=false to disable.
+const claimByCode = import.meta.env.VITE_ENABLE_CLAIM_BY_CODE !== 'false'
 
 type HomeSnapshot = {
   key: string
@@ -67,9 +69,10 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
   const [listSnap, setListSnap] = useState<ListSnapshot | null>(null)
   const [loadingMore, setLoadingMore] = useState(false)
 
-  // Contextual OTP claim modal (uses bookingCode & authorized bookingPassengerId from trip data — never raw UUID input)
-  const [claimTarget, setClaimTarget] = useState<{ bookingCode: string; bookingPassengerId: string; title: string } | null>(null)
-  const [claimChallenge, setClaimChallenge] = useState<{ destinationMasked: string; expiresAt: string } | null>(null)
+  const [claimTarget, setClaimTarget] = useState<{ bookingCode: string; bookingPassengerId: string | null; title: string } | null>(null)
+  const [claimChallenge, setClaimChallenge] = useState<{ bookingPassengerId: string; destinationMasked: string; expiresAt: string } | null>(null)
+  const claimRequest = useRef<AbortController | null>(null)
+  useEffect(() => () => { claimRequest.current?.abort() }, [])
   const [claimOtp, setClaimOtp] = useState('')
   const [claimBusy, setClaimBusy] = useState(false)
   const [claimError, setClaimError] = useState<string | null>(null)
@@ -230,7 +233,7 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
     [currentDetail, nowMs],
   )
   const conflictingActiveTrips = useMemo(
-    () => trips.filter(t => t.cruiseStatus === 'IN_PROGRESS'),
+    () => trips.filter(t => t.cruiseStatus === 'IN_PROGRESS' && t.linkStatus === 'ACTIVE' && t.myBookingPassengerId),
     [trips],
   )
 
@@ -276,44 +279,84 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
     }
   }
 
+  function closeClaim() {
+    setClaimTarget(null)
+    setClaimChallenge(null)
+    setClaimOtp('')
+    setClaimError(null)
+  }
+
   async function handleRequestClaimOtp() {
-    if (!claimTarget || claimBusy) return
+    if (!claimTarget?.bookingCode.trim() || claimRequest.current || (!claimByCode && !claimTarget.bookingPassengerId)) return
+    const controller = new AbortController()
+    claimRequest.current = controller
     setClaimBusy(true)
     setClaimError(null)
+    setClaimSuccess(null)
+    setClaimChallenge(null)
+    setClaimOtp('')
     try {
       const res = await requestPassengerClaim({
         bookingCode: claimTarget.bookingCode,
-        bookingPassengerId: claimTarget.bookingPassengerId,
+        bookingPassengerId: claimChallenge?.bookingPassengerId ?? claimTarget.bookingPassengerId,
+        signal: controller.signal,
       })
-      setClaimChallenge({ destinationMasked: res.destinationMasked, expiresAt: res.expiresAt })
+      if (controller.signal.aborted) return
+      if (!res.bookingPassengerId) {
+        setClaimError('Chưa xác định được hành khách cho mã đặt chỗ này. Vui lòng liên hệ hỗ trợ để xác minh, không cần yêu cầu thêm mã OTP.')
+        return
+      }
+      setNowMs(getCleanCoreServerNowMs())
+      setClaimChallenge({ bookingPassengerId: res.bookingPassengerId, destinationMasked: res.destinationMasked, expiresAt: res.expiresAt })
     } catch (err) {
-      setClaimError(err instanceof CleanCoreApiError ? err.message : 'Không thể gửi yêu cầu xác minh lúc này.')
+      if (controller.signal.aborted) return
+      setClaimError(err instanceof CleanCoreApiError && [400, 403, 404, 409].includes(err.status)
+        ? 'Không thể liên kết mã đặt chỗ này với tài khoản của bạn. Kiểm tra lại mã hoặc liên hệ hỗ trợ.'
+        : err instanceof CleanCoreApiError ? err.message : 'Không thể gửi yêu cầu xác minh lúc này.')
     } finally {
-      setClaimBusy(false)
+      claimRequest.current = null
+      if (!controller.signal.aborted) setClaimBusy(false)
     }
   }
 
   async function handleVerifyClaimOtp() {
-    if (!claimTarget || !claimOtp.trim() || claimBusy) return
+    if (!claimTarget || !claimChallenge || !claimOtp.trim() || claimRequest.current) return
+    if (getCleanCoreServerNowMs() >= Date.parse(claimChallenge.expiresAt)) {
+      setClaimOtp('')
+      setNowMs(getCleanCoreServerNowMs())
+      return
+    }
+    const controller = new AbortController()
+    claimRequest.current = controller
     setClaimBusy(true)
     setClaimError(null)
     try {
-      await verifyPassengerClaim({
-        bookingPassengerId: claimTarget.bookingPassengerId,
+      const verified = await verifyPassengerClaim({
+        bookingPassengerId: claimChallenge.bookingPassengerId,
         otpCode: claimOtp,
+        signal: controller.signal,
       })
-      setClaimSuccess(`Đã xác minh liên kết chuyến ${claimTarget.title}.`)
-      setClaimTarget(null)
-      setClaimChallenge(null)
-      setClaimOtp('')
+      if (controller.signal.aborted) return
+      if (verified.linkStatus !== 'ACTIVE') {
+        setClaimError('Chưa xác nhận được liên kết. Hãy tải lại danh sách chuyến đi.')
+        return
+      }
+      setClaimSuccess(`Đã xác minh liên kết chuyến ${claimTarget.title || claimTarget.bookingCode.trim()}.`)
+      closeClaim()
       setHomeReloadTick(t => t + 1)
       setListReloadTick(t => t + 1)
+      setDetailReloadTick(t => t + 1)
     } catch (err) {
-      setClaimError(err instanceof CleanCoreApiError ? err.message : 'Mã xác minh chưa đúng hoặc đã hết hạn.')
+      if (controller.signal.aborted) return
+      setClaimOtp('')
+      setClaimError(err instanceof CleanCoreApiError ? err.message : 'Không thể xác minh. Hãy thử lại.')
     } finally {
-      setClaimBusy(false)
+      claimRequest.current = null
+      if (!controller.signal.aborted) setClaimBusy(false)
     }
   }
+
+  const claimExpired = claimChallenge !== null && nowMs >= Date.parse(claimChallenge.expiresAt)
 
   return (
     <div className={styles.container}>
@@ -366,7 +409,7 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
                       tone="primary"
                       size="compact"
                       autoWidth
-                      onClick={() => navigate(t.myBookingPassengerId ? `/my-trips/${t.bookingId}` : `/my-bookings/${t.bookingId}`)}
+                      onClick={() => navigate(`/my-trips/${t.bookingId}`)}
                     >
                       Chọn {t.cruiseCode} · {t.cruiseTitle}
                     </Button>
@@ -677,23 +720,31 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
             )}
           </div>
 
-          {(home.pendingClaimCount ?? 0) > 0 && !trips.some(t => t.linkStatus !== null && t.linkStatus !== 'ACTIVE' && t.linkStatus !== 'VERIFIED' && t.myBookingPassengerId !== null) && (
+          {(home.pendingClaimCount ?? 0) > 0 && (claimByCode || !trips.some(t => t.linkStatus === 'PENDING_VERIFICATION' && t.myBookingPassengerId)) && (
             <Notice tone="info" title={`Bạn có ${home.pendingClaimCount} chuyến đang chờ xác minh liên kết`}>
               <p style={{ margin: '0 0 8px' }}>
-                Các chuyến do người khác đặt hộ đang chờ xác minh liên kết với số điện thoại của bạn. Nếu chuyến chưa xuất hiện trong danh sách bên dưới sau khi thanh toán, hãy bấm tải lại hoặc liên hệ hỗ trợ kèm mã đặt chỗ.
+                {claimByCode ? 'Nhập mã đặt chỗ do người đặt hộ cung cấp để nhận mã xác minh qua điện thoại.' : 'Nếu chuyến chưa xuất hiện sau khi thanh toán, hãy tải lại hoặc liên hệ hỗ trợ kèm mã đặt chỗ.'}
               </p>
-              <Button
-                type="button"
-                tone="secondary"
-                size="compact"
-                autoWidth
-                onClick={() => {
-                  setHomeReloadTick(t => t + 1)
-                  setListReloadTick(t => t + 1)
-                }}
-              >
-                Tải lại danh sách liên kết
-              </Button>
+              <div className={styles.actionRow}>
+                {claimByCode && (
+                  <Button autoWidth size="compact" onClick={() => {
+                    setClaimSuccess(null)
+                    setClaimTarget({ bookingCode: '', bookingPassengerId: null, title: '' })
+                  }}>Nhập mã đặt chỗ</Button>
+                )}
+                <Button
+                  type="button"
+                  tone="secondary"
+                  size="compact"
+                  autoWidth
+                  onClick={() => {
+                    setHomeReloadTick(t => t + 1)
+                    setListReloadTick(t => t + 1)
+                  }}
+                >
+                  Tải lại danh sách liên kết
+                </Button>
+              </div>
             </Notice>
           )}
         </section>
@@ -796,10 +847,10 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
       ) : (
         <div className={trips.length <= 2 ? styles.cardGridCompact : styles.cardGrid}>
           {trips.map(trip => {
-            const isParticipant = Boolean(trip.myBookingPassengerId)
-            const isLinked = trip.linkStatus === 'ACTIVE' || trip.linkStatus === 'VERIFIED'
+            const isLinked = trip.linkStatus === 'ACTIVE'
+            const isParticipant = isLinked && Boolean(trip.myBookingPassengerId)
             const isConflict = trip.linkStatus === 'IDENTITY_CONFLICT'
-            const needsVerification = trip.linkStatus !== null && !isLinked && !isConflict && trip.myBookingPassengerId !== null
+            const needsVerification = trip.linkStatus === 'PENDING_VERIFICATION' && Boolean(trip.myBookingPassengerId)
             const isNearest = home?.nearestUpcomingTrip?.bookingId === trip.bookingId
             const isCurrent = !home?.currentTripConflict && home?.currentTrip?.bookingId === trip.bookingId
             return (
@@ -809,9 +860,9 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
                   {!isCurrent && isNearest && <Badge label="Chuyến sắp tới gần nhất" tone="info" />}
                   {isParticipant ? (
                     <Badge label="Hành khách tham gia" tone="success" />
-                  ) : (
+                  ) : trip.isBooker ? (
                     <Badge label="Người đặt hộ" tone="info" />
-                  )}
+                  ) : null}
                   {trip.linkStatus && (
                     <Badge
                       label={isLinked ? 'Đã liên kết' : isConflict ? 'Cần hỗ trợ liên kết' : 'Chờ xác minh liên kết'}
@@ -830,7 +881,7 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
                   <div className={styles.tabular}>
                     Khởi hành: <strong>{formatDateTimeIct(trip.departureAt)}</strong>
                   </div>
-                  {trip.myCabinCode && (
+                  {isParticipant && trip.myCabinCode && (
                     <div>Phòng của bạn: <strong>{trip.myCabinCode}</strong>{trip.myCabinTypeName ? ` (${trip.myCabinTypeName})` : ''}</div>
                   )}
                   {isParticipant && (
@@ -846,11 +897,11 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
                     <Button type="button" tone="primary" onClick={() => navigate(`/my-trips/${trip.bookingId}`)}>
                       Xem chuyến tôi tham gia
                     </Button>
-                  ) : (
+                  ) : trip.isBooker ? (
                     <Button type="button" tone="secondary" onClick={() => navigate(`/my-bookings/${trip.bookingId}`)}>
                       Xem đơn tôi đặt
                     </Button>
-                  )}
+                  ) : null}
                   {needsVerification && trip.myBookingPassengerId && (
                     <Button
                       type="button"
@@ -886,66 +937,53 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
 
       {claimTarget && (
         <Modal
-          title={`Xác minh liên kết chuyến (${claimTarget.bookingCode})`}
+          title="Xác minh liên kết chuyến"
           busy={claimBusy}
-          onClose={() => {
-            if (!claimBusy) {
-              setClaimTarget(null)
-              setClaimChallenge(null)
-              setClaimOtp('')
-              setClaimError(null)
-            }
-          }}
+          onClose={closeClaim}
         >
-          <div style={{ display: 'grid', gap: 12 }}>
-            <p className={styles.mutedText}>
-              Xác minh bằng mã OTP một lần để liên kết quyền lợi và thông tin hành khách của chuyến <strong>{claimTarget.title}</strong> với tài khoản của bạn.
-            </p>
+          <form className={styles.metaList} onSubmit={e => {
+            e.preventDefault()
+            if (claimChallenge) void handleVerifyClaimOtp()
+            else void handleRequestClaimOtp()
+          }}>
+            {!claimTarget.bookingPassengerId && !claimChallenge ? (
+              <Field htmlFor="claim-code" label="Mã đặt chỗ" hint="Dùng mã trên xác nhận đặt chỗ của người đặt hộ.">
+                <input id="claim-code" value={claimTarget.bookingCode} disabled={claimBusy} required
+                  onChange={e => {
+                    setClaimTarget({ ...claimTarget, bookingCode: e.target.value })
+                    setClaimError(null)
+                  }} />
+              </Field>
+            ) : (
+              <p className={styles.mutedText}>{claimTarget.title && `${claimTarget.title} · `}Mã đặt chỗ <strong>{claimTarget.bookingCode}</strong></p>
+            )}
             {claimError && <Notice tone="error" title="Chưa thể xác minh">{claimError}</Notice>}
-
             {!claimChallenge ? (
-              <Button type="button" tone="primary" busy={claimBusy} onClick={() => void handleRequestClaimOtp()}>
-                {claimBusy ? 'Đang gửi mã xác minh…' : 'Gửi mã OTP xác minh'}
-              </Button>
+              <Button type="submit" busy={claimBusy} disabled={!claimTarget.bookingCode.trim()}>Gửi mã OTP xác minh</Button>
             ) : (
               <>
-                <Notice tone="info" title="Đã gửi mã xác minh">
-                  Mã OTP đã được gửi tới <strong>{claimChallenge.destinationMasked}</strong> (hiệu lực đến {formatDateTimeIct(claimChallenge.expiresAt)}).
-                </Notice>
-                <Field htmlFor="cc-claim-otp" label="Mã OTP xác minh liên kết chuyến *">
-                  <input
-                    id="cc-claim-otp"
-                    type="text"
-                    inputMode="numeric"
-                    autoComplete="one-time-code"
-                    value={claimOtp}
-                    onChange={e => setClaimOtp(e.target.value)}
-                    disabled={claimBusy}
-                  />
-                </Field>
-                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-                  <Button type="button" tone="primary" autoWidth busy={claimBusy} disabled={!claimOtp.trim() || claimBusy} onClick={() => void handleVerifyClaimOtp()}>
-                    {claimBusy ? 'Đang xác minh…' : 'Xác nhận liên kết'}
-                  </Button>
-                  <Button
-                    type="button"
-                    tone="secondary"
-                    autoWidth
-                    data-overlay-dismiss
-                    disabled={claimBusy}
-                    onClick={() => {
-                      setClaimTarget(null)
-                      setClaimChallenge(null)
-                      setClaimOtp('')
-                      setClaimError(null)
-                    }}
-                  >
-                    Hủy
-                  </Button>
+                {claimExpired ? <Notice tone="warning" title="Mã OTP đã hết hạn">Yêu cầu mã mới để tiếp tục.</Notice> : (
+                  <Field htmlFor="cc-claim-otp" label="Mã OTP" hint={`Đã gửi tới ${claimChallenge.destinationMasked}. Có hiệu lực đến ${formatDateTimeIct(claimChallenge.expiresAt)}.`}>
+                    <input id="cc-claim-otp" inputMode="numeric" autoComplete="one-time-code" required maxLength={16}
+                      value={claimOtp} onChange={e => setClaimOtp(e.target.value)} disabled={claimBusy} />
+                  </Field>
+                )}
+                <div className={styles.actionRow}>
+                  {!claimExpired && <Button type="submit" autoWidth busy={claimBusy} disabled={!claimOtp.trim()}>Xác nhận liên kết</Button>}
+                  <Button type="button" tone={claimExpired ? 'primary' : 'secondary'} autoWidth disabled={claimBusy}
+                    onClick={() => void handleRequestClaimOtp()}>Gửi lại mã</Button>
+                  {!claimTarget.bookingPassengerId && (
+                    <Button type="button" tone="secondary" autoWidth disabled={claimBusy}
+                      onClick={() => {
+                        setClaimChallenge(null)
+                        setClaimOtp('')
+                        setClaimError(null)
+                      }}>Đổi mã đặt chỗ</Button>
+                  )}
                 </div>
               </>
             )}
-          </div>
+          </form>
         </Modal>
       )}
     </div>

@@ -871,7 +871,12 @@ export function requestPassengerClaim(params: {
     body,
     signal: params.signal,
     decode: (raw): ClaimRequestResponse => {
-      if (!isRecord(raw) || typeof raw.challengeId !== 'string') {
+      if (!isRecord(raw) || typeof raw.challengeId !== 'string' || !STRICT_UUID.test(raw.challengeId)
+        || typeof raw.destinationMasked !== 'string' || !raw.destinationMasked.trim()
+        || typeof raw.expiresAt !== 'string' || !Number.isFinite(Date.parse(raw.expiresAt))
+        || (raw.bookingPassengerId != null && (typeof raw.bookingPassengerId !== 'string'
+          || !STRICT_UUID.test(raw.bookingPassengerId)
+          || (params.bookingPassengerId?.trim() && raw.bookingPassengerId !== params.bookingPassengerId.trim())))) {
         throw new CleanCoreApiError({
           message: 'Phản hồi yêu cầu liên kết chuyến không hợp lệ.',
           status: 502,
@@ -881,9 +886,9 @@ export function requestPassengerClaim(params: {
       }
       return {
         challengeId: raw.challengeId,
-        destinationMasked: str(raw, 'destinationMasked'),
-        expiresAt: str(raw, 'expiresAt'),
-        bookingPassengerId: optStr(raw, 'bookingPassengerId'),
+        destinationMasked: raw.destinationMasked,
+        expiresAt: raw.expiresAt,
+        bookingPassengerId: optStr(raw, 'bookingPassengerId') ?? (params.bookingPassengerId?.trim() || null),
       }
     },
     fetchImpl: params.fetchImpl,
@@ -907,7 +912,9 @@ export function verifyPassengerClaim(params: {
     },
     signal: params.signal,
     decode: (raw): ClaimVerifyResponse => {
-      if (!isRecord(raw) || typeof raw.bookingPassengerId !== 'string') {
+      if (!isRecord(raw) || raw.bookingPassengerId !== params.bookingPassengerId.trim()
+        || !STRICT_UUID.test(raw.bookingPassengerId) || typeof raw.bookingId !== 'string' || !STRICT_UUID.test(raw.bookingId)
+        || (raw.linkStatus !== 'ACTIVE' && raw.linkStatus !== 'VERIFIED')) {
         throw new CleanCoreApiError({
           message: 'Phản hồi xác minh liên kết chuyến không hợp lệ.',
           status: 502,

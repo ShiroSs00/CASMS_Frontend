@@ -44,7 +44,7 @@ export type OperationalStopTimelineView = {
   plannedDepartureAt: string | null
   estimatedArrivalAt: string | null
   estimatedDepartureAt: string | null
-  estimateRevision: number
+  estimateRevision: number | null
   actualArrivalAt: string | null
   actualDepartureAt: string | null
   actualDisembarkAt: string | null
@@ -182,7 +182,8 @@ function decodeCategory(raw: unknown): TimingIncidentCategory {
     case 'TECHNICAL':
       return 'TECHNICAL_DELAY'
     default:
-      return 'OPERATIONAL'
+      throw new CleanCoreApiError({ message: 'Loại sự cố chưa được hỗ trợ. Hãy tải lại lịch cảng.',
+        kind: 'malformed', status: 502, code: 'INVALID_INCIDENT_CATEGORY' })
   }
 }
 
@@ -199,7 +200,8 @@ export function normalizeActualEventType(raw: string): ActualStopEventType {
     case 'DEPARTURE':
       return 'ACTUAL_DEPARTURE'
     default:
-      return 'ACTUAL_ARRIVAL'
+      throw new CleanCoreApiError({ message: 'Không xác định được loại sự kiện thực tế.',
+        kind: 'malformed', status: 502, code: 'INVALID_ACTUAL_EVENT_TYPE' })
   }
 }
 
@@ -213,6 +215,10 @@ function decodeOperationalStop(raw: unknown): OperationalStopTimelineView {
     })
   }
   const estimate = isRecord(raw.currentEstimate) ? raw.currentEstimate : raw
+  // Keep the timeline readable, but an existing estimate without its revision cannot be edited.
+  const revision = raw.currentEstimate == null
+    ? (raw.estimateRevision ?? (raw.estimatedArrivalAt || raw.estimatedDepartureAt ? null : 0))
+    : isRecord(raw.currentEstimate) ? raw.currentEstimate.estimateRevision : null
   const actual = isRecord(raw.actual) ? raw.actual : raw
   const plannedArrivalAt = optStr(raw, 'plannedArrivalAt')
   const estimatedArrivalAt = optStr(estimate, 'estimatedArrivalAt')
@@ -244,7 +250,7 @@ function decodeOperationalStop(raw: unknown): OperationalStopTimelineView {
     plannedDepartureAt: optStr(raw, 'plannedDepartureAt'),
     estimatedArrivalAt,
     estimatedDepartureAt: optStr(estimate, 'estimatedDepartureAt'),
-    estimateRevision: isRecord(raw.currentEstimate) ? num(raw.currentEstimate, 'estimateRevision', 0) : num(raw, 'estimateRevision', 0),
+    estimateRevision: typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0 ? revision : null,
     actualArrivalAt,
     actualDepartureAt: optStr(actual, 'actualDepartureAt'),
     actualDisembarkAt: optStr(actual, 'actualDisembarkAt'),
@@ -579,24 +585,24 @@ export function previewOperationalEstimate(params: {
     body,
     signal: params.signal,
     decode: (raw): OperationalEstimatePreviewResponse => {
-      if (!isRecord(raw)) {
+      if (!isRecord(raw) || typeof raw.feasible !== 'boolean'
+        || (raw.cruiseId !== undefined && raw.cruiseId !== params.cruiseId)
+        || (raw.targetStopId !== undefined && raw.targetStopId !== params.input.stopId)
+        || (raw.baseRevision !== undefined && raw.baseRevision !== params.input.baseRevision)
+        || !Array.isArray(raw.projectedStops) || !raw.projectedStops.every(isRecord)
+        || !Array.isArray(raw.projectedActivityImpacts) || !raw.projectedActivityImpacts.every(isRecord)
+        || !Array.isArray(raw.downstreamConflicts)
+        || !raw.downstreamConflicts.every(item => (typeof item === 'string' && item.trim())
+          || (isRecord(item) && optStr(item, 'message') && !(raw.feasible && item.severity === 'BLOCKER')))
+        || (raw.feasible && (raw.cruiseId !== params.cruiseId || raw.targetStopId !== params.input.stopId
+          || !raw.projectedStops.some(stop => stop.stopId === params.input.stopId)))) {
         throw new CleanCoreApiError({
-          message: 'Dữ liệu xem trước cập nhật dự kiến không hợp lệ.',
-          status: 502,
-          kind: 'malformed',
-          code: 'INVALID_ESTIMATE_PREVIEW',
+          message: 'Chưa kiểm tra được ảnh hưởng của thay đổi. Vui lòng tải lại và xem trước lần nữa.',
+          status: 502, kind: 'malformed', code: 'INVALID_ESTIMATE_PREVIEW',
         })
       }
-      const rawStops = Array.isArray(raw.projectedStops)
-        ? raw.projectedStops
-        : Array.isArray(raw.stops)
-          ? raw.stops
-          : []
-      const rawImpacts = Array.isArray(raw.projectedActivityImpacts)
-        ? raw.projectedActivityImpacts
-        : Array.isArray(raw.affectedActivities)
-          ? raw.affectedActivities
-          : []
+      const rawStops = raw.projectedStops
+      const rawImpacts = raw.projectedActivityImpacts
       const rawWarnings: string[] = []
       if (Array.isArray(raw.downstreamConflicts)) {
         for (const item of raw.downstreamConflicts) {
@@ -615,7 +621,7 @@ export function previewOperationalEstimate(params: {
       return {
         cruiseId: str(raw, 'cruiseId', params.cruiseId),
         targetStopId: optStr(raw, 'targetStopId') ?? params.input.stopId,
-        feasible: typeof raw.feasible === 'boolean' ? raw.feasible : true,
+        feasible: raw.feasible,
         baseRevision: num(raw, 'baseRevision', params.input.baseRevision),
         stops: rawStops.map(decodeOperationalStop),
         affectedActivities: rawImpacts

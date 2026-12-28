@@ -17,6 +17,7 @@ import {
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import {
   FLEET_AREA_TYPE_LABELS,
+  FLEET_STANDARD_ELIGIBILITY_LABELS,
   getShipModelDetail,
   importModelVersionBundle,
   importShipModelBundle,
@@ -887,6 +888,18 @@ export function ShipModelsPage({
               )}
               {!activeDetailForbidden && activeVersionForModel && (
                 <Badge label={`Đang xem: v${activeVersionForModel.version}`} tone="success" />
+              )}
+              {!activeDetailForbidden && activeVersionForModel?.standardEligibility && (
+                <Badge
+                  label={FLEET_STANDARD_ELIGIBILITY_LABELS[activeVersionForModel.standardEligibility]}
+                  tone={
+                    activeVersionForModel.standardEligibility === 'STANDARD_APPROVED'
+                      ? 'success'
+                      : activeVersionForModel.standardEligibility === 'STANDARD_DRAFT'
+                        ? 'warning'
+                        : 'neutral'
+                  }
+                />
               )}
             </div>
           </header>
