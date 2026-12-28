@@ -7,7 +7,7 @@ try{for(const [width,height] of [[1440,900],[1366,768],[1280,720],[1024,768],[76
  const page=await browser.newPage({viewport:{width,height},reducedMotion:'reduce'}),network=[];let createPayload=null,saved=null,createKey=null;const errors=[];page.on('pageerror',error=>errors.push(error.message))
  await page.route('**/api/**',route=>{
   const req=route.request(),p=new URL(req.url()).pathname;if(!p.startsWith('/api/'))return route.continue();network.push({path:p,method:req.method(),body:req.method()==='POST'?req.postDataJSON():undefined})
-  let data=[]
+  let data
   if(p.endsWith('/eligible-sources'))data={content:[{versionId:id,tripId:id,tripCode:'FIXTURE-TRIP',tripName:'Hải trình tạo chuyến',versionNumber:1,revision:4,durationDays:2,durationNights:1}],number:0,size:10,totalPages:1,totalElements:1}
   else if(p.endsWith('/eligible-sources/'+id))data={version:{versionId:id,tripId:id,versionNumber:1,revision:4,status:'PUBLISHED',days,stops:[],entries:[]},trip:{tripId:id,tripCode:'FIXTURE-TRIP',name:'Hải trình tạo chuyến',status:'ACTIVE',durationGroup:'SHORT',durationDays:2,durationNights:1,earliestDeparture:'08:00',latestDeparture:'20:00'}}
   else if(p.endsWith('/ports')||p.endsWith('/ports/active'))data=[{portId:port,portName:'Cảng fixture',status:'ACTIVE',countryCode:'VN',timeZoneId:'Asia/Ho_Chi_Minh'}]
@@ -58,4 +58,4 @@ try{for(const [width,height] of [[1440,900],[1366,768],[1280,720],[1024,768],[76
  await page.screenshot({path:`../reports/product-ux-v2/r01/departure-readback-${width}.png`,fullPage:true})
  const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1);expect(overflow).toBe(false)
  results.push({width,height,formY,network,createPayload,overflow,synthetic:true,successfulCreateAndReadback:true,createKey,errors,scope:"Synthetic persisted record and actual CRM readback; supplementary sources intentionally fail closed; no production write"});await page.close()
-}}finally{await browser.close();await fs.writeFile(`../reports/product-ux-v2/r01/departure-readback.json`,JSON.stringify(results,null,2))}console.log(JSON.stringify(results.map(({network,...row})=>row)))
+}}finally{await browser.close();await fs.writeFile(`../reports/product-ux-v2/r01/departure-readback.json`,JSON.stringify(results,null,2))}console.log(JSON.stringify(results.map(item=>{const row={...item};delete row.network;return row})))

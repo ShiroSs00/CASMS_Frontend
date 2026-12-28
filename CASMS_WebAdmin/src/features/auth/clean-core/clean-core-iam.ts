@@ -157,6 +157,7 @@ export function validateCleanCoreActivationInput(
 
   // AccountService.passwordHash enforces length >= 12 and UTF-8 bytes <= 72
   if (!password) errors.password = 'Vui lòng nhập mật khẩu mới.'
+  else if (!password.trim()) errors.password = 'Mật khẩu mới không được chỉ gồm khoảng trắng.'
   else if (password.length < 12) errors.password = 'Mật khẩu mới cần tối thiểu 12 ký tự.'
   else if (utf8ByteLength(password) > 72) errors.password = 'Mật khẩu quá dài. Vui lòng sử dụng mật khẩu ngắn hơn.'
 
@@ -294,19 +295,37 @@ export function safeCleanCoreStaffReturnTo(raw: string | null | undefined, role:
       return fallback
     }
   }
-  // Only allow mounted Clean Core paths permitted for this role in P01.
-  if (CLEAN_CORE_ROLE_ALLOWED_PATHS[role].includes(parsed.pathname)) {
-    return parsed.pathname
+  // Allow mounted Clean Core paths permitted for this role, including UUID detail subpaths.
+  const allowedBasePaths = CLEAN_CORE_ROLE_ALLOWED_PATHS[role]
+  const isExactAllowed = allowedBasePaths.includes(parsed.pathname)
+  const isUuidDetailAllowed = allowedBasePaths.some(base => {
+    if (!parsed.pathname.startsWith(`${base}/`)) return false
+    const tail = parsed.pathname.slice(base.length + 1)
+    return STRICT_UUID.test(tail)
+  })
+  if (isExactAllowed || isUuidDetailAllowed) {
+    return `${parsed.pathname}${parsed.search}`
   }
   return fallback
 }
 
-export function captureCleanCoreActivationToken(browser: Pick<Window, 'location' | 'history'>): string | null {
+export function peekCleanCoreActivationToken(browser: Pick<Window, 'location'>): string | null {
   const fragment = browser.location.hash.startsWith('#') ? browser.location.hash.slice(1) : ''
   const hashParams = new URLSearchParams(fragment)
   const values = hashParams.getAll('token')
   const query = new URLSearchParams(browser.location.search)
   const hadQueryToken = query.has('token')
+  if (!hadQueryToken && values.length === 1 && /^[A-Za-z0-9_-]{1,64}$/.test(values[0])) {
+    return values[0]
+  }
+  return null
+}
+
+export function scrubCleanCoreActivationUrl(browser: Pick<Window, 'location' | 'history'>): void {
+  const query = new URLSearchParams(browser.location.search)
+  const hadQueryToken = query.has('token')
+  const hasHash = Boolean(browser.location.hash)
+  if (!hadQueryToken && !hasHash) return
   query.delete('token')
   try {
     browser.history.replaceState(
@@ -314,13 +333,15 @@ export function captureCleanCoreActivationToken(browser: Pick<Window, 'location'
       '',
       browser.location.pathname + (query.size ? `?${query}` : ''),
     )
-    if (!hadQueryToken && values.length === 1 && /^[A-Za-z0-9_-]{1,64}$/.test(values[0])) {
-      return values[0]
-    }
   } catch {
-    return null
+    /* ignore history failures */
   }
-  return null
+}
+
+export function captureCleanCoreActivationToken(browser: Pick<Window, 'location' | 'history'>): string | null {
+  const token = peekCleanCoreActivationToken(browser)
+  scrubCleanCoreActivationUrl(browser)
+  return token
 }
 
 /**
@@ -342,12 +363,28 @@ export async function changeCleanCorePassword(params: {
       code: 'CURRENT_PASSWORD_REQUIRED',
     })
   }
+  if (utf8ByteLength(params.currentPassword) > 72) {
+    throw new CleanCoreApiError({
+      message: 'Mật khẩu hiện tại quá dài (tối đa 72 byte UTF-8).',
+      status: 400,
+      kind: 'config',
+      code: 'CURRENT_PASSWORD_TOO_LONG',
+    })
+  }
   if (!params.newPassword || params.newPassword.length < 12) {
     throw new CleanCoreApiError({
       message: 'Mật khẩu mới phải có ít nhất 12 ký tự.',
       status: 400,
       kind: 'config',
       code: 'NEW_PASSWORD_TOO_SHORT',
+    })
+  }
+  if (utf8ByteLength(params.newPassword) > 72) {
+    throw new CleanCoreApiError({
+      message: 'Mật khẩu mới quá dài (tối đa 72 byte UTF-8). Vui lòng chọn mật khẩu ngắn hơn.',
+      status: 400,
+      kind: 'config',
+      code: 'NEW_PASSWORD_TOO_LONG',
     })
   }
   if (params.currentPassword === params.newPassword) {

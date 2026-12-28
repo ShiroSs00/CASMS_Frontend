@@ -222,7 +222,7 @@ export function AdminOverviewView({ actorId, ports }: { actorId: string; ports: 
                   unit="Đơn vị: tài khoản"
                   centerValue={String(data.totalAccounts)}
                   centerLabel="tài khoản"
-                  ariaLabel="Biểu đồ donut phân bổ tài khoản theo trạng thái"
+                  ariaLabel="Biểu đồ tròn phân bổ tài khoản theo trạng thái"
                   activeId={statusTab}
                   summaryInsight={
                     data.totalAccounts > 0
@@ -346,15 +346,15 @@ export function AdminOverviewView({ actorId, ports }: { actorId: string; ports: 
                 </select>
               </div>
               {roleFilter && (
-                <button type="button" className={styles.filterChip} onClick={() => setRoleFilter('')}>
+                <button
+                  type="button"
+                  className={styles.filterChip}
+                  aria-label={`Bỏ lọc vai trò ${CLEAN_CORE_ROLE_LABELS[roleFilter]}`}
+                  onClick={() => setRoleFilter('')}
+                >
                   <span>Vai trò: {CLEAN_CORE_ROLE_LABELS[roleFilter]}</span>
                   <span aria-hidden="true">×</span>
                 </button>
-              )}
-              {roleFilter && (
-                <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setRoleFilter('')}>
-                  Bỏ lọc vai trò
-                </Button>
               )}
             </div>
 
@@ -391,10 +391,15 @@ export function AdminOverviewView({ actorId, ports }: { actorId: string; ports: 
                       <td className={styles.numericCell}>{u.activeCruiseAssignmentCount}</td>
                       <td className={styles.numericCell}>{u.activeShipAssignmentCount}</td>
                       <td>
-                        <Badge
-                          label={statusTab === 'PENDING' ? 'Chờ kích hoạt' : 'Đã vô hiệu hóa'}
-                          tone={statusTab === 'PENDING' ? 'warning' : 'neutral'}
-                        />
+                        {(() => {
+                          const st = u.status ?? statusTab
+                          return (
+                            <Badge
+                              label={st === 'ACTIVE' ? 'Đang hoạt động' : st === 'PENDING' ? 'Chờ kích hoạt' : 'Đã vô hiệu hóa'}
+                              tone={st === 'ACTIVE' ? 'success' : st === 'PENDING' ? 'warning' : 'neutral'}
+                            />
+                          )
+                        })()}
                       </td>
                       <td>
                         <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/admin/users')}>

@@ -52,6 +52,12 @@ export function AssignmentCandidatePicker({
   const [settledKey, setSettledKey] = useState<string>('')
   const [error, setError] = useState<string | null>(null)
   const requestSeqRef = useRef(0)
+  const onInvalidatedRef = useRef(onSelectionInvalidated)
+  useEffect(() => {
+    onInvalidatedRef.current = onSelectionInvalidated
+  }, [onSelectionInvalidated])
+
+  const rolesKey = allowedRoles.join(',')
 
   const activeRole: AssignmentTargetRole | 'ALL' | null =
     selectedRole === 'ALL' && allowedRoles.length > 1
@@ -69,37 +75,53 @@ export function AssignmentCandidatePicker({
     const timer = window.setTimeout(() => {
       setPage(0)
       setAppliedQuery(trimmed)
-      onSelectionInvalidated?.()
+      onInvalidatedRef.current?.()
     }, 300)
     return () => window.clearTimeout(timer)
-  }, [draftQuery, appliedQuery, onSelectionInvalidated])
+  }, [draftQuery, appliedQuery])
 
-  const requestKey = activeRole ? `${activeRole}|${appliedQuery}|${page}|${pageSize}|${reloadTick}` : ''
+  const requestKey = activeRole ? `${activeRole}|${rolesKey}|${appliedQuery}|${page}|${pageSize}|${reloadTick}` : ''
   const loading = Boolean(activeRole) && settledKey !== requestKey
 
   useEffect(() => {
     if (!activeRole) return
+    const rolesList = rolesKey ? (rolesKey.split(',') as AssignmentTargetRole[]) : []
     const seq = ++requestSeqRef.current
     const controller = new AbortController()
     const loadPromise: Promise<AssignmentCandidatePage> =
       activeRole === 'ALL'
-        ? Promise.all(
-            allowedRoles.map(role =>
-              listAssignmentCandidates({
-                role,
-                q: appliedQuery,
-                page: 0,
-                size: pageSize,
-                signal: controller.signal,
-              }),
-            ),
-          ).then(pages => {
+        ? (async () => {
+            const neededCount = (page + 1) * pageSize
             const seen = new Set<string>()
             const merged: AssignmentCandidate[] = []
             let totalSum = 0
-            for (const p of pages) {
-              totalSum += p.total
-              for (const item of p.items) {
+            // Load enough pages per role to serve the requested combined window accurately
+            const perRoleResults = await Promise.all(
+              rolesList.map(async role => {
+                const fetchSize = Math.min(100, Math.max(pageSize, neededCount))
+                const collected: AssignmentCandidate[] = []
+                let roleTotal = 0
+                let rolePage = 0
+                while (collected.length < neededCount) {
+                  const p = await listAssignmentCandidates({
+                    role,
+                    q: appliedQuery,
+                    page: rolePage,
+                    size: fetchSize,
+                    signal: controller.signal,
+                  })
+                  if (rolePage === 0) roleTotal = p.total
+                  collected.push(...p.items)
+                  if (p.items.length < fetchSize || collected.length >= p.total) break
+                  rolePage += 1
+                  if (rolePage >= 20) break
+                }
+                return { items: collected, total: roleTotal }
+              }),
+            )
+            for (const r of perRoleResults) {
+              totalSum += r.total
+              for (const item of r.items) {
                 if (!seen.has(item.id)) {
                   seen.add(item.id)
                   merged.push(item)
@@ -114,7 +136,7 @@ export function AssignmentCandidatePicker({
               page,
               size: pageSize,
             }
-          })
+          })()
         : listAssignmentCandidates({
             role: activeRole,
             q: appliedQuery,
@@ -140,10 +162,10 @@ export function AssignmentCandidatePicker({
             : 'Không thể tải danh sách nhân viên phân công.',
         )
         setSettledKey(requestKey)
-        onSelectionInvalidated?.()
+        onInvalidatedRef.current?.()
       })
     return () => controller.abort()
-  }, [activeRole, allowedRoles, appliedQuery, page, pageSize, requestKey, onSelectionInvalidated])
+  }, [activeRole, rolesKey, appliedQuery, page, pageSize, requestKey])
 
   if (!activeRole) {
     return (
@@ -289,6 +311,11 @@ export function AssignmentCandidatePicker({
             {appliedQuery && (
               <Button type="button" tone="secondary" autoWidth onClick={handleReset}>
                 Xóa từ khóa tìm kiếm
+              </Button>
+            )}
+            {page > 0 && (
+              <Button type="button" tone="secondary" autoWidth onClick={() => setPage(0)}>
+                Về trang đầu
               </Button>
             )}
           </div>

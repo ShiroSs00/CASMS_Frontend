@@ -19,20 +19,6 @@ const FUTURE_DEP = new Date(Date.now() + 30 * 86_400_000).toISOString()
 const FUTURE_RET = new Date(Date.now() + 34 * 86_400_000).toISOString()
 const QUOTE_EXP = new Date(Date.now() + 30 * 60_000).toISOString()
 
-function fakeJwt(role = 'BOOKING_AGENT') {
-  const h = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url')
-  const p = Buffer.from(JSON.stringify({
-    sub: 'agent-d06-001',
-    userId: 'agent-d06-001',
-    email: 'agent@ocevie.vn',
-    role,
-    roles: [role],
-    permissions: ['BOOKING_CREATE', 'BOOKING_READ', 'BOOKING_UPDATE', 'CRUISE_READ', 'PAYMENT_READ', 'PAYMENT_PROCESS'],
-    exp: Math.floor(Date.now() / 1000) + 3600,
-  })).toString('base64url')
-  return `${h}.${p}.sig`
-}
-
 async function setupAgentMocks(page: Page) {
   const captured: { quotePost?: Record<string, unknown>; bookingPost?: Record<string, unknown>; idempotencyKey?: string } = {}
   const unexpectedRequests: string[] = []

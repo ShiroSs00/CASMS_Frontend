@@ -5,10 +5,11 @@ import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import { useCleanCoreAuth } from './clean-core-auth-context'
 import {
   activateCleanCoreAccount,
-  captureCleanCoreActivationToken,
   CLEAN_CORE_ROLE_HOME,
   CLEAN_CORE_ROLE_LABELS,
+  peekCleanCoreActivationToken,
   safeCleanCoreStaffReturnTo,
+  scrubCleanCoreActivationUrl,
   validateCleanCoreActivationInput,
   validateCleanCoreLoginInput,
   type WebAdminCleanCoreRole,
@@ -39,6 +40,7 @@ export function CleanCoreLoginPage() {
   }
 
   const activatedNotice = searchParams.get('activated') === '1'
+  const passwordChangedNotice = searchParams.get('passwordChanged') === '1'
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
@@ -77,6 +79,11 @@ export function CleanCoreLoginPage() {
         {activatedNotice && (
           <Notice tone="success" title="Kích hoạt tài khoản thành công">
             Bạn có thể đăng nhập bằng mật khẩu mới vừa thiết lập.
+          </Notice>
+        )}
+        {passwordChangedNotice && (
+          <Notice tone="success" title="Đổi mật khẩu thành công">
+            Phiên đăng nhập cũ đã được kết thúc để đảm bảo an toàn. Vui lòng đăng nhập lại bằng mật khẩu mới.
           </Notice>
         )}
         {submitError && (
@@ -141,7 +148,7 @@ export function CleanCoreLoginPage() {
 
 export function CleanCoreActivatePage() {
   const navigate = useNavigate()
-  const [token, setToken] = useState(() => captureCleanCoreActivationToken(window) ?? '')
+  const [token, setToken] = useState(() => peekCleanCoreActivationToken(window) ?? '')
   const [password, setPassword] = useState('')
   const [confirmation, setConfirmation] = useState('')
   const [showPassword, setShowPassword] = useState(false)
@@ -151,6 +158,7 @@ export function CleanCoreActivatePage() {
   const [submitting, setSubmitting] = useState(false)
 
   useEffect(() => {
+    scrubCleanCoreActivationUrl(window)
     const prevTitle = document.title
     document.title = 'Kích hoạt tài khoản — OceVie'
     return () => { document.title = prevTitle }

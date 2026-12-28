@@ -1,5 +1,5 @@
-import { lazy, Suspense } from 'react'
-import { Loading } from '@/shared/ui'
+import { Component, lazy, Suspense, type ReactNode } from 'react'
+import { Button, Loading, Notice } from '@/shared/ui'
 import { useCleanCoreCustomerAuth } from '@/features/customer-auth/clean-core'
 import {
   CleanCoreBookingDetailPage,
@@ -58,6 +58,49 @@ export function CleanCoreMyTripsRoute() {
   return <CleanCoreMyTripsPage isAuthenticated={status === 'authenticated' && session !== null} />
 }
 
+class ShipMap3DErrorBoundary extends Component<
+  { resetKey: string; children: ReactNode },
+  { hasError: boolean; prevResetKey: string }
+> {
+  state = { hasError: false, prevResetKey: '' }
+
+  static getDerivedStateFromError() {
+    return { hasError: true }
+  }
+
+  static getDerivedStateFromProps(
+    props: { resetKey: string },
+    state: { hasError: boolean; prevResetKey: string },
+  ) {
+    if (props.resetKey !== state.prevResetKey) {
+      return { hasError: false, prevResetKey: props.resetKey }
+    }
+    return null
+  }
+
+  render() {
+    if (this.state.hasError) {
+      return (
+        <Notice tone="warning" title="Không thể khởi chạy khung xem 3D">
+          <p style={{ margin: '0 0 8px' }}>
+            Thiết bị hoặc trình duyệt hiện không tải được mô hình 3D. Bạn vẫn có thể xem đầy đủ danh sách boong, phòng và dịch vụ bên dưới.
+          </p>
+          <Button
+            type="button"
+            tone="secondary"
+            size="compact"
+            autoWidth
+            onClick={() => this.setState({ hasError: false })}
+          >
+            Thử tải lại mô hình 3D
+          </Button>
+        </Notice>
+      )
+    }
+    return this.props.children
+  }
+}
+
 export function CleanCorePersonalTripRoute() {
   const { status, session } = useCleanCoreCustomerAuth()
   return (
@@ -65,17 +108,19 @@ export function CleanCorePersonalTripRoute() {
       isAuthenticated={status === 'authenticated' && session !== null}
       username={session?.identity.username ?? ''}
       render3DShipMap={({ bookingId, modelVersionId, selectedNode, onPickNode }) => (
-        <Suspense fallback={<Loading label="Đang khởi tạo khung xem 3D…" />}>
-          <LazyShipMapCanvas
-            cacheKey={`${bookingId}:${modelVersionId ?? 'default'}`}
-            loadAsset={async signal => {
-              const res = await fetchPersonalTripShipMapAsset({ bookingId, signal })
-              return res.bytes
-            }}
-            selectedNode={selectedNode}
-            onPickNode={onPickNode}
-          />
-        </Suspense>
+        <ShipMap3DErrorBoundary resetKey={`${bookingId}:${modelVersionId ?? 'default'}`}>
+          <Suspense fallback={<Loading label="Đang khởi tạo khung xem 3D…" />}>
+            <LazyShipMapCanvas
+              cacheKey={`${bookingId}:${modelVersionId ?? 'default'}`}
+              loadAsset={async signal => {
+                const res = await fetchPersonalTripShipMapAsset({ bookingId, signal })
+                return res.bytes
+              }}
+              selectedNode={selectedNode}
+              onPickNode={onPickNode}
+            />
+          </Suspense>
+        </ShipMap3DErrorBoundary>
       )}
     />
   )

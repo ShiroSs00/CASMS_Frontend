@@ -1686,7 +1686,7 @@
   height: 10px;
   border-radius: 2px;
   flex: none;
-  border: 1px dashed #c5892c;
+  border: 1px dashed var(--warn, #995700);
   background: #faf6ee;
 }
 
@@ -1893,7 +1893,7 @@
 .readinessStepMissing {
   background: #fff5e3;
   color: #7c4700;
-  border: 1px dashed #c5892c;
+  border: 1px dashed var(--warn, #995700);
 }
 
 /* SVG Column & Waterfall Charts */
@@ -1955,7 +1955,8 @@
 }
 
 .svgInteractiveGroup:focus-visible {
-  outline: none;
+  outline: 2px solid var(--fg-2, #0E6B7A);
+  outline-offset: 2px;
 }
 
 /* Staff Check-in Ring */

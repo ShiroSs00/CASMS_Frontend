@@ -427,13 +427,14 @@ export function PaginationControls({
   onPageChange: (nextPage: number) => void
 }) {
   const totalPages = Math.max(1, Math.ceil(totalElements / Math.max(1, size)))
-  const start = totalElements === 0 ? 0 : page * size + 1
-  const end = Math.min(totalElements, (page + 1) * size)
+  const safePage = Math.min(Math.max(0, page), totalPages - 1)
+  const start = totalElements === 0 ? 0 : Math.min(safePage * size + 1, totalElements)
+  const end = totalElements === 0 ? 0 : Math.min(totalElements, (safePage + 1) * size)
 
   return (
     <div className={styles.paginationBar}>
       <span>
-        Hiển thị <strong>{start}–{end}</strong> trên tổng <strong>{totalElements}</strong> bản ghi (Trang {page + 1}/{totalPages})
+        Hiển thị <strong>{start}–{end}</strong> trên tổng <strong>{totalElements}</strong> bản ghi (Trang {safePage + 1}/{totalPages})
       </span>
       <div className={styles.paginationActions}>
         <Button
@@ -441,8 +442,8 @@ export function PaginationControls({
           tone="secondary"
           size="compact"
           autoWidth
-          disabled={loading || page <= 0}
-          onClick={() => onPageChange(page - 1)}
+          disabled={loading || safePage <= 0}
+          onClick={() => onPageChange(safePage - 1)}
         >
           <Icon name="chevronLeft" size={15} />
           <span>Trang trước</span>
@@ -452,8 +453,8 @@ export function PaginationControls({
           tone="secondary"
           size="compact"
           autoWidth
-          disabled={loading || page + 1 >= totalPages}
-          onClick={() => onPageChange(page + 1)}
+          disabled={loading || safePage + 1 >= totalPages}
+          onClick={() => onPageChange(safePage + 1)}
         >
           <span>Trang sau</span>
           <Icon name="chevronRight" size={15} />

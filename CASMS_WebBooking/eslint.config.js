@@ -219,7 +219,7 @@ export default tseslint.config(
     },
   },
   {
-    files: ['eslint.config.js', 'vite.config.ts', '**/*.test.{js,mjs}', 'tests/helpers/**/*.mjs'],
+    files: ['eslint.config.js', 'vite.config.ts', '**/*.test.{js,mjs}', 'tests/**/*.mjs'],
     languageOptions: {
       globals: {
         ...globals.node,

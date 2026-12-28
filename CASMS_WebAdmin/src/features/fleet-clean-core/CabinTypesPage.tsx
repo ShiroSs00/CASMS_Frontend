@@ -82,8 +82,18 @@ export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
     const maxValid = /^[1-9]\d*$/.test(maxStr)
     const min = minValid ? Number(minStr) : NaN
     const max = maxValid ? Number(maxStr) : NaN
-    if (!code.trim() || !name.trim() || !minValid || !maxValid || !Number.isSafeInteger(min) || !Number.isSafeInteger(max) || max < min) {
-      setFormError('Vui lòng nhập mã, tên hạng phòng và số khách tối thiểu/tối đa là số nguyên dương (tối đa ≥ tối thiểu).')
+    const trimmedCode = code.trim()
+    const trimmedName = name.trim()
+    if (!trimmedCode || trimmedCode.length > 50 || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,49}$/.test(trimmedCode)) {
+      setFormError('Mã hạng phòng gồm chữ, số, dấu gạch dưới hoặc gạch ngang (tối đa 50 ký tự).')
+      return
+    }
+    if (!trimmedName || trimmedName.length > 120) {
+      setFormError('Tên hạng phòng là bắt buộc và không vượt quá 120 ký tự.')
+      return
+    }
+    if (!minValid || !maxValid || !Number.isSafeInteger(min) || !Number.isSafeInteger(max) || min < 1 || max > 50 || max < min) {
+      setFormError('Số khách tối thiểu/tối đa phải là số nguyên từ 1 đến 50 (tối đa ≥ tối thiểu).')
       return
     }
     setSaving(true)
@@ -108,8 +118,13 @@ export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
   async function handleEdit(event: FormEvent) {
     event.preventDefault()
     if (saving || !editTarget || !canCreate) return
-    if (!editName.trim()) {
-      setFormError('Vui lòng nhập tên hạng phòng.')
+    const trimmedEditName = editName.trim()
+    if (!trimmedEditName || trimmedEditName.length > 120) {
+      setFormError('Vui lòng nhập tên hạng phòng hợp lệ (tối đa 120 ký tự).')
+      return
+    }
+    if (trimmedEditName === editTarget.name && editStatus === editTarget.status) {
+      setEditTarget(null)
       return
     }
     setSaving(true)
@@ -150,7 +165,12 @@ export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
       <Panel title="Các hạng phòng hiện có">
         {error && (
           <Notice tone="error" title="Không thể tải danh mục hạng phòng">
-            {error}
+            <div>{error}</div>
+            <div className={styles.actionRow} style={{ marginTop: '8px' }}>
+              <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setReloadTick(t => t + 1)}>
+                Tải lại
+              </Button>
+            </div>
           </Notice>
         )}
         {loading && !items && <Loading label="Đang tải danh mục hạng phòng…" />}
@@ -172,7 +192,7 @@ export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
                 <td className={styles.numericCell}>{ct.maxOccupancy}</td>
                 <td className={styles.nowrap}>
                   <Badge
-                    label={ct.status === 'ACTIVE' ? 'Đang áp dụng' : ct.status === 'INACTIVE' ? 'Tạm ngưng' : ct.status}
+                    label={ct.status === 'ACTIVE' ? 'Đang áp dụng' : ct.status === 'INACTIVE' ? 'Tạm ngưng' : 'Chưa xác định'}
                     tone={ct.status === 'ACTIVE' ? 'success' : 'neutral'}
                   />
                 </td>
@@ -210,7 +230,7 @@ export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
           busy={saving}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={saving} onClick={() => setOpenCreate(false)}>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={saving} onClick={() => setOpenCreate(false)}>
                 Hủy
               </Button>
               <Button type="submit" form="cc-cabin-type-form" tone="primary" autoWidth busy={saving}>
@@ -298,7 +318,7 @@ export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
           busy={saving}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={saving} onClick={() => setEditTarget(null)}>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={saving} onClick={() => setEditTarget(null)}>
                 Hủy
               </Button>
               <Button type="submit" form="cc-cabin-type-edit-form" tone="primary" autoWidth busy={saving}>

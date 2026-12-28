@@ -363,8 +363,23 @@ export function CleanCorePublicCruisesPage({
     const portLabel = knownPorts.find(p => p.code === draft.originPortCode)?.name ?? draft.originPortCode
     activeChips.push({ key: 'origin', label: `Nơi đi: ${portLabel}`, onClear: () => setDraft(d => ({ ...d, originPortCode: '' })) })
   }
-  if (draft.departureFrom) activeChips.push({ key: 'from', label: `Từ ngày: ${draft.departureFrom}`, onClear: () => setDraft(d => ({ ...d, departureFrom: '' })) })
-  if (draft.departureTo) activeChips.push({ key: 'to', label: `Đến ngày: ${draft.departureTo}`, onClear: () => setDraft(d => ({ ...d, departureTo: '' })) })
+  if (draft.destinationPortCode.trim()) {
+    const destLabel = knownPorts.find(p => p.code === draft.destinationPortCode.trim())?.name ?? draft.destinationPortCode.trim()
+    activeChips.push({ key: 'destination', label: `Điểm đến: ${destLabel}`, onClear: () => setDraft(d => ({ ...d, destinationPortCode: '' })) })
+  }
+  if (draft.country.trim()) {
+    activeChips.push({ key: 'country', label: `Quốc gia: ${draft.country.trim().toUpperCase()}`, onClear: () => setDraft(d => ({ ...d, country: '' })) })
+  }
+  if (draft.departureFrom) {
+    const fmt = /^(\d{4})-(\d{2})-(\d{2})$/.exec(draft.departureFrom)
+    const labelDate = fmt ? `${fmt[3]}/${fmt[2]}/${fmt[1]}` : draft.departureFrom
+    activeChips.push({ key: 'from', label: `Từ ngày: ${labelDate}`, onClear: () => setDraft(d => ({ ...d, departureFrom: '' })) })
+  }
+  if (draft.departureTo) {
+    const fmt = /^(\d{4})-(\d{2})-(\d{2})$/.exec(draft.departureTo)
+    const labelDate = fmt ? `${fmt[3]}/${fmt[2]}/${fmt[1]}` : draft.departureTo
+    activeChips.push({ key: 'to', label: `Đến ngày: ${labelDate}`, onClear: () => setDraft(d => ({ ...d, departureTo: '' })) })
+  }
   if (draft.passengers.trim()) activeChips.push({ key: 'pax', label: `${draft.passengers.trim()} khách`, onClear: () => setDraft(d => ({ ...d, passengers: '' })) })
   if (draft.saleState) {
     const st = PUBLIC_SALE_STATE_LABELS[draft.saleState as PublicCruiseSaleState] ?? draft.saleState
@@ -682,7 +697,21 @@ export function CleanCorePublicCruisesPage({
                 : `Hiển thị ${items.length} chuyến${hasMore ? '+' : ''}${activeChips.length > 0 ? ' theo bộ lọc hiện tại' : ''}`}
             </p>
             {isHome && items.length > 6 && (
-              <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/cruises')}>
+              <Button
+                type="button"
+                tone="secondary"
+                size="compact"
+                autoWidth
+                onClick={() => {
+                  const nextParams = new URLSearchParams()
+                  if (draft.q.trim()) nextParams.set('q', draft.q.trim())
+                  if (draft.originPortCode) nextParams.set('originPortCode', draft.originPortCode)
+                  if (draft.departureFrom) nextParams.set('departureFrom', draft.departureFrom)
+                  if (draft.passengers.trim()) nextParams.set('passengers', draft.passengers.trim())
+                  const qs = nextParams.toString()
+                  navigate(qs ? `/cruises?${qs}` : '/cruises')
+                }}
+              >
                 Xem tất cả {items.length} chuyến
               </Button>
             )}

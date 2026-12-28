@@ -41,7 +41,11 @@ export function CleanCoreDateInput({
       placeholder={placeholder}
       value={text}
       onChange={e => {
-        const formatted = autoFormatVnDate(e.target.value)
+        const rawInput = e.target.value.trim()
+        const isoPaste = /^(\d{4})-(\d{2})-(\d{2})$/.exec(rawInput)
+        const formatted = isoPaste
+          ? `${isoPaste[3]}/${isoPaste[2]}/${isoPaste[1]}`
+          : autoFormatVnDate(e.target.value)
         setText(formatted)
         if (!formatted) {
           setLastEmittedKind('empty')

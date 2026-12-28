@@ -135,7 +135,7 @@ export function addMinutesToVnDatetimeLocal(startLocal: string, durationMinutes:
     day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
-    hour12: false,
+    hourCycle: 'h23',
   }).formatToParts(endUtc)
   const get = (t: string) => parts.find(p => p.type === t)?.value ?? ''
   return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}`

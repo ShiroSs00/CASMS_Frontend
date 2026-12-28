@@ -5,7 +5,7 @@ async function prepare(page:Page,blockers:string[]=[]){
  page.on('pageerror',e=>console.log('HARNESS ERROR',e.message))
  await page.route('**/api/**',route=>{
   const req=route.request(),url=new URL(req.url());if(!url.pathname.startsWith('/api/'))return route.continue()
-  const path=url.pathname.replace(/^\/api/,'');let data:any=[]
+  const path=url.pathname.replace(/^\/api/,'');let data:unknown=[]
   if(path.endsWith('/supplier-workforce/options'))data={managers:{finance:[],ship:[],operations:[]},companyStaff:[],offerings:[],teams:[],requirement:null,requirementBlockers:['WORKFORCE_REQUIREMENT_MISSING']}
   else if(path.endsWith('/supplier-workforce'))data={assignments:[],managers:{financeOfficerId:'f',shipManagerId:'s',operationsManagerId:'o'},companyStaff:[],blockers,requirement:null,readinessStage:'PREPARATION',canEditManagers:true,managerEditBlockers:[]}
   else if(path.endsWith('/staffing-requests')&&req.method()==='GET')data={scheduleRevision:7,request:null,services:[],hasOperatingBudget:true}

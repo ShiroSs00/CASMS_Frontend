@@ -82,11 +82,20 @@ export function DraftLegPreviewCard({
 
       {/* Summary line: distance, minimum, recommended, allocated */}
       <div className={styles.metaText}>
-        Khoảng cách: <strong>{leg.confirmedDistanceNauticalMiles !== null ? `${leg.confirmedDistanceNauticalMiles} NM` : '—'}</strong> ·{' '}
+        Khoảng cách: <strong>{leg.confirmedDistanceNauticalMiles !== null ? `${leg.confirmedDistanceNauticalMiles} hải lý` : '—'}</strong> ·{' '}
         Tối thiểu cần: <strong>{formatStrictMinutes(leg.minimumTravelMinutes)}</strong> ·{' '}
         Đề xuất: <strong>{formatStrictMinutes(leg.recommendedTravelMinutes)}</strong> ·{' '}
         Phân bổ: <strong>{formatStrictMinutes(leg.allocatedSailingMinutes)}</strong> ·{' '}
-        Dư/Thiếu: <strong>{formatStrictMinutes(leg.slackMinutes)}</strong>
+        Dư/Thiếu:{' '}
+        <strong>
+          {leg.slackMinutes === null
+            ? '—'
+            : leg.slackMinutes < 0
+              ? `Thiếu ${Math.abs(leg.slackMinutes)} phút`
+              : leg.slackMinutes === 0
+                ? 'Vừa đủ'
+                : `Dư ${leg.slackMinutes} phút`}
+        </strong>
       </div>
 
       {/* Separated Earliest / Recommended / Selected arrival timestamps */}

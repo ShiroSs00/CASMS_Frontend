@@ -152,6 +152,16 @@ export function OnboardPlacementsPage({
   const [detailError, setDetailError] = useState<string | null>(null)
 
   const shipDataSeqRef = useRef(0)
+  const detailReqSeqRef = useRef(0)
+  const detailAbortRef = useRef<AbortController | null>(null)
+
+  useEffect(() => {
+    const seqRef = detailReqSeqRef
+    return () => {
+      detailAbortRef.current?.abort()
+      seqRef.current += 1
+    }
+  }, [selectedShipId])
 
   // Load ALL authorized ships (so ship #63+ is always reachable — Task 03.2)
   useEffect(() => {
@@ -246,18 +256,30 @@ export function OnboardPlacementsPage({
 
   async function openPlacementDetail(placementId: string) {
     if (!selectedShipId || loadedShipId !== selectedShipId || detailBusy) return
+    detailAbortRef.current?.abort()
+    const controller = new AbortController()
+    detailAbortRef.current = controller
+    const seq = ++detailReqSeqRef.current
+    const targetShipId = selectedShipId
     setDetailBusy(true)
     setDetailError(null)
     setDetailFetchError(null)
     try {
-      const detail = await getShipOfferingPlacementDetail({ shipId: selectedShipId, placementId })
+      const detail = await getShipOfferingPlacementDetail({
+        shipId: targetShipId,
+        placementId,
+        signal: controller.signal,
+      })
+      if (controller.signal.aborted || seq !== detailReqSeqRef.current) return
       setDetailPlacement(detail)
       setDetailMode('view')
       setEditConditions(detail.operatingConditions ?? '')
     } catch (err) {
+      if (controller.signal.aborted || seq !== detailReqSeqRef.current) return
+      if (err instanceof CleanCoreApiError && err.kind === 'abort') return
       setDetailFetchError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải chi tiết vị trí bố trí.')
     } finally {
-      setDetailBusy(false)
+      if (seq === detailReqSeqRef.current) setDetailBusy(false)
     }
   }
 
@@ -706,14 +728,14 @@ export function OnboardPlacementsPage({
         </div>
       </Panel>
 
-      {openModal && selectedShip && shipDataReady && (
+      {openModal && selectedShip && loadedShipId === selectedShip.id && (
         <Modal
           title={`Bố trí dịch vụ lên tàu ${selectedShip.name}`}
           onClose={() => { if (!saving) setOpenModal(false) }}
           busy={saving}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={saving} onClick={() => setOpenModal(false)}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={saving} onClick={() => setOpenModal(false)}>Hủy</Button>
               <Button type="submit" form="cc-place-offering-form" tone="primary" autoWidth busy={saving} disabled={!selectedCandidateValid}>
                 Xác nhận bố trí
               </Button>
@@ -871,13 +893,13 @@ export function OnboardPlacementsPage({
               </>
             )}
             <Field htmlFor="place-cond" label="Điều kiện vận hành (tùy chọn)">
-              <input id="place-cond" type="text" value={conditions} onChange={e => setConditions(e.target.value)} disabled={saving} />
+              <input id="place-cond" type="text" maxLength={2000} value={conditions} onChange={e => setConditions(e.target.value)} disabled={saving} />
             </Field>
           </form>
         </Modal>
       )}
 
-      {detailPlacement && (() => {
+      {detailPlacement && detailPlacement.shipId === selectedShipId && (() => {
         const detailArea = detailPlacement.shipAreaId ? areaById.get(detailPlacement.shipAreaId) : null
         const legacyOff = legacyOfferingById.get(detailPlacement.offeringId)
         const detailName = detailPlacement.offeringName ?? legacyOff?.name ?? 'Dịch vụ trên tàu (chưa có tên)'
@@ -901,11 +923,12 @@ export function OnboardPlacementsPage({
             }
             onClose={() => { if (!detailBusy) setDetailPlacement(null) }}
             busy={detailBusy}
+            protectChanges={detailMode === 'edit'}
             footer={
               <div className={styles.modalFooter}>
                 {detailMode === 'view' && (
                   <>
-                    <Button type="button" tone="secondary" autoWidth disabled={detailBusy} onClick={() => setDetailPlacement(null)}>Đóng</Button>
+                    <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={detailBusy} onClick={() => setDetailPlacement(null)}>Đóng</Button>
                     {canModify && (
                       <>
                         <Button type="button" tone="secondary" autoWidth disabled={detailBusy} onClick={() => { setDetailError(null); setDetailMode('confirm-retire') }}>

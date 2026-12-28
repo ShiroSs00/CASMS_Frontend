@@ -77,11 +77,16 @@ function makeDraftStopFromOffsets(params: {
   }
 }
 
-function parseClockToOffset(day: number, hhmm: string): number {
-  const [hStr, mStr] = (hhmm || '00:00').split(':')
-  const hours = Number(hStr) || 0
-  const minutes = Number(mStr) || 0
+function parseStrictClockToOffset(day: number, hhmm: string): number | null {
+  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec((hhmm ?? '').trim())
+  if (!match) return null
+  const hours = Number(match[1])
+  const minutes = Number(match[2])
   return dayHourMinToOffsetMinutes(Math.max(1, day), hours, minutes)
+}
+
+function parseClockToOffset(day: number, hhmm: string): number {
+  return parseStrictClockToOffset(day, hhmm) ?? dayHourMinToOffsetMinutes(Math.max(1, day), 0, 0)
 }
 
 export function TemplatesPage({
@@ -262,7 +267,8 @@ export function TemplatesPage({
         ),
       )
       setLegRouteIds(cloneFrom.legs.map(l => l.routeLegVersionId ?? ''))
-      setSelectedRegulationIds(regulations.map(r => r.regulationId))
+      const cloneRegIds = cloneFrom.standardRegulationIds ?? []
+      setSelectedRegulationIds(cloneRegIds.length > 0 ? [...cloneRegIds] : regulations.map(r => r.regulationId))
     } else {
       const p1 = ports[0]?.id ?? ''
       const p2 = ports[1]?.id ?? p1
@@ -289,18 +295,37 @@ export function TemplatesPage({
       setFormError('Phiên bản khung chuyến cần tối thiểu 2 điểm dừng.')
       return
     }
-    setSaving(true)
-    setFormError(null)
-    try {
-      const stops = stopRows.map((row, idx) => ({
+    const parsedStops = []
+    for (let idx = 0; idx < stopRows.length; idx += 1) {
+      const row = stopRows[idx]
+      if (!row.portId) {
+        setFormError(`Điểm dừng #${idx + 1} chưa chọn cảng dừng.`)
+        return
+      }
+      const arrOffset = parseStrictClockToOffset(row.arrivalDay, row.arrivalTime)
+      const depOffset = parseStrictClockToOffset(row.departureDay, row.departureTime)
+      if (arrOffset === null || depOffset === null) {
+        setFormError(`Điểm dừng #${idx + 1} có giờ không đúng định dạng 24h HH:mm (00:00–23:59).`)
+        return
+      }
+      if (depOffset < arrOffset) {
+        setFormError(`Điểm dừng #${idx + 1} có mốc rời trước mốc đến.`)
+        return
+      }
+      parsedStops.push({
         seq: idx + 1,
         portId: row.portId,
-        arrivalOffsetMinutes: parseClockToOffset(row.arrivalDay, row.arrivalTime),
-        departureOffsetMinutes: parseClockToOffset(row.departureDay, row.departureTime),
+        arrivalOffsetMinutes: arrOffset,
+        departureOffsetMinutes: depOffset,
         disembarkPrepMinutes: row.disembarkPrepMinutes.trim() ? Number(row.disembarkPrepMinutes) : null,
         allAboardBufferMinutes: row.allAboardBufferMinutes.trim() ? Number(row.allAboardBufferMinutes) : null,
         shipPortFeeVnd: row.shipPortFeeVnd.trim() ? Number(row.shipPortFeeVnd) : 0,
-      }))
+      })
+    }
+    setSaving(true)
+    setFormError(null)
+    try {
+      const stops = parsedStops
       const legs = stopRows.slice(0, -1).map((_, idx) => ({
         seq: idx + 1,
         fromStopSeq: idx + 1,
@@ -614,7 +639,7 @@ export function TemplatesPage({
                         </span>
                         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
                           <input type="checkbox" checked={showRawOffsets} onChange={e => setShowRawOffsets(e.target.checked)} />
-                          Hiện offset phút kỹ thuật
+                          Hiện mốc phút quy đổi chi tiết
                         </label>
                       </div>
                       {ver.stops.length > 0 && (
@@ -653,7 +678,7 @@ export function TemplatesPage({
                               return <div key={legSpec.seq}>Chặng #{legSpec.seq}: Chưa gắn phiên bản chặng</div>
                             }
                             if (!refLeg) {
-                              return <div key={legSpec.seq}>Chặng #{legSpec.seq}: Tham chiếu phiên bản lịch sử ({legSpec.routeLegVersionId})</div>
+                              return <div key={legSpec.seq}>Chặng #{legSpec.seq}: Tham chiếu phiên bản chặng lịch sử (không còn trong danh sách hiện hành)</div>
                             }
                             const oName = portById.get(refLeg.originPortId)?.name ?? refLeg.originPortCode
                             const dName = portById.get(refLeg.destinationPortId)?.name ?? refLeg.destinationPortCode
@@ -682,7 +707,7 @@ export function TemplatesPage({
           busy={saving}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={saving} onClick={() => setModal(null)}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={saving} onClick={() => setModal(null)}>Hủy</Button>
               <Button type="submit" form="cc-edit-tpl-form" tone="primary" autoWidth busy={saving}>Lưu thông tin khung</Button>
             </div>
           }
@@ -739,7 +764,7 @@ export function TemplatesPage({
           busy={saving}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={saving} onClick={() => setModal(null)}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={saving} onClick={() => setModal(null)}>Hủy</Button>
               <Button type="submit" form="cc-tpl-create-form" tone="primary" autoWidth busy={saving}>Lưu khung chuyến</Button>
             </div>
           }
@@ -779,7 +804,7 @@ export function TemplatesPage({
           large
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={saving} onClick={() => setModal(null)}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={saving} onClick={() => setModal(null)}>Hủy</Button>
               <Button type="submit" form="cc-tpl-ver-form" tone="primary" autoWidth busy={saving}>Phát hành phiên bản</Button>
             </div>
           }
@@ -789,7 +814,7 @@ export function TemplatesPage({
             {versions.length > 0 && (
               <div className={styles.actionRow} style={{ justifyContent: 'space-between', alignItems: 'center' }}>
                 <span className={styles.metaText}>
-                  Nhập lịch trình theo ngày tương đối và giờ dự kiến (hệ thống tự quy đổi mốc phút kỹ thuật).
+                  Nhập lịch trình theo ngày tương đối và giờ 24h dự kiến (hệ thống tự tính khoảng thời gian di chuyển).
                 </span>
                 <Button
                   type="button"
@@ -835,7 +860,18 @@ export function TemplatesPage({
                         disabled={saving}
                         onClick={() => {
                           setStopRows(prev => prev.filter((_, i) => i !== idx))
-                          setLegRouteIds(prev => prev.filter((_, i) => i !== Math.min(idx, prev.length - 1)))
+                          setLegRouteIds(prev => {
+                            const next = [...prev]
+                            if (idx === 0) {
+                              next.shift()
+                            } else if (idx >= prev.length) {
+                              next.pop()
+                            } else {
+                              // Removing a middle stop invalidates the two adjacent legs -> replace with one blank leg
+                              next.splice(idx - 1, 2, '')
+                            }
+                            return next
+                          })
                         }}
                       >
                         Xóa điểm dừng

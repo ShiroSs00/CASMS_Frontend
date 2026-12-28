@@ -22,7 +22,7 @@ export function formatDateTimeIct(iso: string | null | undefined, fallback = 'Ch
     year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
-    hour12: false,
+    hourCycle: 'h23',
   }).format(d)
 }
 
@@ -46,7 +46,7 @@ export function formatTimeIct(iso: string | null | undefined, fallback = '—'):
     timeZone: ICT_TIMEZONE,
     hour: '2-digit',
     minute: '2-digit',
-    hour12: false,
+    hourCycle: 'h23',
   }).format(d)
 }
 
@@ -134,6 +134,10 @@ const CHECKIN_STATUS_LABELS: Readonly<Record<string, string>> = {
 }
 
 const TIMING_STATUS_LABELS: Readonly<Record<string, string>> = {
+  ON_SCHEDULE: 'Đúng lịch trình',
+  DELAYED_ESTIMATE: 'Dự kiến điều chỉnh giờ',
+  ACTUAL_RECORDED: 'Đã ghi nhận thực tế',
+  ACTUAL_DELAYED: 'Đã cập nhật giờ thực tế',
   ON_TIME: 'Đúng giờ',
   DELAYED: 'Trễ dự kiến',
   EARLY: 'Sớm dự kiến',
@@ -147,6 +151,14 @@ const PROVISIONING_LABELS: Readonly<Record<string, string>> = {
   PENDING: 'Đang xử lý',
   IN_PROGRESS: 'Đang xử lý',
   FAILED: 'Cần hỗ trợ',
+  FAILED_RETRYABLE: 'Đang chờ thử lại',
+  FAILED_PERMANENT: 'Cần hỗ trợ',
+  PENDING_VERIFICATION: 'Chờ xác minh',
+  IDENTITY_CONFLICT: 'Xung đột thông tin — cần hỗ trợ',
+  PROVISIONED: 'Đã tạo tài khoản chờ kích hoạt',
+  ALREADY_EXISTS: 'Đã có tài khoản',
+  VERIFICATION_REQUIRED: 'Cần xác minh liên kết',
+  MANAGED_COMPANION: 'Đi cùng do người đặt quản lý',
   VERIFIED: 'Đã xác minh',
   UNVERIFIED: 'Chờ xác minh',
   LINKED: 'Đã liên kết',

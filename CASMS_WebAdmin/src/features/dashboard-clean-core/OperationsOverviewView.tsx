@@ -200,6 +200,7 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
           error: null,
           staleNotice: null,
         })
+        setSelectedCruise(prev => (prev ? (res.cruises.find(c => c.cruiseId === prev.cruiseId) ?? prev) : null))
         setKnownShips(prev => {
           const map = new Map(prev.map(s => [s.shipId, s]))
           for (const c of res.cruises) {
@@ -594,7 +595,7 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
                     disabled={Boolean(staleNotice)}
                     onClick={() => handleOpenStudio(classified.leadItem!.cruise.cruiseId)}
                   >
-                    Mở trong Studio
+                    Mở hồ sơ chuyến
                   </Button>
                 }
               />
@@ -872,7 +873,7 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
                 disabled={Boolean(staleNotice)}
                 onClick={() => handleOpenStudio(selectedCruise.cruiseId)}
               >
-                Mở hồ sơ chuyến trong Studio
+                Mở hồ sơ chuyến
               </Button>
             </div>
           }
@@ -1031,7 +1032,7 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
             })()}
 
             <Notice tone="info" title="Quy trình phê duyệt và mở bán">
-              Mọi thao tác phê duyệt, trả lại hồ sơ hoặc mở/tạm dừng/đóng bán được thực hiện đầy đủ trong Studio hồ sơ chuyến để đảm bảo đúng kiểm soát phiên bản, lý do trả lại và nguyên tắc người gửi khác người duyệt.
+              Mọi thao tác phê duyệt, trả lại hồ sơ hoặc mở/tạm dừng/đóng bán được thực hiện đầy đủ trong hồ sơ chuyến để đảm bảo đúng kiểm soát phiên bản, lý do trả lại và nguyên tắc người gửi khác người duyệt.
             </Notice>
           </div>
         </Modal>

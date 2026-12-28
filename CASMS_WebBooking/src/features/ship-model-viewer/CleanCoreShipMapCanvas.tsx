@@ -160,12 +160,13 @@ export function CleanCoreShipMapCanvas({
 
       <div className={viewerStyles.canvasBottom}>
         <div>
-          <button type="button" aria-label="Phóng to" onClick={() => sceneRef.current?.zoom(0.8)}>＋</button>
-          <button type="button" aria-label="Thu nhỏ" onClick={() => sceneRef.current?.zoom(1.25)}>−</button>
-          <button type="button" onClick={() => setView('perspective')}>Đặt lại góc nhìn</button>
+          <button type="button" aria-label="Phóng to" disabled={loading || Boolean(error)} onClick={() => sceneRef.current?.zoom(0.8)}>＋</button>
+          <button type="button" aria-label="Thu nhỏ" disabled={loading || Boolean(error)} onClick={() => sceneRef.current?.zoom(1.25)}>−</button>
+          <button type="button" disabled={loading || Boolean(error)} onClick={() => setView('perspective')}>Đặt lại góc nhìn</button>
           <button
             type="button"
             aria-pressed={wireframe}
+            disabled={loading || Boolean(error)}
             onClick={() => {
               const next = !wireframe
               setWireframe(next)

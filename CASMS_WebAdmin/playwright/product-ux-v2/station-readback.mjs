@@ -55,4 +55,4 @@ try{for(const outcome of ['match','missing','different','read-error','stale','du
  await page.screenshot({path:`../reports/product-ux-v2/r01/station-readback-${outcome}-${width}.png`,fullPage:true})
  const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1);expect(overflow).toBe(false)
  results.push({phase,width,height,network,payload,overflow,synthetic:true,outcome,errors,canonicalReadback:true,noResend:true});await page.close()
-}}finally{await browser.close();await fs.writeFile(`../reports/product-ux-v2/r01/station-readback${baseline?"-baseline":warningsOnly?"-warnings":""}.json`,JSON.stringify(results,null,2))}console.log(JSON.stringify(results.map(({network,...row})=>row)))
+}}finally{await browser.close();await fs.writeFile(`../reports/product-ux-v2/r01/station-readback${baseline?"-baseline":warningsOnly?"-warnings":""}.json`,JSON.stringify(results,null,2))}console.log(JSON.stringify(results.map(item=>{const row={...item};delete row.network;return row})))

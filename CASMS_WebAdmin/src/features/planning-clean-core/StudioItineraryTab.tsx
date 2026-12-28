@@ -417,11 +417,17 @@ export function StudioItineraryTab({
     setCommitError(null)
     setCommitInfo(null)
     onClearFeedback?.()
+    const effectiveCandidate: ItineraryMutationRequest = {
+      ...pendingCandidate,
+      removeOfferingWindowIds: removeWindowIds,
+      remapOfferingWindowToStopId: remapByWindowId,
+      reason: changeReason.trim() || pendingCandidate.reason || 'Điều chỉnh hải trình',
+    }
     const snapshot: ItineraryCommitSnapshot = {
       cruiseId: cruise.id,
       actorKey,
-      submittedRevision: pendingCandidate.revision,
-      stops: pendingCandidate.stops.map(s => ({
+      submittedRevision: effectiveCandidate.revision,
+      stops: effectiveCandidate.stops.map(s => ({
         portId: s.portId,
         arrivalAt: s.arrivalAt,
         departureAt: s.departureAt,
@@ -429,13 +435,14 @@ export function StudioItineraryTab({
     }
     let committed = false
     try {
-      await commitItineraryMutation({ cruiseId: cruise.id, body: pendingCandidate })
+      await commitItineraryMutation({ cruiseId: cruise.id, body: effectiveCandidate })
       committed = true
       updateUncertain(null)
       setPendingCandidate(null)
       setImpactPreview(null)
       setRemapByWindowId({})
       setRemoveWindowIds([])
+      setChangeReason('')
     } catch (err) {
       if (err instanceof CleanCoreApiError && err.status === 409) {
         setImpactPreview(null)
@@ -479,16 +486,49 @@ export function StudioItineraryTab({
       setEditStopError('Giờ rời cảng phải sau hoặc bằng giờ đến cảng.')
       return
     }
-    const nextStops = stops.map(s => ({
-      stopId: s.id,
-      seq: s.seq,
-      portId: s.portId,
-      arrivalAt: s.id === editStopId ? arrIso : s.arrivalAt,
-      earliestDisembarkAt: s.id === editStopId ? null : s.earliestDisembarkAt,
-      allAboardDeadlineAt: s.id === editStopId ? null : s.allAboardDeadlineAt,
-      departureAt: s.id === editStopId ? depIso : s.departureAt,
-      shipPortFeeVnd: s.shipPortFeeVnd,
-    }))
+    const newArrMs = Date.parse(arrIso)
+    const newDepMs = Date.parse(depIso)
+    const nextStops = stops.map(s => {
+      if (s.id !== editStopId) {
+        return {
+          stopId: s.id,
+          seq: s.seq,
+          portId: s.portId,
+          arrivalAt: s.arrivalAt,
+          earliestDisembarkAt: s.earliestDisembarkAt,
+          allAboardDeadlineAt: s.allAboardDeadlineAt,
+          departureAt: s.departureAt,
+          shipPortFeeVnd: s.shipPortFeeVnd,
+        }
+      }
+      // Preserve relative disembark / all-aboard buffers within the new [arrival, departure] window
+      // so shore excursions & confirmations are not broken by nulling shore boundaries.
+      const origArrMs = Date.parse(s.arrivalAt)
+      const origDepMs = Date.parse(s.departureAt)
+      let nextDisembark: string | null = null
+      let nextAllAboard: string | null = null
+      if (s.earliestDisembarkAt && Number.isFinite(origArrMs)) {
+        const offsetMs = Math.max(0, Date.parse(s.earliestDisembarkAt) - origArrMs)
+        const clampedMs = Math.min(newDepMs, newArrMs + offsetMs)
+        if (Number.isFinite(clampedMs)) nextDisembark = new Date(clampedMs).toISOString()
+      }
+      if (s.allAboardDeadlineAt && Number.isFinite(origDepMs)) {
+        const bufferMs = Math.max(0, origDepMs - Date.parse(s.allAboardDeadlineAt))
+        const minMs = nextDisembark ? Date.parse(nextDisembark) : newArrMs
+        const clampedMs = Math.max(minMs, newDepMs - bufferMs)
+        if (Number.isFinite(clampedMs)) nextAllAboard = new Date(clampedMs).toISOString()
+      }
+      return {
+        stopId: s.id,
+        seq: s.seq,
+        portId: s.portId,
+        arrivalAt: arrIso,
+        earliestDisembarkAt: nextDisembark,
+        allAboardDeadlineAt: nextAllAboard,
+        departureAt: depIso,
+        shipPortFeeVnd: s.shipPortFeeVnd,
+      }
+    })
     const nextLegs = legs.map((l, idx) => ({
       seq: idx + 1,
       fromStopSeq: idx + 1,
@@ -867,7 +907,21 @@ export function StudioItineraryTab({
               >
                 ↑ Quay lại hải trình
               </Button>
-              <Button type="button" tone="secondary" size="compact" autoWidth disabled={busy || commitUncertain} onClick={() => { setImpactPreview(null); setPendingCandidate(null); timelineHeadingRef.current?.focus() }}>
+              <Button
+                type="button"
+                tone="secondary"
+                size="compact"
+                autoWidth
+                disabled={busy || commitUncertain}
+                onClick={() => {
+                  setImpactPreview(null)
+                  setPendingCandidate(null)
+                  setRemapByWindowId({})
+                  setRemoveWindowIds([])
+                  setChangeReason('')
+                  timelineHeadingRef.current?.focus()
+                }}
+              >
                 Hủy thay đổi
               </Button>
               <Button type="button" tone="secondary" size="compact" autoWidth disabled={busy || commitUncertain} onClick={() => void handleRePreviewCurrentCandidate()}>
@@ -1028,7 +1082,7 @@ export function StudioItineraryTab({
             busy={busy}
             footer={
               <div className={styles.modalFooter}>
-                <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => setEditStopId(null)}>Hủy</Button>
+                <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={busy} onClick={() => setEditStopId(null)}>Hủy</Button>
                 <Button type="submit" form="cc-edit-stop-time-form" tone="primary" autoWidth busy={busy}>Xem trước tác động</Button>
               </div>
             }
@@ -1088,7 +1142,7 @@ export function StudioItineraryTab({
                     Quay lại chọn vị trí
                   </Button>
                 ) : (
-                  <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => setOpenInsert(false)}>
+                  <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={busy} onClick={() => setOpenInsert(false)}>
                     Hủy
                   </Button>
                 )}

@@ -1097,13 +1097,15 @@ export function decodeOfflineReviewsList(raw: unknown): readonly OfflineReviewIt
 
 export async function listCruiseOfflineReviews(params: {
   cruiseId: string
-  status?: 'NEEDS_REVIEW' | 'RESOLVED'
+  status?: 'NEEDS_REVIEW' | 'ACCEPTED' | 'REJECTED' | 'ALL' | 'RESOLVED'
   signal?: AbortSignal
   fetchImpl?: typeof fetch
 }) {
   const cruiseId = assertUuidArg(params.cruiseId, 'INVALID_OFFLINE_REVIEWS_CRUISE_ID')
   const query: Record<string, string | undefined> = {}
-  if (params.status) query.status = params.status
+  if (params.status) {
+    query.status = params.status === 'RESOLVED' ? 'ALL' : params.status
+  }
   return cleanCoreRequest({
     method: 'GET',
     path: `/cruises/${cruiseId}/offline-reviews`,

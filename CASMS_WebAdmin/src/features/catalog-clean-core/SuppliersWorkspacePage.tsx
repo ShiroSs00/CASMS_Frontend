@@ -32,6 +32,7 @@ import {
   formatContractStatusLabel,
   getSupplier,
   isContractDurationValid,
+  listAllOfferings,
   listAllSupplierContracts,
   listContractRates,
   listCrewTeams,
@@ -451,11 +452,35 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
   const offeringsPage = offeringsState.key === offeringsReqKey ? offeringsState.page : null
   const offeringsError = offeringsState.key === offeringsReqKey ? offeringsState.error : null
 
-  // 4) Load supplier offerings independently
+  // 4) Load supplier offerings independently (Finance mode loads full offering lookup so rates for offerings #21+ resolve names)
   useEffect(() => {
     if (!routeSupplierId || !offeringsReqKey) return
     const controller = new AbortController()
     const seq = ++offeringsSeqRef.current
+    if (isFinance) {
+      listAllOfferings({ scope: routeSupplierId, signal: controller.signal })
+        .then(allItems => {
+          if (controller.signal.aborted || seq !== offeringsSeqRef.current) return
+          const map = new Map<string, CatalogOffering>()
+          for (const item of allItems) map.set(item.id, item)
+          setOfferingLookupState({ scope: detailScopeKey, map })
+          setOfferingsState({
+            key: offeringsReqKey,
+            page: { items: allItems.slice(0, SUB_PAGE_SIZE), total: allItems.length, page: 0, size: SUB_PAGE_SIZE },
+            error: null,
+          })
+        })
+        .catch(err => {
+          if (controller.signal.aborted || seq !== offeringsSeqRef.current) return
+          if (err instanceof CleanCoreApiError && err.kind === 'abort') return
+          setOfferingsState({
+            key: offeringsReqKey,
+            page: null,
+            error: err instanceof CleanCoreApiError ? err.message : 'Không thể tải danh sách dịch vụ và hoạt động.',
+          })
+        })
+      return () => controller.abort()
+    }
     listOfferings({
       scope: routeSupplierId,
       page: offeringsPageIdx,
@@ -482,7 +507,7 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
         })
       })
     return () => controller.abort()
-  }, [routeSupplierId, detailScopeKey, offeringsPageIdx, offeringsReqKey])
+  }, [routeSupplierId, detailScopeKey, isFinance, offeringsPageIdx, offeringsReqKey])
 
   const teamsReqKey = routeSupplierId && isAsm
     ? `${routeSupplierId}|${appliedUseFrom}|${appliedUseTo}|${teamsPageIdx}|${teamsTick}|${reloadTick}`
@@ -685,7 +710,10 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
         contactPhone: supContactPhone,
         revision: supplierDetail.revision,
       })
-      setHeaderState({ key: headerReqKey, detail: updated, error: null })
+      const mergedUpdated = updated.capabilities.length > 0
+        ? updated
+        : { ...updated, capabilities: supplierDetail.capabilities }
+      setHeaderState({ key: headerReqKey, detail: mergedUpdated, error: null })
       setFeedback({ title: 'Đã cập nhật hồ sơ đối tác', message: `Thông tin đối tác ${updated.name} (${updated.code}) đã được lưu.` })
       setModal(null)
       setReloadTick(t => t + 1)
@@ -1649,19 +1677,42 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
                                   Đơn giá
                                 </Button>
                                 {isAsm && c.status === 'DRAFT' && !c.submittedAt && (
-                                  <Button
-                                    type="button"
-                                    tone="secondary"
-                                    size="compact"
-                                    autoWidth
-                                    disabled={mutating}
-                                    onClick={() => {
-                                      setModalError(null)
-                                      setConfirmAction({ kind: 'contract', contract: c, action: 'submit' })
-                                    }}
-                                  >
-                                    Gửi duyệt
-                                  </Button>
+                                  <>
+                                    <Button
+                                      type="button"
+                                      tone="secondary"
+                                      size="compact"
+                                      autoWidth
+                                      disabled={mutating}
+                                      onClick={() => {
+                                        setEditingContract(c)
+                                        setConCode(c.code)
+                                        setConValidFrom(c.validFrom)
+                                        setConValidTo(c.validTo)
+                                        setConSignedOn(c.signedOn ?? '')
+                                        setConDocRef(c.documentRef ?? '')
+                                        setConTerms(c.terms ?? '')
+                                        setFieldErrors({})
+                                        setModalError(null)
+                                        setModal('edit-contract')
+                                      }}
+                                    >
+                                      Sửa nháp
+                                    </Button>
+                                    <Button
+                                      type="button"
+                                      tone="secondary"
+                                      size="compact"
+                                      autoWidth
+                                      disabled={mutating}
+                                      onClick={() => {
+                                        setModalError(null)
+                                        setConfirmAction({ kind: 'contract', contract: c, action: 'submit' })
+                                      }}
+                                    >
+                                      Gửi duyệt
+                                    </Button>
+                                  </>
                                 )}
                                 {isFinance && c.status === 'DRAFT' && Boolean(c.submittedAt) && (
                                   <Button
@@ -1763,6 +1814,7 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
                           size="compact"
                           autoWidth
                           onClick={() => {
+                            setRatesPageIdx(0)
                             setWindowState({
                               ...activeWindow,
                               draftFrom: selectedContract.validFrom,
@@ -1820,7 +1872,7 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
                                     {off ? <EntityIdentity name={off.name} code={off.code} /> : 'Dịch vụ thuộc hợp đồng'}
                                   </td>
                                   <td className={styles.numericCell}><strong>{formatVnd(r.priceVnd)}</strong></td>
-                                  <td className={styles.numericCell}>{(r.commissionRate * 100).toFixed(2)}%</td>
+                                  <td className={styles.numericCell}>{Number((r.commissionRate * 100).toFixed(4))}%</td>
                                   <td className={styles.nowrap}>
                                     <div>{formatVnDateOnly(r.effectiveFrom)} → {formatVnDateOnly(r.effectiveTo)}</div>
                                     <Badge label={rateTemporal.label} tone={rateTemporal.tone} />
@@ -2126,7 +2178,7 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
           busy={mutating}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Hủy</Button>
               <Button
                 type="submit"
                 form="cc-supplier-form"
@@ -2242,7 +2294,7 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
             busy={mutating}
             footer={
               <div className={styles.modalFooter}>
-                <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>Hủy</Button>
+                <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Hủy</Button>
                 <Button type="submit" form="cc-caps-form" tone="primary" autoWidth busy={mutating}>Lưu năng lực</Button>
               </div>
             }
@@ -2291,7 +2343,7 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
           busy={mutating}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Hủy</Button>
               <Button type="submit" form="cc-contract-form" tone="primary" autoWidth busy={mutating}>
                 {modal === 'create-contract' ? 'Tạo hợp đồng' : 'Lưu thay đổi'}
               </Button>
@@ -2356,7 +2408,7 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
           busy={mutating}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Hủy</Button>
               <Button type="submit" form="cc-propose-team-form" tone="primary" autoWidth busy={mutating} disabled={modalContractsLoading}>Gửi đề xuất đội</Button>
             </div>
           }
@@ -2473,7 +2525,7 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
             busy={mutating}
             footer={
               <div className={styles.modalFooter}>
-                <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>Hủy</Button>
+                <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Hủy</Button>
                 <Button
                   type="button"
                   tone={isDanger ? 'danger' : 'primary'}
@@ -2519,6 +2571,9 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
                     <div><span className={styles.confirmLabel}>Đối tác</span><strong>{activeDetail.name} ({activeDetail.code})</strong></div>
                     <div><span className={styles.confirmLabel}>Hợp đồng</span><strong>{confirmAction.contract.code}</strong></div>
                     <div><span className={styles.confirmLabel}>Kỳ hiệu lực</span><strong>{formatVnDateOnly(confirmAction.contract.validFrom)} → {formatVnDateOnly(confirmAction.contract.validTo)}</strong></div>
+                    <div><span className={styles.confirmLabel}>Ngày ký</span><strong>{confirmAction.contract.signedOn ? formatVnDateOnly(confirmAction.contract.signedOn) : 'Chưa khai báo'}</strong></div>
+                    <div><span className={styles.confirmLabel}>Tài liệu tham chiếu</span><strong>{confirmAction.contract.documentRef?.trim() || 'Chưa khai báo'}</strong></div>
+                    <div><span className={styles.confirmLabel}>Điều khoản hợp đồng</span><strong>{confirmAction.contract.terms?.trim() || 'Chưa khai báo'}</strong></div>
                     <div><span className={styles.confirmLabel}>Trạng thái hiện tại</span><strong>{formatContractStatusLabel(confirmAction.contract)}</strong></div>
                   </div>
                   <Notice tone={isDanger ? 'warning' : 'info'} title="Lưu ý nghiệp vụ">
@@ -2539,7 +2594,7 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
                     <div><span className={styles.confirmLabel}>Dịch vụ / Hoạt động</span><strong>{rateOffering ? `${rateOffering.name} (${rateOffering.code})` : 'Dịch vụ thuộc hợp đồng'}</strong></div>
                     <div><span className={styles.confirmLabel}>Hiệu lực áp dụng</span><strong>{formatVnDateOnly(confirmAction.rate.effectiveFrom)} → {formatVnDateOnly(confirmAction.rate.effectiveTo)}</strong></div>
                     <div><span className={styles.confirmLabel}>Đơn giá thỏa thuận</span><strong>{formatVnd(confirmAction.rate.priceVnd)}</strong></div>
-                    <div><span className={styles.confirmLabel}>Tỷ lệ hoa hồng</span><strong>{(confirmAction.rate.commissionRate * 100).toFixed(2)}%</strong></div>
+                    <div><span className={styles.confirmLabel}>Tỷ lệ hoa hồng</span><strong>{Number((confirmAction.rate.commissionRate * 100).toFixed(4))}%</strong></div>
                     {rateBreakdown && (
                       <>
                         <div><span className={styles.confirmLabel}>Hoa hồng công ty</span><strong>{formatVnd(rateBreakdown.companyCommissionVnd)}</strong></div>

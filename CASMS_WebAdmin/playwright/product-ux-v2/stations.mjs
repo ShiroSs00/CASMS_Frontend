@@ -48,4 +48,4 @@ try{for(const [width,height] of [[1440,900],[1366,768],[1280,720],[1024,768],[76
  }
  const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1);expect(overflow).toBe(false)
  results.push({phase,width,height,network,payload,overflow,synthetic:true,rejectedSaveRetainsDraft:true});await page.close()
-}}finally{await browser.close();await fs.writeFile(`../reports/product-ux-v2/r01/${phase}-stations.json`,JSON.stringify(results,null,2))}console.log(JSON.stringify(results.map(({network,...row})=>row)))
+}}finally{await browser.close();await fs.writeFile(`../reports/product-ux-v2/r01/${phase}-stations.json`,JSON.stringify(results,null,2))}console.log(JSON.stringify(results.map(item=>{const row={...item};delete row.network;return row})))

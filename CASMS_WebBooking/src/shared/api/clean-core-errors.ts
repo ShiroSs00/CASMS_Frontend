@@ -9,6 +9,7 @@ export type CleanCoreErrorContext =
   | 'login'
   | 'register'
   | 'activate'
+  | 'change-password'
   | 'me'
   | 'asset'
   | 'quote'
@@ -32,6 +33,7 @@ export class CleanCoreApiError extends Error {
   readonly kind: CleanCoreErrorKind
   readonly code?: string
   readonly field?: string
+  readonly correlationId?: string
   readonly issues?: readonly CleanCoreStructuredIssue[]
   readonly retryableRead: boolean
 
@@ -41,6 +43,7 @@ export class CleanCoreApiError extends Error {
     kind: CleanCoreErrorKind
     code?: string
     field?: string
+    correlationId?: string
     issues?: readonly CleanCoreStructuredIssue[]
     retryableRead?: boolean
   }) {
@@ -50,6 +53,7 @@ export class CleanCoreApiError extends Error {
     this.kind = params.kind
     this.code = params.code
     this.field = params.field
+    this.correlationId = params.correlationId
     this.issues = params.issues
     this.retryableRead = params.retryableRead ?? false
   }
@@ -101,6 +105,8 @@ export function mapCleanCoreHttpMessage(status: number, context: CleanCoreErrorC
       return 'Mã QR hành khách hiện không còn khả dụng cho chuyến hoặc hành khách này. Hệ thống sẽ tải lại trạng thái mới nhất.'
     case 'PAYMENT_UNAVAILABLE':
       return 'Hệ thống thanh toán hiện tạm gián đoạn nên chưa thể tạo đơn giữ chỗ mới. Lựa chọn và giá tham khảo của bạn vẫn được giữ nguyên, vui lòng thử lại sau.'
+    case 'PAYMENT_EXCEPTION_REQUIRES_RECONCILIATION':
+      return 'Đơn đặt chỗ đang có giao dịch ngoại lệ cần bộ phận tài chính đối soát nên không thể tự hủy. Vui lòng liên hệ bộ phận hỗ trợ kèm mã đơn.'
     case 'REVISION_CONFLICT':
       return 'Dữ liệu vừa được cập nhật ở phiên khác. Vui lòng tải lại thông tin mới nhất trước khi thử lại.'
     case 'INVALID_REVISION':
@@ -122,6 +128,15 @@ export function mapCleanCoreHttpMessage(status: number, context: CleanCoreErrorC
   }
   if (context === 'activate' && status === 400) {
     return 'Liên kết hoặc mã kích hoạt không hợp lệ, đã hết hạn hoặc đã được sử dụng.'
+  }
+  if (context === 'activate' && status === 403) {
+    return 'Tài khoản hành khách cần kích hoạt bằng mã OTP gửi về số điện thoại đã đăng ký.'
+  }
+  if (context === 'change-password' && status === 401) {
+    return 'Mật khẩu hiện tại không đúng. Vui lòng kiểm tra lại.'
+  }
+  if (context === 'change-password' && status === 400) {
+    return 'Mật khẩu mới chưa đáp ứng yêu cầu bảo mật (tối thiểu 12 ký tự và khác mật khẩu hiện tại).'
   }
   if (context === 'phone-auth' && status === 400) {
     return 'Thông tin xác minh hoặc mã OTP chưa hợp lệ hoặc đã hết hạn. Vui lòng kiểm tra lại.'
@@ -171,6 +186,7 @@ export function parseCleanCoreHttpError(
 ): CleanCoreApiError {
   let code: string | undefined
   let field: string | undefined
+  let correlationId: string | undefined
   let issues: readonly CleanCoreStructuredIssue[] | undefined
   const isJson = Boolean(contentType && contentType.toLowerCase().includes('application/json'))
 
@@ -183,6 +199,9 @@ export function parseCleanCoreHttpError(
         }
         if (typeof parsed.field === 'string' && parsed.field.trim()) {
           field = parsed.field.trim()
+        }
+        if (typeof parsed.correlationId === 'string' && parsed.correlationId.trim()) {
+          correlationId = parsed.correlationId.trim()
         }
         issues = extractSafeIssues(parsed.issues)
       }
@@ -197,6 +216,7 @@ export function parseCleanCoreHttpError(
     kind: 'http',
     code,
     field,
+    correlationId,
     issues,
     retryableRead: status === 503 || status >= 500,
   })

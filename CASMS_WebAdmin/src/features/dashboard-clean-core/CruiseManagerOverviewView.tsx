@@ -46,7 +46,7 @@ export function CruiseManagerOverviewView({ actorId }: { actorId: string }) {
 
   const reqKey = `${actorId}|${reloadTick}`
   const loading = snap?.reqKey !== reqKey
-  const data = snap?.data ?? null
+  const data = snap?.reqKey === reqKey ? snap.data : null
   const error = snap?.reqKey === reqKey ? snap.error : null
   const staleNotice = snap?.reqKey === reqKey ? snap.staleNotice : null
 
@@ -85,12 +85,13 @@ export function CruiseManagerOverviewView({ actorId }: { actorId: string }) {
     [cruises],
   )
   const filteredPreDepartureList = useMemo(() => {
-    const kw = tableSearch.trim().toLowerCase()
+    const fold = (s: string) => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
+    const kw = fold(tableSearch.trim())
     return preDepartureList.filter(c => {
       if (tableStatus === 'RETURNED' && !(c.status === 'DRAFT' && c.latestReviewDecision === 'RETURNED')) return false
       if (tableStatus && tableStatus !== 'RETURNED' && c.status !== tableStatus) return false
       if (onlyMissing && !c.missingItinerary && !c.missingPricing && !c.missingTeams && c.blockerCount === 0) return false
-      if (kw && !c.code.toLowerCase().includes(kw) && !c.title.toLowerCase().includes(kw) && !c.shipCode.toLowerCase().includes(kw)) return false
+      if (kw && !fold(c.code).includes(kw) && !fold(c.title).includes(kw) && !fold(c.shipCode).includes(kw)) return false
       return true
     })
   }, [onlyMissing, preDepartureList, tableSearch, tableStatus])
@@ -410,8 +411,8 @@ export function CruiseManagerOverviewView({ actorId }: { actorId: string }) {
             ) : (
               <DataTable
                 label="Danh sách hồ sơ trước chuyến"
-                numericColumns={[5]}
-                headers={['Chuyến & tàu', 'Khởi hành', 'Hải trình', 'Giá phòng', 'Đội nhân sự', 'Dự toán chi phí', 'Hạn đóng bán']}
+                numericColumns={[6]}
+                headers={['Chuyến & tàu', 'Trạng thái', 'Khởi hành', 'Hải trình', 'Giá phòng', 'Đội nhân sự', 'Dự toán chi phí', 'Hạn đóng bán']}
               >
                 {filteredPreDepartureList.map(item => (
                   <tr key={item.cruiseId}>
@@ -423,6 +424,12 @@ export function CruiseManagerOverviewView({ actorId }: { actorId: string }) {
                         </button>
                         <span className={styles.tableCellSub}>{item.title} · Tàu {item.shipCode}</span>
                       </div>
+                    </td>
+                    <td>
+                      <Badge
+                        label={item.status === 'DRAFT' && item.latestReviewDecision === 'RETURNED' ? 'Bị trả lại' : formatCruiseStatusLabel(item.status)}
+                        tone={item.status === 'DRAFT' && item.latestReviewDecision === 'RETURNED' ? 'warning' : cruiseStatusTone(item.status)}
+                      />
                     </td>
                     <td>{formatVnShortDateTime(item.departureAt)}</td>
                     <td>

@@ -13,6 +13,7 @@ import {
   getCleanCoreAccessToken,
   getCleanCoreSessionGeneration,
   notifyCleanCoreUnauthorized,
+  recordCleanCoreServerDate,
   trackCleanCoreController,
 } from './clean-core-session'
 
@@ -177,7 +178,7 @@ export type CleanCoreRequestOptions<T> = {
 export function validateCleanCoreRelativePath(path: string, allowlist: readonly RegExp[] = APPROVED_JSON_PATHS): string {
   if (!path || !path.startsWith('/') || path.startsWith('//') || path.startsWith('/api/') || path === '/api') {
     throw new CleanCoreApiError({
-      message: 'Đường dẫn API Clean Core không hợp lệ.',
+      message: 'Đường dẫn yêu cầu không hợp lệ.',
       status: 400,
       kind: 'config',
       code: 'INVALID_CLEAN_CORE_PATH',
@@ -185,7 +186,7 @@ export function validateCleanCoreRelativePath(path: string, allowlist: readonly 
   }
   if (path.includes('..') || path.includes('\\') || /[?#\s]/.test(path)) {
     throw new CleanCoreApiError({
-      message: 'Đường dẫn API chứa ký tự không được phép.',
+      message: 'Đường dẫn yêu cầu chứa ký tự không được phép.',
       status: 400,
       kind: 'config',
       code: 'UNSAFE_CLEAN_CORE_PATH',
@@ -195,7 +196,7 @@ export function validateCleanCoreRelativePath(path: string, allowlist: readonly 
     const c = path.charCodeAt(i)
     if (c < 0x20 || c === 0x7f) {
       throw new CleanCoreApiError({
-        message: 'Đường dẫn API chứa ký tự điều khiển không hợp lệ.',
+        message: 'Đường dẫn yêu cầu chứa ký tự điều khiển không hợp lệ.',
         status: 400,
         kind: 'config',
         code: 'UNSAFE_CLEAN_CORE_PATH',
@@ -204,7 +205,7 @@ export function validateCleanCoreRelativePath(path: string, allowlist: readonly 
   }
   if (!allowlist.some(pattern => pattern.test(path))) {
     throw new CleanCoreApiError({
-      message: 'Endpoint này chưa được đăng ký trong phạm vi Clean Core hiện tại.',
+      message: 'Yêu cầu này chưa được đăng ký trong phạm vi chức năng hiện tại.',
       status: 400,
       kind: 'config',
       code: 'UNAPPROVED_CLEAN_CORE_PATH',
@@ -306,6 +307,7 @@ export async function cleanCoreRequest<T>(options: CleanCoreRequestOptions<T>): 
       credentials: useDirectUpload ? 'omit' : 'same-origin',
       cache: 'no-store',
     })
+    recordCleanCoreServerDate(response.headers.get('date'))
 
     if (generation !== getCleanCoreSessionGeneration()) {
       throw new CleanCoreApiError({
@@ -348,7 +350,7 @@ export async function cleanCoreRequest<T>(options: CleanCoreRequestOptions<T>): 
     const rawText = await response.text()
     if (!contentType.toLowerCase().includes('application/json') || !rawText.trim()) {
       throw new CleanCoreApiError({
-        message: 'Phản hồi từ máy chủ không đúng định dạng JSON hợp lệ.',
+        message: 'Phản hồi từ máy chủ không đúng định dạng dữ liệu hợp lệ.',
         status: response.status,
         kind: 'malformed',
         code: 'NON_JSON_RESPONSE',
@@ -360,7 +362,7 @@ export async function cleanCoreRequest<T>(options: CleanCoreRequestOptions<T>): 
       parsed = JSON.parse(rawText)
     } catch {
       throw new CleanCoreApiError({
-        message: 'Không thể đọc dữ liệu phản hồi JSON từ máy chủ.',
+        message: 'Không thể đọc dữ liệu phản hồi từ máy chủ.',
         status: response.status,
         kind: 'malformed',
         code: 'INVALID_JSON',
@@ -464,7 +466,7 @@ export function createIdempotencyAttempt(generateKey: () => string = () => crypt
 export function canonicalRevision(revision: number): number {
   if (!Number.isInteger(revision) || revision < 0) {
     throw new CleanCoreApiError({
-      message: 'Giá trị revision không hợp lệ.',
+      message: 'Phiên bản dữ liệu không hợp lệ.',
       status: 400,
       kind: 'config',
       code: 'INVALID_REVISION',

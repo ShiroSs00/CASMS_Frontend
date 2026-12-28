@@ -8,17 +8,30 @@ import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 
 export type TimingIncidentCategory =
   | 'WEATHER'
-  | 'PORT_CONGESTION'
-  | 'TECHNICAL'
+  | 'TECHNICAL_DELAY'
+  | 'PORT_RESTRICTION'
   | 'OPERATIONAL'
   | 'OTHER'
 
 export const TIMING_INCIDENT_CATEGORY_LABELS: Readonly<Record<TimingIncidentCategory, string>> = {
   WEATHER: 'Thời tiết / biển động',
-  PORT_CONGESTION: 'Ùn tắc cầu cảng',
-  TECHNICAL: 'Kỹ thuật tàu',
+  PORT_RESTRICTION: 'Hạn chế / ùn tắc cầu cảng',
+  TECHNICAL_DELAY: 'Kỹ thuật tàu',
   OPERATIONAL: 'Điều phối vận hành',
   OTHER: 'Nguyên nhân khác',
+}
+
+export type ActualStopEventType =
+  | 'ACTUAL_ARRIVAL'
+  | 'ACTUAL_DISEMBARK'
+  | 'ACTUAL_RETURN_TO_SHIP'
+  | 'ACTUAL_DEPARTURE'
+
+export const ACTUAL_STOP_EVENT_TYPE_LABELS: Readonly<Record<ActualStopEventType, string>> = {
+  ACTUAL_ARRIVAL: 'Cập cảng thực tế',
+  ACTUAL_DISEMBARK: 'Khách bắt đầu xuống bờ',
+  ACTUAL_RETURN_TO_SHIP: 'Khách quay lại tàu',
+  ACTUAL_DEPARTURE: 'Rời cảng thực tế',
 }
 
 export type OperationalStopTimelineView = {
@@ -31,8 +44,12 @@ export type OperationalStopTimelineView = {
   plannedDepartureAt: string | null
   estimatedArrivalAt: string | null
   estimatedDepartureAt: string | null
+  estimateRevision: number
   actualArrivalAt: string | null
   actualDepartureAt: string | null
+  actualDisembarkAt: string | null
+  actualReturnToShipAt: string | null
+  timingStatus: string | null
   estimatedDelayMinutes: number | null
   actualDelayMinutes: number | null
 }
@@ -87,16 +104,21 @@ export type OperationalTimelineView = {
 
 export type OperationalEstimatePreviewResponse = {
   cruiseId: string
+  targetStopId: string | null
+  feasible: boolean
   baseRevision: number
   stops: readonly OperationalStopTimelineView[]
   affectedActivities: readonly AffectedOperationalActivityView[]
   warnings: readonly string[]
+  notice: string | null
 }
 
 export type OperationalEstimatePayloadInput = {
   baseRevision: number
   stopId: string
   clientRequestId?: string
+  incidentId?: string | null
+  confirmStopIds?: readonly string[]
   mode: 'DELTA' | 'ABSOLUTE'
   delayDeltaMinutes?: number | null
   estimatedArrivalAt?: string | null
@@ -150,13 +172,34 @@ function optNum(o: Record<string, unknown>, key: string): number | null {
 function decodeCategory(raw: unknown): TimingIncidentCategory {
   switch (raw) {
     case 'WEATHER':
-    case 'PORT_CONGESTION':
-    case 'TECHNICAL':
+    case 'TECHNICAL_DELAY':
+    case 'PORT_RESTRICTION':
     case 'OPERATIONAL':
     case 'OTHER':
       return raw
+    case 'PORT_CONGESTION':
+      return 'PORT_RESTRICTION'
+    case 'TECHNICAL':
+      return 'TECHNICAL_DELAY'
     default:
       return 'OPERATIONAL'
+  }
+}
+
+export function normalizeActualEventType(raw: string): ActualStopEventType {
+  switch (raw) {
+    case 'ACTUAL_ARRIVAL':
+    case 'ARRIVAL':
+      return 'ACTUAL_ARRIVAL'
+    case 'ACTUAL_DISEMBARK':
+      return 'ACTUAL_DISEMBARK'
+    case 'ACTUAL_RETURN_TO_SHIP':
+      return 'ACTUAL_RETURN_TO_SHIP'
+    case 'ACTUAL_DEPARTURE':
+    case 'DEPARTURE':
+      return 'ACTUAL_DEPARTURE'
+    default:
+      return 'ACTUAL_ARRIVAL'
   }
 }
 
@@ -171,20 +214,60 @@ function decodeOperationalStop(raw: unknown): OperationalStopTimelineView {
   }
   const estimate = isRecord(raw.currentEstimate) ? raw.currentEstimate : raw
   const actual = isRecord(raw.actual) ? raw.actual : raw
+  const plannedArrivalAt = optStr(raw, 'plannedArrivalAt')
+  const estimatedArrivalAt = optStr(estimate, 'estimatedArrivalAt')
+  const actualArrivalAt = optStr(actual, 'actualArrivalAt')
+  const beDelay = optNum(raw, 'delayMinutes')
+  const explicitActualDelay = optNum(raw, 'actualDelayMinutes')
+  const explicitEstDelay = optNum(raw, 'estimatedDelayMinutes') ?? optNum(estimate, 'delayDeltaMinutes')
+  const computedEstDelay =
+    explicitEstDelay !== null
+      ? explicitEstDelay
+      : !actualArrivalAt
+        ? beDelay
+        : estimatedArrivalAt && plannedArrivalAt && Number.isFinite(Date.parse(estimatedArrivalAt)) && Number.isFinite(Date.parse(plannedArrivalAt))
+          ? Math.round((Date.parse(estimatedArrivalAt) - Date.parse(plannedArrivalAt)) / 60_000)
+          : null
+  const computedActualDelay =
+    explicitActualDelay !== null
+      ? explicitActualDelay
+      : actualArrivalAt
+        ? beDelay
+        : null
   return {
     stopId: str(raw, 'stopId', str(raw, 'id')),
     seq: num(raw, 'seq'),
     portId: str(raw, 'portId'),
     portCode: str(raw, 'portCode'),
     portName: optStr(raw, 'portName'),
-    plannedArrivalAt: optStr(raw, 'plannedArrivalAt'),
+    plannedArrivalAt,
     plannedDepartureAt: optStr(raw, 'plannedDepartureAt'),
-    estimatedArrivalAt: optStr(estimate, 'estimatedArrivalAt'),
+    estimatedArrivalAt,
     estimatedDepartureAt: optStr(estimate, 'estimatedDepartureAt'),
-    actualArrivalAt: optStr(actual, 'actualArrivalAt'),
+    estimateRevision: isRecord(raw.currentEstimate) ? num(raw.currentEstimate, 'estimateRevision', 0) : num(raw, 'estimateRevision', 0),
+    actualArrivalAt,
     actualDepartureAt: optStr(actual, 'actualDepartureAt'),
-    estimatedDelayMinutes: optNum(raw, 'estimatedDelayMinutes') ?? optNum(raw, 'delayMinutes'),
-    actualDelayMinutes: optNum(raw, 'actualDelayMinutes'),
+    actualDisembarkAt: optStr(actual, 'actualDisembarkAt'),
+    actualReturnToShipAt: optStr(actual, 'actualReturnToShipAt'),
+    timingStatus: optStr(raw, 'timingStatus'),
+    estimatedDelayMinutes: computedEstDelay,
+    actualDelayMinutes: computedActualDelay,
+  }
+}
+
+function decodeActualStopEvent(raw: unknown): ActualStopEventView | null {
+  if (!isRecord(raw)) return null
+  return {
+    id: str(raw, 'id'),
+    stopId: str(raw, 'cruisePortId', str(raw, 'stopId')),
+    eventType: normalizeActualEventType(str(raw, 'eventType')),
+    occurredAt: str(raw, 'actualAt', str(raw, 'occurredAt')),
+    supersedesEventId: optStr(raw, 'supersedesEventId'),
+    correctionReason: optStr(raw, 'correctionReason'),
+    internalNote: optStr(raw, 'operationalNote') ?? optStr(raw, 'internalNote'),
+    publicNotice: optStr(raw, 'publicNotice'),
+    recordedAt: optStr(raw, 'recordedAt') ?? optStr(raw, 'createdAt'),
+    recordedBy: optStr(raw, 'recordedBy'),
   }
 }
 
@@ -221,8 +304,9 @@ export function decodeOperationalTimeline(raw: unknown): OperationalTimelineView
   }
   return {
     cruiseId: str(raw, 'cruiseId'),
-    cruiseStatus: str(raw, 'cruiseStatus', str(raw, 'status', 'IN_PROGRESS')),
-    revision: num(raw, 'revision', 1),
+    // Fail-closed: never default missing status to IN_PROGRESS
+    cruiseStatus: str(raw, 'cruiseStatus', str(raw, 'status', '')),
+    revision: num(raw, 'revision', 0),
     stops: raw.stops.map(decodeOperationalStop),
     incidents: Array.isArray(raw.incidents)
       ? raw.incidents.filter(isRecord).map(i => ({
@@ -240,18 +324,7 @@ export function decodeOperationalTimeline(raw: unknown): OperationalTimelineView
         }))
       : [],
     actualEvents: Array.isArray(raw.actualEvents)
-      ? raw.actualEvents.filter(isRecord).map(e => ({
-          id: str(e, 'id'),
-          stopId: str(e, 'stopId'),
-          eventType: str(e, 'eventType'),
-          occurredAt: str(e, 'occurredAt'),
-          supersedesEventId: optStr(e, 'supersedesEventId'),
-          correctionReason: optStr(e, 'correctionReason'),
-          internalNote: optStr(e, 'internalNote'),
-          publicNotice: optStr(e, 'publicNotice'),
-          recordedAt: optStr(e, 'recordedAt') ?? optStr(e, 'createdAt'),
-          recordedBy: optStr(e, 'recordedBy'),
-        }))
+      ? raw.actualEvents.map(decodeActualStopEvent).filter((x): x is ActualStopEventView => x !== null)
       : [],
     affectedActivities: warnings.map(decodeAffectedActivity).filter((x): x is AffectedOperationalActivityView => x !== null),
   }
@@ -322,7 +395,7 @@ export function buildTimingIncidentPayload(input: {
   return {
     cruisePortId: input.cruisePortId?.trim() || null,
     cruiseLegId: input.cruiseLegId?.trim() || null,
-    category: input.category,
+    category: decodeCategory(input.category),
     delayKnown: input.delayKnown,
     reportedDelayMinutes: input.delayKnown ? reportedDelayMinutes : null,
     publicSafeSummary,
@@ -333,11 +406,17 @@ export function buildTimingIncidentPayload(input: {
 }
 
 /**
- * Builds strictly validated operational-estimate payload:
+ * Builds strictly validated operational-estimate payload matching BE TripOpsDtos
+ * (@JsonIgnoreProperties(ignoreUnknown = false)):
+ * - Preview: { targetStopId, incidentId?, estimatedArrivalAt?, estimatedDepartureAt?, delayDeltaMinutes?, baseRevision, publicSafeReason?, internalNote? }
+ * - Commit: Preview fields + { confirmStopIds?, clientRequestId }
  * - Mutually exclusive: EITHER delayDeltaMinutes OR absolute estimatedArrivalAt/estimatedDepartureAt (never both).
  * - NEVER includes shiftActivities.
  */
-export function buildOperationalEstimatePayload(input: OperationalEstimatePayloadInput): Record<string, unknown> {
+export function buildOperationalEstimatePayload(
+  input: OperationalEstimatePayloadInput,
+  forCommit: boolean = Boolean(input.clientRequestId?.trim()),
+): Record<string, unknown> {
   if (!input.stopId.trim()) {
     throw new CleanCoreApiError({
       message: 'Vui lòng chọn điểm dừng cần cập nhật dự kiến.',
@@ -346,13 +425,17 @@ export function buildOperationalEstimatePayload(input: OperationalEstimatePayloa
       code: 'STOP_REQUIRED',
     })
   }
+  const publicSafeReason = input.publicNotice?.trim() || input.reason?.trim() || null
   const base: Record<string, unknown> = {
     baseRevision: input.baseRevision,
-    stopId: input.stopId.trim(),
-    ...(input.clientRequestId?.trim() ? { clientRequestId: input.clientRequestId.trim() } : {}),
-    ...(input.reason?.trim() ? { reason: input.reason.trim() } : {}),
+    targetStopId: input.stopId.trim(),
+    ...(input.incidentId?.trim() ? { incidentId: input.incidentId.trim() } : {}),
+    ...(publicSafeReason ? { publicSafeReason } : {}),
     ...(input.internalNote?.trim() ? { internalNote: input.internalNote.trim() } : {}),
-    ...(input.publicNotice?.trim() ? { publicNotice: input.publicNotice.trim() } : {}),
+  }
+  if (forCommit) {
+    if (input.clientRequestId?.trim()) base.clientRequestId = input.clientRequestId.trim()
+    if (input.confirmStopIds && input.confirmStopIds.length > 0) base.confirmStopIds = [...input.confirmStopIds]
   }
 
   if (input.mode === 'DELTA') {
@@ -386,6 +469,20 @@ export function buildOperationalEstimatePayload(input: OperationalEstimatePayloa
   }
 
   return base
+}
+
+export function listActualStopEvents(params: { cruiseId: string; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: `/cruises/${params.cruiseId}/actual-itinerary`,
+    auth: 'required',
+    signal: params.signal,
+    decode: (raw): ActualStopEventView[] => {
+      if (!Array.isArray(raw)) return []
+      return raw.map(decodeActualStopEvent).filter((x): x is ActualStopEventView => x !== null)
+    },
+    fetchImpl: params.fetchImpl,
+  })
 }
 
 export function getOperationalTimeline(params: { cruiseId: string; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
@@ -474,7 +571,7 @@ export function previewOperationalEstimate(params: {
   signal?: AbortSignal
   fetchImpl?: typeof fetch
 }) {
-  const body = buildOperationalEstimatePayload(params.input)
+  const body = buildOperationalEstimatePayload(params.input, false)
   return cleanCoreRequest({
     method: 'POST',
     path: `/cruises/${params.cruiseId}/operational-estimates/preview`,
@@ -490,16 +587,42 @@ export function previewOperationalEstimate(params: {
           code: 'INVALID_ESTIMATE_PREVIEW',
         })
       }
+      const rawStops = Array.isArray(raw.projectedStops)
+        ? raw.projectedStops
+        : Array.isArray(raw.stops)
+          ? raw.stops
+          : []
+      const rawImpacts = Array.isArray(raw.projectedActivityImpacts)
+        ? raw.projectedActivityImpacts
+        : Array.isArray(raw.affectedActivities)
+          ? raw.affectedActivities
+          : []
+      const rawWarnings: string[] = []
+      if (Array.isArray(raw.downstreamConflicts)) {
+        for (const item of raw.downstreamConflicts) {
+          if (typeof item === 'string' && item.trim()) {
+            rawWarnings.push(item.trim())
+          } else if (isRecord(item) && typeof item.message === 'string' && item.message.trim()) {
+            rawWarnings.push(item.message.trim())
+          }
+        }
+      }
+      if (Array.isArray(raw.warnings)) {
+        for (const w of raw.warnings) {
+          if (typeof w === 'string' && w.trim()) rawWarnings.push(w.trim())
+        }
+      }
       return {
         cruiseId: str(raw, 'cruiseId', params.cruiseId),
+        targetStopId: optStr(raw, 'targetStopId') ?? params.input.stopId,
+        feasible: typeof raw.feasible === 'boolean' ? raw.feasible : true,
         baseRevision: num(raw, 'baseRevision', params.input.baseRevision),
-        stops: Array.isArray(raw.stops) ? raw.stops.map(decodeOperationalStop) : [],
-        affectedActivities: Array.isArray(raw.affectedActivities)
-          ? raw.affectedActivities.map(decodeAffectedActivity).filter((x): x is AffectedOperationalActivityView => x !== null)
-          : [],
-        warnings: Array.isArray(raw.warnings)
-          ? raw.warnings.filter((w): w is string => typeof w === 'string' && w.trim().length > 0)
-          : [],
+        stops: rawStops.map(decodeOperationalStop),
+        affectedActivities: rawImpacts
+          .map(decodeAffectedActivity)
+          .filter((x): x is AffectedOperationalActivityView => x !== null),
+        warnings: rawWarnings,
+        notice: optStr(raw, 'notice'),
       }
     },
     fetchImpl: params.fetchImpl,
@@ -512,7 +635,7 @@ export function commitOperationalEstimate(params: {
   signal?: AbortSignal
   fetchImpl?: typeof fetch
 }) {
-  const body = buildOperationalEstimatePayload(params.input)
+  const body = buildOperationalEstimatePayload(params.input, true)
   return cleanCoreRequest({
     method: 'POST',
     path: `/cruises/${params.cruiseId}/operational-estimates`,
@@ -529,7 +652,7 @@ export function recordActualStopEvent(params: {
   cruiseId: string
   stopId: string
   clientEventId: string
-  eventType: 'ARRIVAL' | 'DEPARTURE'
+  eventType: ActualStopEventType | 'ARRIVAL' | 'DEPARTURE'
   occurredAt: string
   supersedesEventId?: string | null
   correctionReason?: string | null
@@ -546,19 +669,20 @@ export function recordActualStopEvent(params: {
       code: 'CORRECTION_REASON_REQUIRED',
     })
   }
+  const operationalNote = params.internalNote?.trim() || params.publicNotice?.trim() || null
   return cleanCoreRequest({
     method: 'POST',
     path: `/cruises/${params.cruiseId}/stops/${params.stopId}/actual-events`,
     auth: 'required',
     idempotencyKey: params.clientEventId,
+    // Matches BE TripOpsDtos.ActualStopEventInput (@JsonIgnoreProperties(ignoreUnknown = false))
     body: {
       clientEventId: params.clientEventId,
-      eventType: params.eventType,
-      occurredAt: params.occurredAt,
+      eventType: normalizeActualEventType(params.eventType),
+      actualAt: params.occurredAt,
       ...(params.supersedesEventId ? { supersedesEventId: params.supersedesEventId } : {}),
       ...(params.correctionReason?.trim() ? { correctionReason: params.correctionReason.trim() } : {}),
-      internalNote: params.internalNote?.trim() || null,
-      publicNotice: params.publicNotice?.trim() || null,
+      operationalNote,
     },
     signal: params.signal,
     decode: raw => (isRecord(raw) ? raw : {}),

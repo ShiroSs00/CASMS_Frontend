@@ -51,4 +51,4 @@ try{
   results.push({phase,width,height,reads,submittedCanonicalId:payload?.serviceId,overflow,network,synthetic:true});await page.close()
  }
 }finally{await browser.close();await fs.writeFile(`${out}/${phase}-supplier-results.json`,JSON.stringify(results,null,2))}
-console.log(JSON.stringify(results.map(({network,...row})=>row)))
+console.log(JSON.stringify(results.map(item=>{const row={...item};delete row.network;return row})))

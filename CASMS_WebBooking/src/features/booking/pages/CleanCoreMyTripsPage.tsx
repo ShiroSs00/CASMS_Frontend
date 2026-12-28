@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, useNavigate } from 'react-router'
 import { Badge, Button, Empty, Field, Loading, Modal, Notice } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
+import { getCleanCoreServerNowMs } from '@/shared/api/clean-core-session'
 import {
   getPassengerHome,
   getPersonalTripDetail,
@@ -77,9 +78,9 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
   const homeSeqRef = useRef(0)
   const listSeqRef = useRef(0)
   const detailSeqRef = useRef(0)
-  const [nowMs, setNowMs] = useState(() => Date.now())
+  const [nowMs, setNowMs] = useState(() => getCleanCoreServerNowMs())
   useEffect(() => {
-    const update = () => setNowMs(Date.now())
+    const update = () => setNowMs(getCleanCoreServerNowMs())
     const resume = () => {
       if (document.visibilityState === 'visible') {
         update()
@@ -95,7 +96,11 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
   }, [])
 
   useEffect(() => {
+    const prev = document.title
     document.title = 'Chuyến đi của tôi — OceVie'
+    return () => {
+      document.title = prev || 'OceVie — Đặt chuyến du thuyền'
+    }
   }, [])
 
   useEffect(() => {
@@ -671,6 +676,26 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
               </div>
             )}
           </div>
+
+          {(home.pendingClaimCount ?? 0) > 0 && !trips.some(t => t.linkStatus !== null && t.linkStatus !== 'ACTIVE' && t.linkStatus !== 'VERIFIED' && t.myBookingPassengerId !== null) && (
+            <Notice tone="info" title={`Bạn có ${home.pendingClaimCount} chuyến đang chờ xác minh liên kết`}>
+              <p style={{ margin: '0 0 8px' }}>
+                Các chuyến do người khác đặt hộ đang chờ xác minh liên kết với số điện thoại của bạn. Nếu chuyến chưa xuất hiện trong danh sách bên dưới sau khi thanh toán, hãy bấm tải lại hoặc liên hệ hỗ trợ kèm mã đặt chỗ.
+              </p>
+              <Button
+                type="button"
+                tone="secondary"
+                size="compact"
+                autoWidth
+                onClick={() => {
+                  setHomeReloadTick(t => t + 1)
+                  setListReloadTick(t => t + 1)
+                }}
+              >
+                Tải lại danh sách liên kết
+              </Button>
+            </Notice>
+          )}
         </section>
       )}
 
@@ -772,7 +797,9 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
         <div className={trips.length <= 2 ? styles.cardGridCompact : styles.cardGrid}>
           {trips.map(trip => {
             const isParticipant = Boolean(trip.myBookingPassengerId)
-            const needsVerification = trip.linkStatus !== null && trip.linkStatus !== 'VERIFIED' && trip.myBookingPassengerId !== null
+            const isLinked = trip.linkStatus === 'ACTIVE' || trip.linkStatus === 'VERIFIED'
+            const isConflict = trip.linkStatus === 'IDENTITY_CONFLICT'
+            const needsVerification = trip.linkStatus !== null && !isLinked && !isConflict && trip.myBookingPassengerId !== null
             const isNearest = home?.nearestUpcomingTrip?.bookingId === trip.bookingId
             const isCurrent = !home?.currentTripConflict && home?.currentTrip?.bookingId === trip.bookingId
             return (
@@ -787,8 +814,8 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
                   )}
                   {trip.linkStatus && (
                     <Badge
-                      label={trip.linkStatus === 'VERIFIED' ? 'Đã liên kết' : 'Chờ xác minh liên kết'}
-                      tone={trip.linkStatus === 'VERIFIED' ? 'success' : 'warning'}
+                      label={isLinked ? 'Đã liên kết' : isConflict ? 'Cần hỗ trợ liên kết' : 'Chờ xác minh liên kết'}
+                      tone={isLinked ? 'success' : isConflict ? 'error' : 'warning'}
                     />
                   )}
                 </div>
@@ -860,6 +887,7 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
       {claimTarget && (
         <Modal
           title={`Xác minh liên kết chuyến (${claimTarget.bookingCode})`}
+          busy={claimBusy}
           onClose={() => {
             if (!claimBusy) {
               setClaimTarget(null)
@@ -895,9 +923,26 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
                     disabled={claimBusy}
                   />
                 </Field>
-                <Button type="button" tone="primary" busy={claimBusy} disabled={!claimOtp.trim() || claimBusy} onClick={() => void handleVerifyClaimOtp()}>
-                  {claimBusy ? 'Đang xác minh…' : 'Xác nhận liên kết'}
-                </Button>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+                  <Button type="button" tone="primary" autoWidth busy={claimBusy} disabled={!claimOtp.trim() || claimBusy} onClick={() => void handleVerifyClaimOtp()}>
+                    {claimBusy ? 'Đang xác minh…' : 'Xác nhận liên kết'}
+                  </Button>
+                  <Button
+                    type="button"
+                    tone="secondary"
+                    autoWidth
+                    data-overlay-dismiss
+                    disabled={claimBusy}
+                    onClick={() => {
+                      setClaimTarget(null)
+                      setClaimChallenge(null)
+                      setClaimOtp('')
+                      setClaimError(null)
+                    }}
+                  >
+                    Hủy
+                  </Button>
+                </div>
               </>
             )}
           </div>

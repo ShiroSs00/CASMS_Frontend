@@ -17,6 +17,10 @@ import {
 import overviewStyles from '../pages/CleanCoreMyTripsOverview.module.css'
 
 const CATEGORY_LABELS: Record<string, string> = {
+  ONBOARD_SERVICE: 'Dịch vụ trên tàu',
+  ONBOARD_ACTIVITY: 'Hoạt động trên tàu',
+  SHORE_ACTIVITY: 'Hoạt động trên bờ',
+  SHIP_INCLUDED: 'Tiện ích trên tàu',
   ACTIVITY: 'Hoạt động',
   DINING: 'Ẩm thực',
   SERVICE: 'Dịch vụ',
@@ -198,20 +202,24 @@ export function PassengerEntitlementProgress({
         {segments.map(seg => {
           const pct = (seg.count / summary.totalCount) * 100
           return (
-            <button
+            <div
               key={seg.key}
-              type="button"
               role="listitem"
-              className={overviewStyles.entitlementSeg}
-              style={{ flexGrow: seg.count, background: seg.color }}
-              aria-label={`${seg.label}: ${seg.count} / ${summary.totalCount} quyền lợi`}
-              onMouseEnter={() => setFocusedKey(seg.key)}
-              onMouseLeave={() => setFocusedKey(null)}
-              onFocus={() => setFocusedKey(seg.key)}
-              onBlur={() => setFocusedKey(null)}
+              style={{ flexGrow: seg.count, display: 'flex', minWidth: 28 }}
             >
-              {pct >= 28 ? `${seg.label}: ${seg.count}` : seg.count}
-            </button>
+              <button
+                type="button"
+                className={overviewStyles.entitlementSeg}
+                style={{ flex: 1, height: '100%', background: seg.color }}
+                aria-label={`${seg.label}: ${seg.count} / ${summary.totalCount} quyền lợi`}
+                onMouseEnter={() => setFocusedKey(seg.key)}
+                onMouseLeave={() => setFocusedKey(null)}
+                onFocus={() => setFocusedKey(seg.key)}
+                onBlur={() => setFocusedKey(null)}
+              >
+                {pct >= 28 ? `${seg.label}: ${seg.count}` : seg.count}
+              </button>
+            </div>
           )
         })}
       </div>

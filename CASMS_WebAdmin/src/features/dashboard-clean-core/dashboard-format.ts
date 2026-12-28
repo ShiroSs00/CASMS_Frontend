@@ -15,7 +15,7 @@ const vnTimeFormatter = new Intl.DateTimeFormat('vi-VN', {
   timeZone: VN_TIME_ZONE,
   hour: '2-digit',
   minute: '2-digit',
-  hour12: false,
+  hourCycle: 'h23',
 })
 
 const vnDateFormatter = new Intl.DateTimeFormat('vi-VN', {
@@ -43,7 +43,7 @@ const vnDateTimeFormatter = new Intl.DateTimeFormat('vi-VN', {
   year: 'numeric',
   hour: '2-digit',
   minute: '2-digit',
-  hour12: false,
+  hourCycle: 'h23',
 })
 
 const vnShortDateTimeFormatter = new Intl.DateTimeFormat('vi-VN', {
@@ -52,7 +52,7 @@ const vnShortDateTimeFormatter = new Intl.DateTimeFormat('vi-VN', {
   month: '2-digit',
   hour: '2-digit',
   minute: '2-digit',
-  hour12: false,
+  hourCycle: 'h23',
 })
 
 export function parseInstantMs(iso: string | null | undefined): number | null {
@@ -69,7 +69,8 @@ export function formatVnd(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isSafeInteger(value)) {
     return 'Chưa xác định'
   }
-  return `${vndFormatter.format(value)}\u00A0₫`
+  const normalized = Object.is(value, -0) ? 0 : value
+  return `${vndFormatter.format(normalized)}\u00A0₫`
 }
 
 /**
@@ -79,21 +80,23 @@ export function formatCompactVnd(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isSafeInteger(value)) {
     return 'Chưa xác định'
   }
-  const abs = Math.abs(value)
+  const normalized = Object.is(value, -0) ? 0 : value
+  const abs = Math.abs(normalized)
   if (abs >= 1_000_000_000) {
-    return `${decimalFormatter.format(value / 1_000_000_000)} tỷ\u00A0₫`
+    return `${decimalFormatter.format(normalized / 1_000_000_000)} tỷ\u00A0₫`
   }
   if (abs >= 1_000_000) {
-    return `${decimalFormatter.format(value / 1_000_000)} tr\u00A0₫`
+    return `${decimalFormatter.format(normalized / 1_000_000)} tr\u00A0₫`
   }
-  return `${vndFormatter.format(value)}\u00A0₫`
+  return `${vndFormatter.format(normalized)}\u00A0₫`
 }
 
 export function formatCount(value: number | null | undefined, suffix = ''): string {
   if (value === null || value === undefined || !Number.isFinite(value)) {
     return 'Chưa xác định'
   }
-  const formatted = vndFormatter.format(value)
+  const normalized = Object.is(value, -0) ? 0 : value
+  const formatted = vndFormatter.format(normalized)
   return suffix ? `${formatted} ${suffix}` : formatted
 }
 
@@ -101,7 +104,8 @@ export function formatPercent(value: number | null | undefined): string {
   if (value === null || value === undefined || !Number.isFinite(value)) {
     return 'Chưa xác định'
   }
-  return `${decimalFormatter.format(value)}%`
+  const normalized = Object.is(value, -0) ? 0 : value
+  return `${decimalFormatter.format(normalized)}%`
 }
 
 export function formatVnTime(iso: string | null | undefined): string {
@@ -200,6 +204,7 @@ export function formatDataCompleteness(completeness: string | null | undefined):
     case 'COMPLETE':
       return { label: 'Dữ liệu đầy đủ', isPartial: false }
     case 'PARTIAL':
+    case 'INCOMPLETE':
       return { label: 'Dữ liệu chưa đầy đủ', isPartial: true }
     default:
       return { label: 'Cần đối chiếu thêm dữ liệu', isPartial: true }
@@ -395,7 +400,7 @@ export function formatFinanceDateBasisLabel(basis: string): string {
     case 'PLANNED_DEPARTURE':
       return 'Theo ngày khởi hành dự kiến'
     case 'ACTUAL_COMPLETION':
-      return 'Theo mốc cập nhật chuyến hoàn thành'
+      return 'Theo ngày kết thúc thực tế của chuyến'
     case 'BOOKING_CREATED':
       return 'Theo ngày tạo đơn đặt chỗ'
     case 'PAYMENT_RECEIVED':
@@ -434,6 +439,8 @@ export function formatReconciliationStatusLabel(status: string): string {
       return 'Chờ xử lý'
     case 'IN_REVIEW':
       return 'Đang xem xét'
+    case 'REFUND_PENDING':
+      return 'Chờ xử lý hoàn tiền'
     case 'RESOLVED':
       return 'Đã xử lý'
     case 'REFUNDED':
@@ -449,8 +456,13 @@ export function formatOfflineEventTypeLabel(eventType: string): string {
       return 'Lượt dùng dịch vụ'
     case 'ACTIVITY_ATTENDANCE':
       return 'Điểm danh hoạt động'
+    case 'CHECK_IN':
     case 'PASSENGER_CHECK_IN':
       return 'Thủ tục lên tàu'
+    case 'BOARDING':
+      return 'Lên tàu'
+    case 'DISEMBARK':
+      return 'Xuống bờ'
     default:
       return 'Bản ghi ngoại tuyến'
   }
@@ -459,6 +471,34 @@ export function formatOfflineEventTypeLabel(eventType: string): string {
 export function formatOfflineReviewReasonLabel(reasonCode: string | null): string {
   if (!reasonCode) return 'Cần đối chiếu thủ công'
   switch (reasonCode) {
+    case 'UPLOAD_OUTSIDE_GRACE_PERIOD':
+      return 'Đồng bộ quá thời hạn cho phép sau chuyến'
+    case 'FUTURE_OCCURRENCE_TIMESTAMP':
+      return 'Thời điểm ghi nhận vượt quá giờ hiện tại của máy chủ'
+    case 'OCCURRENCE_BEFORE_CAPTURE_AUTHORIZATION':
+      return 'Thời điểm ghi nhận trước mốc mở phiên thiết bị'
+    case 'OCCURRENCE_OUTSIDE_VOYAGE_WINDOW':
+      return 'Thời điểm ghi nhận nằm ngoài khung vận hành chuyến'
+    case 'OCCURRENCE_BEFORE_VOYAGE_START':
+      return 'Thời điểm ghi nhận trước khi chuyến khởi hành'
+    case 'OCCURRENCE_BEFORE_CHECKIN_WINDOW':
+      return 'Thời điểm ghi nhận trước khung giờ làm thủ tục'
+    case 'INVALID_PAYLOAD':
+      return 'Dữ liệu bản ghi ngoại tuyến không hợp lệ'
+    case 'INVALID_CREDENTIAL_OR_QR':
+      return 'Mã hành khách hoặc khóa thiết bị không hợp lệ'
+    case 'NOT_ENTITLED_OR_FORBIDDEN':
+      return 'Hành khách không có quyền lợi hoặc vượt phạm vi thiết bị'
+    case 'RESOURCE_NOT_FOUND':
+      return 'Không tìm thấy hành khách, dịch vụ hoặc khung giờ tương ứng'
+    case 'STATE_CONFLICT':
+      return 'Xung đột trạng thái khi đồng bộ (trùng hoặc đã hủy)'
+    case 'BUSINESS_RULE_VIOLATION':
+      return 'Chưa đáp ứng quy tắc nghiệp vụ của chuyến đi'
+    case 'DATA_INTEGRITY_CONFLICT':
+      return 'Xung đột toàn vẹn dữ liệu khi đồng bộ'
+    case 'VALIDATION_FAILED':
+      return 'Dữ liệu không vượt qua kiểm tra hợp lệ'
     case 'STALE_SNAPSHOT':
       return 'Dữ liệu đồng bộ từ bản chụp cũ'
     case 'DUPLICATE_CONFLICT':
@@ -504,6 +544,8 @@ export function formatSettlementStatusLabel(status: string | null | undefined): 
   switch (status) {
     case 'DRAFT':
       return 'Bản nháp'
+    case 'READY_FOR_REVIEW':
+      return 'Chờ rà soát quyết toán'
     case 'FINALIZED':
       return 'Đã chốt quyết toán'
     case 'APPROVED':
@@ -523,4 +565,30 @@ export function formatSettlementStatusLabel(status: string | null | undefined): 
 /** Calendar reports include both from and to in Vietnam time. */
 export function reportStartYmd(to: string, days: 7 | 30 | 90): string {
   return addDaysYmd(to, 1 - days)
+}
+
+/**
+ * Computes a clean human-friendly ceiling for chart axis ticks (e.g. 84M -> 100M, 48 -> 50,
+ * 1.15 -> 1.2, 0.3 -> 0.3) without rounding down below rawMax or collapsing fractional values to 0.
+ */
+export function computeNiceCeiling(rawMax: number): number {
+  if (!Number.isFinite(rawMax) || rawMax <= 0) return 1
+  const exp = Math.floor(Math.log10(rawMax))
+  const base = Math.pow(10, exp)
+  const norm = rawMax / base
+  let niceNorm = 10
+  if (norm <= 1) niceNorm = 1
+  else if (norm <= 1.2) niceNorm = 1.2
+  else if (norm <= 1.6) niceNorm = 1.6
+  else if (norm <= 2) niceNorm = 2
+  else if (norm <= 2.5) niceNorm = 2.5
+  else if (norm <= 3) niceNorm = 3
+  else if (norm <= 4) niceNorm = 4
+  else if (norm <= 5) niceNorm = 5
+  else if (norm <= 6) niceNorm = 6
+  else if (norm <= 8) niceNorm = 8
+  const scaled = niceNorm * base
+  if (exp >= 1) return Math.round(scaled)
+  const precision = Math.pow(10, Math.max(0, 1 - exp))
+  return Math.round(scaled * precision) / precision
 }

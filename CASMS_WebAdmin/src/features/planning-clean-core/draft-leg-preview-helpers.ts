@@ -55,7 +55,7 @@ export function toIctDateTimeLocal(iso: string | null | undefined): string {
     day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
-    hour12: false,
+    hourCycle: 'h23',
   }).formatToParts(d)
   const get = (t: string) => parts.find(p => p.type === t)?.value ?? ''
   const hour = get('hour') === '24' ? '00' : get('hour')
@@ -79,7 +79,7 @@ export function formatIctArrivalReference(arrivalIso: string | null | undefined,
       timeZone: 'Asia/Ho_Chi_Minh',
       hour: '2-digit',
       minute: '2-digit',
-      hour12: false,
+      hourCycle: 'h23',
     }).format(d)
   const arrTime = fmtTime(a)
   const arrDate = fmtDate(a)

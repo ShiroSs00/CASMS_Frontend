@@ -12,7 +12,7 @@ import { useId, useState } from 'react'
 import { Badge, Icon, Notice } from '@/shared/ui'
 import type { CruiseFinanceRow } from './dashboard-api'
 import type { FinanceWaterfallResult, FinanceWaterfallStep } from './dashboard-logic'
-import { formatCompactVnd, formatPercent, formatVnd } from './dashboard-format'
+import { computeNiceCeiling, formatCompactVnd, formatPercent, formatVnd } from './dashboard-format'
 import styles from './Dashboard.module.css'
 
 export type ChartTone = 'navy' | 'teal' | 'gold' | 'success' | 'warn' | 'danger' | 'muted' | 'sand'
@@ -22,34 +22,12 @@ const CHART_TONE_COLOR: Record<ChartTone, string> = {
   teal: 'var(--fg-2, #0E6B7A)',
   gold: 'var(--ocevie-brand-gold, #D4AF37)',
   success: 'var(--success, #167347)',
-  warn: '#C5892C',
+  warn: 'var(--warn, #995700)',
   danger: 'var(--danger, #B42318)',
   muted: 'var(--border, #718391)',
   sand: 'var(--ocevie-brand-sand, #DBC9A7)',
 }
 
-/**
- * Computes a clean human-friendly ceiling for axis ticks (e.g. 84M -> 100M, 48 -> 50, 159M -> 160M)
- * so Y-axis / X-axis labels are always clean round numbers rather than 33,3 / 66,7.
- */
-function computeNiceCeiling(rawMax: number): number {
-  if (!Number.isFinite(rawMax) || rawMax <= 0) return 1
-  const exp = Math.floor(Math.log10(rawMax))
-  const base = Math.pow(10, exp)
-  const norm = rawMax / base
-  let niceNorm = 10
-  if (norm <= 1) niceNorm = 1
-  else if (norm <= 1.2) niceNorm = 1.2
-  else if (norm <= 1.6) niceNorm = 1.6
-  else if (norm <= 2) niceNorm = 2
-  else if (norm <= 2.5) niceNorm = 2.5
-  else if (norm <= 3) niceNorm = 3
-  else if (norm <= 4) niceNorm = 4
-  else if (norm <= 5) niceNorm = 5
-  else if (norm <= 6) niceNorm = 6
-  else if (norm <= 8) niceNorm = 8
-  return Math.round(niceNorm * base)
-}
 
 export type DonutSlice = {
   id: string
@@ -161,10 +139,10 @@ export function DonutChart({
                   strokeDashoffset={seg.dashOffset}
                   transform="rotate(-90 72 72)"
                   className={styles.donutArc}
-                  style={{ opacity: hoveredId && !isHighlighted ? 0.5 : 1 }}
+                  style={{ opacity: hoveredId && !isHighlighted ? 0.5 : 1, cursor: onSelectSlice ? 'pointer' : 'default' }}
                   onMouseEnter={() => setHoveredId(seg.id)}
                   onMouseLeave={() => setHoveredId(null)}
-                  onClick={() => onSelectSlice?.(seg)}
+                  onClick={onSelectSlice ? () => onSelectSlice(seg) : undefined}
                 >
                   <title>{`${seg.label}: ${seg.formattedValue} (${formatPercent(seg.pct)})`}</title>
                 </circle>
@@ -182,18 +160,8 @@ export function DonutChart({
             const pct = total > 0 ? (slice.value / total) * 100 : null
             const isHighlighted = hoveredId === slice.id || activeId === slice.id
             const isInteractive = Boolean(onSelectSlice)
-            return (
-              <button
-                key={slice.id}
-                type="button"
-                className={`${styles.chartLegendBtn} ${isHighlighted ? styles.chartLegendBtnActive : ''}`.trim()}
-                aria-pressed={isInteractive ? activeId === slice.id : undefined}
-                onMouseEnter={() => setHoveredId(slice.id)}
-                onMouseLeave={() => setHoveredId(null)}
-                onFocus={() => setHoveredId(slice.id)}
-                onBlur={() => setHoveredId(null)}
-                onClick={() => onSelectSlice?.(slice)}
-              >
+            const content = (
+              <>
                 <span className={styles.legendDot} style={{ background: CHART_TONE_COLOR[slice.tone] }} aria-hidden="true" />
                 <span className={styles.chartLegendName}>
                   <span className={styles.chartLegendPrimary}>{slice.label}</span>
@@ -203,6 +171,37 @@ export function DonutChart({
                   <strong>{slice.formattedValue}</strong>
                   <span className={styles.chartLegendPct}>{pct !== null ? formatPercent(pct) : '—'}</span>
                 </span>
+              </>
+            )
+            if (!isInteractive) {
+              return (
+                <div
+                  key={slice.id}
+                  tabIndex={0}
+                  className={`${styles.chartLegendBtn} ${isHighlighted ? styles.chartLegendBtnActive : ''}`.trim()}
+                  style={{ cursor: 'default' }}
+                  onMouseEnter={() => setHoveredId(slice.id)}
+                  onMouseLeave={() => setHoveredId(null)}
+                  onFocus={() => setHoveredId(slice.id)}
+                  onBlur={() => setHoveredId(null)}
+                >
+                  {content}
+                </div>
+              )
+            }
+            return (
+              <button
+                key={slice.id}
+                type="button"
+                className={`${styles.chartLegendBtn} ${isHighlighted ? styles.chartLegendBtnActive : ''}`.trim()}
+                aria-pressed={activeId === slice.id}
+                onMouseEnter={() => setHoveredId(slice.id)}
+                onMouseLeave={() => setHoveredId(null)}
+                onFocus={() => setHoveredId(slice.id)}
+                onBlur={() => setHoveredId(null)}
+                onClick={() => onSelectSlice?.(slice)}
+              >
+                {content}
               </button>
             )
           })}
@@ -284,30 +283,57 @@ export function StackedStatusBarChart({
             {positive.map(seg => {
               const pct = (seg.value / total) * 100
               const isFocused = focusedId === seg.id
+              const textNode = pct >= 22 ? (
+                <span className={styles.stackedSegText}>{seg.label}: {seg.value}</span>
+              ) : pct >= 12 ? (
+                <span className={styles.stackedSegText}>{seg.value}</span>
+              ) : null
               return (
-                <button
+                <div
                   key={seg.id}
-                  type="button"
                   role="listitem"
-                  className={`${styles.stackedSegmentBtn} ${isFocused ? styles.stackedSegmentBtnActive : ''}`.trim()}
-                  style={{
-                    flexGrow: seg.value,
-                    background: CHART_TONE_COLOR[seg.tone],
-                  }}
-                  aria-label={`${seg.label}: ${seg.formattedValue} (${formatPercent(pct)})`}
-                  title={`${seg.label}: ${seg.formattedValue} (${formatPercent(pct)})`}
-                  onMouseEnter={() => setFocusedId(seg.id)}
-                  onMouseLeave={() => setFocusedId(null)}
-                  onFocus={() => setFocusedId(seg.id)}
-                  onBlur={() => setFocusedId(null)}
-                  onClick={() => onSelectSegment?.(seg)}
+                  style={{ flexGrow: seg.value, display: 'flex', minWidth: 10 }}
                 >
-                  {pct >= 22 ? (
-                    <span className={styles.stackedSegText}>{seg.label}: {seg.value}</span>
-                  ) : pct >= 12 ? (
-                    <span className={styles.stackedSegText}>{seg.value}</span>
-                  ) : null}
-                </button>
+                  {onSelectSegment ? (
+                    <button
+                      type="button"
+                      className={`${styles.stackedSegmentBtn} ${isFocused ? styles.stackedSegmentBtnActive : ''}`.trim()}
+                      style={{
+                        flex: 1,
+                        height: '100%',
+                        background: CHART_TONE_COLOR[seg.tone],
+                      }}
+                      aria-label={`${seg.label}: ${seg.formattedValue} (${formatPercent(pct)})`}
+                      title={`${seg.label}: ${seg.formattedValue} (${formatPercent(pct)})`}
+                      onMouseEnter={() => setFocusedId(seg.id)}
+                      onMouseLeave={() => setFocusedId(null)}
+                      onFocus={() => setFocusedId(seg.id)}
+                      onBlur={() => setFocusedId(null)}
+                      onClick={() => onSelectSegment(seg)}
+                    >
+                      {textNode}
+                    </button>
+                  ) : (
+                    <div
+                      tabIndex={0}
+                      className={`${styles.stackedSegmentBtn} ${isFocused ? styles.stackedSegmentBtnActive : ''}`.trim()}
+                      style={{
+                        flex: 1,
+                        height: '100%',
+                        cursor: 'default',
+                        background: CHART_TONE_COLOR[seg.tone],
+                      }}
+                      aria-label={`${seg.label}: ${seg.formattedValue} (${formatPercent(pct)})`}
+                      title={`${seg.label}: ${seg.formattedValue} (${formatPercent(pct)})`}
+                      onMouseEnter={() => setFocusedId(seg.id)}
+                      onMouseLeave={() => setFocusedId(null)}
+                      onFocus={() => setFocusedId(seg.id)}
+                      onBlur={() => setFocusedId(null)}
+                    >
+                      {textNode}
+                    </div>
+                  )}
+                </div>
               )
             })}
           </div>
@@ -316,6 +342,30 @@ export function StackedStatusBarChart({
             {segments.map(seg => {
               const pct = (seg.value / total) * 100
               const isFocused = focusedId === seg.id
+              const body = (
+                <>
+                  <span className={styles.legendDot} style={{ background: CHART_TONE_COLOR[seg.tone] }} aria-hidden="true" />
+                  <span className={styles.statusMetricLabel}>{seg.label}</span>
+                  <strong className={styles.statusMetricVal}>{seg.formattedValue}</strong>
+                  <span className={styles.chartLegendPct}>({formatPercent(pct)})</span>
+                </>
+              )
+              if (!onSelectSegment) {
+                return (
+                  <div
+                    key={`leg-${seg.id}`}
+                    tabIndex={0}
+                    className={`${styles.statusMetricBtn} ${isFocused ? styles.statusMetricBtnActive : ''}`.trim()}
+                    style={{ cursor: 'default' }}
+                    onMouseEnter={() => setFocusedId(seg.id)}
+                    onMouseLeave={() => setFocusedId(null)}
+                    onFocus={() => setFocusedId(seg.id)}
+                    onBlur={() => setFocusedId(null)}
+                  >
+                    {body}
+                  </div>
+                )
+              }
               return (
                 <button
                   key={`leg-${seg.id}`}
@@ -325,12 +375,9 @@ export function StackedStatusBarChart({
                   onMouseLeave={() => setFocusedId(null)}
                   onFocus={() => setFocusedId(seg.id)}
                   onBlur={() => setFocusedId(null)}
-                  onClick={() => onSelectSegment?.(seg)}
+                  onClick={() => onSelectSegment(seg)}
                 >
-                  <span className={styles.legendDot} style={{ background: CHART_TONE_COLOR[seg.tone] }} aria-hidden="true" />
-                  <span className={styles.statusMetricLabel}>{seg.label}</span>
-                  <strong className={styles.statusMetricVal}>{seg.formattedValue}</strong>
-                  <span className={styles.chartLegendPct}>({formatPercent(pct)})</span>
+                  {body}
                 </button>
               )
             })}
@@ -416,18 +463,8 @@ export function HorizontalBarChart({
               const denom = item.maxValue && item.maxValue > 0 ? item.maxValue : maxRef
               const pct = denom > 0 ? Math.max(0, Math.min(100, (item.value / denom) * 100)) : 0
               const isHighlighted = focusedId === item.id || activeId === item.id
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={`${styles.hbarRowBtn} ${isHighlighted ? styles.hbarRowBtnActive : ''}`.trim()}
-                  aria-label={`${item.label}: ${item.formattedValue}${item.detail ? `, ${item.detail}` : ''}`}
-                  onMouseEnter={() => setFocusedId(item.id)}
-                  onMouseLeave={() => setFocusedId(null)}
-                  onFocus={() => setFocusedId(item.id)}
-                  onBlur={() => setFocusedId(null)}
-                  onClick={() => onSelectItem?.(item)}
-                >
+              const barContent = (
+                <>
                   <div className={styles.hbarMeta}>
                     <span className={styles.hbarLabel}>
                       <strong>{item.label}</strong>
@@ -446,6 +483,38 @@ export function HorizontalBarChart({
                       }}
                     />
                   </div>
+                </>
+              )
+              if (!onSelectItem) {
+                return (
+                  <div
+                    key={item.id}
+                    tabIndex={0}
+                    className={`${styles.hbarRowBtn} ${isHighlighted ? styles.hbarRowBtnActive : ''}`.trim()}
+                    style={{ cursor: 'default' }}
+                    aria-label={`${item.label}: ${item.formattedValue}${item.detail ? `, ${item.detail}` : ''}`}
+                    onMouseEnter={() => setFocusedId(item.id)}
+                    onMouseLeave={() => setFocusedId(null)}
+                    onFocus={() => setFocusedId(item.id)}
+                    onBlur={() => setFocusedId(null)}
+                  >
+                    {barContent}
+                  </div>
+                )
+              }
+              return (
+                <button
+                  key={item.id}
+                  type="button"
+                  className={`${styles.hbarRowBtn} ${isHighlighted ? styles.hbarRowBtnActive : ''}`.trim()}
+                  aria-label={`${item.label}: ${item.formattedValue}${item.detail ? `, ${item.detail}` : ''}`}
+                  onMouseEnter={() => setFocusedId(item.id)}
+                  onMouseLeave={() => setFocusedId(null)}
+                  onFocus={() => setFocusedId(item.id)}
+                  onBlur={() => setFocusedId(null)}
+                  onClick={() => onSelectItem(item)}
+                >
+                  {barContent}
                 </button>
               )
             })}
@@ -558,18 +627,8 @@ export function GroupedHorizontalBarChart({
               const summaryText = group.values
                 .map(v => `${seriesById.get(v.seriesId)?.label ?? v.seriesId}: ${v.formattedValue}`)
                 .join(' · ')
-              return (
-                <button
-                  key={group.id}
-                  type="button"
-                  className={`${styles.groupedBarRowBtn} ${isFocused ? styles.hbarRowBtnActive : ''}`.trim()}
-                  aria-label={`${group.label}: ${summaryText}`}
-                  onMouseEnter={() => setFocusedId(group.id)}
-                  onMouseLeave={() => setFocusedId(null)}
-                  onFocus={() => setFocusedId(group.id)}
-                  onBlur={() => setFocusedId(null)}
-                  onClick={() => onSelectGroup?.(group)}
-                >
+              const groupContent = (
+                <>
                   <div className={styles.hbarMeta}>
                     <span className={styles.hbarLabel}>
                       <strong>{group.label}</strong>
@@ -606,6 +665,38 @@ export function GroupedHorizontalBarChart({
                       )
                     })}
                   </div>
+                </>
+              )
+              if (!onSelectGroup) {
+                return (
+                  <div
+                    key={group.id}
+                    tabIndex={0}
+                    className={`${styles.groupedBarRowBtn} ${isFocused ? styles.hbarRowBtnActive : ''}`.trim()}
+                    style={{ cursor: 'default' }}
+                    aria-label={`${group.label}: ${summaryText}`}
+                    onMouseEnter={() => setFocusedId(group.id)}
+                    onMouseLeave={() => setFocusedId(null)}
+                    onFocus={() => setFocusedId(group.id)}
+                    onBlur={() => setFocusedId(null)}
+                  >
+                    {groupContent}
+                  </div>
+                )
+              }
+              return (
+                <button
+                  key={group.id}
+                  type="button"
+                  className={`${styles.groupedBarRowBtn} ${isFocused ? styles.hbarRowBtnActive : ''}`.trim()}
+                  aria-label={`${group.label}: ${summaryText}`}
+                  onMouseEnter={() => setFocusedId(group.id)}
+                  onMouseLeave={() => setFocusedId(null)}
+                  onFocus={() => setFocusedId(group.id)}
+                  onBlur={() => setFocusedId(null)}
+                  onClick={() => onSelectGroup(group)}
+                >
+                  {groupContent}
                 </button>
               )
             })}
@@ -802,15 +893,20 @@ export function FinanceGroupedColumnChart({
   const svgW = Math.max(520, padLeft + rows.length * groupW + padRight)
 
   const yOf = (val: number) => padTop + ((maxPositive - val) / span) * plotH
-  const yTicks = minNegative < 0
-    ? [maxPositive, Math.round(maxPositive / 2), 0, minNegative]
-    : [maxPositive, Math.round(maxPositive * 0.75), Math.round(maxPositive * 0.5), Math.round(maxPositive * 0.25), 0]
+  const rawYTicks = rawMaxPos === 0 && rawMinNeg === 0
+    ? [0]
+    : minNegative < 0
+      ? [maxPositive, Math.round(maxPositive / 2), 0, minNegative]
+      : [maxPositive, Math.round(maxPositive * 0.75), Math.round(maxPositive * 0.5), Math.round(maxPositive * 0.25), 0]
+  const yTicks = Array.from(new Set(rawYTicks))
 
+  const viShortFmt = new Intl.NumberFormat('vi-VN', { maximumFractionDigits: 1 })
   const shortVal = (v: number) => {
-    const abs = Math.abs(v)
-    if (abs >= 1_000_000_000) return `${Math.round((v / 1_000_000_000) * 10) / 10} tỷ`
-    if (abs >= 1_000_000) return `${Math.round(v / 1_000_000)} tr`
-    return formatCompactVnd(v)
+    const safe = Object.is(v, -0) ? 0 : v
+    const abs = Math.abs(safe)
+    if (abs >= 1_000_000_000) return `${viShortFmt.format(safe / 1_000_000_000)} tỷ`
+    if (abs >= 1_000_000) return `${viShortFmt.format(Math.round(safe / 1_000_000))} tr`
+    return formatCompactVnd(safe)
   }
 
   return (
@@ -889,16 +985,18 @@ export function FinanceGroupedColumnChart({
                 const gap = 10
                 const isFocused = focusedId === row.cruiseId
                 const revY = yOf(row.companyRevenueVnd)
-                const revH = Math.max(2, zeroY - revY)
+                const revH = row.companyRevenueVnd > 0 ? Math.max(2, zeroY - revY) : 0
                 const hasVerifiedCost = row.verifiedActualCostVnd !== null
                 const costVal = row.verifiedActualCostVnd ?? row.estimatedCostVnd
                 const costY = yOf(costVal)
-                const costH = Math.max(2, zeroY - costY)
+                const costH = costVal > 0 ? Math.max(2, zeroY - costY) : 0
                 const hasProfit = row.actualProfitVnd !== null
                 const profitVal = row.actualProfitVnd ?? 0
                 const profitTop = profitVal >= 0 ? yOf(profitVal) : zeroY
                 const unknownH = Math.max(24, Math.min(34, zeroY - padTop))
-                const profitH = hasProfit ? Math.max(2, Math.abs(yOf(profitVal) - zeroY)) : unknownH
+                const profitH = hasProfit
+                  ? (profitVal === 0 ? 0 : Math.max(2, Math.abs(yOf(profitVal) - zeroY)))
+                  : unknownH
                 const groupCenter = gx + (barW * 3 + gap * 2) / 2
 
                 return (
@@ -979,7 +1077,7 @@ export function FinanceGroupedColumnChart({
                           height={profitH}
                           rx="4"
                           fill="#FAF6EE"
-                          stroke="#C5892C"
+                          stroke="var(--warn, #995700)"
                           strokeDasharray="3 2"
                         />
                         <text
@@ -997,7 +1095,11 @@ export function FinanceGroupedColumnChart({
                       {row.cruiseCode}
                     </text>
                     <text x={groupCenter} y={chartH - 9} textAnchor="middle" className={styles.svgXSub}>
-                      {hasProfit ? `Lãi ${formatCompactVnd(row.actualProfitVnd)}` : 'Chờ xác minh CP'}
+                      {hasProfit
+                        ? (row.actualProfitVnd! < 0
+                            ? `Lỗ ${formatCompactVnd(Math.abs(row.actualProfitVnd!))}`
+                            : `Lãi ${formatCompactVnd(row.actualProfitVnd)}`)
+                        : 'Chờ xác minh CP'}
                     </text>
                   </g>
                 )
@@ -1084,9 +1186,15 @@ export function FinanceWaterfallChart({ result }: { result: FinanceWaterfallResu
   const colW = 114
   const svgW = Math.max(580, padLeft + steps.length * colW + padRight)
   const yOf = (v: number) => padTop + ((maxVal - v) / span) * plotH
-  const yTicks = minVal < 0
-    ? [maxVal, Math.round(maxVal / 2), 0, minVal]
-    : [maxVal, Math.round(maxVal / 2), 0]
+  const yTicks = Array.from(
+    new Set(
+      rawMax === 0 && rawMin === 0
+        ? [0]
+        : minVal < 0
+          ? [maxVal, Math.round(maxVal / 2), 0, minVal]
+          : [maxVal, Math.round(maxVal / 2), 0],
+    ),
+  )
 
   const fillForStep = (step: FinanceWaterfallStep) => {
     if (step.kind === 'subtotal') return CHART_TONE_COLOR.navy

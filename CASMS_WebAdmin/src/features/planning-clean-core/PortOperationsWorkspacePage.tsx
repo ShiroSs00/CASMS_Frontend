@@ -21,12 +21,16 @@ import {
   type CruiseDetail,
 } from './planning-api'
 import {
+  ACTUAL_STOP_EVENT_TYPE_LABELS,
   commitOperationalEstimate,
   getOperationalTimeline,
+  listActualStopEvents,
+  normalizeActualEventType,
   previewOperationalEstimate,
   recordActualStopEvent,
   reportTimingIncident,
   TIMING_INCIDENT_CATEGORY_LABELS,
+  type ActualStopEventType,
   type ActualStopEventView,
   type OperationalEstimatePreviewResponse,
   type OperationalTimelineView,
@@ -89,13 +93,14 @@ export function PortOperationsWorkspacePage({
 
   // Actual stop event / correction form
   const [actStopId, setActStopId] = useState('')
-  const [actEventType, setActEventType] = useState<'ARRIVAL' | 'DEPARTURE'>('ARRIVAL')
+  const [actEventType, setActEventType] = useState<ActualStopEventType>('ACTUAL_ARRIVAL')
   const [actOccurredLocal, setActOccurredLocal] = useState('')
   const [actSupersedesEvent, setActSupersedesEvent] = useState<ActualStopEventView | null>(null)
   const [actCorrectionReason, setActCorrectionReason] = useState('')
   const [actInternalNote, setActInternalNote] = useState('')
   const [actPublicNotice, setActPublicNotice] = useState('')
   const actualAttemptRef = useRef(createIdempotencyAttempt())
+  const [actualEvents, setActualEvents] = useState<readonly ActualStopEventView[]>([])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -107,7 +112,10 @@ export function PortOperationsWorkspacePage({
             ? list.find(c => c.id === requestedCruiseId) ?? null
             : null
           const preferred = matchedFromState ?? list.find(c => c.status === 'IN_PROGRESS') ?? list[0]
-          setSelectedCruiseId(prev => (prev && list.some(c => c.id === prev) ? prev : preferred?.id ?? ''))
+          setSelectedCruiseId(prev => {
+            if (matchedFromState) return matchedFromState.id
+            return prev && list.some(c => c.id === prev) ? prev : preferred?.id ?? ''
+          })
           setLoadingList(false)
         }
       })
@@ -123,10 +131,14 @@ export function PortOperationsWorkspacePage({
   useEffect(() => {
     if (!selectedCruiseId || !timelineKey) return
     const controller = new AbortController()
-    getOperationalTimeline({ cruiseId: selectedCruiseId, signal: controller.signal })
-      .then(res => {
+    Promise.all([
+      getOperationalTimeline({ cruiseId: selectedCruiseId, signal: controller.signal }),
+      listActualStopEvents({ cruiseId: selectedCruiseId, signal: controller.signal }).catch(() => [] as ActualStopEventView[]),
+    ])
+      .then(([res, events]) => {
         if (!controller.signal.aborted) {
           setTimeline(res)
+          setActualEvents(events.length > 0 ? events : res.actualEvents)
           setError(null)
           setSettledTimelineKey(timelineKey)
         }
@@ -135,6 +147,7 @@ export function PortOperationsWorkspacePage({
         if (controller.signal.aborted) return
         if (err instanceof CleanCoreApiError && err.kind === 'abort') return
         setTimeline(null)
+        setActualEvents([])
         setError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải dòng thời gian vận hành tại cảng.')
         setSettledTimelineKey(timelineKey)
       })
@@ -176,10 +189,10 @@ export function PortOperationsWorkspacePage({
       internalNote: incInternalNote.trim(),
       publicSafeSummary: incPublicSummary.trim(),
     })
-    const clientRequestId = incidentAttemptRef.current.keyFor(fingerprint)
     setBusy(true)
     setModalError(null)
     try {
+      const clientRequestId = incidentAttemptRef.current.keyFor(fingerprint)
       await reportTimingIncident({
         cruiseId: timeline.cruiseId,
         cruisePortId: incPortId || null,
@@ -197,10 +210,16 @@ export function PortOperationsWorkspacePage({
       setFeedback('Đã ghi nhận sự cố thời gian. Kế hoạch đã duyệt gốc được giữ nguyên.')
       setReloadTick(t => t + 1)
     } catch (err) {
+      incidentAttemptRef.current.reset()
       setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể ghi nhận sự cố thời gian.')
     } finally {
       setBusy(false)
     }
+  }
+
+  function resolveStopBaseRevision(stopId: string): number {
+    const matched = timeline?.stops.find(s => s.stopId === stopId)
+    return matched ? matched.estimateRevision : 0
   }
 
   async function handlePreviewEstimate(e: FormEvent) {
@@ -212,7 +231,7 @@ export function PortOperationsWorkspacePage({
       const preview = await previewOperationalEstimate({
         cruiseId: timeline.cruiseId,
         input: {
-          baseRevision: timeline.revision,
+          baseRevision: resolveStopBaseRevision(estStopId),
           stopId: estStopId,
           mode: estMode,
           delayDeltaMinutes: estMode === 'DELTA' ? Number(estDeltaMin) : undefined,
@@ -233,9 +252,9 @@ export function PortOperationsWorkspacePage({
   }
 
   async function handleCommitEstimate() {
-    if (busy || !timeline || !estPreview || !canWrite) return
+    if (busy || !timeline || !estPreview || !estPreview.feasible || !canWrite) return
     const payloadInput = {
-      baseRevision: timeline.revision,
+      baseRevision: resolveStopBaseRevision(estStopId),
       stopId: estStopId,
       mode: estMode,
       delayDeltaMinutes: estMode === 'DELTA' ? Number(estDeltaMin) : undefined,
@@ -246,10 +265,10 @@ export function PortOperationsWorkspacePage({
       publicNotice: estPublicNotice || null,
     }
     const fingerprint = JSON.stringify({ cruiseId: timeline.cruiseId, ...payloadInput })
-    const clientRequestId = estimateAttemptRef.current.keyFor(fingerprint)
     setBusy(true)
     setModalError(null)
     try {
+      const clientRequestId = estimateAttemptRef.current.keyFor(fingerprint)
       const updated = await commitOperationalEstimate({
         cruiseId: timeline.cruiseId,
         input: { ...payloadInput, clientRequestId },
@@ -261,6 +280,7 @@ export function PortOperationsWorkspacePage({
       setFeedback('Đã cập nhật mốc dự kiến vận hành. Kế hoạch gốc và giờ hoạt động không bị tự động thay đổi.')
       setReloadTick(t => t + 1)
     } catch (err) {
+      estimateAttemptRef.current.reset()
       if (err instanceof CleanCoreApiError && err.status === 409) {
         setEstPreview(null)
         setModalError('Phiên bản dòng thời gian đã thay đổi. Vui lòng tải lại và xem trước lại trước khi lưu.')
@@ -293,10 +313,10 @@ export function PortOperationsWorkspacePage({
       supersedesEventId: actSupersedesEvent?.id ?? null,
       correctionReason: actCorrectionReason.trim(),
     })
-    const clientEventId = actualAttemptRef.current.keyFor(fingerprint)
     setBusy(true)
     setModalError(null)
     try {
+      const clientEventId = actualAttemptRef.current.keyFor(fingerprint)
       await recordActualStopEvent({
         cruiseId: timeline.cruiseId,
         stopId: actStopId,
@@ -318,6 +338,7 @@ export function PortOperationsWorkspacePage({
       )
       setReloadTick(t => t + 1)
     } catch (err) {
+      actualAttemptRef.current.reset()
       setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể ghi nhận sự kiện thực tế.')
     } finally {
       setBusy(false)
@@ -400,7 +421,7 @@ export function PortOperationsWorkspacePage({
                     setModal('estimate')
                   }}
                 >
-                  Cập nhật dự kiến (ETA/ETD)
+                  Cập nhật giờ dự kiến
                 </Button>
                 <Button
                   type="button"
@@ -410,7 +431,7 @@ export function PortOperationsWorkspacePage({
                   onClick={() => {
                     actualAttemptRef.current.reset()
                     setActStopId(timeline.stops[0]?.stopId ?? '')
-                    setActEventType('ARRIVAL')
+                    setActEventType('ACTUAL_ARRIVAL')
                     setActOccurredLocal('')
                     setActSupersedesEvent(null)
                     setActCorrectionReason('')
@@ -483,63 +504,92 @@ export function PortOperationsWorkspacePage({
             </DataTable>
           </Panel>
 
-          {timeline.affectedActivities.length > 0 && (
-            <Panel title={`Cảnh báo hoạt động bị ảnh hưởng (${timeline.affectedActivities.length})`}>
-              <Notice tone="warning" title="Không tự động đổi giờ hoạt động hoặc quyền lợi hành khách">
-                Các hoạt động dưới đây cần Quản lý hoạt động & dịch vụ rà soát và phối hợp xử lý thủ công theo quy định.
-              </Notice>
-              <DataTable label="Hoạt động bị ảnh hưởng" headers={['Hoạt động', 'Khung giờ gốc', 'Lý do ảnh hưởng']}>
-                {timeline.affectedActivities.map((act, idx) => (
-                  <tr key={`${act.windowId ?? idx}`}>
-                    <td><strong>{act.offeringName}</strong></td>
-                    <td className={styles.nowrap}>{formatVnDateTime(act.plannedStartsAt)} → {formatVnDateTime(act.plannedEndsAt)}</td>
-                    <td>{act.impactReason}</td>
+          {(() => {
+            const activeAffected = timeline.affectedActivities.filter(a => !a.status || a.status === 'ACTIVE')
+            if (activeAffected.length === 0) return null
+            return (
+              <Panel title={`Cảnh báo hoạt động bị ảnh hưởng (${activeAffected.length})`}>
+                <Notice tone="warning" title="Không tự động đổi giờ hoạt động hoặc quyền lợi hành khách">
+                  Các hoạt động dưới đây cần Quản lý hoạt động & dịch vụ rà soát và phối hợp xử lý thủ công theo quy định.
+                </Notice>
+                <DataTable label="Hoạt động bị ảnh hưởng" headers={['Hoạt động', 'Khung giờ gốc', 'Lý do ảnh hưởng']}>
+                  {activeAffected.map((act, idx) => (
+                    <tr key={`${act.windowId ?? 'w'}-${idx}`}>
+                      <td><strong>{act.offeringName}</strong></td>
+                      <td className={styles.nowrap}>{formatVnDateTime(act.plannedStartsAt)} → {formatVnDateTime(act.plannedEndsAt)}</td>
+                      <td>{act.impactReason.replace(/ASM\s*\/\s*Staff Manager/gi, 'Quản lý hoạt động & dịch vụ và Quản lý nhân sự chuyến')}</td>
+                    </tr>
+                  ))}
+                </DataTable>
+              </Panel>
+            )
+          })()}
+
+          {timeline.incidents.length > 0 && (
+            <Panel title={`Sự cố thời gian đã ghi nhận (${timeline.incidents.length})`}>
+              <DataTable label="Sự cố thời gian tại cảng" headers={['Thời điểm', 'Nguyên nhân', 'Trễ ghi nhận', 'Tóm tắt công khai', 'Ghi chú nội bộ', 'Trạng thái']}>
+                {timeline.incidents.map(inc => (
+                  <tr key={inc.id}>
+                    <td className={styles.nowrap}>{formatVnDateTime(inc.occurredAt)}</td>
+                    <td className={styles.nowrap}>{TIMING_INCIDENT_CATEGORY_LABELS[inc.category]}</td>
+                    <td className={styles.nowrap}>
+                      {inc.delayKnown && inc.reportedDelayMinutes !== null
+                        ? formatStrictMinutes(inc.reportedDelayMinutes)
+                        : 'Chưa xác định'}
+                    </td>
+                    <td>{inc.publicSafeSummary ?? '—'}</td>
+                    <td>{inc.internalNote ?? '—'}</td>
+                    <td className={styles.nowrap}>
+                      <Badge label={inc.status === 'RESOLVED' ? 'Đã xử lý' : 'Đang theo dõi'} tone={inc.status === 'RESOLVED' ? 'success' : 'warning'} />
+                    </td>
                   </tr>
                 ))}
               </DataTable>
             </Panel>
           )}
 
-          {timeline.actualEvents.length > 0 && (
-            <Panel title={`Sự kiện thực tế đã ghi nhận (${timeline.actualEvents.length})`}>
-              <DataTable label="Sự kiện thực tế tại cảng" headers={['Loại', 'Thời điểm thực tế', 'Đính chính', 'Ghi chú nội bộ', 'Thông báo công khai', 'Thao tác']}>
-                {timeline.actualEvents.map(ev => (
-                  <tr key={ev.id}>
-                    <td className={styles.nowrap}>
-                      <Badge label={ev.eventType === 'ARRIVAL' ? 'Cập cảng' : 'Rời cảng'} tone="neutral" />
-                    </td>
-                    <td className={styles.nowrap}><strong>{formatVnDateTime(ev.occurredAt)}</strong></td>
-                    <td>{ev.supersedesEventId ? `Đính chính (${ev.correctionReason ?? '—'})` : 'Bản gốc'}</td>
-                    <td>{ev.internalNote ?? '—'}</td>
-                    <td>{ev.publicNotice ?? '—'}</td>
-                    <td>
-                      {canWrite ? (
-                        <Button
-                          type="button"
-                          tone="text"
-                          size="compact"
-                          autoWidth
-                          onClick={() => {
-                            actualAttemptRef.current.reset()
-                            setActStopId(ev.stopId)
-                            setActEventType(ev.eventType === 'DEPARTURE' ? 'DEPARTURE' : 'ARRIVAL')
-                            setActOccurredLocal('')
-                            setActSupersedesEvent(ev)
-                            setActCorrectionReason('')
-                            setActInternalNote('')
-                            setActPublicNotice('')
-                            setModalError(null)
-                            setModal('actual')
-                          }}
-                        >
-                          Đính chính
-                        </Button>
-                      ) : (
-                        <span className={styles.metaText}>—</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+          {actualEvents.length > 0 && (
+            <Panel title={`Sự kiện thực tế đã ghi nhận (${actualEvents.length})`}>
+              <DataTable label="Sự kiện thực tế tại cảng" headers={['Loại', 'Thời điểm thực tế', 'Đính chính', 'Ghi chú vận hành', 'Thao tác']}>
+                {actualEvents.map(ev => {
+                  const normalizedType = normalizeActualEventType(ev.eventType)
+                  return (
+                    <tr key={ev.id}>
+                      <td className={styles.nowrap}>
+                        <Badge label={ACTUAL_STOP_EVENT_TYPE_LABELS[normalizedType]} tone="neutral" />
+                      </td>
+                      <td className={styles.nowrap}><strong>{formatVnDateTime(ev.occurredAt)}</strong></td>
+                      <td>{ev.supersedesEventId ? `Đính chính (${ev.correctionReason ?? '—'})` : 'Bản gốc'}</td>
+                      <td>{ev.internalNote ?? '—'}</td>
+                      <td>
+                        {canWrite ? (
+                          <Button
+                            type="button"
+                            tone="text"
+                            size="compact"
+                            autoWidth
+                            onClick={() => {
+                              actualAttemptRef.current.reset()
+                              setActStopId(ev.stopId)
+                              setActEventType(normalizedType)
+                              setActOccurredLocal('')
+                              setActSupersedesEvent(ev)
+                              setActCorrectionReason('')
+                              setActInternalNote('')
+                              setActPublicNotice('')
+                              setModalError(null)
+                              setModal('actual')
+                            }}
+                          >
+                            Đính chính
+                          </Button>
+                        ) : (
+                          <span className={styles.metaText}>—</span>
+                        )}
+                      </td>
+                    </tr>
+                  )
+                })}
               </DataTable>
             </Panel>
           )}
@@ -554,7 +604,7 @@ export function PortOperationsWorkspacePage({
           busy={busy}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => setModal(null)}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={busy} onClick={() => setModal(null)}>Hủy</Button>
               <Button type="submit" form="cc-incident-form" tone="primary" autoWidth busy={busy}>Ghi nhận sự cố</Button>
             </div>
           }
@@ -621,15 +671,15 @@ export function PortOperationsWorkspacePage({
       {/* Estimate Modal (Preview -> Commit) */}
       {modal === 'estimate' && timeline && (
         <Modal
-          title="Cập nhật dự kiến thời gian (ETA / ETD)"
+          title="Cập nhật dự kiến thời gian tại cảng"
           description="Chọn một trong hai cách nhập: số phút thay đổi hoặc mốc giờ tuyệt đối (không gửi cả hai). Luôn xem trước tác động trước khi lưu."
           onClose={() => { if (!busy) setModal(null) }}
           busy={busy}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => setModal(null)}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={busy} onClick={() => setModal(null)}>Hủy</Button>
               <Button type="submit" form="cc-estimate-form" tone="secondary" autoWidth busy={busy}>Xem trước tác động</Button>
-              <Button type="button" tone="primary" autoWidth busy={busy} disabled={!estPreview} onClick={() => void handleCommitEstimate()}>
+              <Button type="button" tone="primary" autoWidth busy={busy} disabled={!estPreview || !estPreview.feasible} onClick={() => void handleCommitEstimate()}>
                 Lưu mốc dự kiến
               </Button>
             </div>
@@ -674,8 +724,23 @@ export function PortOperationsWorkspacePage({
               </Field>
             </div>
             {estPreview && (
-              <Notice tone="info" title={`Xem trước tác động (${estPreview.affectedActivities.length} hoạt động bị ảnh hưởng)`}>
-                Kế hoạch đã duyệt gốc và giờ hoạt động sẽ không bị tự động thay đổi. Bấm <strong>Lưu mốc dự kiến</strong> để xác nhận.
+              <Notice
+                tone={estPreview.feasible ? 'info' : 'error'}
+                title={
+                  estPreview.feasible
+                    ? `Xem trước tác động (${estPreview.affectedActivities.length} hoạt động bị ảnh hưởng)`
+                    : 'Mốc dự kiến không khả thi — không thể lưu'
+                }
+              >
+                {estPreview.notice && <div>{estPreview.notice}</div>}
+                {estPreview.warnings.length > 0 && (
+                  <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+                    {estPreview.warnings.map((w, i) => <li key={i}>{w}</li>)}
+                  </ul>
+                )}
+                {estPreview.feasible && (
+                  <div>Kế hoạch đã duyệt gốc và giờ hoạt động sẽ không bị tự động thay đổi. Bấm <strong>Lưu mốc dự kiến</strong> để xác nhận.</div>
+                )}
               </Notice>
             )}
           </form>
@@ -691,7 +756,7 @@ export function PortOperationsWorkspacePage({
           busy={busy}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => setModal(null)}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={busy} onClick={() => setModal(null)}>Hủy</Button>
               <Button type="submit" form="cc-actual-form" tone="primary" autoWidth busy={busy}>
                 {actSupersedesEvent ? 'Lưu bản đính chính' : 'Lưu sự kiện thực tế'}
               </Button>
@@ -707,9 +772,10 @@ export function PortOperationsWorkspacePage({
                 </select>
               </Field>
               <Field htmlFor="act-type" label="Loại sự kiện *">
-                <select id="act-type" value={actEventType} disabled={Boolean(actSupersedesEvent)} onChange={e => { actualAttemptRef.current.reset(); setActEventType(e.target.value as 'ARRIVAL' | 'DEPARTURE') }}>
-                  <option value="ARRIVAL">Cập cảng thực tế</option>
-                  <option value="DEPARTURE">Rời cảng thực tế</option>
+                <select id="act-type" value={actEventType} disabled={Boolean(actSupersedesEvent)} onChange={e => { actualAttemptRef.current.reset(); setActEventType(e.target.value as ActualStopEventType) }}>
+                  {(Object.keys(ACTUAL_STOP_EVENT_TYPE_LABELS) as ActualStopEventType[]).map(evType => (
+                    <option key={evType} value={evType}>{ACTUAL_STOP_EVENT_TYPE_LABELS[evType]}</option>
+                  ))}
                 </select>
               </Field>
             </div>

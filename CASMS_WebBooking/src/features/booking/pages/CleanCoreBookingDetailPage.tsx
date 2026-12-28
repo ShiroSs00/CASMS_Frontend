@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Navigate, useLocation, useNavigate, useParams } from 'react-router'
 import { Badge, Button, Field, Loading, Modal, Notice, Panel } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
+import { getCleanCoreServerNowMs } from '@/shared/api/clean-core-session'
 import {
   BOOKING_STATUS_LABELS,
   cancelCleanCoreBooking,
@@ -29,7 +30,7 @@ import { formatCountdownMs, formatDateTimeIct, formatLocalDateVn, formatOperatio
 import styles from './CleanCoreBooking.module.css'
 
 const POLL_BACKOFF_MS = [5000, 8000, 12000, 15000, 20000, 30000]
-const MAX_AUTO_POLLS = 12
+const MAX_AUTO_POLLS = 35
 
 export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticated: boolean }) {
   const { bookingId } = useParams<{ bookingId: string }>()
@@ -48,7 +49,7 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
   const [forbidden, setForbidden] = useState(false)
   const [qrImgFailed, setQrImgFailed] = useState(false)
   const [copiedField, setCopiedField] = useState<string | null>(null)
-  const [nowMs, setNowMs] = useState(() => Date.now())
+  const [nowMs, setNowMs] = useState(() => getCleanCoreServerNowMs())
 
   // Cancel modal state
   const [cancelOpen, setCancelOpen] = useState(false)
@@ -62,6 +63,7 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
 
   const pollCountRef = useRef(0)
   const inFlightRef = useRef(false)
+  const lastBookingStatusRef = useRef<string | null>(null)
 
   const requestKey = `${bookingId ?? ''}|${reloadTick}`
   const loading = Boolean(bookingId && isAuthenticated) && settledKey !== requestKey
@@ -73,22 +75,24 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
     try {
       const data = await getCleanCoreBookingDetail({ bookingId, signal })
       if (signal?.aborted) return
-      setBooking(prev => {
-        if (prev && prev.bookingStatus !== 'CONFIRMED' && data.bookingStatus === 'CONFIRMED') {
-          listCleanCoreBookingEntitlements({ bookingId, signal })
-            .then(list => { if (!signal?.aborted) setEntitlements(list) })
-            .catch(() => {})
-          getCleanCoreBookingProvisioningStatus({ bookingId, signal })
-            .then(status => { if (!signal?.aborted) setProvisioning(status) })
-            .catch(() => {})
-        }
-        return data
-      })
+      const transitionedToConfirmed =
+        lastBookingStatusRef.current !== null
+        && lastBookingStatusRef.current !== 'CONFIRMED'
+        && data.bookingStatus === 'CONFIRMED'
+      lastBookingStatusRef.current = data.bookingStatus
+      setBooking(data)
+      if (transitionedToConfirmed) {
+        listCleanCoreBookingEntitlements({ bookingId, signal })
+          .then(list => { if (!signal?.aborted) setEntitlements(list) })
+          .catch(() => {})
+        getCleanCoreBookingProvisioningStatus({ bookingId, signal })
+          .then(status => { if (!signal?.aborted) setProvisioning(status) })
+          .catch(() => {})
+      }
       setError(null)
       setRefreshError(null)
       setForbidden(false)
-      setQrImgFailed(false)
-      setNowMs(Date.now())
+      setNowMs(getCleanCoreServerNowMs())
     } catch (err) {
       if (signal?.aborted) return
       if (err instanceof CleanCoreApiError) {
@@ -118,11 +122,12 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
     getCleanCoreBookingDetail({ bookingId, signal: controller.signal })
       .then(data => {
         if (controller.signal.aborted) return
+        lastBookingStatusRef.current = data.bookingStatus
         setBooking(data)
         setError(null)
         setForbidden(false)
         setQrImgFailed(false)
-        setNowMs(Date.now())
+        setNowMs(getCleanCoreServerNowMs())
         setSettledKey(requestKey)
       })
       .catch(err => {
@@ -166,7 +171,7 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
   useEffect(() => {
     if (!booking || booking.bookingStatus !== 'PENDING_PAYMENT') return
     const interval = window.setInterval(() => {
-      setNowMs(Date.now())
+      setNowMs(getCleanCoreServerNowMs())
     }, 1000)
     return () => window.clearInterval(interval)
   }, [booking])
@@ -305,7 +310,11 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
         setCancelError(err.message)
         // Reload fresh booking detail immediately; NEVER auto-increment revision or auto-retry cancel
         await refreshBookingSilent()
-        if (err.code === 'HOLD_EXPIRED') {
+        if (
+          err.code === 'HOLD_EXPIRED'
+          || err.code === 'PAYMENT_EXCEPTION_REQUIRES_RECONCILIATION'
+          || lastBookingStatusRef.current !== 'PENDING_PAYMENT'
+        ) {
           setCancelOpen(false)
         }
       } else {
@@ -597,6 +606,11 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
                     </Button>
                   )}
                 </div>
+                {!canCancel && cancelGuard.hasPaymentException && cancelGuard.blockReason && (
+                  <p className={styles.mutedText} style={{ margin: 0 }}>
+                    {cancelGuard.blockReason}
+                  </p>
+                )}
               </div>
             </Panel>
           )}
@@ -713,12 +727,25 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
                 </div>
                 {provisioning.passengers.length > 0 && (
                   <ul className={styles.benefitList}>
-                    {provisioning.passengers.map(p => (
-                      <li key={p.bookingPassengerId}>
-                        <strong>{p.fullName}</strong>
-                        {p.maskedPhone ? ` (${p.maskedPhone})` : ''} · Liên kết: {formatOperationalStatusLabel(p.linkStatus)} · Tài khoản: {formatOperationalStatusLabel(p.provisioningStatus)}
-                      </li>
-                    ))}
+                    {provisioning.passengers.map(p => {
+                      const isConflict = p.linkStatus === 'IDENTITY_CONFLICT' || p.provisioningStatus === 'IDENTITY_CONFLICT'
+                      const needsVerify = !isConflict && (p.linkStatus === 'PENDING_VERIFICATION' || p.provisioningStatus === 'VERIFICATION_REQUIRED')
+                      return (
+                        <li key={p.bookingPassengerId}>
+                          <strong>{p.fullName}</strong>
+                          {p.maskedPhone ? ` (${p.maskedPhone})` : ''} · Liên kết:{' '}
+                          <Badge
+                            label={formatOperationalStatusLabel(p.linkStatus)}
+                            tone={isConflict ? 'error' : needsVerify ? 'warning' : 'success'}
+                          />{' '}
+                          · Tài khoản:{' '}
+                          <Badge
+                            label={formatOperationalStatusLabel(p.provisioningStatus)}
+                            tone={isConflict ? 'error' : needsVerify ? 'warning' : 'neutral'}
+                          />
+                        </li>
+                      )
+                    })}
                   </ul>
                 )}
               </div>
@@ -760,6 +787,7 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
       {cancelOpen && (
         <Modal
           title={`Xác nhận hủy đơn ${booking.bookingCode}`}
+          busy={cancelling}
           onClose={() => {
             if (!cancelling) setCancelOpen(false)
           }}
@@ -792,7 +820,7 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
               <Button type="button" tone="danger" autoWidth busy={cancelling} onClick={() => void handleCancelConfirm()}>
                 {cancelling ? 'Đang hủy đơn…' : `Xác nhận hủy ${booking.bookingCode}`}
               </Button>
-              <Button type="button" tone="secondary" autoWidth disabled={cancelling} onClick={() => setCancelOpen(false)}>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={cancelling} onClick={() => setCancelOpen(false)}>
                 Giữ lại đơn
               </Button>
             </div>
