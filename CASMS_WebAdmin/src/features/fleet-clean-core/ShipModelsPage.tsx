@@ -371,7 +371,11 @@ export function ShipModelsPage({
     if (activeDetailForbidden || loadingDetail || !activeDetail || activeDetail.status !== 'ACTIVE') {
       return
     }
-    setImportTargetModel({ ...selectedModel, status: activeDetail.status })
+    setImportTargetModel({
+      ...selectedModel,
+      status: activeDetail.status,
+      version: activeDetail.latestVersion ?? selectedModel.version,
+    })
     setImportFile(null)
     setImportFieldErrors({})
     setImportError(null)
@@ -1220,7 +1224,7 @@ export function ShipModelsPage({
           busy={importing}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={importing} onClick={() => setImportModal(null)}>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={importing} onClick={() => setImportModal(null)}>
                 Hủy
               </Button>
               <Button type="submit" form="cc-import-model-form" tone="primary" autoWidth busy={importing} disabled={importing}>
@@ -1243,6 +1247,7 @@ export function ShipModelsPage({
                       onClick={() => {
                         setImportModal(null)
                         setReloadTick(t => t + 1)
+                        setDetailReloadTick(t => t + 1)
                         setVersionsReloadTick(t => t + 1)
                       }}
                     >

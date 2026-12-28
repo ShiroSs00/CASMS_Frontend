@@ -35,4 +35,4 @@ try{for(const [width,height] of [[1440,900],[1366,768],[1280,720],[1024,768],[76
  for(const next of ['invalid','other']){await lookup(next);await expect(page.getByRole('region',{name:'Không tra cứu được',exact:true})).toBeVisible();await expect(page.getByRole('region',{name:'Kết quả tra cứu',exact:true})).toHaveCount(0)}
  const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1);expect(overflow).toBe(false)
  results.push({width,height,resultY,network,overflow,synthetic:true,financialStates:['partial','missing','paid unsigned draft','invalid financial input','wrong reference'],contractErrorRetry:true,noMoneyMutation:true});await page.close()
-}}finally{await browser.close();await fs.writeFile('../reports/product-ux-v2/r01/lookup.json',JSON.stringify(results,null,2))}console.log(JSON.stringify(results.map(({network,...row})=>row)))
+}}finally{await browser.close();await fs.writeFile('../reports/product-ux-v2/r01/lookup.json',JSON.stringify(results,null,2))}console.log(JSON.stringify(results.map(item=>{const row={...item};delete row.network;return row})))

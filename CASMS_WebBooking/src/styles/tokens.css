@@ -8,12 +8,17 @@
   --brand-gold: var(--ocevie-brand-gold);
   --brand-sand: var(--ocevie-brand-sand);
   --brand-pearl: var(--bg);
+  --pearl: var(--bg);
+  --navy: var(--fg);
+  --teal: var(--fg-2);
   --font-family-body: var(--ocevie-font-body);
   --font-family-heading: var(--ocevie-font-display);
   --font-body: var(--font-family-body);
   --font-heading: var(--font-family-heading);
   --text-primary: var(--brand-navy);
   --text-secondary: var(--muted);
+  --text-muted: var(--muted);
+  --ink-secondary: var(--muted);
   --surface-default: var(--surface);
   --surface-subtle: #F4F7F8;
   --surface-brand: var(--brand-navy);

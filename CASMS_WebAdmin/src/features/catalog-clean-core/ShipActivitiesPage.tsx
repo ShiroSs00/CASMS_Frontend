@@ -64,6 +64,7 @@ export function ShipActivitiesPage() {
   const [settledKey, setSettledKey] = useState('')
   const [activitiesPage, setActivitiesPage] = useState<CatalogPage<CatalogOffering> | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [actionError, setActionError] = useState<string | null>(null)
   const [feedback, setFeedback] = useState<string | null>(null)
   const listSeqRef = useRef(0)
 
@@ -77,6 +78,8 @@ export function ShipActivitiesPage() {
   const [formError, setFormError] = useState<string | null>(null)
   const [detailItem, setDetailItem] = useState<CatalogOffering | null>(null)
   const [detailError, setDetailError] = useState<string | null>(null)
+  const [retireTarget, setRetireTarget] = useState<CatalogOffering | null>(null)
+  const [retireBusy, setRetireBusy] = useState(false)
   const detailSeqRef = useRef(0)
   const detailAbortRef = useRef<AbortController | null>(null)
   const lastDetailTriggerRef = useRef<HTMLButtonElement | null>(null)
@@ -109,6 +112,8 @@ export function ShipActivitiesPage() {
   }
 
   function closeDetail() {
+    detailAbortRef.current?.abort()
+    detailSeqRef.current += 1
     setDetailItem(null)
     const trigger = lastDetailTriggerRef.current
     if (trigger) window.requestAnimationFrame(() => trigger.focus())
@@ -160,8 +165,27 @@ export function ShipActivitiesPage() {
 
   async function handleCreate(e: FormEvent) {
     e.preventDefault()
-    if (savingRef.current || !code.trim() || !name.trim()) {
-      if (!savingRef.current) setFormError('Vui lòng nhập đầy đủ mã và tên hoạt động.')
+    if (savingRef.current) return
+    const trimmedCode = code.trim()
+    const trimmedName = name.trim()
+    if (!trimmedCode || trimmedCode.length > 64 || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(trimmedCode)) {
+      setFormError('Mã hoạt động gồm chữ, số, dấu gạch dưới hoặc gạch ngang (tối đa 64 ký tự).')
+      return
+    }
+    if (!trimmedName || trimmedName.length > 200) {
+      setFormError('Tên hoạt động là bắt buộc và không vượt quá 200 ký tự.')
+      return
+    }
+    const capTrim = cap.trim()
+    const durTrim = dur.trim()
+    const capVal = capTrim ? Number(capTrim) : null
+    const durVal = durTrim ? Number(durTrim) : null
+    if (capTrim && (!/^[1-9]\d*$/.test(capTrim) || capVal === null || capVal > 10000)) {
+      setFormError('Sức chứa phải là số nguyên dương (tối đa 10.000 khách).')
+      return
+    }
+    if (durTrim && (!/^[1-9]\d*$/.test(durTrim) || durVal === null || durVal > 1440)) {
+      setFormError('Thời lượng phải là số nguyên dương (tối đa 1.440 phút).')
       return
     }
     savingRef.current = true
@@ -170,12 +194,12 @@ export function ShipActivitiesPage() {
     try {
       const created = await createOffering({
         shipIncluded: true,
-        code,
-        name,
+        code: trimmedCode,
+        name: trimmedName,
         kind: 'ACTIVITY',
         locationType: 'ONBOARD',
-        capacity: cap.trim() ? Number(cap) : null,
-        durationMinutes: dur.trim() ? Number(dur) : null,
+        capacity: capVal,
+        durationMinutes: durVal,
         requiresReservation: false,
       })
       setFeedback(`Đã tạo hoạt động trên tàu ${created.name}.`)
@@ -190,6 +214,31 @@ export function ShipActivitiesPage() {
     } finally {
       savingRef.current = false
       setSaving(false)
+    }
+  }
+
+  async function handleConfirmRetire() {
+    if (!retireTarget || savingRef.current) return
+    savingRef.current = true
+    setRetireBusy(true)
+    setActionError(null)
+    try {
+      await transitionOffering({
+        shipIncluded: true,
+        offeringId: retireTarget.id,
+        action: 'retire',
+        revision: retireTarget.revision,
+      })
+      setFeedback(`Đã ngừng áp dụng ${retireTarget.name}.`)
+      setRetireTarget(null)
+      setReloadTick(t => t + 1)
+    } catch (err) {
+      setFeedback(null)
+      setActionError(err instanceof CleanCoreApiError ? err.message : 'Không thể ngừng áp dụng.')
+      setRetireTarget(null)
+    } finally {
+      savingRef.current = false
+      setRetireBusy(false)
     }
   }
 
@@ -208,6 +257,7 @@ export function ShipActivitiesPage() {
       />
 
       {feedback && <Notice tone="success" title="Đã cập nhật">{feedback}</Notice>}
+      {actionError && <Notice tone="error" title="Chưa thể thực hiện thao tác">{actionError}</Notice>}
 
       <Panel title={`Danh sách hoạt động có sẵn trên tàu${activitiesPage ? ` (${activitiesPage.total})` : ''}`}>
         <ListFilters
@@ -230,6 +280,7 @@ export function ShipActivitiesPage() {
             <input
               id="ship-act-search"
               type="search"
+              maxLength={100}
               placeholder="Nhập tên hoạt động…"
               value={draftQuery}
               onChange={e => setDraftQuery(e.target.value)}
@@ -301,12 +352,14 @@ export function ShipActivitiesPage() {
                             onClick={async () => {
                               if (savingRef.current) return
                               savingRef.current = true
+                              setActionError(null)
                               try {
                                 await transitionOffering({ shipIncluded: true, offeringId: item.id, action: 'activate', revision: item.revision })
                                 setFeedback(`Đã kích hoạt ${item.name}.`)
                                 setReloadTick(t => t + 1)
                               } catch (err) {
-                                setError(err instanceof CleanCoreApiError ? err.message : 'Không thể kích hoạt.')
+                                setFeedback(null)
+                                setActionError(err instanceof CleanCoreApiError ? err.message : 'Không thể kích hoạt.')
                               } finally {
                                 savingRef.current = false
                               }
@@ -321,18 +374,10 @@ export function ShipActivitiesPage() {
                             tone="text"
                             size="compact"
                             autoWidth
-                            onClick={async () => {
-                              if (savingRef.current) return
-                              savingRef.current = true
-                              try {
-                                await transitionOffering({ shipIncluded: true, offeringId: item.id, action: 'retire', revision: item.revision })
-                                setFeedback(`Đã ngừng áp dụng ${item.name}.`)
-                                setReloadTick(t => t + 1)
-                              } catch (err) {
-                                setError(err instanceof CleanCoreApiError ? err.message : 'Không thể ngừng áp dụng.')
-                              } finally {
-                                savingRef.current = false
-                              }
+                            disabled={retireBusy}
+                            onClick={() => {
+                              setActionError(null)
+                              setRetireTarget(item)
                             }}
                           >
                             Ngừng áp dụng
@@ -369,12 +414,14 @@ export function ShipActivitiesPage() {
                         onClick={async () => {
                           if (savingRef.current) return
                           savingRef.current = true
+                          setActionError(null)
                           try {
                             await transitionOffering({ shipIncluded: true, offeringId: item.id, action: 'activate', revision: item.revision })
                             setFeedback(`Đã kích hoạt ${item.name}.`)
                             setReloadTick(t => t + 1)
                           } catch (err) {
-                            setError(err instanceof CleanCoreApiError ? err.message : 'Không thể kích hoạt.')
+                            setFeedback(null)
+                            setActionError(err instanceof CleanCoreApiError ? err.message : 'Không thể kích hoạt.')
                           } finally {
                             savingRef.current = false
                           }
@@ -389,18 +436,10 @@ export function ShipActivitiesPage() {
                         tone="text"
                         size="compact"
                         autoWidth
-                        onClick={async () => {
-                          if (savingRef.current) return
-                          savingRef.current = true
-                          try {
-                            await transitionOffering({ shipIncluded: true, offeringId: item.id, action: 'retire', revision: item.revision })
-                            setFeedback(`Đã ngừng áp dụng ${item.name}.`)
-                            setReloadTick(t => t + 1)
-                          } catch (err) {
-                            setError(err instanceof CleanCoreApiError ? err.message : 'Không thể ngừng áp dụng.')
-                          } finally {
-                            savingRef.current = false
-                          }
+                        disabled={retireBusy}
+                        onClick={() => {
+                          setActionError(null)
+                          setRetireTarget(item)
                         }}
                       >
                         Ngừng áp dụng
@@ -433,7 +472,7 @@ export function ShipActivitiesPage() {
           busy={saving}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={saving} onClick={() => setOpenCreate(false)}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={saving} onClick={() => setOpenCreate(false)}>Hủy</Button>
               <Button type="submit" form="cc-ship-act-form" tone="primary" autoWidth busy={saving}>Lưu hoạt động</Button>
             </div>
           }
@@ -452,13 +491,38 @@ export function ShipActivitiesPage() {
 
       {detailError && <Notice tone="error" title="Không thể xem chi tiết">{detailError}</Notice>}
 
+      {retireTarget && (
+        <Modal
+          title={`Ngừng áp dụng: ${retireTarget.name}`}
+          description="Thao tác ngừng áp dụng không thể khôi phục thành đang hoạt động."
+          onClose={() => { if (!retireBusy) setRetireTarget(null) }}
+          busy={retireBusy}
+          protectChanges={false}
+          footer={
+            <div className={styles.modalFooter}>
+              <Button type="button" tone="secondary" autoWidth disabled={retireBusy} onClick={() => setRetireTarget(null)}>
+                Hủy
+              </Button>
+              <Button type="button" tone="danger" autoWidth busy={retireBusy} onClick={() => void handleConfirmRetire()}>
+                Xác nhận ngừng áp dụng
+              </Button>
+            </div>
+          }
+        >
+          <Notice tone="warning" title="Lưu ý trước khi ngừng áp dụng">
+            Hoạt động <strong>{retireTarget.name}</strong> ({retireTarget.code}) sẽ không còn xuất hiện khi bố trí mới cho các tàu hoặc chuyến sắp tạo.
+          </Notice>
+        </Modal>
+      )}
+
       {detailItem && (
         <Modal
           title={`Chi tiết hoạt động trên tàu — ${detailItem.name}`}
           onClose={closeDetail}
+          protectChanges={false}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="primary" autoWidth onClick={closeDetail}>Đóng</Button>
+              <Button type="button" tone="secondary" autoWidth onClick={closeDetail}>Đóng</Button>
             </div>
           }
         >

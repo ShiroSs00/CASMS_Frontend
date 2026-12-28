@@ -342,6 +342,7 @@ export type ClaimRequestResponse = {
   challengeId: string
   destinationMasked: string
   expiresAt: string
+  bookingPassengerId?: string | null
 }
 
 export type ClaimVerifyResponse = {
@@ -852,19 +853,22 @@ export function getPersonalTripDetail(params: {
 
 export function requestPassengerClaim(params: {
   bookingCode: string
-  bookingPassengerId: string
+  bookingPassengerId?: string | null
   signal?: AbortSignal
   fetchImpl?: typeof fetch
 }) {
+  const body: Record<string, string> = {
+    bookingCode: params.bookingCode.trim(),
+  }
+  if (params.bookingPassengerId?.trim()) {
+    body.bookingPassengerId = params.bookingPassengerId.trim()
+  }
   return cleanCoreRequest({
     method: 'POST',
     path: '/passenger/me/claims/request',
     auth: 'required',
     context: 'claim',
-    body: {
-      bookingCode: params.bookingCode.trim(),
-      bookingPassengerId: params.bookingPassengerId.trim(),
-    },
+    body,
     signal: params.signal,
     decode: (raw): ClaimRequestResponse => {
       if (!isRecord(raw) || typeof raw.challengeId !== 'string') {
@@ -879,6 +883,7 @@ export function requestPassengerClaim(params: {
         challengeId: raw.challengeId,
         destinationMasked: str(raw, 'destinationMasked'),
         expiresAt: str(raw, 'expiresAt'),
+        bookingPassengerId: optStr(raw, 'bookingPassengerId'),
       }
     },
     fetchImpl: params.fetchImpl,

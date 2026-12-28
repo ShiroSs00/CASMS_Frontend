@@ -732,7 +732,7 @@ export function buildFinanceWaterfallSteps(data: FinanceDashboardView): FinanceW
   const addCost = (id: string, label: string, amount: number) => {
     const start = cursor
     cursor -= amount
-    steps.push({ id, label, kind: 'decrease', deltaVnd: -amount, startVnd: start, endVnd: cursor })
+    steps.push({ id, label, kind: 'decrease', deltaVnd: amount === 0 ? 0 : -amount, startVnd: start, endVnd: cursor })
   }
 
   addPositive('room', 'Doanh thu phòng', data.roomRevenueVnd)

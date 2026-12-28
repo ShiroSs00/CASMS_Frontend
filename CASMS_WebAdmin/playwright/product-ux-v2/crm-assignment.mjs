@@ -51,4 +51,4 @@ try{for(const scenario of baseline?['ack-missing']:['success','lost-match','lost
  const overflow=await page.evaluate(()=>document.documentElement.scrollWidth>innerWidth+1);expect(overflow).toBe(false)
  await page.screenshot({path:`../reports/product-ux-v2/r01/crm-assignment-${scenario}-${width}.png`,fullPage:true})
  results.push({scenario,width,height,network,errors,overflow,payload,noDuplicate:true,synthetic:true});await page.close()
-}}finally{await browser.close();await fs.writeFile(`../reports/product-ux-v2/r01/crm-assignment${baseline?'-baseline':''}.json`,JSON.stringify(results,null,2))}console.log(JSON.stringify(results.map(({network,...row})=>row)))
+}}finally{await browser.close();await fs.writeFile(`../reports/product-ux-v2/r01/crm-assignment${baseline?'-baseline':''}.json`,JSON.stringify(results,null,2))}console.log(JSON.stringify(results.map(item=>{const row={...item};delete row.network;return row})))

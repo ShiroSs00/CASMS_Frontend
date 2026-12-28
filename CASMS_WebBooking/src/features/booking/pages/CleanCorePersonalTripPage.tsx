@@ -51,8 +51,17 @@ export function CleanCorePersonalTripPage({
   const [mapSettledKey, setMapSettledKey] = useState('')
   const [mapError, setMapError] = useState<string | null>(null)
   const [show3DForBooking, setShow3DForBooking] = useState<string | null>(null)
-  const [selectedDeck, setSelectedDeck] = useState('')
-  const [selectedAreaCode, setSelectedAreaCode] = useState('')
+  const [deckSelection, setDeckSelection] = useState<{ bookingId: string; deckCode: string } | null>(null)
+  const [areaSelection, setAreaSelection] = useState<{ bookingId: string; areaCode: string } | null>(null)
+
+  const selectedDeck = bookingId && deckSelection?.bookingId === bookingId ? deckSelection.deckCode : ''
+  const selectedAreaCode = bookingId && areaSelection?.bookingId === bookingId ? areaSelection.areaCode : ''
+  const setSelectedDeck = (deckCode: string) => {
+    if (bookingId) setDeckSelection({ bookingId, deckCode })
+  }
+  const setSelectedAreaCode = (areaCode: string) => {
+    if (bookingId) setAreaSelection({ bookingId, areaCode })
+  }
 
   // Personal boarding QR state (explicit click-only issuance, memory-only, cleared on unmount or bookingId change)
   const [issuedQrState, setIssuedQrState] = useState<{ bookingId: string; data: QrIssueResponse } | null>(null)
@@ -212,6 +221,21 @@ export function CleanCorePersonalTripPage({
           <strong className={styles.tabular}>{formatDateTimeIct(trip.departureAt)}</strong> →{' '}
           <strong className={styles.tabular}>{formatDateTimeIct(trip.returnAt)}</strong> ({formatDurationLabel(trip.durationDays, trip.departureAt, trip.returnAt)})
         </p>
+        {(trip.actualStartAt || trip.actualCompletionAt) && (
+          <p className={styles.mutedText} style={{ margin: 0 }}>
+            {trip.actualStartAt && (
+              <>
+                Khởi hành thực tế: <strong className={styles.tabular}>{formatDateTimeIct(trip.actualStartAt)}</strong>
+              </>
+            )}
+            {trip.actualStartAt && trip.actualCompletionAt ? ' · ' : ''}
+            {trip.actualCompletionAt && (
+              <>
+                Hoàn thành thực tế: <strong className={styles.tabular}>{formatDateTimeIct(trip.actualCompletionAt)}</strong>
+              </>
+            )}
+          </p>
+        )}
       </header>
 
       {!trip.isParticipant && trip.isBooker && (
@@ -407,12 +431,34 @@ export function CleanCorePersonalTripPage({
                 </div>
 
                 {show3D && shipMap.assetAvailability === 'AVAILABLE' && render3DShipMap && (
-                  render3DShipMap({
-                    bookingId: trip.bookingId,
-                    modelVersionId: shipMap.modelVersionId,
-                    selectedNode: selectedAreaCode,
-                    onPickNode: setSelectedAreaCode,
-                  })
+                  <div style={{ display: 'grid', gap: 10 }}>
+                    {render3DShipMap({
+                      bookingId: trip.bookingId,
+                      modelVersionId: shipMap.modelVersionId,
+                      selectedNode: selectedAreaCode,
+                      onPickNode: setSelectedAreaCode,
+                    })}
+                    {selectedAreaCode && (() => {
+                      const matchedArea = shipMap.decks
+                        .flatMap(d => d.areas.map(a => ({ ...a, deckName: d.displayName })))
+                        .find(a => a.areaCode === selectedAreaCode || a.displayName === selectedAreaCode)
+                      return (
+                        <div className={styles.metaRow} role="status" aria-live="polite">
+                          <span className={styles.mutedText}>
+                            Khu vực đang chọn trên sơ đồ:{' '}
+                            <strong>
+                              {matchedArea
+                                ? `${matchedArea.displayName} (${matchedArea.areaCode} · ${matchedArea.deckName})`
+                                : selectedAreaCode}
+                            </strong>
+                          </span>
+                          <Button type="button" tone="text" size="compact" autoWidth onClick={() => setSelectedAreaCode('')}>
+                            Bỏ chọn
+                          </Button>
+                        </div>
+                      )
+                    })()}
+                  </div>
                 )}
 
                 {shipMap.cabinMarkers.length > 0 && (
@@ -481,12 +527,29 @@ export function CleanCorePersonalTripPage({
                           <p className={styles.mutedText}>Không có khu vực công bố trên boong này.</p>
                         ) : (
                           <ul className={styles.benefitList}>
-                            {deck.areas.map(area => (
-                              <li key={area.modelAreaId}>
-                                <strong>{area.displayName}</strong> ({area.areaCode})
-                                {area.capacity ? ` · Sức chứa ${area.capacity}` : ''}
-                              </li>
-                            ))}
+                            {deck.areas.map(area => {
+                              const isPicked = selectedAreaCode === area.areaCode
+                              return (
+                                <li key={area.modelAreaId}>
+                                  <strong>{area.displayName}</strong> ({area.areaCode})
+                                  {area.capacity ? ` · Sức chứa ${area.capacity}` : ''}
+                                  {show3D && (
+                                    <>
+                                      {' '}
+                                      <Button
+                                        type="button"
+                                        tone={isPicked ? 'primary' : 'text'}
+                                        size="compact"
+                                        autoWidth
+                                        onClick={() => setSelectedAreaCode(isPicked ? '' : area.areaCode)}
+                                      >
+                                        {isPicked ? 'Đang định vị 3D' : 'Định vị trên 3D'}
+                                      </Button>
+                                    </>
+                                  )}
+                                </li>
+                              )
+                            })}
                           </ul>
                         )}
                       </div>

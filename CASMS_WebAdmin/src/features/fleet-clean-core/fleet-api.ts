@@ -100,6 +100,7 @@ export type FleetShip = {
   maxSpeedUpdatedBy?: string | null
   cruisingSpeedUpdatedAt?: string | null
   cruisingSpeedUpdatedBy?: string | null
+  cruisingSpeedUpdateReason?: string | null
 }
 
 export type FleetArea = {
@@ -313,6 +314,7 @@ export type FleetManagerAssignment = {
   id: string
   shipId: string
   managerUserId: string
+  managerUsername: string | null
   assignedBy: string
   assignedAt: string
   effectiveFrom: string
@@ -562,10 +564,11 @@ export function decodeShip(raw: unknown): FleetShip {
     maxSpeedSource: optStr(raw, 'maxSpeedSource'),
     cruisingSpeedKnots: optNum(raw, 'cruisingSpeedKnots'),
     cruisingSpeedSource: optStr(raw, 'cruisingSpeedSource'),
-    maxSpeedUpdatedAt: optStr(raw, 'maxSpeedUpdatedAt'),
+    maxSpeedUpdatedAt: optStr(raw, 'maxSpeedVerifiedAt') ?? optStr(raw, 'maxSpeedUpdatedAt'),
     maxSpeedUpdatedBy: optStr(raw, 'maxSpeedUpdatedBy'),
-    cruisingSpeedUpdatedAt: optStr(raw, 'cruisingSpeedUpdatedAt'),
+    cruisingSpeedUpdatedAt: optStr(raw, 'cruisingSpeedVerifiedAt') ?? optStr(raw, 'cruisingSpeedUpdatedAt'),
     cruisingSpeedUpdatedBy: optStr(raw, 'cruisingSpeedUpdatedBy'),
+    cruisingSpeedUpdateReason: optStr(raw, 'cruisingSpeedUpdateReason'),
   }
 }
 
@@ -801,6 +804,7 @@ export function decodeManagerAssignment(raw: unknown): FleetManagerAssignment {
     id: reqUuid(raw, 'id', 'INVALID_ASSIGNMENT_ID'),
     shipId: reqUuid(raw, 'shipId', 'INVALID_ASSIGNMENT_SHIP_ID'),
     managerUserId: reqUuid(raw, 'managerUserId', 'INVALID_ASSIGNMENT_MANAGER_ID'),
+    managerUsername: optStr(raw, 'managerUsername') ?? optStr(raw, 'username'),
     assignedBy: reqUuid(raw, 'assignedBy', 'INVALID_ASSIGNMENT_BY'),
     assignedAt: reqStr(raw, 'assignedAt', 'INVALID_ASSIGNMENT_AT'),
     effectiveFrom: reqStr(raw, 'effectiveFrom', 'INVALID_ASSIGNMENT_FROM'),
@@ -2115,7 +2119,8 @@ export function patchShipOfferingPlacement(params: {
     path: `/ships/${params.shipId}/offering-placements/${params.placementId}`,
     auth: 'required',
     body: {
-      operatingConditions: params.operatingConditions?.trim() || null,
+      // BE FleetLocations treats null as "preserve existing value"; send "" to explicitly clear.
+      operatingConditions: params.operatingConditions === null ? '' : params.operatingConditions.trim(),
       revision: params.revision,
     },
     signal: params.signal,

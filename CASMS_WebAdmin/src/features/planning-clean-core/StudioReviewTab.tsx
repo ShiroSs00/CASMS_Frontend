@@ -625,14 +625,14 @@ export function StudioReviewTab({
 
             {/* 13 Readiness Checks Grouped by Task Domain */}
             {([
-              { title: 'Hải trình & thời tiết', keys: ['ROUTE_AND_ITINERARY', 'PORT_AND_SHORE_WINDOW', 'WEATHER_REFERENCE'], section: 'itinerary' as const, asmAllowed: false },
-              { title: 'Nguồn lực & chương trình', keys: ['ACTIVITY_AND_SERVICE', 'SUPPLIER_CONTRACT_AND_RATE', 'RENTAL_TEAMS'], section: 'program' as const, asmAllowed: true },
-              { title: 'Gói nghỉ dưỡng, giá & chi phí', keys: ['CABIN_AND_PRICING', 'PACKAGE_CAPACITY', 'COST_COMPLETENESS'], section: 'pricing-economics' as const, asmAllowed: true },
-              { title: 'Tàu, quy định & sẵn sàng vận hành', keys: ['SHIP_AND_ASSIGNMENT', 'REGULATIONS', 'DEPARTURE_INSPECTION', 'PAYMENT_READINESS'], section: 'ship-time' as const, asmAllowed: false },
+              { title: 'Hải trình & thời tiết', keys: ['ROUTE_AND_ITINERARY', 'PORT_AND_SHORE_WINDOW', 'WEATHER_REFERENCE'], section: 'itinerary' as const, asmAllowedKeys: [] as readonly string[] },
+              { title: 'Nguồn lực & chương trình', keys: ['ACTIVITY_AND_SERVICE', 'SUPPLIER_CONTRACT_AND_RATE', 'RENTAL_TEAMS'], section: 'program' as const, asmAllowedKeys: ['ACTIVITY_AND_SERVICE', 'SUPPLIER_CONTRACT_AND_RATE'] as readonly string[] },
+              { title: 'Gói nghỉ dưỡng, giá & chi phí', keys: ['CABIN_AND_PRICING', 'PACKAGE_CAPACITY', 'COST_COMPLETENESS'], section: 'pricing-economics' as const, asmAllowedKeys: ['PACKAGE_CAPACITY'] as readonly string[] },
+              { title: 'Tàu, quy định & sẵn sàng vận hành', keys: ['SHIP_AND_ASSIGNMENT', 'REGULATIONS', 'DEPARTURE_INSPECTION', 'PAYMENT_READINESS'], section: 'ship-time' as const, asmAllowedKeys: [] as readonly string[] },
             ]).map(domain => {
               const domainChecks = readiness.checks.filter(c => domain.keys.includes(c.group))
               if (domainChecks.length === 0) return null
-              const canJump = cruise.status === 'DRAFT' && (actorMode === 'cm' || (actorMode === 'asm' && domain.asmAllowed))
+              const canJump = cruise.status === 'DRAFT' && (actorMode === 'cm' || (actorMode === 'asm' && domainChecks.some(c => domain.asmAllowedKeys.includes(c.group))))
               return (
                 <div key={domain.title} className={styles.stack} style={{ gap: 8 }}>
                   <strong style={{ fontSize: '0.875rem', color: 'var(--ink-secondary, #3c5465)' }}>{domain.title}</strong>
@@ -793,7 +793,7 @@ export function StudioReviewTab({
           busy={busy}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => setRejectModalRev(null)}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={busy} onClick={() => setRejectModalRev(null)}>Hủy</Button>
               <Button type="submit" form="cc-reject-form" tone="primary" autoWidth busy={busy}>Xác nhận trả hồ sơ</Button>
             </div>
           }

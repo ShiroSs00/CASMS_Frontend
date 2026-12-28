@@ -547,7 +547,7 @@ export function PortsPage({ canManage = false }: { canManage?: boolean }) {
           busy={saving}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={saving} onClick={() => setModal(null)}>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={saving} onClick={() => setModal(null)}>
                 Hủy
               </Button>
               <Button type="submit" form="cc-port-form" tone="primary" autoWidth busy={saving}>

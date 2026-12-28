@@ -483,18 +483,42 @@ export function CreateCruisePage({
         maxPassengers: maxPax,
       })
       const carriedStops = draftStops
-        .filter(s => s.portId && toIctOffsetTimestamp(s.arrivalLocal) && toIctOffsetTimestamp(s.departureLocal))
-        .map(s => ({
-          seq: s.seq,
-          portId: s.portId,
-          arrivalAt: toIctOffsetTimestamp(s.arrivalLocal)!,
-          departureAt: toIctOffsetTimestamp(s.departureLocal)!,
-        }))
+        .filter((s, idx) => {
+          if (!s.portId) return false
+          const arr = toIctOffsetTimestamp(s.arrivalLocal)
+          const dep = toIctOffsetTimestamp(s.departureLocal)
+          if (idx === 0) return Boolean(dep || arr)
+          if (idx === draftStops.length - 1) return Boolean(arr || dep)
+          return Boolean(arr && dep)
+        })
+        .map((s, idx, list) => {
+          const arr = toIctOffsetTimestamp(s.arrivalLocal)
+          const dep = toIctOffsetTimestamp(s.departureLocal)
+          const fallbackStart = dep ?? arr!
+          const fallbackEnd = arr ?? dep!
+          return {
+            seq: s.seq,
+            portId: s.portId,
+            arrivalAt: idx === 0 ? (arr ?? fallbackStart) : arr!,
+            departureAt: idx === list.length - 1 ? (dep ?? fallbackEnd) : dep!,
+          }
+        })
+      const sameInstant = (a: string | null | undefined, b: string | null | undefined) => {
+        if (!a || !b) return a === b
+        const ta = Date.parse(a)
+        const tb = Date.parse(b)
+        return Number.isFinite(ta) && Number.isFinite(tb) ? ta === tb : a === b
+      }
       const hasCustomTiming = carriedStops.length >= 2 && (
         carriedStops.length !== preview.stops.length
         || carriedStops.some((s, idx) => {
           const orig = preview.stops[idx]
-          return !orig || orig.portId !== s.portId || orig.plannedArrivalAt !== s.arrivalAt || orig.plannedDepartureAt !== s.departureAt
+          return (
+            !orig
+            || orig.portId !== s.portId
+            || !sameInstant(orig.plannedArrivalAt, s.arrivalAt)
+            || !sameInstant(orig.plannedDepartureAt, s.departureAt)
+          )
         })
       )
       allowLeave()
@@ -781,7 +805,7 @@ export function CreateCruisePage({
                                 ))}
                               </select>
                             </Field>
-                            <Field htmlFor={`draft-stop-${stop.seq}-arr`} label={idx === 0 ? 'Giờ đến (tùy chọn)' : 'Giờ đến dự kiến (ICT)'}>
+                            <Field htmlFor={`draft-stop-${stop.seq}-arr`} label={idx === 0 ? 'Giờ đến (tùy chọn)' : 'Giờ đến dự kiến (giờ VN)'}>
                               <input
                                 id={`draft-stop-${stop.seq}-arr`}
                                 type="datetime-local"
@@ -789,7 +813,7 @@ export function CreateCruisePage({
                                 onChange={e => updateDraftStop(stop.seq, { arrivalLocal: e.target.value })}
                               />
                             </Field>
-                            <Field htmlFor={`draft-stop-${stop.seq}-dep`} label={isLast ? 'Giờ rời (tùy chọn)' : 'Giờ rời cảng (ICT) *'}>
+                            <Field htmlFor={`draft-stop-${stop.seq}-dep`} label={isLast ? 'Giờ rời (tùy chọn)' : 'Giờ rời cảng (giờ VN) *'}>
                               <input
                                 id={`draft-stop-${stop.seq}-dep`}
                                 type="datetime-local"

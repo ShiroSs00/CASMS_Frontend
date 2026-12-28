@@ -7,9 +7,23 @@
 
 let cleanCoreToken: string | null = null
 let sessionGeneration = 0
+let serverClockOffsetMs = 0
+let hasServerClockSync = false
 const activeControllers = new Set<AbortController>()
 const unauthorizedListeners = new Set<() => void>()
 const cleanupHooks = new Set<() => void>()
+
+export function recordCleanCoreServerDate(dateHeader: string | null | undefined, nowMs: number = Date.now()): void {
+  if (!dateHeader) return
+  const parsed = Date.parse(dateHeader)
+  if (!Number.isFinite(parsed)) return
+  serverClockOffsetMs = parsed - nowMs
+  hasServerClockSync = true
+}
+
+export function getCleanCoreServerNowMs(nowMs: number = Date.now()): number {
+  return hasServerClockSync ? nowMs + serverClockOffsetMs : nowMs
+}
 
 export function getCleanCoreAccessToken(): string | null {
   return cleanCoreToken
@@ -21,7 +35,11 @@ export function getCleanCoreSessionGeneration(): number {
 
 export function beginCleanCoreAuthAttempt(): number {
   sessionGeneration += 1
+  cleanCoreToken = null
   abortAllCleanCoreRequests()
+  cleanupHooks.forEach(fn => {
+    try { fn() } catch { /* ignore cleanup errors */ }
+  })
   return sessionGeneration
 }
 
@@ -65,7 +83,9 @@ export function notifyCleanCoreUnauthorized(requestGeneration: number): void {
     return
   }
   clearCleanCoreSession()
-  unauthorizedListeners.forEach(listener => listener())
+  unauthorizedListeners.forEach(listener => {
+    try { listener() } catch { /* isolate listener failures */ }
+  })
 }
 
 export function subscribeCleanCoreUnauthorized(listener: () => void): () => void {
@@ -88,7 +108,9 @@ export function decodeJwtExpMs(token: string): number | null {
   try {
     const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/')
     const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4)
-    const json = atob(padded)
+    const binary = atob(padded)
+    const bytes = Uint8Array.from(binary, ch => ch.charCodeAt(0))
+    const json = new TextDecoder().decode(bytes)
     const payload: unknown = JSON.parse(json)
     if (typeof payload === 'object' && payload !== null && 'exp' in payload) {
       const exp = (payload as { exp?: unknown }).exp

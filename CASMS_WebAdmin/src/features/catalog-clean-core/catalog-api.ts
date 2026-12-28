@@ -260,7 +260,7 @@ export function decodeSupplierProfile(raw: unknown): SupplierProfile {
   }
 }
 
-const ALLOWED_CONTRACT_STATUSES = new Set(['DRAFT', 'ACTIVE', 'TERMINATED'])
+const ALLOWED_CONTRACT_STATUSES = new Set(['DRAFT', 'ACTIVE', 'EXPIRED', 'TERMINATED'])
 const ALLOWED_RATE_STATUSES = new Set(['PROPOSED', 'APPROVED', 'REJECTED', 'RETIRED'])
 const ALLOWED_TEAM_STATUSES = new Set(['PROPOSED', 'APPROVED', 'RETIRED'])
 
@@ -691,7 +691,7 @@ export function formatContractStatusLabel(contract: Pick<SupplierContract, 'stat
   if (contract.status === 'ACTIVE') return 'Đang hiệu lực'
   if (contract.status === 'TERMINATED') return 'Đã chấm dứt'
   if (contract.status === 'EXPIRED') return 'Hết hiệu lực'
-  return contract.status
+  return 'Chưa xác định'
 }
 
 export function formatCatalogStatusLabel(status: string): string {
@@ -704,8 +704,9 @@ export function formatCatalogStatusLabel(status: string): string {
     case 'REJECTED': return 'Từ chối'
     case 'INACTIVE': return 'Tạm ngưng'
     case 'RETIRED': return 'Ngừng áp dụng'
+    case 'EXPIRED': return 'Hết hiệu lực'
     case 'TERMINATED': return 'Đã chấm dứt'
-    default: return status
+    default: return 'Chưa xác định'
   }
 }
 

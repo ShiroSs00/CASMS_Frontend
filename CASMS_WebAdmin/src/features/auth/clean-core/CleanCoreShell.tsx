@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
-import { Link, Navigate, useLocation } from 'react-router'
+import { Link, Navigate, useLocation, useNavigate } from 'react-router'
 import { Button, Field, Icon, Modal, Notice, PageHeader, Panel } from '@/shared/ui'
 import {
   AdminShellFrame,
@@ -11,6 +11,7 @@ import {
   CLEAN_CORE_ROLE_HOME,
   CLEAN_CORE_ROLE_LABELS,
   changeCleanCorePassword,
+  utf8ByteLength,
   type WebAdminCleanCoreRole,
 } from './clean-core-iam'
 import {
@@ -152,6 +153,7 @@ export function CleanCoreShell({
 }) {
   const { status, session, logout } = useCleanCoreAuth()
   const location = useLocation()
+  const navigate = useNavigate()
   const [pwdOpen, setPwdOpen] = useState(false)
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
@@ -170,8 +172,20 @@ export function CleanCoreShell({
       setPwdError('Vui lòng nhập mật khẩu hiện tại.')
       return
     }
+    if (utf8ByteLength(currentPassword) > 72) {
+      setPwdError('Mật khẩu hiện tại quá dài (tối đa 72 byte UTF-8).')
+      return
+    }
     if (newPassword.length < 12) {
       setPwdError('Mật khẩu mới phải có ít nhất 12 ký tự.')
+      return
+    }
+    if (utf8ByteLength(newPassword) > 72) {
+      setPwdError('Mật khẩu mới quá dài (tối đa 72 byte UTF-8). Vui lòng dùng mật khẩu ngắn hơn.')
+      return
+    }
+    if (newPassword === currentPassword) {
+      setPwdError('Mật khẩu mới phải khác mật khẩu hiện tại.')
       return
     }
     if (newPassword !== confirmPassword) {
@@ -189,6 +203,10 @@ export function CleanCoreShell({
       setShowNewPwd(false)
       setShowConfirmPwd(false)
       setPwdSuccess(true)
+      setPwdOpen(false)
+      // BE increments auth_version on password change, invalidating the old JWT immediately.
+      logout()
+      navigate('/login?passwordChanged=1', { replace: true })
     } catch (err) {
       setPwdError(err instanceof CleanCoreApiError ? err.message : 'Không thể đổi mật khẩu.')
     } finally {
@@ -197,7 +215,7 @@ export function CleanCoreShell({
   }
 
   if (status !== 'authenticated' || !session) {
-    const returnTo = encodeURIComponent(location.pathname)
+    const returnTo = encodeURIComponent(`${location.pathname}${location.search}`)
     return <Navigate to={`/login?returnTo=${returnTo}`} replace />
   }
 
@@ -318,11 +336,9 @@ export function CleanCoreShell({
                 Vui lòng quay về màn hình làm việc được cấp quyền hoặc đăng xuất để chuyển tài khoản khác.
               </Notice>
               <div style={{ marginTop: '16px', display: 'flex', gap: '12px', flexWrap: 'wrap' }}>
-                <Link to={ownHome} style={{ textDecoration: 'none' }}>
-                  <Button type="button" tone="primary" autoWidth>
-                    Về màn hình của tôi
-                  </Button>
-                </Link>
+                <Button type="button" tone="primary" autoWidth onClick={() => navigate(ownHome)}>
+                  Về màn hình của tôi
+                </Button>
                 <Button type="button" tone="secondary" autoWidth onClick={logout}>
                   Đăng xuất
                 </Button>
@@ -335,14 +351,15 @@ export function CleanCoreShell({
       {pwdOpen && (
         <Modal
           title="Đổi mật khẩu tài khoản"
-          description="Cập nhật mật khẩu đăng nhập mới (tối thiểu 12 ký tự)."
+          description="Cập nhật mật khẩu đăng nhập mới (tối thiểu 12 ký tự). Sau khi đổi mật khẩu, bạn sẽ cần đăng nhập lại bằng mật khẩu mới."
           onClose={() => {
             if (!pwdBusy) setPwdOpen(false)
           }}
           busy={pwdBusy}
+          protectChanges={!pwdSuccess}
           footer={
             <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', width: '100%' }}>
-              <Button type="button" tone="secondary" autoWidth disabled={pwdBusy} onClick={() => setPwdOpen(false)}>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={pwdBusy} onClick={() => setPwdOpen(false)}>
                 Đóng
               </Button>
               {!pwdSuccess && (
@@ -375,7 +392,15 @@ export function CleanCoreShell({
                     disabled={pwdBusy}
                     style={{ flex: 1 }}
                   />
-                  <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setShowCurrentPwd(v => !v)}>
+                  <Button
+                    type="button"
+                    tone="secondary"
+                    size="compact"
+                    autoWidth
+                    aria-pressed={showCurrentPwd}
+                    disabled={pwdBusy}
+                    onClick={() => setShowCurrentPwd(v => !v)}
+                  >
                     {showCurrentPwd ? 'Ẩn' : 'Hiện'}
                   </Button>
                 </div>
@@ -391,7 +416,15 @@ export function CleanCoreShell({
                     disabled={pwdBusy}
                     style={{ flex: 1 }}
                   />
-                  <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setShowNewPwd(v => !v)}>
+                  <Button
+                    type="button"
+                    tone="secondary"
+                    size="compact"
+                    autoWidth
+                    aria-pressed={showNewPwd}
+                    disabled={pwdBusy}
+                    onClick={() => setShowNewPwd(v => !v)}
+                  >
                     {showNewPwd ? 'Ẩn' : 'Hiện'}
                   </Button>
                 </div>
@@ -407,7 +440,15 @@ export function CleanCoreShell({
                     disabled={pwdBusy}
                     style={{ flex: 1 }}
                   />
-                  <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setShowConfirmPwd(v => !v)}>
+                  <Button
+                    type="button"
+                    tone="secondary"
+                    size="compact"
+                    autoWidth
+                    aria-pressed={showConfirmPwd}
+                    disabled={pwdBusy}
+                    onClick={() => setShowConfirmPwd(v => !v)}
+                  >
                     {showConfirmPwd ? 'Ẩn' : 'Hiện'}
                   </Button>
                 </div>

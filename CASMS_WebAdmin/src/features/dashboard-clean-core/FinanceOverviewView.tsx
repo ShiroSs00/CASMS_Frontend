@@ -512,7 +512,7 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
                       unit="Đơn vị: VNĐ"
                       centerValue={formatCompactVnd(data.confirmedBookingValueVnd)}
                       centerLabel="tổng đặt chỗ"
-                      ariaLabel="Biểu đồ donut cơ cấu giá trị đặt chỗ đã xác nhận"
+                      ariaLabel="Biểu đồ tròn cơ cấu giá trị đặt chỗ đã xác nhận"
                       summaryInsight={
                         data.confirmedBookingValueVnd > 0
                           ? `Công ty giữ lại ${formatPercent((data.companyRevenueVnd / data.confirmedBookingValueVnd) * 100)} (${formatCompactVnd(data.companyRevenueVnd)} gồm phòng + hoa hồng) · Đối tác dịch vụ nhận ${formatPercent((data.commercialSupplierPayableVnd / data.confirmedBookingValueVnd) * 100)} (${formatCompactVnd(data.commercialSupplierPayableVnd)}).`
@@ -739,7 +739,7 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
                 <div className={styles.cardHeader}>
                   <div className={styles.cardTitleGroup}>
                     <h2 className={styles.cardTitle}>Phát sinh theo đối tác cung ứng</h2>
-                    <p className={styles.cardSubtitle}>Dịch vụ thương mại trong các đơn xác nhận thuộc kỳ lọc</p>
+                    <p className={styles.cardSubtitle}>Dịch vụ thương mại trong các đơn xác nhận (không áp dụng lọc mốc ngày doanh thu và trạng thái chuyến)</p>
                   </div>
                   <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/finance/contracts')}>
                     Mở quản lý hợp đồng
@@ -798,7 +798,7 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
                   />
                   {Object.keys(data.settlementStatusCounts).length > 0 && (
                     <div>
-                      <h3 className={styles.drawerSectionTitle}>Số phiếu quyết toán theo trạng thái</h3>
+                      <h3 className={styles.drawerSectionTitle}>Số phiếu quyết toán theo trạng thái (toàn hệ thống)</h3>
                       <FactList
                         items={Object.entries(data.settlementStatusCounts).map(([k, v]) => ({
                           term: formatSettlementStatusLabel(k),
@@ -834,7 +834,7 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
                   value={reconSize}
                   onChange={e => { setReconSize(Number(e.target.value)); setReconPageNum(0) }}
                 >
-                  {[1, 10, 20, 50].map(n => <option key={n} value={n}>{n}</option>)}
+                  {[10, 20, 50].map(n => <option key={n} value={n}>{n}</option>)}
                 </select>
               </div>
               <Button type="button" tone="secondary" autoWidth onClick={() => setReconMetric(null)}>

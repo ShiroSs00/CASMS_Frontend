@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   Badge,
   Button,
@@ -112,14 +112,33 @@ export function StudioCommercialTab({
   const [pkgOfferingIds, setPkgOfferingIds] = useState<readonly string[]>([])
   const [pkgModalError, setPkgModalError] = useState<string | null>(null)
 
-  // Cabin prices state
-  const [cabinPriceInputs, setCabinPriceInputs] = useState<Record<string, string>>(() => {
-    const init: Record<string, string> = {}
+  // Cabin prices state (automatically resyncs whenever cruise.id or server cabinTypes refresh)
+  const cabinTypesSyncKey = `${cruise.id}|${cruise.cabinTypes
+    .map(ct => `${ct.cabinTypeId}:${ct.roomPriceVnd ?? ''}:${ct.frozen ? '1' : '0'}`)
+    .join('|')}`
+  const [cabinPriceDraftState, setCabinPriceDraftState] = useState<{
+    syncKey: string
+    values: Record<string, string>
+  } | null>(null)
+  const cabinPriceInputs = useMemo<Record<string, string>>(() => {
+    const base: Record<string, string> = {}
     for (const ct of cruise.cabinTypes) {
-      init[ct.cabinTypeId] = ct.roomPriceVnd !== null ? String(ct.roomPriceVnd) : ''
+      base[ct.cabinTypeId] = ct.roomPriceVnd !== null ? String(ct.roomPriceVnd) : ''
     }
-    return init
-  })
+    if (cabinPriceDraftState && cabinPriceDraftState.syncKey === cabinTypesSyncKey) {
+      return { ...base, ...cabinPriceDraftState.values }
+    }
+    return base
+  }, [cabinPriceDraftState, cabinTypesSyncKey, cruise.cabinTypes])
+  const setCabinPriceInputs = (
+    next: Record<string, string> | ((prev: Record<string, string>) => Record<string, string>),
+  ) => {
+    setCabinPriceDraftState(prev => {
+      const current = prev && prev.syncKey === cabinTypesSyncKey ? prev.values : cabinPriceInputs
+      const resolved = typeof next === 'function' ? next(current) : next
+      return { syncKey: cabinTypesSyncKey, values: resolved }
+    })
+  }
 
   // Cost modal (MANUAL only)
   const [costModal, setCostModal] = useState<'create' | CruiseCostView | null>(null)
@@ -296,7 +315,7 @@ export function StudioCommercialTab({
           message: 'Đã lưu bảng giá phòng trên máy chủ nhưng chưa tải lại được toàn bộ hồ sơ. Bấm "Tải lại để đối chiếu" (chỉ đọc lại).',
           statuses: verifiedAll,
           originalPrices,
-          reconciled: true,
+          reconciled: false,
         })
       }
     } catch (err) {
@@ -613,7 +632,10 @@ export function StudioCommercialTab({
                   <td className={styles.numericCell}>{formatVndAmount(pkg.commissionUnitVnd)}</td>
                   <td className={styles.numericCell}>{formatVndAmount(pkg.supplierPayableUnitVnd)}</td>
                   <td className={styles.nowrap}>
-                    <Badge label={pkg.frozen ? 'Đã khóa theo bản duyệt' : pkg.status === 'ACTIVE' ? 'Đang áp dụng' : pkg.status} tone={pkg.frozen ? 'neutral' : 'success'} />
+                    <Badge
+                      label={pkg.frozen ? 'Đã khóa theo bản duyệt' : pkg.status === 'ACTIVE' ? 'Đang áp dụng' : pkg.status === 'INACTIVE' ? 'Ngừng áp dụng' : 'Chưa xác định'}
+                      tone={pkg.frozen || pkg.status !== 'ACTIVE' ? 'neutral' : 'success'}
+                    />
                   </td>
                   <td>
                     {canEditPackages && !pkg.frozen && (
@@ -1250,7 +1272,7 @@ export function StudioCommercialTab({
           busy={busy}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => { setPkgModal(null); setPkgModalError(null) }}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={busy} onClick={() => { setPkgModal(null); setPkgModalError(null) }}>Hủy</Button>
               <Button type="submit" form="cc-pkg-form" tone="primary" autoWidth busy={busy}>Lưu gói dịch vụ</Button>
             </div>
           }
@@ -1297,7 +1319,7 @@ export function StudioCommercialTab({
           busy={busy}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => { setCostModal(null); setCostModalError(null) }}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={busy} onClick={() => { setCostModal(null); setCostModalError(null) }}>Hủy</Button>
               <Button type="submit" form="cc-cost-form" tone="primary" autoWidth busy={busy}>Lưu chi phí</Button>
             </div>
           }
@@ -1313,7 +1335,6 @@ export function StudioCommercialTab({
                 <Field htmlFor="cost-grp" label="Nhóm chi phí *">
                   <select id="cost-grp" value={costGroup} onChange={e => setCostGroup(e.target.value as CostGroup)}>
                     <option value="OPERATION">Chi phí vận hành chuyến</option>
-                    <option value="MANAGEMENT">Chi phí quản lý & đội ngũ</option>
                   </select>
                 </Field>
                 <Field htmlFor="cost-type" label="Loại chi phí *">

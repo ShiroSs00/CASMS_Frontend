@@ -41,6 +41,9 @@
 .canvasToolbar { background:var(--brand-navy); }
 .canvasToolbar button { color:white; border-color:#ffffff24; min-height:44px; }
 .canvasToolbar button:hover { background:#ffffff18; }
+.canvasToolbar button:focus-visible { outline:2px solid var(--ocevie-brand-gold,#D4AF37); outline-offset:2px; }
+.canvasBottom button:focus-visible { outline:2px solid var(--brand-teal,#0E6B7A); outline-offset:2px; }
+.canvasToolbar button:disabled,.canvasBottom button:disabled { opacity:.45; cursor:not-allowed; }
 .tabs { gap:0; padding:0; }
 .tabs > button { border-radius:0; border-bottom:2px solid transparent; }
 .tabs > button[aria-pressed=true] { color:var(--brand-navy); background:transparent; border-bottom-color:var(--brand-teal); }

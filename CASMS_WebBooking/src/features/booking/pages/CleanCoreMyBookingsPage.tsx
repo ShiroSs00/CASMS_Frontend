@@ -202,11 +202,26 @@ export function CleanCoreMyBookingsPage({ isAuthenticated }: { isAuthenticated: 
         </Notice>
       )}
 
-      {loading ? (
+      {loading && bookings.length === 0 ? (
         <Loading label="Đang tải danh sách đơn đặt chỗ…" />
       ) : bookings.length === 0 ? (
-        <Empty title="Bạn chưa có đơn đặt chỗ nào phù hợp">
-          <div style={{ marginTop: 12 }}>
+        <Empty title={(q.trim() || bookingStatus || paymentStatus || cruisePhase) ? 'Không có đơn đặt chỗ khớp bộ lọc hiện tại' : 'Bạn chưa có đơn đặt chỗ nào phù hợp'}>
+          <div className={styles.actionRow} style={{ marginTop: 12, justifyContent: 'center' }}>
+            {(q.trim() || bookingStatus || paymentStatus || cruisePhase) && (
+              <Button
+                type="button"
+                tone="secondary"
+                autoWidth
+                onClick={() => {
+                  setQ('')
+                  setBookingStatus('')
+                  setPaymentStatus('')
+                  setCruisePhase('')
+                }}
+              >
+                Xóa bộ lọc
+              </Button>
+            )}
             <Button type="button" tone="primary" autoWidth onClick={() => navigate('/cruises')}>
               Khám phá chuyến
             </Button>

@@ -147,6 +147,7 @@ export function validateCustomerRegisterInput(
     errors.username = 'Tên đăng nhập cần từ 3 đến 100 ký tự, bắt đầu bằng chữ hoặc số (chỉ gồm chữ, số, _, ., @, -).'
   }
   if (!password) errors.password = 'Vui lòng nhập mật khẩu.'
+  else if (!password.trim()) errors.password = 'Mật khẩu không được chỉ gồm khoảng trắng.'
   else if (password.length < 12) errors.password = 'Mật khẩu cần tối thiểu 12 ký tự.'
   else if (utf8ByteLength(password) > 72) errors.password = 'Mật khẩu quá dài. Vui lòng sử dụng mật khẩu ngắn hơn.'
   if (!confirmation) errors.confirmation = 'Vui lòng nhập lại mật khẩu.'
@@ -164,6 +165,7 @@ export function validateCustomerActivationInput(
   if (!trimmedToken) errors.token = 'Thiếu mã kích hoạt hợp lệ.'
   else if (trimmedToken.length > 64) errors.token = 'Mã kích hoạt không vượt quá 64 ký tự.'
   if (!password) errors.password = 'Vui lòng nhập mật khẩu mới.'
+  else if (!password.trim()) errors.password = 'Mật khẩu mới không được chỉ gồm khoảng trắng.'
   else if (password.length < 12) errors.password = 'Mật khẩu mới cần tối thiểu 12 ký tự.'
   else if (utf8ByteLength(password) > 72) errors.password = 'Mật khẩu quá dài. Vui lòng sử dụng mật khẩu ngắn hơn.'
   if (!confirmation) errors.confirmation = 'Vui lòng nhập lại mật khẩu mới.'
@@ -350,6 +352,9 @@ export function safeCleanCoreCustomerNextPath(raw: string | null | undefined): s
   if (parsed.pathname === '/cruises' && parsed.search) {
     return `${parsed.pathname}${parsed.search}`
   }
+  if (new RegExp(`^/cruises/${UUID_PATH_SEG}$`, 'i').test(parsed.pathname) && parsed.searchParams.has('passengers')) {
+    return `${parsed.pathname}?passengers=${parsed.searchParams.get('passengers')}`
+  }
   return parsed.pathname
 }
 
@@ -368,14 +373,16 @@ export type GenericRecoveryResponse = {
 export function validatePhoneInput(phone: string): string | undefined {
   const trimmed = phone.trim()
   if (!trimmed) return 'Vui lòng nhập số điện thoại.'
-  if (trimmed.length < 8 || trimmed.length > 40 || !/^[0-9+\s().-]+$/.test(trimmed)) {
-    return 'Số điện thoại chưa đúng định dạng.'
+  const digits = trimmed.replace(/\D/g, '')
+  if (trimmed.length < 8 || trimmed.length > 40 || !/^[0-9+\s().-]+$/.test(trimmed) || digits.length < 9 || digits.length > 15) {
+    return 'Số điện thoại chưa đúng định dạng (cần từ 9 đến 15 chữ số hợp lệ).'
   }
   return undefined
 }
 
 export function validatePasswordStrength(password: string, label = 'Mật khẩu'): string | undefined {
   if (!password) return `Vui lòng nhập ${label.toLowerCase()}.`
+  if (!password.trim()) return `${label} không được chỉ gồm khoảng trắng.`
   if (password.length < 12) return `${label} cần tối thiểu 12 ký tự.`
   if (utf8ByteLength(password) > 72) return `${label} quá dài. Vui lòng sử dụng mật khẩu ngắn hơn.`
   return undefined
@@ -553,11 +560,35 @@ export async function changeCleanCorePassword(params: {
   signal?: AbortSignal
   fetchImpl?: typeof fetch
 }): Promise<void> {
+  if (!params.currentPassword || utf8ByteLength(params.currentPassword) > 72) {
+    throw new CleanCoreApiError({
+      message: 'Mật khẩu hiện tại không đúng định dạng.',
+      status: 400,
+      kind: 'http',
+      code: 'INVALID_CURRENT_PASSWORD',
+    })
+  }
+  if (!params.newPassword || params.newPassword.length < 12 || utf8ByteLength(params.newPassword) > 72) {
+    throw new CleanCoreApiError({
+      message: 'Mật khẩu mới cần tối thiểu 12 ký tự và không vượt quá giới hạn bảo mật.',
+      status: 400,
+      kind: 'http',
+      code: 'INVALID_NEW_PASSWORD',
+    })
+  }
+  if (params.currentPassword === params.newPassword) {
+    throw new CleanCoreApiError({
+      message: 'Mật khẩu mới phải khác mật khẩu hiện tại.',
+      status: 400,
+      kind: 'http',
+      code: 'PASSWORD_UNCHANGED',
+    })
+  }
   await cleanCoreRequest({
     method: 'POST',
     path: '/auth/change-password',
     auth: 'required',
-    context: 'phone-auth',
+    context: 'change-password',
     body: {
       currentPassword: params.currentPassword,
       newPassword: params.newPassword,
@@ -656,12 +687,23 @@ export function updateCleanCoreCustomerProfile(params: {
   })
 }
 
-export function captureCleanCorePassengerActivationToken(browser: Pick<Window, 'location' | 'history'>): string | null {
+export function peekCleanCorePassengerActivationToken(browser: Pick<Window, 'location'>): string | null {
+  const query = new URLSearchParams(browser.location.search)
+  if (query.has('token')) return null
   const fragment = browser.location.hash.startsWith('#') ? browser.location.hash.slice(1) : ''
   const hashParams = new URLSearchParams(fragment)
   const values = hashParams.getAll('token')
+  if (values.length === 1 && /^[A-Za-z0-9_-]{1,64}$/.test(values[0])) {
+    return values[0]
+  }
+  return null
+}
+
+export function scrubCleanCorePassengerActivationUrl(browser: Pick<Window, 'location' | 'history'>): void {
   const query = new URLSearchParams(browser.location.search)
   const hadQueryToken = query.has('token')
+  const hadHash = Boolean(browser.location.hash)
+  if (!hadQueryToken && !hadHash) return
   query.delete('token')
   try {
     browser.history.replaceState(
@@ -669,11 +711,23 @@ export function captureCleanCorePassengerActivationToken(browser: Pick<Window, '
       '',
       browser.location.pathname + (query.size ? `?${query}` : ''),
     )
-    if (!hadQueryToken && values.length === 1 && /^[A-Za-z0-9_-]{1,64}$/.test(values[0])) {
-      return values[0]
-    }
+  } catch {
+    // Ignore history API restrictions
+  }
+}
+
+export function captureCleanCorePassengerActivationToken(browser: Pick<Window, 'location' | 'history'>): string | null {
+  const token = peekCleanCorePassengerActivationToken(browser)
+  const query = new URLSearchParams(browser.location.search)
+  query.delete('token')
+  try {
+    browser.history.replaceState(
+      browser.history.state,
+      '',
+      browser.location.pathname + (query.size ? `?${query}` : ''),
+    )
+    return token
   } catch {
     return null
   }
-  return null
 }

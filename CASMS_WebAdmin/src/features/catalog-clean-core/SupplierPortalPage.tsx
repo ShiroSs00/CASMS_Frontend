@@ -275,6 +275,7 @@ export function SupplierPortalPage({
 
   // Shore terms form
   const [existingShoreTerms, setExistingShoreTerms] = useState<ShoreTermsView | null>(null)
+  const [shoreLoadFailed, setShoreLoadFailed] = useState(false)
   const [durationBasis, setDurationBasis] = useState<'TOTAL_INCLUSIVE' | 'COMPONENT_BASED'>('TOTAL_INCLUSIVE')
   const [totalDur, setTotalDur] = useState('')
   const [outMin, setOutMin] = useState('')
@@ -535,8 +536,18 @@ export function SupplierPortalPage({
       setReadbackPending(null)
       setFeedback(`Đã đồng bộ thực đơn ${confirmed.name} (${confirmed.items.length} món).`)
       setReloadTick(t => t + 1)
-    } catch {
-      // Keep readbackPending banner visible so user can retry GET again safely
+    } catch (err) {
+      setReadbackPending(prev =>
+        prev
+          ? {
+              ...prev,
+              message:
+                err instanceof CleanCoreApiError
+                  ? `${err.message} Bạn có thể thử đồng bộ lại.`
+                  : 'Chưa thể đồng bộ lại thực đơn lúc này. Vui lòng thử lại sau ít giây.',
+            }
+          : null,
+      )
     } finally {
       setReadbackRetrying(false)
     }
@@ -616,8 +627,20 @@ export function SupplierPortalPage({
       setModalError('Dịch vụ không áp dụng trên bờ; chỉ hoạt động mới có thể cấu hình trên bờ.')
       return
     }
-    if (!offCode.trim() || !offName.trim()) {
-      setModalError('Vui lòng nhập mã và tên dịch vụ/hoạt động.')
+    const trimmedCode = offCode.trim()
+    const trimmedName = offName.trim()
+    if (!trimmedCode || trimmedCode.length > 64 || !trimmedName || trimmedName.length > 200) {
+      setModalError('Vui lòng nhập mã (tối đa 64 ký tự) và tên dịch vụ/hoạt động (tối đa 200 ký tự).')
+      return
+    }
+    const capTrim = offCap.trim()
+    const durTrim = offDuration.trim()
+    if (capTrim && (!/^[1-9]\d*$/.test(capTrim) || Number(capTrim) > 10000)) {
+      setModalError('Sức chứa phải là số nguyên dương (tối đa 10.000 khách).')
+      return
+    }
+    if (durTrim && (!/^[1-9]\d*$/.test(durTrim) || Number(durTrim) > 1440)) {
+      setModalError('Thời lượng phải là số nguyên dương (tối đa 1.440 phút).')
       return
     }
     mutatingRef.current = true
@@ -625,12 +648,12 @@ export function SupplierPortalPage({
     setModalError(null)
     try {
       const created = await createOffering({
-        code: offCode,
-        name: offName,
+        code: trimmedCode,
+        name: trimmedName,
         kind: offKind,
         locationType: offLoc,
-        capacity: offCap.trim() ? Number(offCap) : null,
-        durationMinutes: offDuration.trim() ? Number(offDuration) : null,
+        capacity: capTrim ? Number(capTrim) : null,
+        durationMinutes: durTrim ? Number(durTrim) : null,
         requiresReservation: offRes,
       })
       setFeedback(`Đã tạo ${created.name} (${created.code}).`)
@@ -646,7 +669,8 @@ export function SupplierPortalPage({
 
   async function handleCreateProduct(e: FormEvent) {
     e.preventDefault()
-    if (mutatingRef.current || !prodCode.trim() || !prodName.trim() || !prodUnit.trim()) {
+    if (mutatingRef.current) return
+    if (!prodCode.trim() || !prodName.trim() || !prodUnit.trim()) {
       setModalError('Vui lòng nhập đầy đủ mã, tên sản phẩm/món và đơn vị tính.')
       return
     }
@@ -668,7 +692,8 @@ export function SupplierPortalPage({
 
   async function handleCreateMenu(e: FormEvent) {
     e.preventDefault()
-    if (mutatingRef.current || !menuOffId || !menuName.trim() || !menuFrom || !menuTo) {
+    if (mutatingRef.current) return
+    if (!menuOffId || !menuName.trim() || !menuFrom || !menuTo) {
       setModalError('Vui lòng chọn dịch vụ và nhập tên, thời gian hiệu lực thực đơn.')
       return
     }
@@ -868,7 +893,31 @@ export function SupplierPortalPage({
 
   async function handleSaveShoreTerms(e: FormEvent) {
     e.preventDefault()
-    if (mutatingRef.current || !shoreOffTarget) return
+    if (mutatingRef.current || !shoreOffTarget || shoreLoading || shoreLoadFailed || !canEditShoreTerms) return
+    if (shoreSourceRef.trim().length > 500) {
+      setModalError('Nguồn xác nhận tham chiếu không được vượt quá 500 ký tự.')
+      return
+    }
+    if (durationBasis === 'TOTAL_INCLUSIVE') {
+      const total = Number(totalDur)
+      if (!totalDur.trim() || !Number.isInteger(total) || total <= 0) {
+        setModalError('Tổng thời lượng trọn gói phải là số nguyên dương (phút).')
+        return
+      }
+    } else {
+      const out = outMin.trim() ? Number(outMin) : 0
+      const act = Number(actMin)
+      const ret = retMin.trim() ? Number(retMin) : 0
+      const buf = bufMin.trim() ? Number(bufMin) : 0
+      if (!actMin.trim() || !Number.isInteger(act) || act <= 0) {
+        setModalError('Thời lượng hoạt động chính phải là số nguyên dương (phút).')
+        return
+      }
+      if (!Number.isInteger(out) || out < 0 || !Number.isInteger(ret) || ret < 0 || !Number.isInteger(buf) || buf < 0) {
+        setModalError('Thời lượng di chuyển và dự phòng phải là số nguyên không âm.')
+        return
+      }
+    }
     mutatingRef.current = true
     setMutating(true)
     setModalError(null)
@@ -883,10 +932,10 @@ export function SupplierPortalPage({
             }
           : {
               durationBasis: 'COMPONENT_BASED',
-              outboundTransferMinutes: Number(outMin),
+              outboundTransferMinutes: outMin.trim() ? Number(outMin) : 0,
               activityDurationMinutes: Number(actMin),
-              returnTransferMinutes: Number(retMin),
-              tourBufferMinutes: Number(bufMin),
+              returnTransferMinutes: retMin.trim() ? Number(retMin) : 0,
+              tourBufferMinutes: bufMin.trim() ? Number(bufMin) : 0,
               sourceReference: shoreSourceRef.trim() || null,
             },
       )
@@ -906,6 +955,7 @@ export function SupplierPortalPage({
   async function openShoreTermsModal(o: CatalogOffering) {
     setShoreOffTarget(o)
     setExistingShoreTerms(null)
+    setShoreLoadFailed(false)
     setModalError(null)
     setShoreLoading(true)
     setModal('shore-terms')
@@ -930,7 +980,8 @@ export function SupplierPortalPage({
         setBufMin('0')
         setShoreSourceRef('')
       } else {
-        setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải điều kiện hoạt động bờ hiện có.')
+        setShoreLoadFailed(true)
+        setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải điều kiện hoạt động bờ hiện có. Đóng và thử mở lại trước khi lưu để tránh ghi đè dữ liệu.')
       }
     } finally {
       setShoreLoading(false)
@@ -943,6 +994,12 @@ export function SupplierPortalPage({
       && shoreOffTarget.status === 'DRAFT'
       && shoreOffTarget.locationType === 'ONSHORE'
       && shoreOffTarget.kind === 'ACTIVITY',
+  )
+  // BE-22: Backend rejects shore-terms mutation on RETIRED offerings (HTTP 409)
+  const canEditShoreTerms = Boolean(
+    shoreOffTarget
+      && shoreOffTarget.status !== 'RETIRED'
+      && shoreOffTarget.locationType === 'ONSHORE',
   )
 
   const activePage =
@@ -1337,7 +1394,7 @@ export function SupplierPortalPage({
                                   </Button>
                                 </>
                               )}
-                              {m.status === 'PUBLISHED' && (
+                              {(m.status === 'ACTIVE' || m.status === 'PUBLISHED') && (
                                 <Button
                                   type="button"
                                   tone="secondary"
@@ -1391,7 +1448,7 @@ export function SupplierPortalPage({
                           <span>{formatMenuItemCountSummary(m) ?? 'Xem món trong chi tiết'}</span>
                           <Badge label={temporal.label} tone={temporal.tone} />
                         </div>
-                        {(m.status === 'DRAFT' || m.status === 'PUBLISHED') && (
+                        {(m.status === 'DRAFT' || m.status === 'ACTIVE' || m.status === 'PUBLISHED') && (
                           <div className={styles.mobileCardActions}>
                             {m.status === 'DRAFT' && (
                               <>
@@ -1430,7 +1487,7 @@ export function SupplierPortalPage({
                                 </Button>
                               </>
                             )}
-                            {m.status === 'PUBLISHED' && (
+                            {(m.status === 'ACTIVE' || m.status === 'PUBLISHED') && (
                               <Button
                                 type="button"
                                 tone="secondary"
@@ -1544,15 +1601,17 @@ export function SupplierPortalPage({
             <Panel
               title={`Đơn giá thỏa thuận — ${selectedContract.code}${ratesPage && ratesReady ? ` (${ratesPage.total})` : ''}`}
               actions={
-                <Button
-                  type="button"
-                  tone="primary"
-                  size="compact"
-                  autoWidth
-                  onClick={() => void openProposeRateModal(selectedContract)}
-                >
-                  Đề xuất đơn giá
-                </Button>
+                selectedContract.status !== 'TERMINATED' && selectedContract.status !== 'EXPIRED' ? (
+                  <Button
+                    type="button"
+                    tone="primary"
+                    size="compact"
+                    autoWidth
+                    onClick={() => void openProposeRateModal(selectedContract)}
+                  >
+                    Đề xuất đơn giá
+                  </Button>
+                ) : undefined
               }
             >
               {ratesError ? (
@@ -1574,7 +1633,7 @@ export function SupplierPortalPage({
                     {ratesPage.items.map(r => (
                       <tr key={r.id}>
                         <td className={styles.numericCell}><strong>{formatVnd(r.priceVnd)}</strong></td>
-                        <td className={styles.numericCell}>{(r.commissionRate * 100).toFixed(2)}%</td>
+                        <td className={styles.numericCell}>{Number((r.commissionRate * 100).toFixed(4))}%</td>
                         <td className={styles.nowrap}>{formatVnDateOnly(r.effectiveFrom)} → {formatVnDateOnly(r.effectiveTo)}</td>
                         <td className={styles.nowrap}><Badge label={formatCatalogStatusLabel(r.status)} tone={r.status === 'APPROVED' ? 'success' : 'warning'} /></td>
                       </tr>
@@ -1644,7 +1703,7 @@ export function SupplierPortalPage({
           busy={mutating}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>
                 {canEditShoreLocation ? 'Hủy' : 'Đóng'}
               </Button>
               {canEditShoreLocation && (
@@ -1722,7 +1781,7 @@ export function SupplierPortalPage({
           busy={mutating}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Hủy</Button>
               <Button type="submit" form="cc-sup-offering-form" tone="primary" autoWidth busy={mutating}>Tạo mới</Button>
             </div>
           }
@@ -1773,7 +1832,7 @@ export function SupplierPortalPage({
           busy={mutating}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Hủy</Button>
               <Button type="submit" form="cc-sup-prod-form" tone="primary" autoWidth busy={mutating}>Lưu</Button>
             </div>
           }
@@ -1806,7 +1865,7 @@ export function SupplierPortalPage({
           busy={mutating}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Hủy</Button>
               <Button type="submit" form="cc-sup-menu-form" tone="primary" autoWidth busy={mutating} disabled={modalCatalogLoading || modalOfferings.length === 0}>Tạo thực đơn</Button>
             </div>
           }
@@ -1869,7 +1928,7 @@ export function SupplierPortalPage({
             busy={mutating}
             footer={
               <div className={styles.modalFooter}>
-                <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>Hủy</Button>
+                <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Hủy</Button>
                 <Button type="submit" form="cc-menu-items-form" tone="primary" autoWidth busy={mutating} disabled={!canSaveMenu}>
                   Lưu danh sách món ({selectedProductIds.length})
                 </Button>
@@ -2030,7 +2089,7 @@ export function SupplierPortalPage({
             busy={mutating}
             footer={
               <div className={styles.modalFooter}>
-                <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>Hủy</Button>
+                <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Hủy</Button>
                 <Button type="submit" form="cc-sup-rate-form" tone="primary" autoWidth busy={mutating} disabled={modalCatalogLoading || modalOfferings.length === 0}>Gửi đề xuất</Button>
               </div>
             }
@@ -2061,7 +2120,7 @@ export function SupplierPortalPage({
                 <Field
                   htmlFor="rate-comm"
                   label="Tỷ lệ hoa hồng (%) *"
-                  hint={commParsed.ok ? `Gửi lên hệ thống: ${commParsed.fraction} (${commParsed.percent}%)` : 'Nhập từ 0 đến 100 (tối đa 4 chữ số thập phân).'}
+                  hint={commParsed.ok ? `Tỷ lệ áp dụng: ${commParsed.percent}% trên đơn giá thỏa thuận.` : 'Nhập từ 0 đến 100 (tối đa 4 chữ số thập phân).'}
                   error={rateCommPct !== '' && !commParsed.ok ? commParsed.message : undefined}
                 >
                   <input id="rate-comm" type="text" inputMode="decimal" value={rateCommPct} onChange={e => setRateCommPct(e.target.value)} disabled={mutating} placeholder="Ví dụ: 10" />
@@ -2105,7 +2164,7 @@ export function SupplierPortalPage({
           busy={mutating}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Hủy</Button>
               <Button type="submit" form="cc-sup-team-form" tone="primary" autoWidth busy={mutating} disabled={modalCatalogLoading || modalContracts.length === 0}>Gửi đề xuất</Button>
             </div>
           }
@@ -2151,18 +2210,31 @@ export function SupplierPortalPage({
           title={`Điều kiện hoạt động bờ — ${shoreOffTarget.name}`}
           onClose={closeModal}
           busy={mutating}
+          protectChanges={canEditShoreTerms}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>Hủy</Button>
-              <Button type="submit" form="cc-shore-terms-form" tone="primary" autoWidth busy={mutating} disabled={shoreLoading}>Lưu điều kiện</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>
+                {canEditShoreTerms ? 'Hủy' : 'Đóng'}
+              </Button>
+              {canEditShoreTerms && (
+                <Button type="submit" form="cc-shore-terms-form" tone="primary" autoWidth busy={mutating} disabled={shoreLoading || shoreLoadFailed}>
+                  Lưu điều kiện
+                </Button>
+              )}
             </div>
           }
         >
           <form id="cc-shore-terms-form" className={styles.formStack} onSubmit={handleSaveShoreTerms} noValidate>
             {modalError && <Notice tone="error" title="Không thể lưu điều kiện">{modalError}</Notice>}
-            <Notice tone="info" title="Bảo toàn dữ liệu điều kiện hiện có">
-              Cập nhật thời lượng hoặc nguồn xác nhận sẽ giữ nguyên các trường hiệu lực, sức chứa xác nhận, khung giờ sẵn sàng và trạng thái xác nhận theo chuyến đã khai báo trước đó.
-            </Notice>
+            {!canEditShoreTerms ? (
+              <Notice tone="info" title="Chế độ chỉ xem">
+                Hoạt động này đã ngừng áp dụng nên không thể chỉnh sửa điều kiện hoạt động bờ.
+              </Notice>
+            ) : (
+              <Notice tone="info" title="Bảo toàn dữ liệu điều kiện hiện có">
+                Cập nhật thời lượng hoặc nguồn xác nhận sẽ giữ nguyên các trường hiệu lực, sức chứa xác nhận, khung giờ sẵn sàng và trạng thái xác nhận theo chuyến đã khai báo trước đó.
+              </Notice>
+            )}
             {existingShoreTerms && (
               <div className={styles.confirmBox}>
                 <div><span className={styles.confirmLabel}>Sức chứa xác nhận</span><strong>{existingShoreTerms.confirmedCapacity != null ? `${existingShoreTerms.confirmedCapacity} khách` : 'Chưa khai báo'}</strong></div>
@@ -2172,7 +2244,7 @@ export function SupplierPortalPage({
               </div>
             )}
             <Field htmlFor="shore-basis" label="Cách tính thời lượng *">
-              <select id="shore-basis" value={durationBasis} onChange={e => setDurationBasis(e.target.value as 'TOTAL_INCLUSIVE' | 'COMPONENT_BASED')} disabled={mutating}>
+              <select id="shore-basis" value={durationBasis} onChange={e => setDurationBasis(e.target.value as 'TOTAL_INCLUSIVE' | 'COMPONENT_BASED')} disabled={mutating || !canEditShoreTerms}>
                 <option value="TOTAL_INCLUSIVE">Tổng thời lượng trọn gói</option>
                 <option value="COMPONENT_BASED">Tách thành phần (di chuyển đi + hoạt động + về + dự phòng)</option>
               </select>
@@ -2182,16 +2254,16 @@ export function SupplierPortalPage({
                 label="Tổng thời lượng trọn gói *"
                 valueMinutes={Number(totalDur) || 0}
                 onChangeMinutes={mins => setTotalDur(String(mins))}
-                disabled={mutating}
+                disabled={mutating || !canEditShoreTerms}
                 hint="Nhập theo giờ và phút (hệ thống tự quy đổi sang phút tiêu chuẩn)."
               />
             ) : (
               <>
                 <div className={styles.formGrid}>
-                  <Field htmlFor="shore-out" label="Di chuyển đi (phút)"><input id="shore-out" type="number" min={0} value={outMin} onChange={e => setOutMin(e.target.value)} disabled={mutating} placeholder="Ví dụ: 20" /></Field>
-                  <Field htmlFor="shore-act" label="Hoạt động chính (phút) *"><input id="shore-act" type="number" min={1} value={actMin} onChange={e => setActMin(e.target.value)} disabled={mutating} placeholder="Ví dụ: 90" /></Field>
-                  <Field htmlFor="shore-ret" label="Di chuyển về (phút)"><input id="shore-ret" type="number" min={0} value={retMin} onChange={e => setRetMin(e.target.value)} disabled={mutating} placeholder="Ví dụ: 20" /></Field>
-                  <Field htmlFor="shore-buf" label="Dự phòng (phút)"><input id="shore-buf" type="number" min={0} value={bufMin} onChange={e => setBufMin(e.target.value)} disabled={mutating} placeholder="Ví dụ: 15" /></Field>
+                  <Field htmlFor="shore-out" label="Di chuyển đi (phút)"><input id="shore-out" type="number" min={0} value={outMin} onChange={e => setOutMin(e.target.value)} disabled={mutating || !canEditShoreTerms} placeholder="Ví dụ: 20" /></Field>
+                  <Field htmlFor="shore-act" label="Hoạt động chính (phút) *"><input id="shore-act" type="number" min={1} value={actMin} onChange={e => setActMin(e.target.value)} disabled={mutating || !canEditShoreTerms} placeholder="Ví dụ: 90" /></Field>
+                  <Field htmlFor="shore-ret" label="Di chuyển về (phút)"><input id="shore-ret" type="number" min={0} value={retMin} onChange={e => setRetMin(e.target.value)} disabled={mutating || !canEditShoreTerms} placeholder="Ví dụ: 20" /></Field>
+                  <Field htmlFor="shore-buf" label="Dự phòng (phút)"><input id="shore-buf" type="number" min={0} value={bufMin} onChange={e => setBufMin(e.target.value)} disabled={mutating || !canEditShoreTerms} placeholder="Ví dụ: 15" /></Field>
                 </div>
                 <p className={styles.metaText}>
                   Tổng thời lượng tham chiếu:{' '}
@@ -2204,7 +2276,7 @@ export function SupplierPortalPage({
                 </p>
               </>
             )}
-            <Field htmlFor="shore-ref" label="Nguồn xác nhận tham chiếu"><input id="shore-ref" type="text" value={shoreSourceRef} onChange={e => setShoreSourceRef(e.target.value)} disabled={mutating} /></Field>
+            <Field htmlFor="shore-ref" label="Nguồn xác nhận tham chiếu"><input id="shore-ref" type="text" value={shoreSourceRef} onChange={e => setShoreSourceRef(e.target.value)} disabled={mutating || !canEditShoreTerms} /></Field>
           </form>
         </Modal>
       )}

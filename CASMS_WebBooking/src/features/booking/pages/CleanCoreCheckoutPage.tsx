@@ -78,18 +78,26 @@ export function CleanCoreCheckoutPage({
     }),
   )
 
+  const mountedCheckoutKeyRef = useRef<string | null>(null)
   useEffect(() => {
+    const nextKey = `${cruiseId ?? ''}|${isAuthenticated ? '1' : '0'}`
+    const isInitialMount = mountedCheckoutKeyRef.current === null
+    const keyChanged = !isInitialMount && mountedCheckoutKeyRef.current !== nextKey
+    mountedCheckoutKeyRef.current = nextKey
+
     let cancelled = false
-    submitOrchestratorRef.current.clearAmbiguousSubmit()
-    queueMicrotask(() => {
-      if (cancelled) return
-      setAmbiguousSubmit(null)
-      setCreatedPendingReadback(null)
-      setSubmitError(null)
-      setSubmitErrorCode(null)
-      setReviewedQuote(null)
-      setStep('passengers')
-    })
+    if (keyChanged) {
+      submitOrchestratorRef.current.clearAmbiguousSubmit()
+      queueMicrotask(() => {
+        if (cancelled) return
+        setAmbiguousSubmit(null)
+        setCreatedPendingReadback(null)
+        setSubmitError(null)
+        setSubmitErrorCode(null)
+        setReviewedQuote(null)
+        setStep('passengers')
+      })
+    }
     return () => {
       cancelled = true
       submitAbortRef.current?.abort()
@@ -297,6 +305,7 @@ export function CleanCoreCheckoutPage({
 
     if (code === 'CABIN_UNAVAILABLE' && cruiseId) {
       const target = resolveBookingApiFieldTarget(field, snapshot)
+      setStep('passengers')
       setReviewedQuote(null)
       dispatch({ type: 'INVALIDATE_QUOTE' })
       const cabinNote =
@@ -344,7 +353,11 @@ export function CleanCoreCheckoutPage({
 
   async function handleGoToReview(event: FormEvent) {
     event.preventDefault()
-    if (!cruiseId || !state.servicePackageId) return
+    if (!cruiseId || !state.servicePackageId || refreshingQuote) return
+    if (detail && (!detail.sellable || !detail.transactionReady)) {
+      setFormSummaryError('Chuyến này hiện chưa mở nhận đặt chỗ mới. Vui lòng kiểm tra lại trạng thái chuyến.')
+      return
+    }
     const result = validateCheckoutForm(state)
     setPassengerErrors(result.passengerErrors)
     setBookerEmailError(result.bookerEmailError)
@@ -587,7 +600,14 @@ export function CleanCoreCheckoutPage({
     <div className={styles.container}>
       <header className={styles.pageHeader}>
         <div className={styles.actionRow}>
-          <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate(`/cruises/${cruiseId}`)}>
+          <Button
+            type="button"
+            tone="secondary"
+            size="compact"
+            autoWidth
+            disabled={submitting || Boolean(ambiguousSubmit)}
+            onClick={() => navigate(`/cruises/${cruiseId}`)}
+          >
             ← Sửa chọn phòng / gói
           </Button>
           <Badge label={step === 'passengers' ? 'Bước 1/2: Nhập hành khách' : 'Bước 2/2: Xem lại & giữ chỗ'} tone="info" />
@@ -971,7 +991,14 @@ export function CleanCoreCheckoutPage({
                   <div className={styles.mutedText}>Email liên hệ: {maskEmail(state.bookerContactEmail)}</div>
                 )}
                 <div style={{ marginTop: 8 }}>
-                  <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate(`/cruises/${cruiseId}`)}>
+                  <Button
+                    type="button"
+                    tone="secondary"
+                    size="compact"
+                    autoWidth
+                    disabled={submitting || Boolean(ambiguousSubmit)}
+                    onClick={() => navigate(`/cruises/${cruiseId}`)}
+                  >
                     Sửa chọn phòng / gói
                   </Button>
                 </div>

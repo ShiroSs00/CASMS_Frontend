@@ -6,16 +6,18 @@ import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import {
   activateCleanCorePassenger,
   activateCleanCorePassengerByPhone,
-  captureCleanCorePassengerActivationToken,
   changeCleanCorePassword,
   getCleanCoreCustomerProfile,
+  peekCleanCorePassengerActivationToken,
   registerCleanCorePassenger,
   registerCleanCorePassengerByPhone,
   requestCleanCoreForgotPassword,
   resendCleanCorePassengerActivation,
   resetCleanCorePassword,
   safeCleanCoreCustomerNextPath,
+  scrubCleanCorePassengerActivationUrl,
   updateCleanCoreCustomerProfile,
+  utf8ByteLength,
   validateCustomerActivationInput,
   validateCustomerLoginInput,
   validateCustomerRegisterInput,
@@ -57,6 +59,7 @@ export function CleanCoreCustomerLoginPage() {
   const registered = searchParams.get('registered') === '1'
   const activated = searchParams.get('activated') === '1'
   const resetDone = searchParams.get('reset') === '1'
+  const passwordChanged = searchParams.get('passwordChanged') === '1'
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
@@ -103,6 +106,11 @@ export function CleanCoreCustomerLoginPage() {
           {resetDone && (
             <Notice tone="success" title="Đặt lại mật khẩu thành công">
               Bạn có thể đăng nhập bằng mật khẩu mới ngay bây giờ.
+            </Notice>
+          )}
+          {passwordChanged && (
+            <Notice tone="success" title="Đổi mật khẩu thành công">
+              Mật khẩu đã được cập nhật. Vui lòng đăng nhập lại bằng mật khẩu mới.
             </Notice>
           )}
           {submitError && (
@@ -157,8 +165,8 @@ export function CleanCoreCustomerLoginPage() {
           </form>
 
           <div style={{ marginTop: '16px', display: 'flex', gap: '16px', flexWrap: 'wrap', fontSize: '0.875rem' }}>
-            <Link to="/register">Đăng ký tài khoản</Link>
-            <Link to="/activate">Kích hoạt tài khoản</Link>
+            <Link to={searchParams.get('next') ? `/register?next=${encodeURIComponent(searchParams.get('next')!)}` : '/register'}>Đăng ký tài khoản</Link>
+            <Link to={searchParams.get('next') ? `/activate?next=${encodeURIComponent(searchParams.get('next')!)}` : '/activate'}>Kích hoạt tài khoản</Link>
             <Link to="/forgot-password">Quên mật khẩu</Link>
             <Link to="/cruises">Khám phá chuyến</Link>
           </div>
@@ -365,8 +373,10 @@ export function CleanCoreCustomerRegisterPage() {
 export function CleanCoreCustomerActivatePage() {
   useDocumentTitle('Kích hoạt tài khoản — OceVie')
   const navigate = useNavigate()
-  const [mode, setMode] = useState<'token' | 'phone'>('token')
-  const [token, setToken] = useState(() => captureCleanCorePassengerActivationToken(window) ?? '')
+  const [token, setToken] = useState(() => peekCleanCorePassengerActivationToken(window) ?? '')
+  const [mode, setMode] = useState<'token' | 'phone'>(() =>
+    peekCleanCorePassengerActivationToken(window) ? 'token' : 'phone',
+  )
   const [phone, setPhone] = useState('')
   const [otpCode, setOtpCode] = useState('')
   const [password, setPassword] = useState('')
@@ -377,6 +387,20 @@ export function CleanCoreCustomerActivatePage() {
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [resendInfo, setResendInfo] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const [resending, setResending] = useState(false)
+  const [resendCooldownSec, setResendCooldownSec] = useState(0)
+
+  useEffect(() => {
+    scrubCleanCorePassengerActivationUrl(window)
+  }, [])
+
+  useEffect(() => {
+    if (resendCooldownSec <= 0) return
+    const timer = window.setInterval(() => {
+      setResendCooldownSec(sec => (sec <= 1 ? 0 : sec - 1))
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [resendCooldownSec])
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
@@ -422,6 +446,7 @@ export function CleanCoreCustomerActivatePage() {
   }
 
   async function handleResendOtp() {
+    if (resending || submitting || resendCooldownSec > 0) return
     const phoneErr = validatePhoneInput(phone)
     if (phoneErr) {
       setFieldErrors(prev => ({ ...prev, phone: phoneErr }))
@@ -429,14 +454,15 @@ export function CleanCoreCustomerActivatePage() {
     }
     setSubmitError(null)
     setResendInfo(null)
-    setSubmitting(true)
+    setResending(true)
     try {
       const res = await resendCleanCorePassengerActivation({ phone })
       setResendInfo(res.message)
+      setResendCooldownSec(60)
     } catch (err) {
       setSubmitError(err instanceof CleanCoreApiError ? err.message : 'Chưa thể gửi lại mã kích hoạt lúc này.')
     } finally {
-      setSubmitting(false)
+      setResending(false)
     }
   }
 
@@ -452,17 +478,6 @@ export function CleanCoreCustomerActivatePage() {
             <Button
               type="button"
               role="tab"
-              aria-selected={mode === 'token'}
-              tone={mode === 'token' ? 'primary' : 'secondary'}
-              size="compact"
-              autoWidth
-              onClick={() => { setMode('token'); setFieldErrors({}); setSubmitError(null) }}
-            >
-              Mã mời kích hoạt
-            </Button>
-            <Button
-              type="button"
-              role="tab"
               aria-selected={mode === 'phone'}
               tone={mode === 'phone' ? 'primary' : 'secondary'}
               size="compact"
@@ -470,6 +485,17 @@ export function CleanCoreCustomerActivatePage() {
               onClick={() => { setMode('phone'); setFieldErrors({}); setSubmitError(null) }}
             >
               OTP số điện thoại
+            </Button>
+            <Button
+              type="button"
+              role="tab"
+              aria-selected={mode === 'token'}
+              tone={mode === 'token' ? 'primary' : 'secondary'}
+              size="compact"
+              autoWidth
+              onClick={() => { setMode('token'); setFieldErrors({}); setSubmitError(null) }}
+            >
+              Mã mời kích hoạt
             </Button>
           </div>
 
@@ -573,8 +599,18 @@ export function CleanCoreCustomerActivatePage() {
                 {submitting ? 'Đang kích hoạt...' : 'Kích hoạt tài khoản'}
               </Button>
               {mode === 'phone' && (
-                <Button type="button" tone="secondary" disabled={submitting} onClick={() => void handleResendOtp()}>
-                  Gửi lại mã OTP kích hoạt
+                <Button
+                  type="button"
+                  tone="secondary"
+                  disabled={submitting || resending || resendCooldownSec > 0}
+                  busy={resending}
+                  onClick={() => void handleResendOtp()}
+                >
+                  {resending
+                    ? 'Đang gửi lại mã OTP…'
+                    : resendCooldownSec > 0
+                      ? `Gửi lại mã OTP sau ${resendCooldownSec}s`
+                      : 'Gửi lại mã OTP kích hoạt'}
                 </Button>
               )}
             </div>
@@ -741,7 +777,8 @@ export function CleanCoreCustomerResetPasswordPage() {
 
 export function CleanCoreCustomerProfilePage() {
   useDocumentTitle('Hồ sơ hành khách — OceVie')
-  const { status, session } = useCleanCoreCustomerAuth()
+  const { status, session, logout } = useCleanCoreCustomerAuth()
+  const navigate = useNavigate()
   const [profile, setProfile] = useState<CustomerProfileView | null>(null)
   const [settledKey, setSettledKey] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -795,15 +832,20 @@ export function CleanCoreCustomerProfilePage() {
   async function handleSaveProfile(e: FormEvent) {
     e.preventDefault()
     if (!profile || saving) return
-    setSaving(true)
     setSaveError(null)
     setSaveMessage(null)
+    const trimmedDob = dateOfBirth.trim()
+    if (trimmedDob.startsWith('PARTIAL:') || trimmedDob.startsWith('INVALID:')) {
+      setSaveError('Ngày sinh chưa hợp lệ. Vui lòng nhập đầy đủ theo định dạng dd/MM/yyyy hoặc để trống.')
+      return
+    }
+    setSaving(true)
     try {
       const updated = await updateCleanCoreCustomerProfile({
         body: {
           revision: profile.revision,
           fullName: fullName.trim() || null,
-          dateOfBirth: dateOfBirth.trim() || null,
+          dateOfBirth: trimmedDob || null,
           nationality: nationality.trim().toUpperCase() || null,
           personalEmail: personalEmail.trim() || null,
         },
@@ -831,9 +873,17 @@ export function CleanCoreCustomerProfilePage() {
       setPwError('Vui lòng nhập mật khẩu hiện tại.')
       return
     }
+    if (utf8ByteLength(currentPassword) > 72) {
+      setPwError('Mật khẩu hiện tại không đúng định dạng.')
+      return
+    }
     const passErr = validatePasswordStrength(newPassword, 'Mật khẩu mới')
     if (passErr) {
       setPwError(passErr)
+      return
+    }
+    if (newPassword === currentPassword) {
+      setPwError('Mật khẩu mới phải khác mật khẩu hiện tại.')
       return
     }
     if (newPassword !== confirmPassword) {
@@ -846,7 +896,9 @@ export function CleanCoreCustomerProfilePage() {
       setCurrentPassword('')
       setNewPassword('')
       setConfirmPassword('')
-      setPwMessage('Đã đổi mật khẩu thành công.')
+      setPwMessage('Đã đổi mật khẩu thành công. Đang chuyển về trang đăng nhập…')
+      logout()
+      navigate('/login?passwordChanged=1', { replace: true })
     } catch (err) {
       setPwError(err instanceof CleanCoreApiError ? err.message : 'Đổi mật khẩu chưa thành công.')
     } finally {

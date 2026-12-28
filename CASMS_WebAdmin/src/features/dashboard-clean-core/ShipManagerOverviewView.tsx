@@ -219,7 +219,7 @@ export function ShipManagerOverviewView({ actorId, ports }: { actorId: string; p
                       unit="Đơn vị: phòng"
                       centerValue={totals.totalCabins > 0 ? formatPercent(cabinReadyPct) : '—'}
                       centerLabel={`${totals.activeCabins}/${totals.totalCabins} phòng`}
-                      ariaLabel="Biểu đồ donut tỷ lệ phòng hoạt động và phòng ngừng khai thác"
+                      ariaLabel="Biểu đồ tròn tỷ lệ phòng hoạt động và phòng ngừng khai thác"
                       summaryInsight={
                         totals.totalCabins > 0
                           ? `${formatPercent(cabinReadyPct)} phòng đang hoạt động (${totals.activeCabins}/${totals.totalCabins} phòng)${totals.inactiveCabins > 0 ? ` · ${totals.inactiveCabins} phòng đang tạm ngừng.` : '.'}`
@@ -253,7 +253,7 @@ export function ShipManagerOverviewView({ actorId, ports }: { actorId: string; p
                       unit="Đơn vị: thiết bị"
                       centerValue={totals.operatingPosDenominator > 0 ? formatPercent(posReadyPct) : '—'}
                       centerLabel={`${totals.activePos}/${totals.operatingPosDenominator} máy`}
-                      ariaLabel="Biểu đồ donut tình trạng thiết bị POS đang khai thác"
+                      ariaLabel="Biểu đồ tròn tình trạng thiết bị POS đang khai thác"
                       summaryInsight={
                         totals.operatingPosDenominator > 0
                           ? `${formatPercent(posReadyPct)} máy POS khai thác đang hoạt động tốt (${totals.activePos}/${totals.operatingPosDenominator} máy)${totals.inactivePos > 0 ? ` · ${totals.inactivePos} máy tạm ngừng.` : '.'}`
@@ -391,7 +391,7 @@ export function ShipManagerOverviewView({ actorId, ports }: { actorId: string; p
                       )}
 
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-                        <Button type="button" tone="primary" size="compact" autoWidth onClick={() => navigate(`/ship/fleet/${ship.shipId}`)}>
+                        <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate(`/ship/fleet/${ship.shipId}`)}>
                           Mở hồ sơ tàu
                         </Button>
                         <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setSelectedShip(ship)}>
@@ -448,17 +448,27 @@ export function ShipManagerOverviewView({ actorId, ports }: { actorId: string; p
                 </Button>
               </Notice>
             )}
-            {!maintLoading && maintBlocks && (
-              maintBlocks.length === 0 ? (
-                <Empty title="Chưa có lịch bảo trì nào">
-                  Tàu hiện không có khối bảo trì nào được ghi nhận.
+            {!maintLoading && maintBlocks && (() => {
+              const scheduledBlocks = maintBlocks.filter(b => b.status === 'SCHEDULED')
+              const cancelledCount = maintBlocks.length - scheduledBlocks.length
+              return scheduledBlocks.length === 0 ? (
+                <Empty title="Chưa có lịch bảo trì đang lên lịch">
+                  {cancelledCount > 0
+                    ? `Tàu có ${cancelledCount} khung bảo trì đã hủy trước đó và hiện không có lịch bảo trì đang hiệu lực.`
+                    : 'Tàu hiện không có khối bảo trì nào đang lên lịch.'}
                 </Empty>
               ) : (
-                <DataTable
-                  label={`Lịch bảo trì tàu ${selectedShip.name}`}
-                  headers={['Phạm vi', 'Trạng thái', 'Thời gian (giờ VN)', 'Lý do']}
-                >
-                  {maintBlocks.map(block => (
+                <>
+                  {cancelledCount > 0 && (
+                    <p className={styles.cardSubtitle} style={{ margin: 0 }}>
+                      Đang hiển thị {scheduledBlocks.length} lịch bảo trì hiệu lực (đã ẩn {cancelledCount} lịch đã hủy).
+                    </p>
+                  )}
+                  <DataTable
+                    label={`Lịch bảo trì tàu ${selectedShip.name}`}
+                    headers={['Phạm vi', 'Trạng thái', 'Thời gian (giờ VN)', 'Lý do']}
+                  >
+                    {scheduledBlocks.map(block => (
                     <tr key={block.id}>
                       <td>
                         <Badge
@@ -481,9 +491,10 @@ export function ShipManagerOverviewView({ actorId, ports }: { actorId: string; p
                       <td>{block.reason || 'Không có ghi chú'}</td>
                     </tr>
                   ))}
-                </DataTable>
+                  </DataTable>
+                </>
               )
-            )}
+            })()}
           </div>
         </Modal>
       )}

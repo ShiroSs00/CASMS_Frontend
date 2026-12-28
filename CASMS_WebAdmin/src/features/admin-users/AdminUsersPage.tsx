@@ -58,8 +58,10 @@ function formatDateTime(iso: string): string {
   const date = new Date(iso)
   if (Number.isNaN(date.getTime())) return iso
   return new Intl.DateTimeFormat('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
     dateStyle: 'short',
     timeStyle: 'medium',
+    hourCycle: 'h23',
   }).format(date)
 }
 
@@ -88,10 +90,22 @@ function blockerStatusLabel(status: string): string {
       return 'Đã phê duyệt'
     case 'IN_PROGRESS':
       return 'Đang thực hiện'
+    case 'COMPLETED':
+      return 'Đã hoàn thành'
+    case 'CANCELLED':
+      return 'Đã hủy'
+    case 'MAINTENANCE':
+      return 'Đang bảo trì'
+    case 'DECOMMISSIONED':
+      return 'Ngừng khai thác'
+    case 'RETIRED':
+      return 'Đã ngừng sử dụng'
+    case 'TERMINATED':
+      return 'Đã chấm dứt'
     case 'INACTIVE':
       return 'Ngừng hoạt động'
     default:
-      return status
+      return 'Chưa xác định'
   }
 }
 
@@ -199,7 +213,7 @@ function OneTimeInvitationView({
 
       <Notice tone="warning" title="Lưu ý bảo mật">
         Sau khi đóng hộp thoại này, mã kích hoạt sẽ không thể xem lại. Nếu người dùng làm mất mã hoặc mã
-        hết hạn sau 60 phút, bạn có thể dùng thao tác Cấp lại mã kích hoạt.
+        hết hạn theo thời gian ghi ở trên, bạn có thể dùng thao tác Cấp lại mã kích hoạt.
       </Notice>
     </div>
   )
@@ -584,7 +598,7 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
 
   const total = data?.total ?? 0
   const totalPages = Math.max(1, Math.ceil(total / PAGE_SIZE))
-  const pendingFilters = draftQuery !== appliedQuery || draftRole !== appliedRole ||
+  const pendingFilters = draftQuery.trim() !== appliedQuery.trim() || draftRole !== appliedRole ||
     draftStatus !== appliedStatus || draftSort !== appliedSort
   const hasAppliedFilters = Boolean(appliedQuery || appliedRole || appliedStatus || appliedSort !== 'role,asc')
   const hasFilters = pendingFilters || hasAppliedFilters
@@ -849,7 +863,7 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
               </div>
             ) : (
               <div className={styles.modalFooter}>
-                <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>
+                <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>
                   Hủy
                 </Button>
                 <Button
@@ -926,7 +940,7 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
                   }}
                   disabled={mutating}
                 >
-                  {CLEAN_CORE_HUMAN_ROLES.map(role => (
+                  {WEBADMIN_CLEAN_CORE_ROLES.map(role => (
                     <option key={role} value={role}>
                       {CLEAN_CORE_ROLE_LABELS[role]}
                     </option>
@@ -1008,17 +1022,22 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
                 </Notice>
               )}
               <Notice tone="info" title="Xác nhận cấp lại thông tin kích hoạt">
-                Hệ thống sẽ tạo mã kích hoạt mới có hiệu lực trong 60 phút cho tài khoản{' '}
+                Hệ thống sẽ tạo mã kích hoạt mới có thời hạn sử dụng giới hạn cho tài khoản{' '}
                 <strong>{modal.user.username}</strong> ({ADMIN_USER_STATUS_LABELS[modal.user.status]}) và
                 vô hiệu hóa mã kích hoạt cũ (nếu có).
               </Notice>
+              {currentUserId === modal.user.id && (
+                <Notice tone="warning" title="Thao tác trên tài khoản của chính bạn">
+                  Cấp lại mã kích hoạt cho chính tài khoản đang đăng nhập có thể làm vô hiệu phiên hiện tại trên máy chủ.
+                </Notice>
+              )}
               <Field
                 htmlFor="reset-email"
                 label="Email nhận mã kích hoạt (không bắt buộc)"
                 hint={
                   modal.user.email
                     ? 'Hệ thống sẽ gửi liên kết kích hoạt tới email này (bạn có thể chỉnh sửa nếu cần cập nhật email liên hệ).'
-                    : 'Nhập email nếu muốn hệ thống gửi tự động liên kết kích hoạt qua Gmail, hoặc để trống để chỉ lấy mã sao chép thủ công.'
+                    : 'Nhập email nếu muốn hệ thống gửi tự động liên kết kích hoạt, hoặc để trống để chỉ lấy mã sao chép thủ công.'
                 }
                 error={resetEmailError}
               >
@@ -1068,7 +1087,7 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
               </div>
             ) : (
               <div className={styles.modalFooter}>
-                <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>
+                <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>
                   Hủy
                 </Button>
                 <Button
@@ -1087,7 +1106,13 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
           <form
             id="cc-change-role-form"
             className={styles.formStack}
-            onSubmit={event => handleChangeRoleSubmit(event, modal.user)}
+            onSubmit={event => {
+              if (modalError?.code === 'OPERATIONAL_BLOCKER') {
+                event.preventDefault()
+                return
+              }
+              void handleChangeRoleSubmit(event, modal.user)
+            }}
             noValidate
           >
             {currentUserId === modal.user.id && (

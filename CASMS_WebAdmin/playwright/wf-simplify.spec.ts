@@ -5,14 +5,14 @@ function token(role:string){return Buffer.from('{}').toString('base64url')+'.'+B
 async function fixture(page:Page,role='OPERATIONS_MANAGER'){
  page.on('pageerror',e=>console.log('PAGEERROR',e.message))
  const permissions=role==='HR_MANAGER'?['USER_READ','CRUISE_STAFF_READ','CRUISE_STAFF_ASSIGN','CRUISE_STAFF_REMOVE']:['SUPPLIER_READ','SUPPLIER_UPDATE','SHIP_READ','SHIP_CONFIGURATION_READ','CRUISE_READ','ITINERARY_APPROVE','REGULATION_READ']
- const rows:any[]=[{requirementId:id,requirementCode:'WF-OV-01',revision:2,businessVersion:1,predecessorId:null,shipId:ship,shipTypeId:null,trafficScope:'DOMESTIC',maxServicePassengers:300,minCrew:20,minHousekeeping:10,minimumRoleCounts:{CAPTAIN:1,DECK_RATING:19,HOUSEKEEPING:10},credentialRequirements:{},evidence:'Hồ sơ định biên tàu OceVie',effectiveFrom:'2036-01-01',effectiveTo:'2036-06-01',status:'ACTIVE',approvedBy:null,approvedAt:null,activatedBy:id,activatedAt:'2026-12-10T10:00:00Z',planningReady:false,operationalReady:false,dataOrigin:'OPERATIONAL',canEdit:false,canApprove:false,blockers:[],effectiveStatus:'SCHEDULED'}]
+ const rows:Record<string,unknown>[]=[{requirementId:id,requirementCode:'WF-OV-01',revision:2,businessVersion:1,predecessorId:null,shipId:ship,shipTypeId:null,trafficScope:'DOMESTIC',maxServicePassengers:300,minCrew:20,minHousekeeping:10,minimumRoleCounts:{CAPTAIN:1,DECK_RATING:19,HOUSEKEEPING:10},credentialRequirements:{},evidence:'Hồ sơ định biên tàu OceVie',effectiveFrom:'2036-01-01',effectiveTo:'2036-06-01',status:'ACTIVE',approvedBy:null,approvedAt:null,activatedBy:id,activatedAt:'2026-12-10T10:00:00Z',planningReady:false,operationalReady:false,dataOrigin:'OPERATIONAL',canEdit:false,canApprove:false,blockers:[],effectiveStatus:'SCHEDULED'}]
  const windows=[{windowId:id,resourceId:ship,definitionId:ship,kind:'SERVICE',name:'Hỗ trợ khách tại sảnh',startsAt:'2036-01-10T01:00:00Z',endsAt:'2036-01-10T02:00:00Z',userIds:[] as string[],requiredStaffCount:1,staff:[] as {userId:string,fullName:string}[],operationalWindow:true}]
- let mutations:any[]=[]
+ const mutations:Array<{path:string;body?:unknown}>=[]
  await page.route('**/api/**',async route=>{
   const req=route.request(), url=new URL(req.url())
   if (!url.pathname.startsWith('/api/')) return route.continue()
   const path=url.pathname.replace(/^\/api/,''),method=req.method()
-  let data:any=[]
+  let data:unknown=[]
   if(path==='/auth/login'||path==='/auth/refresh')data={accessToken:token(role),tokenType:'Bearer',expiresIn:3600,userId:id,username:'fixture',roles:[role]}
   else if(path==='/auth/me')data={userId:id,username:'fixture',fullName:'Nguyễn Minh An',roles:[role],effectivePermissions:permissions}
   else if(path==='/suppliers/reference-options')data={units:['TEAM_TRIP'],crewPositions:['CAPTAIN','DECK_RATING'],housekeepingPositions:['HOUSEKEEPING']}
@@ -20,7 +20,7 @@ async function fixture(page:Page,role='OPERATIONS_MANAGER'){
   else if(path==='/ship-types')data={content:[],totalPages:0}
   else if(path==='/workforce-requirements'&&method==='GET')data=rows
   else if((path==='/workforce-requirements'||path.endsWith('/successors'))&&method==='POST'){
-   const body=req.postDataJSON();mutations.push({path,body});data={...rows[0],...body,requirementId:mutations.length === 1 ? person : ship,revision:body.intent==='SAVE_AND_APPLY'?2:1,status:body.intent==='SAVE_AND_APPLY'?'ACTIVE':'DRAFT',canEdit:body.intent!=='SAVE_AND_APPLY',effectiveStatus:body.intent==='SAVE_AND_APPLY'?'SCHEDULED':'DRAFT'};rows.push(data)
+   const body=req.postDataJSON();mutations.push({path,body});const created:Record<string,unknown>={...rows[0],...body,requirementId:mutations.length === 1 ? person : ship,revision:body.intent==='SAVE_AND_APPLY'?2:1,status:body.intent==='SAVE_AND_APPLY'?'ACTIVE':'DRAFT',canEdit:body.intent!=='SAVE_AND_APPLY',effectiveStatus:body.intent==='SAVE_AND_APPLY'?'SCHEDULED':'DRAFT'};data=created;rows.push(created)
   } else if(path.startsWith('/workforce-requirements/'))data=rows.find(r=>r.requirementId===path.split('/')[2])
   else if(path==='/staff/internal-work-inbox')data=[{cruiseId:id,cruiseCode:'CR-OV-01',cruiseName:'Hành trình Vịnh Ngọc'}]
   else if(path.endsWith('/staff/work-plan'))data={windows,serviceAssignments:[],allowedActions:['ASSIGN_INTERNAL_STAFF']}

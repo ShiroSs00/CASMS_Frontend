@@ -83,7 +83,7 @@
   transition:color 0.15s ease;
 }
 .loginLink:hover {
-  color:var(--brand-gold);
+  color:var(--brand-teal, #0E6B7A);
   text-decoration:underline;
   text-underline-offset:4px;
 }

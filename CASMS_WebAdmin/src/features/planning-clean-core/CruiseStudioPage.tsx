@@ -125,10 +125,57 @@ function isoToDatetimeLocalVn(iso: string | null | undefined): string {
     day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
-    hour12: false,
+    hourCycle: 'h23',
   }).formatToParts(d)
   const get = (t: string) => parts.find(p => p.type === t)?.value ?? ''
-  return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}`
+  const rawHour = get('hour')
+  const safeHour = rawHour === '24' ? '00' : rawHour
+  return `${get('year')}-${get('month')}-${get('day')}T${safeHour}:${get('minute')}`
+}
+
+function formatShipReplacementBlockerVi(raw: string): string {
+  const code = raw.trim().toUpperCase()
+  switch (code) {
+    case 'CANDIDATE_SHIP_NOT_ACTIVE':
+      return 'Tàu thay thế hiện không ở trạng thái đang khai thác.'
+    case 'CANDIDATE_SHIP_SCHEDULE_CONFLICT':
+      return 'Tàu thay thế bị trùng lịch với một chuyến du thuyền đã cam kết khác.'
+    case 'CANDIDATE_SHIP_MAINTENANCE_CONFLICT':
+      return 'Tàu thay thế có lịch bảo trì trùng khung thời gian chuyến.'
+    case 'CANDIDATE_SHIP_NO_AVAILABLE_CABINS':
+      return 'Tàu thay thế không có phòng khả dụng phù hợp.'
+    case 'MAX_PASSENGERS_EXCEEDS_CANDIDATE_CAPACITY':
+      return 'Số khách tối đa của chuyến vượt quá sức chứa khai thác của tàu thay thế.'
+    case 'ROUTE_LEG_INCOMPATIBLE_WITH_CANDIDATE_SHIP':
+      return 'Một hoặc nhiều chặng hải trình hiện tại không tương thích với tàu thay thế.'
+    default:
+      return raw.includes('_') && raw === code
+        ? 'Tàu thay thế chưa đáp ứng điều kiện vận hành của chuyến. Vui lòng rà soát lịch tàu và sức chứa.'
+        : raw
+  }
+}
+
+function formatShipReplacementActionVi(raw: string): string {
+  const lower = raw.toLowerCase()
+  if (lower.includes('maxpassengers') || lower.includes('capacity')) {
+    const match = raw.match(/<=\s*(\d+)/)
+    return match
+      ? `Giảm số khách tối đa của bản nháp chuyến xuống tối đa ${match[1]} khách trong mục Chỉnh sửa bản nháp.`
+      : 'Giảm số khách tối đa của bản nháp chuyến cho phù hợp với sức chứa của tàu mới.'
+  }
+  if (lower.includes('confirminvalidateresources')) {
+    return 'Xác nhận dọn các bố trí dịch vụ trên tàu và giá phòng gắn với tàu cũ trước khi đổi tàu.'
+  }
+  if (lower.includes('route') || lower.includes('itinerary')) {
+    return 'Rà soát và cập nhật lại các chặng hải trình cho phù hợp với tàu mới sau khi chuyển đổi.'
+  }
+  if (lower.includes('cabin') || lower.includes('price')) {
+    return 'Thiết lập lại bảng giá phòng theo các hạng phòng của tàu mới.'
+  }
+  if (lower.includes('/api/') || lower.includes('patch ') || lower.includes('put ') || lower.includes('post ')) {
+    return 'Rà soát và cập nhật lại thông số bản nháp chuyến cho tương thích với tàu thay thế.'
+  }
+  return raw
 }
 
 function settledErrorMessage(reason: unknown, fallback: string): string | null {
@@ -1238,6 +1285,7 @@ export function CruiseStudioPage({
 
       {section === 'itinerary' && (
         <StudioItineraryTab
+          key={cruise.id}
           cruise={cruise}
           itinerary={itinerary}
           itineraryError={sectionErrors.itinerary}
@@ -1268,6 +1316,7 @@ export function CruiseStudioPage({
 
       {(section === 'resources' || section === 'program') && (
         <StudioResourcesTab
+          key={cruise.id}
           mode={section}
           actorMode={actorMode}
           initialStopId={programStopId}
@@ -1302,6 +1351,7 @@ export function CruiseStudioPage({
 
       {(section === 'packages' || section === 'pricing-economics') && (
         <StudioCommercialTab
+          key={cruise.id}
           mode={section}
           cruise={activeCruise}
           offerings={offerings}
@@ -1319,6 +1369,7 @@ export function CruiseStudioPage({
 
       {section === 'review' && (
         <StudioReviewTab
+          key={cruise.id}
           cruise={activeCruise}
           readiness={readiness}
           readinessError={sectionErrors.readiness}
@@ -1347,7 +1398,7 @@ export function CruiseStudioPage({
           busy={draftBusy}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={draftBusy} onClick={() => setDraftEditOpen(false)}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={draftBusy} onClick={() => setDraftEditOpen(false)}>Hủy</Button>
               <Button type="submit" form="cc-draft-edit-form" tone="primary" autoWidth busy={draftBusy}>Lưu thay đổi</Button>
             </div>
           }
@@ -1453,7 +1504,7 @@ export function CruiseStudioPage({
             large
             footer={
               <div className={styles.modalFooter}>
-                <Button type="button" tone="secondary" autoWidth disabled={replaceBusy} onClick={() => setReplaceOpen(false)}>Hủy</Button>
+                <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={replaceBusy} onClick={() => setReplaceOpen(false)}>Hủy</Button>
                 <Button
                   type="button"
                   tone="secondary"
@@ -1686,7 +1737,9 @@ export function CruiseStudioPage({
                         {replacePreview.blockers.length > 0 && (
                           <Notice tone="error" title="Điểm chặn thay tàu">
                             <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
-                              {replacePreview.blockers.map((b, i) => <li key={i}>{b}</li>)}
+                              {replacePreview.blockers.map((b, i) => (
+                                <li key={i}>{formatShipReplacementBlockerVi(b)}</li>
+                              ))}
                             </ul>
                           </Notice>
                         )}
@@ -1695,7 +1748,9 @@ export function CruiseStudioPage({
                           <div>
                             <span className={styles.metaText}><strong>Hành động cần thực hiện sau khi thay tàu:</strong></span>
                             <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
-                              {replacePreview.requiredActions.map((a, i) => <li key={i} className={styles.metaText}>{a}</li>)}
+                              {replacePreview.requiredActions.map((a, i) => (
+                                <li key={i} className={styles.metaText}>{formatShipReplacementActionVi(a)}</li>
+                              ))}
                             </ul>
                           </div>
                         )}

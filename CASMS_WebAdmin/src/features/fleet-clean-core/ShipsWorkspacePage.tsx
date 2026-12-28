@@ -34,6 +34,7 @@ import {
   formatShipSpeedSourceLabel,
   getDevicePlacement,
   getShip,
+  getShipAreaDetail,
   getShipModelBinding,
   getShipModelDetail,
   listCabinTypes,
@@ -498,6 +499,9 @@ export function ShipsWorkspacePage({
   const [areaCap, setAreaCap] = useState('')
   const [areaStatus, setAreaStatus] = useState<FleetAreaStatus>('ACTIVE')
   const [areaExclusive, setAreaExclusive] = useState(false)
+  const [areaDetailLoading, setAreaDetailLoading] = useState(false)
+  const [areaDetailLoadFailed, setAreaDetailLoadFailed] = useState(false)
+  const areaDetailSeqRef = useRef(0)
 
   // Maintenance block form
   const [maintScope, setMaintScope] = useState<FleetMaintenanceScope>('SHIP')
@@ -725,7 +729,7 @@ export function ShipsWorkspacePage({
       listShipAreas({ shipId: targetShipId, page: 0, size: 50, signal: controller.signal }),
       listShipCabins({ shipId: targetShipId, signal: controller.signal }),
       listCabinTypes({ signal: controller.signal }),
-      listShipDevices({ shipId: targetShipId, signal: controller.signal }),
+      listShipDevices({ shipId: targetShipId, page: 0, size: 20, signal: controller.signal }),
       isOps ? listShipManagerHistory({ shipId: targetShipId, signal: controller.signal }) : Promise.resolve({ items: [], total: 0, page: 0, size: 20 }),
       listShipMaintenanceBlocks({ shipId: targetShipId, signal: controller.signal }),
       getShipModelBinding({ shipId: targetShipId, signal: controller.signal }),
@@ -1355,7 +1359,7 @@ export function ShipsWorkspacePage({
       setModal(null)
       setReloadTick(t => t + 1)
     } catch (err) {
-      if (err instanceof CleanCoreApiError && err.status === 409) {
+      if (err instanceof CleanCoreApiError && err.status === 409 && (err.code === 'REVISION_CONFLICT' || err.code === 'STALE_REVISION')) {
         setStaleConflict(true)
         setModalError('Thông tin tàu đã thay đổi. Tải lại để xem bản mới nhất.')
       } else {
@@ -1573,7 +1577,7 @@ export function ShipsWorkspacePage({
 
   async function handleEditArea(e: FormEvent) {
     e.preventDefault()
-    if (mutating || !selectedShip || !editAreaTarget) return
+    if (mutating || areaDetailLoading || areaDetailLoadFailed || !selectedShip || !editAreaTarget) return
     const parsedCap = areaCap.trim() === '' ? null : Number(areaCap)
     if (parsedCap !== null && (!Number.isInteger(parsedCap) || parsedCap < 1)) {
       setModalError('Sức chứa khu vực phải là số nguyên dương hoặc để trống.')
@@ -1789,7 +1793,7 @@ export function ShipsWorkspacePage({
                     setCreateFieldErrors({})
                     setShipRegNo('')
                     setShipRegCountry('VN')
-                    setShipCapacity('60')
+                    setShipCapacity('')
                     setShipMaxSpeed('')
                     setShipMaxSpeedSource('')
                     setShipCruisingSpeed('')
@@ -2374,7 +2378,9 @@ export function ShipsWorkspacePage({
                       </td>
                       <td>
                         {formatShipSpeedSourceLabel(activeShip.maxSpeedSource)}
-                        {activeShip.maxSpeedUpdatedAt ? ` · Cập nhật ${new Date(activeShip.maxSpeedUpdatedAt).toLocaleString('vi-VN')}` : ''}
+                        {activeShip.maxSpeedUpdatedAt
+                          ? ` · Xác minh ${new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23' }).format(new Date(activeShip.maxSpeedUpdatedAt))}`
+                          : ''}
                       </td>
                     </tr>
                     <tr>
@@ -2384,7 +2390,10 @@ export function ShipsWorkspacePage({
                       </td>
                       <td>
                         {formatShipSpeedSourceLabel(activeShip.cruisingSpeedSource)}
-                        {activeShip.cruisingSpeedUpdatedAt ? ` · Cập nhật ${new Date(activeShip.cruisingSpeedUpdatedAt).toLocaleString('vi-VN')}` : ''}
+                        {activeShip.cruisingSpeedUpdatedAt
+                          ? ` · Xác minh ${new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23' }).format(new Date(activeShip.cruisingSpeedUpdatedAt))}`
+                          : ''}
+                        {activeShip.cruisingSpeedUpdateReason ? ` · ${activeShip.cruisingSpeedUpdateReason}` : ''}
                       </td>
                     </tr>
                   </DataTable>
@@ -2396,14 +2405,21 @@ export function ShipsWorkspacePage({
                     {managerHistory.length === 0 ? (
                       <p style={{ margin: 0, fontSize: '0.875rem', color: 'var(--muted, #506777)' }}>Chưa có lịch sử bàn giao.</p>
                     ) : (
-                      <DataTable label="Lịch sử phụ trách tàu" headers={['Trạng thái', 'Hiệu lực từ', 'Hiệu lực đến', 'Lý do']}>
+                      <DataTable label="Lịch sử phụ trách tàu" headers={['Người phụ trách', 'Trạng thái', 'Hiệu lực từ', 'Hiệu lực đến', 'Lý do']}>
                         {managerHistory.map(h => (
                           <tr key={h.id}>
+                            <td className={styles.nowrap}>{h.managerUsername ?? 'Chưa có tên đăng nhập'}</td>
                             <td className={styles.nowrap}>
                               <Badge label={h.assignmentStatus === 'ACTIVE' ? 'Đang phụ trách' : 'Đã bàn giao'} tone={h.assignmentStatus === 'ACTIVE' ? 'success' : 'neutral'} />
                             </td>
-                            <td className={styles.nowrap}>{new Date(h.effectiveFrom).toLocaleString('vi-VN')}</td>
-                            <td className={styles.nowrap}>{h.effectiveTo ? new Date(h.effectiveTo).toLocaleString('vi-VN') : 'Hiện tại'}</td>
+                            <td className={styles.nowrap}>
+                              {new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23' }).format(new Date(h.effectiveFrom))}
+                            </td>
+                            <td className={styles.nowrap}>
+                              {h.effectiveTo
+                                ? new Intl.DateTimeFormat('vi-VN', { timeZone: 'Asia/Ho_Chi_Minh', dateStyle: 'short', timeStyle: 'short', hourCycle: 'h23' }).format(new Date(h.effectiveTo))
+                                : 'Hiện tại'}
+                            </td>
                             <td>{h.reason ?? '—'}</td>
                           </tr>
                         ))}
@@ -2655,12 +2671,33 @@ export function ShipsWorkspacePage({
                                   size="compact"
                                   autoWidth
                                   onClick={() => {
+                                    const seq = ++areaDetailSeqRef.current
                                     setEditAreaTarget(area)
                                     setAreaCap(area.operatingCapacity !== null ? String(area.operatingCapacity) : '')
                                     setAreaStatus(area.status)
                                     setAreaExclusive(false)
+                                    setAreaDetailLoading(true)
+                                    setAreaDetailLoadFailed(false)
                                     setModalError(null)
                                     setModal('edit-area')
+                                    getShipAreaDetail({ shipId: selectedShip.id, areaId: area.id })
+                                      .then(detail => {
+                                        if (seq !== areaDetailSeqRef.current) return
+                                        setAreaExclusive(detail.exclusiveOccupancy)
+                                        setAreaCap(detail.operatingCapacity !== null ? String(detail.operatingCapacity) : '')
+                                        setAreaStatus(detail.status)
+                                        setAreaDetailLoading(false)
+                                      })
+                                      .catch(err => {
+                                        if (seq !== areaDetailSeqRef.current) return
+                                        setAreaDetailLoading(false)
+                                        setAreaDetailLoadFailed(true)
+                                        setModalError(
+                                          err instanceof CleanCoreApiError
+                                            ? err.message
+                                            : 'Không thể tải chi tiết cấu hình khu vực hiện tại. Vui lòng đóng và mở lại để tránh ghi đè sai thuộc tính dùng riêng.',
+                                        )
+                                      })
                                   }}
                                 >
                                   Cập nhật
@@ -2848,7 +2885,7 @@ export function ShipsWorkspacePage({
                             onSelect: () => openDeviceHistory(activeShip.id, dev.id),
                           })
                         }
-                        if (isShipManager && dev.status !== 'RETIRED') {
+                        if (isShipManager && selectedShip?.status !== 'DECOMMISSIONED' && dev.status !== 'RETIRED') {
                           overflowItems.push({
                             id: 'status',
                             label: 'Đổi trạng thái',
@@ -3026,7 +3063,7 @@ export function ShipsWorkspacePage({
             {activeTab === 'maintenance' && (
               <div className={styles.stack}>
                 <div className={styles.actionRow}>
-                  {(isShipManager || isOps) && selectedShip && selectedShip.status !== 'DECOMMISSIONED' && (
+                  {isShipManager && selectedShip && selectedShip.status !== 'DECOMMISSIONED' && (
                     <Button
                       type="button"
                       tone="primary"
@@ -3090,7 +3127,7 @@ export function ShipsWorkspacePage({
                             />
                           </td>
                           <td>
-                            {(isShipManager || isOps) && b.status === 'SCHEDULED' && (
+                            {isShipManager && b.status === 'SCHEDULED' && (
                               <Button type="button" tone="secondary" size="compact" autoWidth disabled={mutating} onClick={() => void handleCancelMaintenance(b)}>
                                 Hủy lịch
                               </Button>
@@ -3121,7 +3158,7 @@ export function ShipsWorkspacePage({
           busy={mutating}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Hủy</Button>
               <Button
                 type="submit"
                 form="cc-create-ship-form"
@@ -3521,7 +3558,7 @@ export function ShipsWorkspacePage({
           busy={mutating}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Hủy</Button>
               {staleConflict && (
                 <Button
                   type="button"
@@ -3592,7 +3629,7 @@ export function ShipsWorkspacePage({
           busy={mutating}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Hủy</Button>
               {staleConflict && (
                 <Button
                   type="button"
@@ -3662,7 +3699,7 @@ export function ShipsWorkspacePage({
           busy={mutating}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Hủy</Button>
               <Button type="submit" form="cc-create-cabin-form" tone="primary" autoWidth busy={mutating}>Lưu phòng</Button>
             </div>
           }
@@ -3782,7 +3819,7 @@ export function ShipsWorkspacePage({
           busy={mutating}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Hủy</Button>
               <Button type="submit" form="cc-edit-cabin-form" tone="primary" autoWidth busy={mutating}>Lưu thay đổi</Button>
             </div>
           }
@@ -3859,7 +3896,7 @@ export function ShipsWorkspacePage({
           busy={mutating}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Hủy</Button>
               <Button type="submit" form="cc-create-maint-form" tone="primary" autoWidth busy={mutating}>Lưu lịch bảo trì</Button>
             </div>
           }
@@ -3935,24 +3972,25 @@ export function ShipsWorkspacePage({
           busy={mutating}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>Hủy</Button>
-              <Button type="submit" form="cc-edit-area-form" tone="primary" autoWidth busy={mutating}>Lưu</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Hủy</Button>
+              <Button type="submit" form="cc-edit-area-form" tone="primary" autoWidth busy={mutating} disabled={areaDetailLoading || areaDetailLoadFailed}>Lưu</Button>
             </div>
           }
         >
           <form id="cc-edit-area-form" className={`${styles.formStack} ${styles.modalFormScrollPadding}`.trim()} onSubmit={handleEditArea} noValidate>
             {modalError && <Notice tone="error" title="Không thể cập nhật khu vực">{modalError}</Notice>}
+            {areaDetailLoading && <Loading label="Đang tải cấu hình khu vực hiện tại…" />}
             <Field htmlFor="area-cap" label="Sức chứa khu vực (người)" hint="Số nguyên dương (người). Để trống nếu chưa thiết lập riêng (không nhập 0).">
-              <input id="area-cap" type="number" min={1} step={1} value={areaCap} onChange={e => setAreaCap(e.target.value)} disabled={mutating} />
+              <input id="area-cap" type="number" min={1} step={1} value={areaCap} onChange={e => setAreaCap(e.target.value)} disabled={mutating || areaDetailLoading || areaDetailLoadFailed} />
             </Field>
             <Field htmlFor="area-status" label="Trạng thái">
-              <select id="area-status" value={areaStatus} onChange={e => setAreaStatus(e.target.value as FleetAreaStatus)} disabled={mutating}>
+              <select id="area-status" value={areaStatus} onChange={e => setAreaStatus(e.target.value as FleetAreaStatus)} disabled={mutating || areaDetailLoading || areaDetailLoadFailed}>
                 <option value="ACTIVE">Đang hoạt động</option>
                 <option value="INACTIVE">Tạm ngưng</option>
               </select>
             </Field>
             <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.875rem' }}>
-              <input type="checkbox" checked={areaExclusive} onChange={e => setAreaExclusive(e.target.checked)} disabled={mutating} />
+              <input type="checkbox" checked={areaExclusive} onChange={e => setAreaExclusive(e.target.checked)} disabled={mutating || areaDetailLoading || areaDetailLoadFailed} />
               Khu vực dùng riêng (chỉ tổ chức 1 hoạt động tại một thời điểm)
             </label>
           </form>
@@ -3967,7 +4005,7 @@ export function ShipsWorkspacePage({
           busy={mutating}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Hủy</Button>
               <Button type="submit" form="cc-register-device-form" disabled={!posTypeByCode.has(devType)} tone="primary" autoWidth busy={mutating}>Đăng ký</Button>
             </div>
           }
@@ -4025,7 +4063,7 @@ export function ShipsWorkspacePage({
           busy={mutating}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Hủy</Button>
               <Button type="submit" form="cc-move-device-form" tone="primary" autoWidth busy={mutating} disabled={!moveAreaId}>Xác nhận bố trí</Button>
             </div>
           }
@@ -4058,7 +4096,7 @@ export function ShipsWorkspacePage({
           busy={mutating}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Hủy</Button>
               <Button
                 type="submit"
                 form="cc-dev-status-form"
@@ -4074,11 +4112,18 @@ export function ShipsWorkspacePage({
         >
           <form id="cc-dev-status-form" className={styles.formStack} onSubmit={handleDeviceStatus} noValidate>
             {modalError && <Notice tone="error" title="Không thể cập nhật trạng thái">{modalError}</Notice>}
-            <Notice tone="warning" title="Tác động khi ngừng hoạt động hoặc thu hồi thiết bị">
-              {nextDevStatus === 'RETIRED'
-                ? 'Ngừng sử dụng vĩnh viễn (Đã thu hồi) sẽ đóng vị trí hiện tại, thu hồi quyền truy cập thiết bị, đóng phiên ngoại tuyến, xóa phạm vi dịch vụ và KHÔNG thể khôi phục lại.'
-                : 'Tạm ngưng thiết bị sẽ tự động đóng vị trí bố trí hiện tại, thu hồi quyền truy cập thiết bị và đóng các phiên ngoại tuyến đang mở.'}
-            </Notice>
+            {nextDevStatus !== 'ACTIVE' && (
+              <Notice tone="warning" title="Tác động khi ngừng hoạt động hoặc thu hồi thiết bị">
+                {nextDevStatus === 'RETIRED'
+                  ? 'Ngừng sử dụng vĩnh viễn (Đã thu hồi) sẽ đóng vị trí hiện tại, thu hồi quyền truy cập thiết bị, đóng phiên ngoại tuyến, xóa phạm vi dịch vụ và KHÔNG thể khôi phục lại.'
+                  : 'Tạm ngưng thiết bị sẽ tự động đóng vị trí bố trí hiện tại, thu hồi quyền truy cập thiết bị và đóng các phiên ngoại tuyến đang mở.'}
+              </Notice>
+            )}
+            {nextDevStatus === 'ACTIVE' && (
+              <Notice tone="info" title="Kích hoạt lại thiết bị">
+                Thiết bị sẽ trở lại trạng thái Đang hoạt động. Sau khi kích hoạt, bạn có thể bố trí vị trí trên tàu nếu cần.
+              </Notice>
+            )}
             <Field htmlFor="dev-status-select" label="Trạng thái mới *">
               <select id="dev-status-select" value={nextDevStatus} onChange={e => setNextDevStatus(e.target.value as FleetDeviceStatus)} disabled={mutating}>
                 <option value="ACTIVE" disabled={deviceTarget.status === 'ACTIVE'}>Đang hoạt động</option>
@@ -4099,7 +4144,7 @@ export function ShipsWorkspacePage({
           busy={mutating}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Hủy</Button>
               <Button type="submit" form="cc-handoff-form" tone="primary" autoWidth busy={mutating} disabled={!handoffCandidate}>
                 Xác nhận bàn giao
               </Button>
@@ -4132,7 +4177,7 @@ export function ShipsWorkspacePage({
           busy={mutating}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Hủy</Button>
               <Button type="submit" form="cc-decommission-form" tone="danger" autoWidth busy={mutating}>
                 Xác nhận ngừng khai thác
               </Button>

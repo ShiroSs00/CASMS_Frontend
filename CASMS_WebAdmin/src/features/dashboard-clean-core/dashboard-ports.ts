@@ -75,6 +75,7 @@ export type DashboardAdminUserSummaryPort = {
   id: string
   username: string
   role: CleanCoreHumanRole
+  status?: 'ACTIVE' | 'PENDING' | 'DISABLED'
   activeCruiseAssignmentCount: number
   activeShipAssignmentCount: number
 }

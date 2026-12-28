@@ -601,17 +601,25 @@ export function DateTime24Field({
   const parsedTime = parseDirectTime24Input(timeWithPrecision)
   const pairIncomplete = Boolean(date) !== !parsedTime.empty
   const compositeIncomplete = dateIncomplete || timeIncomplete || pairIncomplete || (!parsedTime.empty && !parsedTime.valid)
+  const timeMissing = timeTouched && Boolean(date) && parsedTime.empty
+  const dateMissing = dateTouched && !date && !parsedTime.empty
   const timeInvalid = timeTouched && !parsedTime.empty && !parsedTime.valid
   const dateInvalid = dateTouched && dateIncomplete
   const resolvedError = error
     ?? (dateInvalid ? 'Ngày không hợp lệ. Vui lòng nhập theo định dạng dd/MM/yyyy.' : undefined)
+    ?? (dateMissing ? 'Vui lòng nhập đầy đủ ngày theo định dạng dd/MM/yyyy.' : undefined)
     ?? (timeInvalid ? 'Giờ không hợp lệ. Vui lòng nhập theo định dạng HH:mm.' : undefined)
+    ?? (timeMissing ? 'Vui lòng nhập đầy đủ giờ 24h theo định dạng HH:mm.' : undefined)
   const displayLabel = cleanLabelText(label ?? ariaLabel ?? 'Ngày và giờ')
   const effectiveHint = hint !== undefined ? hint : (label ? 'Định dạng dd/MM/yyyy và giờ 24h (HH:mm)' : undefined)
   const hintId = label && effectiveHint ? `${id}-date-hint` : undefined
   const errorId = label && resolvedError ? `${id}-date-error` : undefined
-  const dateError = error ?? (dateInvalid ? 'Ngày không hợp lệ. Vui lòng nhập theo định dạng dd/MM/yyyy.' : undefined)
-  const timeError = error ?? (timeInvalid ? 'Giờ không hợp lệ. Vui lòng nhập theo định dạng HH:mm.' : undefined)
+  const dateError = error
+    ?? (dateInvalid ? 'Ngày không hợp lệ. Vui lòng nhập theo định dạng dd/MM/yyyy.' : undefined)
+    ?? (dateMissing ? 'Vui lòng nhập đầy đủ ngày theo định dạng dd/MM/yyyy.' : undefined)
+  const timeError = error
+    ?? (timeInvalid ? 'Giờ không hợp lệ. Vui lòng nhập theo định dạng HH:mm.' : undefined)
+    ?? (timeMissing ? 'Vui lòng nhập đầy đủ giờ 24h theo định dạng HH:mm.' : undefined)
   const dateDescribedBy = [hintId, dateError ? errorId : undefined].filter(Boolean).join(' ') || undefined
   const timeDescribedBy = [hintId, timeError ? errorId : undefined].filter(Boolean).join(' ') || undefined
 
@@ -623,13 +631,14 @@ export function DateTime24Field({
     const handleCaptureSubmit = (event: SubmitEvent) => {
       event.preventDefault()
       event.stopImmediatePropagation()
+      setDateTouched(true)
       setTimeTouched(true)
-      const targetId = dateIncomplete ? `${id}-date` : `${id}-time`
+      const targetId = dateIncomplete || !date ? `${id}-date` : `${id}-time`
       document.getElementById(targetId)?.focus()
     }
     form.addEventListener('submit', handleCaptureSubmit, { capture: true })
     return () => form.removeEventListener('submit', handleCaptureSubmit, { capture: true })
-  }, [compositeIncomplete, dateIncomplete, id, onIncompleteChange])
+  }, [compositeIncomplete, date, dateIncomplete, id, onIncompleteChange])
 
   function emit(
     nextDate: string,

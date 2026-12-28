@@ -118,12 +118,13 @@ export function StaffManagerOverviewView({ actorId, ports }: { actorId: string; 
   const timeline = timelineKey && timelineSnap?.key === timelineKey ? timelineSnap.data : null
   const timelineError = timelineKey && timelineSnap?.key === timelineKey ? timelineSnap.error : null
 
+  const selectedCruiseIdForEffect = selectedCruise?.cruiseId ?? ''
   useEffect(() => {
-    if (!timelineKey || !selectedCruise) return
+    if (!timelineKey || !selectedCruiseIdForEffect) return
     const controller = new AbortController()
     const seq = ++timelineSeqRef.current
 
-    ports.loadOperationalTimeline(selectedCruise.cruiseId, controller.signal)
+    ports.loadOperationalTimeline(selectedCruiseIdForEffect, controller.signal)
       .then(res => {
         if (controller.signal.aborted || seq !== timelineSeqRef.current) return
         setTimelineSnap({ key: timelineKey, data: res, error: null })
@@ -139,7 +140,7 @@ export function StaffManagerOverviewView({ actorId, ports }: { actorId: string; 
       })
 
     return () => controller.abort()
-  }, [ports, selectedCruise, timelineKey])
+  }, [ports, selectedCruiseIdForEffect, timelineKey])
 
   const reviewsKey = reviewsOpen && selectedCruise
     ? `${selectedCruise.cruiseId}|${reviewsReloadTick}`
@@ -149,12 +150,12 @@ export function StaffManagerOverviewView({ actorId, ports }: { actorId: string; 
   const reviewsError = reviewsKey && reviewsSnap?.key === reviewsKey ? reviewsSnap.error : null
 
   useEffect(() => {
-    if (!reviewsKey || !selectedCruise) return
+    if (!reviewsKey || !selectedCruiseIdForEffect) return
     const controller = new AbortController()
     const seq = ++reviewsSeqRef.current
 
     listCruiseOfflineReviews({
-      cruiseId: selectedCruise.cruiseId,
+      cruiseId: selectedCruiseIdForEffect,
       status: 'NEEDS_REVIEW',
       signal: controller.signal,
     })
@@ -173,7 +174,7 @@ export function StaffManagerOverviewView({ actorId, ports }: { actorId: string; 
       })
 
     return () => controller.abort()
-  }, [reviewsKey, selectedCruise])
+  }, [reviewsKey, selectedCruiseIdForEffect])
 
   const kpiEntries: readonly KpiTileEntry[] = useMemo(() => {
     if (!selectedCruise) return []
@@ -311,10 +312,10 @@ export function StaffManagerOverviewView({ actorId, ports }: { actorId: string; 
                               : 'Tất cả hành khách xác nhận đã hoàn tất thủ tục'
                           }
                         >
-                          Mở không gian vận hành chuyến để thực hiện điểm danh lên tàu, kiểm tra phòng và cập nhật mốc khởi hành tại cảng.
+                          Mở không gian vận hành chuyến để theo dõi hải trình, chuẩn bị lịch dừng tại cảng và sẵn sàng cập nhật mốc thực tế khi chuyến khởi hành.
                         </Notice>
                         <div>
-                          <Button type="button" tone="primary" size="compact" autoWidth onClick={() => openPortWorkspace(selectedCruise.cruiseId)}>
+                          <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => openPortWorkspace(selectedCruise.cruiseId)}>
                             Mở màn vận hành chuyến
                           </Button>
                         </div>
@@ -425,7 +426,9 @@ export function StaffManagerOverviewView({ actorId, ports }: { actorId: string; 
                               <ul style={{ margin: 0, paddingLeft: 18 }}>
                                 {activeWarnings.map((w, i) => (
                                   <li key={w.windowId ?? `${w.offeringName}-${i}`}>
-                                    <strong>{w.offeringName}</strong>: {w.impactReason || `${formatVnShortDateTime(w.plannedStartsAt)} – ${formatVnShortDateTime(w.plannedEndsAt)}`}
+                                    <strong>{w.offeringName}</strong>:{' '}
+                                    {(w.impactReason || `${formatVnShortDateTime(w.plannedStartsAt)} – ${formatVnShortDateTime(w.plannedEndsAt)}`)
+                                      .replace(/ASM\/Staff Manager/gi, 'quản lý hoạt động và vận hành')}
                                   </li>
                                 ))}
                               </ul>
@@ -475,12 +478,14 @@ export function StaffManagerOverviewView({ actorId, ports }: { actorId: string; 
                         ]}
                       />
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-                        <Button type="button" tone="primary" size="compact" autoWidth onClick={() => setReviewsOpen(true)}>
+                        <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setReviewsOpen(true)}>
                           Mở danh sách bản ghi ngoại tuyến
                         </Button>
-                        <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => openPortWorkspace(selectedCruise.cruiseId)}>
-                          Xem vận hành chuyến
-                        </Button>
+                        {selectedCruise.status !== 'CANCELLED' && (
+                          <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => openPortWorkspace(selectedCruise.cruiseId)}>
+                            Xem vận hành chuyến
+                          </Button>
+                        )}
                       </div>
                     </div>
                   </section>

@@ -393,7 +393,7 @@ export function RouteLegsPage({
       invalidateDraftPreview()
       setReloadTick(t => t + 1)
     } catch (err) {
-      if (err instanceof CleanCoreApiError && err.kind === 'network') {
+      if (err instanceof CleanCoreApiError && (err.kind === 'timeout' || err.kind === 'network')) {
         setPostTimeoutNotice(true)
         setFormError('Yêu cầu tạo chặng chưa nhận được phản hồi từ máy chủ. Vui lòng tải lại danh sách để đối chiếu trước khi thao tác tiếp, không gửi lại ngay để tránh tạo trùng phiên bản.')
       } else {
@@ -409,6 +409,7 @@ export function RouteLegsPage({
     if (!retireTarget || retireLockRef.current || saving) return
     retireLockRef.current = true
     setSaving(true)
+    setFormError(null)
     try {
       await retireRouteLeg({ id: retireTarget.id })
       setFeedback(`Đã ngừng sử dụng chặng ${retireTarget.originPortCode} → ${retireTarget.destinationPortCode} (phiên bản ${retireTarget.version}).`)
@@ -416,8 +417,7 @@ export function RouteLegsPage({
       invalidateDraftPreview()
       setReloadTick(t => t + 1)
     } catch (err) {
-      setError(err instanceof CleanCoreApiError ? err.message : 'Không thể ngừng sử dụng chặng di chuyển.')
-      setRetireTarget(null)
+      setFormError(err instanceof CleanCoreApiError ? err.message : 'Không thể ngừng sử dụng chặng di chuyển.')
     } finally {
       retireLockRef.current = false
       setSaving(false)
@@ -776,6 +776,11 @@ export function RouteLegsPage({
               <p style={{ margin: 0 }}>
                 Nguồn xác nhận: <strong>{formatPlanningSourceVi(detail.sourceReference || detail.confirmedByExternal).label}</strong>
               </p>
+              {detail.confirmedByExternal && (
+                <p style={{ margin: 0 }}>
+                  Đơn vị / người xác nhận: <strong>{detail.confirmedByExternal}</strong>
+                </p>
+              )}
               <p style={{ margin: 0 }}>
                 Xác nhận lúc: <strong>{formatInstantVi24h(detail.confirmedAt)}</strong>
               </p>
@@ -788,18 +793,20 @@ export function RouteLegsPage({
         <Modal
           title="Xác nhận ngừng sử dụng chặng"
           description="Thao tác này không thể hoàn tác. Các lịch trình đã lưu trước đó vẫn giữ tham chiếu lịch sử."
-          onClose={() => { if (!saving) setRetireTarget(null) }}
+          onClose={() => { if (!saving) { setFormError(null); setRetireTarget(null) } }}
           busy={saving}
+          protectChanges={false}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={saving} onClick={() => setRetireTarget(null)}>Hủy</Button>
-              <Button type="button" tone="primary" autoWidth busy={saving} onClick={() => void confirmRetire()}>
+              <Button type="button" tone="secondary" autoWidth disabled={saving} onClick={() => { setFormError(null); setRetireTarget(null) }}>Hủy</Button>
+              <Button type="button" tone="danger" autoWidth busy={saving} onClick={() => void confirmRetire()}>
                 Xác nhận ngừng sử dụng
               </Button>
             </div>
           }
         >
           <div className={styles.stack} style={{ gap: 6 }}>
+            {formError && <Notice tone="error" title="Không thể ngừng sử dụng chặng">{formError}</Notice>}
             <p style={{ margin: 0 }}>
               <strong>
                 {portDisplayName(retireTarget.originPortId, retireTarget.originPortCode)} ({retireTarget.originPortCode}) → {portDisplayName(retireTarget.destinationPortId, retireTarget.destinationPortCode)} ({retireTarget.destinationPortCode})
@@ -823,7 +830,7 @@ export function RouteLegsPage({
           busy={saving}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={saving} onClick={() => setOpenCreate(false)}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={saving} onClick={() => setOpenCreate(false)}>Hủy</Button>
               <Button type="submit" form="cc-route-leg-form" tone="primary" autoWidth busy={saving}>
                 {targetStatus === 'DRAFT' ? 'Lưu bản nháp' : 'Lưu & xác nhận tuyến'}
               </Button>

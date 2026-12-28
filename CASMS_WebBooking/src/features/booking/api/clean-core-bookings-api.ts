@@ -465,7 +465,7 @@ export type CancelActionGuard = {
  * Mirrors BE BookingPaymentService.cancelBooking:
  * - Locks when holdExpiresAt is missing/malformed or expired.
  * - Locks contradictory PAID + PENDING_PAYMENT state and triggers reload.
- * - Allows CANCEL on PENDING_PAYMENT + EXCEPTION when BE grants CANCEL & holdExpiresAt is valid,
+ * - Blocks direct cancellation on EXCEPTION / REFUND_REQUIRED (BE-23: PAYMENT_EXCEPTION_REQUIRES_RECONCILIATION)
  *   while flagging hasPaymentException for explicit reconciliation notice.
  */
 export function evaluateCancelActionGuard(booking: BookingDetail, nowMs: number = Date.now()): CancelActionGuard {
@@ -490,6 +490,16 @@ export function evaluateCancelActionGuard(booking: BookingDetail, nowMs: number 
       hasPaymentException,
       needsReload: false,
       blockReason: null,
+    }
+  }
+  if (hasPaymentException) {
+    return {
+      canCancel: false,
+      isHoldExpiredByClock: false,
+      isContradictoryState: false,
+      hasPaymentException: true,
+      needsReload: false,
+      blockReason: 'Đơn đặt chỗ đang có giao dịch ngoại lệ chờ bộ phận tài chính đối soát nên tạm khóa tự hủy. Vui lòng liên hệ bộ phận hỗ trợ kèm mã đơn.',
     }
   }
   if (!booking.allowedActions.includes('CANCEL')) {

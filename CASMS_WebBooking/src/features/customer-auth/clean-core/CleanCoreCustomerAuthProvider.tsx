@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
   clearCleanCoreSession,
+  getCleanCoreServerNowMs,
   subscribeCleanCoreUnauthorized,
 } from '@/shared/api/clean-core-session'
 import {
@@ -31,12 +32,19 @@ export function CleanCoreCustomerAuthProvider({ children }: { children: ReactNod
 
   useEffect(() => {
     if (!session?.expiresAtMs) return
-    const delay = Math.max(0, session.expiresAtMs - Date.now())
-    const timer = window.setTimeout(() => {
-      clearCleanCoreSession()
-      setSession(null)
-      setStatus('expired')
-    }, delay)
+    const MAX_TIMEOUT_MS = 2_147_483_647
+    let timer = 0
+    const schedule = () => {
+      const remaining = session.expiresAtMs! - getCleanCoreServerNowMs()
+      if (remaining <= 0) {
+        clearCleanCoreSession()
+        setSession(null)
+        setStatus('expired')
+        return
+      }
+      timer = window.setTimeout(schedule, Math.min(remaining, MAX_TIMEOUT_MS))
+    }
+    schedule()
     return () => window.clearTimeout(timer)
   }, [session])
 

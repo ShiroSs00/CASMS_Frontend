@@ -38,4 +38,4 @@ try{for(const [kind,field,label] of [['SERVICE','serviceId','Dịch vụ trên t
   results.push({kind,width,height,payload,overflow,network,synthetic:true,saveRejectedDraftRetained:true,catalogueRetry:true});await page.close()
  }
 }}finally{await browser.close();await fs.writeFile('../reports/product-ux-v2/r01/supplier.json',JSON.stringify(results,null,2))}
-console.log(JSON.stringify(results.map(({network,...result})=>result)))
+console.log(JSON.stringify(results.map(item=>{const result={...item};delete result.network;return result})))

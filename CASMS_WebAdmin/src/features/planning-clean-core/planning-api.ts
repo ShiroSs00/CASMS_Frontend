@@ -760,7 +760,7 @@ export function formatVnDateTime(iso: string | null | undefined): string {
     year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
-    hour12: false,
+    hourCycle: 'h23',
   }).formatToParts(d)
   const get = (t: string) => parts.find(p => p.type === t)?.value ?? ''
   return `${get('day')}/${get('month')}/${get('year')} ${get('hour')}:${get('minute')}`
@@ -2378,23 +2378,76 @@ export function assignCruiseManager(params: {
   })
 }
 
-export function replaceCruiseTeams(params: {
+export async function assignCruiseTeam(params: {
+  cruiseId: string
+  team: { teamRole: TeamRole; supplierTeamId: string; contractId: string }
+  revision: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}): Promise<{ team: CruiseTeamView; cruiseRevision: number | null }> {
+  const { data, meta } = await cleanCoreRequestWithMeta({
+    method: 'PUT',
+    path: `/cruises/${params.cruiseId}/teams`,
+    auth: 'required',
+    headers: formatIfMatchRevision(params.revision),
+    body: params.team,
+    signal: params.signal,
+    decode: (raw): CruiseTeamView => {
+      if (!isRecord(raw)) malformed('INVALID_CRUISE_TEAM')
+      return {
+        id: str(raw, 'id'),
+        teamRole: str(raw, 'teamRole') as TeamRole,
+        supplierId: str(raw, 'supplierId'),
+        supplierTeamId: str(raw, 'supplierTeamId'),
+        contractId: str(raw, 'contractId'),
+        headcountInfo: num(raw, 'headcountInfo'),
+        billableDays: num(raw, 'billableDays'),
+        dayRateVnd: num(raw, 'dayRateVnd'),
+        totalCostVnd: num(raw, 'totalCostVnd'),
+        validFrom: str(raw, 'validFrom'),
+        validTo: str(raw, 'validTo'),
+        frozen: raw.frozen === true,
+      }
+    },
+    fetchImpl: params.fetchImpl,
+  })
+  return { team: data, cruiseRevision: meta.cruiseRevision }
+}
+
+/**
+ * BE PUT /api/cruises/{id}/teams accepts a single CruiseTeamInput per request and returns CruiseTeamView
+ * alongside X-Cruise-Revision. Assigns each selected team sequentially, threading the updated revision.
+ */
+export async function replaceCruiseTeams(params: {
   cruiseId: string
   teams: readonly { teamRole: TeamRole; supplierTeamId: string; contractId: string }[]
   revision: number
   signal?: AbortSignal
   fetchImpl?: typeof fetch
-}) {
-  return cleanCoreRequest({
-    method: 'PUT',
-    path: `/cruises/${params.cruiseId}/teams`,
-    auth: 'required',
-    headers: formatIfMatchRevision(params.revision),
-    body: params.teams,
-    signal: params.signal,
-    decode: decodeCruiseDetail,
-    fetchImpl: params.fetchImpl,
-  })
+}): Promise<{ teams: CruiseTeamView[]; cruiseRevision: number }> {
+  let currentRev = params.revision
+  const saved: CruiseTeamView[] = []
+  for (let i = 0; i < params.teams.length; i += 1) {
+    const { team, cruiseRevision } = await assignCruiseTeam({
+      cruiseId: params.cruiseId,
+      team: params.teams[i],
+      revision: currentRev,
+      signal: params.signal,
+      fetchImpl: params.fetchImpl,
+    })
+    saved.push(team)
+    if (cruiseRevision !== null) {
+      currentRev = cruiseRevision
+    } else if (i + 1 < params.teams.length) {
+      const refreshed = await getCruiseDetail({
+        cruiseId: params.cruiseId,
+        signal: params.signal,
+        fetchImpl: params.fetchImpl,
+      })
+      currentRev = refreshed.revision
+    }
+  }
+  return { teams: saved, cruiseRevision: currentRev }
 }
 
 // --- Program Offerings, Windows & Discovery (PL-09) ---
@@ -2750,17 +2803,45 @@ export function getCruiseDepartureReadiness(params: { cruiseId: string; signal?:
     signal: params.signal,
     decode: (raw): DepartureReadinessView => {
       if (!isRecord(raw)) malformed('INVALID_DEPARTURE_READINESS')
+      // BE TripOpsDtos.DepartureReadiness returns { ready, inspectionReady, blockers: List<String> }.
+      // Support both canonical BE keys and legacy mock keys.
+      const ready =
+        typeof raw.ready === 'boolean'
+          ? raw.ready
+          : typeof raw.departureReady === 'boolean'
+            ? raw.departureReady
+            : false
+      const inspectionStatus =
+        optStr(raw, 'inspectionStatus')
+        ?? (typeof raw.inspectionReady === 'boolean'
+          ? (raw.inspectionReady ? 'READY' : 'PENDING')
+          : null)
+      const blockers: ReadinessBlocker[] = []
+      if (Array.isArray(raw.blockers)) {
+        for (const b of raw.blockers) {
+          if (typeof b === 'string' && b.trim()) {
+            const code = b.trim()
+            blockers.push({
+              entityId: null,
+              code,
+              message: formatFeasibilityIssueVi({ code, severity: 'BLOCKER', message: code, entityId: null }),
+            })
+          } else if (isRecord(b)) {
+            const code = str(b, 'code')
+            const rawMsg = str(b, 'message')
+            blockers.push({
+              entityId: optStr(b, 'entityId'),
+              code,
+              message: rawMsg || formatFeasibilityIssueVi({ code, severity: 'BLOCKER', message: code, entityId: optStr(b, 'entityId') }),
+            })
+          }
+        }
+      }
       return {
         cruiseId: str(raw, 'cruiseId', params.cruiseId),
-        departureReady: Boolean(raw.departureReady),
-        inspectionStatus: optStr(raw, 'inspectionStatus'),
-        blockers: Array.isArray(raw.blockers)
-          ? raw.blockers.filter(isRecord).map(b => ({
-              entityId: optStr(b, 'entityId'),
-              code: str(b, 'code'),
-              message: str(b, 'message'),
-            }))
-          : [],
+        departureReady: ready,
+        inspectionStatus,
+        blockers,
         issues: decodeIssues(raw.issues),
       }
     },

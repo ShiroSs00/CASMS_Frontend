@@ -142,8 +142,13 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
           <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/supplier/contracts')}>
             Hợp đồng & đơn giá
           </Button>
-          <Button type="button" tone="primary" autoWidth onClick={() => navigate('/supplier/offerings')}>
-            <span>Dịch vụ và hoạt động</span>
+          <Button
+            type="button"
+            tone="primary"
+            autoWidth
+            onClick={() => navigate(data?.supplierKind === 'CREW' ? '/supplier/teams' : '/supplier/offerings')}
+          >
+            <span>{data?.supplierKind === 'CREW' ? 'Đội nhân sự vận hành' : 'Dịch vụ và hoạt động'}</span>
             <Icon name="chevronRight" size={16} />
           </Button>
         </div>
@@ -409,7 +414,7 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
                       unit="Đơn vị: VNĐ"
                       centerValue={formatCompactVnd(data.totalPayableVnd)}
                       centerLabel="tổng được hưởng"
-                      ariaLabel="Biểu đồ donut tình trạng thanh toán công nợ đối tác"
+                      ariaLabel="Biểu đồ tròn tình trạng thanh toán công nợ đối tác"
                       summaryInsight={
                         data.totalPayableVnd > 0
                           ? `Đã thanh toán ${formatPercent((data.settledPaidVnd / data.totalPayableVnd) * 100)} (${formatCompactVnd(data.settledPaidVnd)}) · Còn phải nhận ${formatPercent((data.outstandingPayableVnd / data.totalPayableVnd) * 100)} (${formatCompactVnd(data.outstandingPayableVnd)}).`
@@ -444,7 +449,11 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
                       unit="Đơn vị: VNĐ"
                       ariaLabel="Biểu đồ so sánh giá trị dịch vụ và phần được hưởng theo chuyến"
                       formatScaleTick={v => formatCompactVnd(v)}
-                      summaryInsight={`Tổng ${prioritized.settlementItems.length} chuyến có phát sinh công nợ · Tổng đơn vị được hưởng: ${formatCompactVnd(data.totalPayableVnd)}.`}
+                      summaryInsight={
+                        prioritized.settlementItems.length === 0 && data.crewRentalPayableVnd > 0
+                          ? `Phát sinh chủ yếu từ hợp đồng thuê đội nhân sự (${formatCompactVnd(data.crewRentalPayableVnd)}) — bảng theo chuyến chỉ liệt kê dịch vụ thương mại.`
+                          : `Tổng ${prioritized.settlementItems.length} chuyến có phát sinh dịch vụ thương mại · Tổng đơn vị được hưởng: ${formatCompactVnd(data.totalPayableVnd)}.`
+                      }
                       series={[
                         { id: 'gross', label: 'Giá trị dịch vụ', tone: 'navy' },
                         { id: 'payable', label: 'Đơn vị được hưởng', tone: 'teal' },
@@ -476,8 +485,16 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
                 </div>
                 {prioritized.settlementItems.length === 0 ? (
                   <div className={styles.cardBody}>
-                    <Empty title="Chưa có phát sinh công nợ theo chuyến">
-                      Số liệu sẽ hiển thị khi có đơn đặt chỗ xác nhận sử dụng dịch vụ của đơn vị.
+                    <Empty
+                      title={
+                        data.crewRentalPayableVnd > 0
+                          ? 'Chưa có phát sinh dịch vụ thương mại theo chuyến'
+                          : 'Chưa có phát sinh công nợ theo chuyến'
+                      }
+                    >
+                      {data.crewRentalPayableVnd > 0
+                        ? `Đơn vị đang có ${formatVnd(data.crewRentalPayableVnd)} công nợ thuê đội nhân sự (xem tổng hợp ở thẻ phía trên và mục Hợp đồng & đội nhân sự).`
+                        : 'Số liệu sẽ hiển thị khi có đơn đặt chỗ xác nhận sử dụng dịch vụ của đơn vị.'}
                     </Empty>
                   </div>
                 ) : (

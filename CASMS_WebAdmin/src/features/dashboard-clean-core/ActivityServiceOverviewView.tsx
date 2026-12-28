@@ -125,7 +125,7 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
     [selectedCruiseId, summaryItems],
   )
 
-  const detailKey = selectedCruise ? `${selectedCruise.id}|${detailReloadTick}` : ''
+  const detailKey = selectedCruise ? `${actorId}|${selectedCruise.id}|${detailReloadTick}` : ''
   const detailLoading = Boolean(detailKey) && detailSnap?.key !== detailKey
   const detailBundle = detailKey && detailSnap?.key === detailKey ? detailSnap : null
   const detailError = detailBundle?.error ?? null
@@ -142,7 +142,9 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
       shouldLoadTimeline
         ? ports.loadOperationalTimeline(cid, controller.signal)
         : Promise.resolve(null),
-      ports.loadCruiseOfferings(cid, controller.signal),
+      shouldLoadUsage
+        ? ports.loadCruiseOfferings(cid, controller.signal)
+        : Promise.resolve([]),
       shouldLoadUsage
         ? listCruiseUsageMetrics({ cruiseId: cid, signal: controller.signal })
         : Promise.resolve([] as readonly OfferingUsageMetric[]),
@@ -237,6 +239,7 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
             <input
               id="asm-q"
               type="search"
+              maxLength={100}
               className={styles.filterControl}
               placeholder="Nhập mã chuyến, tên hải trình…"
               value={q}
@@ -454,7 +457,7 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
                 </div>
                 <div className={styles.headerControls}>
                   <Button type="button" tone="primary" size="compact" autoWidth onClick={() => navigate(`/asm/cruises/${selectedCruise.id}`)}>
-                    Mở Studio chuyến
+                    Mở hồ sơ chuyến
                   </Button>
                 </div>
               </div>
@@ -493,7 +496,7 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
                                 <td>
                                   {stopInfo
                                     ? `${stopInfo.label}: ${formatVnShortDateTime(stopInfo.arr)} – ${formatVnShortDateTime(stopInfo.dep)}`
-                                    : 'Kiểm tra lịch điểm dừng trong Studio'}
+                                    : 'Kiểm tra lịch điểm dừng trong hồ sơ chuyến'}
                                 </td>
                                 <td>{w.impactReason || 'Khung giờ hoạt động lệch thời gian tàu lưu tại cảng.'}</td>
                               </tr>

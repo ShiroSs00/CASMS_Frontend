@@ -510,23 +510,23 @@ export function mapReadinessIssueToAction(
     }
   }
   if (key.includes('PACKAGE')) {
-    const canEdit = actorMode === 'asm' && isDraft
+    const canEdit = (actorMode === 'asm' || actorMode === 'cm') && isDraft
     return {
       section: 'packages',
       groupLabel: 'Gói nghỉ dưỡng',
       actionLabel: canEdit ? 'Hoàn thiện gói dịch vụ' : 'Xem gói nghỉ dưỡng',
       canAct: true,
-      coordinationNote: !canEdit && isDraft ? 'Cần phối hợp với Quản lý hoạt động & dịch vụ để cập nhật gói.' : null,
+      coordinationNote: !canEdit && isDraft ? 'Cần phối hợp với Quản lý chuyến hoặc Quản lý hoạt động & dịch vụ để cập nhật gói.' : null,
     }
   }
   if (key.includes('PROGRAM') || key.includes('OFFERING') || key.includes('WINDOW') || key.includes('SHORE') || key.includes('ACTIVITY')) {
-    const canEdit = actorMode === 'asm' && isDraft
+    const canEdit = (actorMode === 'asm' || actorMode === 'cm') && isDraft
     return {
       section: 'program',
       groupLabel: 'Chương trình dịch vụ',
       actionLabel: canEdit ? 'Bổ sung chương trình' : 'Xem chương trình',
       canAct: true,
-      coordinationNote: !canEdit && isDraft ? 'Cần phối hợp với Quản lý hoạt động & dịch vụ để bố trí chương trình.' : null,
+      coordinationNote: !canEdit && isDraft ? 'Cần phối hợp với Quản lý chuyến hoặc Quản lý hoạt động & dịch vụ để bố trí chương trình.' : null,
     }
   }
   if (key.includes('CREW') || key.includes('TEAM') || key.includes('ASSIGN') || key.includes('WEATHER') || key.includes('RESOURCE')) {

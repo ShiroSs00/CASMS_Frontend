@@ -90,7 +90,7 @@ function isoToVnDatetimeLocal(iso: string | null | undefined): string {
     day: '2-digit',
     hour: '2-digit',
     minute: '2-digit',
-    hour12: false,
+    hourCycle: 'h23',
   }).formatToParts(d)
   const get = (t: string) => parts.find(p => p.type === t)?.value ?? ''
   return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}`
@@ -677,6 +677,21 @@ export function StudioResourcesTab({
   async function handleSaveWindow(e: FormEvent) {
     e.preventDefault()
     if (!windowModalOffering || !winStartsLocal || !winEndsLocal || busy) return
+    const startsIso = toIctOffsetTimestamp(winStartsLocal)
+    const endsIso = toIctOffsetTimestamp(winEndsLocal)
+    if (!startsIso || !endsIso) {
+      setError('Vui lòng nhập đầy đủ giờ bắt đầu và giờ kết thúc hợp lệ theo giờ Việt Nam.')
+      return
+    }
+    if (Date.parse(endsIso) <= Date.parse(startsIso)) {
+      setError('Giờ kết thúc khung phục vụ phải sau giờ bắt đầu.')
+      return
+    }
+    const parsedCap = Number(winCapacity)
+    if (!winCapacity.trim() || !Number.isInteger(parsedCap) || parsedCap <= 0) {
+      setError('Sức chứa khung phục vụ phải là số nguyên dương.')
+      return
+    }
     setBusy(true)
     setError(null)
     try {
@@ -685,9 +700,9 @@ export function StudioResourcesTab({
           cruiseId: cruise.id,
           windowId: editingWindow.id,
           cruisePortId: winStopId || null,
-          startsAt: new Date(winStartsLocal).toISOString(),
-          endsAt: new Date(winEndsLocal).toISOString(),
-          capacity: Number(winCapacity) || 20,
+          startsAt: startsIso,
+          endsAt: endsIso,
+          capacity: parsedCap,
           revision: cruise.revision,
         })
       } else {
@@ -697,9 +712,9 @@ export function StudioResourcesTab({
           cruiseOfferingId: windowModalOffering.id,
           cruisePortId: winStopId || null,
           seq: existingCount + 1,
-          startsAt: new Date(winStartsLocal).toISOString(),
-          endsAt: new Date(winEndsLocal).toISOString(),
-          capacity: Number(winCapacity) || 20,
+          startsAt: startsIso,
+          endsAt: endsIso,
+          capacity: parsedCap,
           revision: cruise.revision,
         })
       }
@@ -1481,7 +1496,7 @@ export function StudioResourcesTab({
             <Button type="button" tone="secondary" size="compact" autoWidth disabled={busy} onClick={() => void handleRefreshWeather()}>
               Làm mới thời tiết
             </Button>
-            {(canEditTeamsAndAssign || canEditCommercial) && (
+            {(canEditTeamsAndAssign || canEditCommercial || actorMode === 'ops') && (
               <Button
                 type="button"
                 tone="primary"
@@ -1552,8 +1567,8 @@ export function StudioResourcesTab({
                   <td>{rev.reason}</td>
                   <td className={styles.nowrap}>
                     <Badge
-                      label={rev.reviewStatus === 'VALID' ? 'Còn hiệu lực' : 'Cần xem xét lại'}
-                      tone={rev.reviewStatus === 'VALID' ? 'success' : 'warning'}
+                      label={rev.reviewStatus === 'REVIEWED' || rev.reviewStatus === 'VALID' ? 'Còn hiệu lực' : 'Cần xem xét lại'}
+                      tone={rev.reviewStatus === 'REVIEWED' || rev.reviewStatus === 'VALID' ? 'success' : 'warning'}
                     />
                   </td>
                 </tr>
@@ -1578,7 +1593,7 @@ export function StudioResourcesTab({
                   Gỡ dịch vụ nháp
                 </Button>
               ) : (
-                <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => setScheduleTourTarget(null)}>
+                <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={busy} onClick={() => setScheduleTourTarget(null)}>
                   Hủy
                 </Button>
               )}
@@ -1630,7 +1645,7 @@ export function StudioResourcesTab({
           busy={busy}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => { setWindowModalOffering(null); setEditingWindow(null) }}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={busy} onClick={() => { setWindowModalOffering(null); setEditingWindow(null) }}>Hủy</Button>
               <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => void handlePreviewWindow()}>Kiểm tra khả thi</Button>
               <Button type="submit" form="cc-win-form" tone="primary" autoWidth busy={busy}>
                 Lưu khung giờ
@@ -1717,10 +1732,10 @@ export function StudioResourcesTab({
                   return (
                     <tr key={sc.id}>
                       <td className={styles.nowrap}>
-                        {stop ? `#${stop.seq} ${stop.portCode}` : sc.cruisePortId.slice(0, 8)}
+                        {stop ? `#${stop.seq} ${stop.portCode}` : 'Điểm dừng thuộc chuyến'}
                       </td>
                       <td className={styles.nowrap}>
-                        <strong>{off?.offeringName ?? sc.offeringId.slice(0, 8)}</strong>
+                        <strong>{off?.offeringName ?? 'Hoạt động trên bờ'}</strong>
                       </td>
                       <td className={styles.nowrap}>
                         {formatVnDateTime(sc.confirmedStartsAt)} → {formatVnDateTime(sc.confirmedEndsAt)}
@@ -1764,7 +1779,7 @@ export function StudioResourcesTab({
           busy={busy}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => setOpenWeatherReview(false)}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={busy} onClick={() => setOpenWeatherReview(false)}>Hủy</Button>
               <Button type="submit" form="cc-wx-review-form" tone="primary" autoWidth busy={busy}>Lưu đánh giá</Button>
             </div>
           }
@@ -1883,7 +1898,7 @@ export function StudioResourcesTab({
           busy={busy}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => setConfirmModalOpen(false)}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={busy} onClick={() => setConfirmModalOpen(false)}>Hủy</Button>
               <Button
                 type="submit"
                 form="cc-shore-conf-form"

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react'
 import {
   clearCleanCoreSession,
+  getCleanCoreServerNowMs,
   subscribeCleanCoreUnauthorized,
 } from '@/shared/api/clean-core-session'
 import {
@@ -31,15 +32,33 @@ export function CleanCoreAuthProvider({ children }: { children: ReactNode }) {
   }, [])
 
   // UX-only expiry notification timer derived from JWT `exp` claim (BE 401 remains authoritative).
+  // Uses server-calibrated clock and clamps to 32-bit signed int max to avoid immediate timer overflow.
   useEffect(() => {
     if (!session?.expiresAtMs) return
-    const delay = Math.max(0, session.expiresAtMs - Date.now())
-    const timer = window.setTimeout(() => {
-      clearCleanCoreSession()
-      setSession(null)
-      setStatus('expired')
-    }, delay)
-    return () => window.clearTimeout(timer)
+    const MAX_TIMEOUT_MS = 2_147_483_647
+    let timer: number | undefined
+    const schedule = () => {
+      const remaining = session.expiresAtMs! - getCleanCoreServerNowMs()
+      if (remaining <= 0) {
+        clearCleanCoreSession()
+        setSession(null)
+        setStatus('expired')
+        return
+      }
+      if (remaining > MAX_TIMEOUT_MS) {
+        timer = window.setTimeout(schedule, MAX_TIMEOUT_MS)
+        return
+      }
+      timer = window.setTimeout(() => {
+        clearCleanCoreSession()
+        setSession(null)
+        setStatus('expired')
+      }, remaining)
+    }
+    schedule()
+    return () => {
+      if (timer !== undefined) window.clearTimeout(timer)
+    }
   }, [session])
 
   const login = useCallback(async (username: string, password: string) => {

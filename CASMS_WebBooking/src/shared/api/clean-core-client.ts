@@ -13,6 +13,7 @@ import {
   getCleanCoreAccessToken,
   getCleanCoreSessionGeneration,
   notifyCleanCoreUnauthorized,
+  recordCleanCoreServerDate,
   trackCleanCoreController,
 } from './clean-core-session.ts'
 
@@ -83,7 +84,7 @@ export type CleanCoreRequestOptions<T> = {
 export function validateCleanCoreRelativePath(path: string, allowlist: readonly RegExp[] = APPROVED_JSON_PATHS): string {
   if (!path || !path.startsWith('/') || path.startsWith('//') || path.startsWith('/api/') || path === '/api') {
     throw new CleanCoreApiError({
-      message: 'Đường dẫn API Clean Core không hợp lệ.',
+      message: 'Đường dẫn yêu cầu không hợp lệ.',
       status: 400,
       kind: 'config',
       code: 'INVALID_CLEAN_CORE_PATH',
@@ -91,7 +92,7 @@ export function validateCleanCoreRelativePath(path: string, allowlist: readonly 
   }
   if (path.includes('..') || path.includes('\\') || /[?#\s]/.test(path)) {
     throw new CleanCoreApiError({
-      message: 'Đường dẫn API chứa ký tự không được phép.',
+      message: 'Đường dẫn yêu cầu chứa ký tự không được phép.',
       status: 400,
       kind: 'config',
       code: 'UNSAFE_CLEAN_CORE_PATH',
@@ -101,7 +102,7 @@ export function validateCleanCoreRelativePath(path: string, allowlist: readonly 
     const c = path.charCodeAt(i)
     if (c < 0x20 || c === 0x7f) {
       throw new CleanCoreApiError({
-        message: 'Đường dẫn API chứa ký tự điều khiển không hợp lệ.',
+        message: 'Đường dẫn yêu cầu chứa ký tự điều khiển không hợp lệ.',
         status: 400,
         kind: 'config',
         code: 'UNSAFE_CLEAN_CORE_PATH',
@@ -110,7 +111,7 @@ export function validateCleanCoreRelativePath(path: string, allowlist: readonly 
   }
   if (!allowlist.some(pattern => pattern.test(path))) {
     throw new CleanCoreApiError({
-      message: 'Endpoint này chưa được đăng ký trong phạm vi Clean Core hiện tại.',
+      message: 'Yêu cầu này chưa được đăng ký trong phạm vi chức năng hiện tại.',
       status: 400,
       kind: 'config',
       code: 'UNAPPROVED_CLEAN_CORE_PATH',
@@ -197,6 +198,8 @@ export async function cleanCoreRequest<T>(options: CleanCoreRequestOptions<T>): 
       cache: 'no-store',
     })
 
+    recordCleanCoreServerDate(response.headers.get('date'))
+
     if (generation !== getCleanCoreSessionGeneration()) {
       throw new CleanCoreApiError({
         message: 'Phiên đăng nhập đã thay đổi. Phản hồi cũ đã bị hủy bỏ.',
@@ -208,7 +211,7 @@ export async function cleanCoreRequest<T>(options: CleanCoreRequestOptions<T>): 
 
     if (!response.ok) {
       const errorText = await response.text().catch(() => '')
-      if (response.status === 401 && options.auth === 'required') {
+      if (response.status === 401 && options.auth === 'required' && context !== 'change-password') {
         notifyCleanCoreUnauthorized(generation)
       }
       throw parseCleanCoreHttpError(response.status, errorText, response.headers.get('content-type'), context)
@@ -222,7 +225,7 @@ export async function cleanCoreRequest<T>(options: CleanCoreRequestOptions<T>): 
     const rawText = await response.text()
     if (!contentType.toLowerCase().includes('application/json') || !rawText.trim()) {
       throw new CleanCoreApiError({
-        message: 'Phản hồi từ máy chủ không đúng định dạng JSON hợp lệ.',
+        message: 'Phản hồi từ máy chủ không đúng định dạng dữ liệu hợp lệ.',
         status: response.status,
         kind: 'malformed',
         code: 'NON_JSON_RESPONSE',
@@ -234,7 +237,7 @@ export async function cleanCoreRequest<T>(options: CleanCoreRequestOptions<T>): 
       parsed = JSON.parse(rawText)
     } catch {
       throw new CleanCoreApiError({
-        message: 'Không thể đọc dữ liệu phản hồi JSON từ máy chủ.',
+        message: 'Không thể đọc dữ liệu phản hồi từ máy chủ.',
         status: response.status,
         kind: 'malformed',
         code: 'INVALID_JSON',
@@ -376,6 +379,8 @@ export async function cleanCoreBinaryRequest(options: {
       cache: 'no-store',
     })
 
+    recordCleanCoreServerDate(response.headers.get('date'))
+
     if (generation !== getCleanCoreSessionGeneration()) {
       throw new CleanCoreApiError({
         message: 'Phiên đăng nhập đã thay đổi. Tải sơ đồ đã bị hủy.',
@@ -396,7 +401,7 @@ export async function cleanCoreBinaryRequest(options: {
     const mimeType = (response.headers.get('content-type') ?? '').split(';')[0].trim().toLowerCase()
     if (mimeType !== 'model/gltf-binary' && mimeType !== 'application/octet-stream') {
       throw new CleanCoreApiError({
-        message: 'Tệp mô hình tàu không đúng định dạng GLB hợp lệ.',
+        message: 'Tệp mô hình tàu 3D từ máy chủ không đúng định dạng hợp lệ.',
         status: response.status,
         kind: 'malformed',
         code: 'INVALID_BINARY_CONTENT_TYPE',
@@ -425,7 +430,7 @@ export async function cleanCoreBinaryRequest(options: {
     const header = new Uint8Array(bytes, 0, 4)
     if (header[0] !== 0x67 || header[1] !== 0x6c || header[2] !== 0x54 || header[3] !== 0x46) {
       throw new CleanCoreApiError({
-        message: 'Tệp mô hình tàu không hợp lệ (không đúng chuẩn GLB).',
+        message: 'Tệp mô hình tàu 3D không hợp lệ hoặc bị hỏng.',
         status: response.status,
         kind: 'malformed',
         code: 'INVALID_GLB_MAGIC',
@@ -475,7 +480,7 @@ export async function cleanCoreBinaryRequest(options: {
 export function canonicalRevision(revision: number): number {
   if (!Number.isInteger(revision) || revision < 0) {
     throw new CleanCoreApiError({
-      message: 'Giá trị revision không hợp lệ.',
+      message: 'Phiên bản dữ liệu không hợp lệ.',
       status: 400,
       kind: 'config',
       code: 'INVALID_REVISION',

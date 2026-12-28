@@ -113,6 +113,7 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
   const [filterRoomOccupancy, setFilterRoomOccupancy] = useState('')
   const [expandedCabinGroups, setExpandedCabinGroups] = useState<Record<string, boolean>>({})
   const [removedNotice, setRemovedNotice] = useState<string | null>(null)
+  const [paxDraft, setPaxDraft] = useState<string | null>(null)
   const [pendingSuggestion, setPendingSuggestion] = useState<SelectedCabinRoom[] | null>(null)
   const [suggestionError, setSuggestionError] = useState<string | null>(null)
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false)
@@ -214,6 +215,20 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
             setRemovedNotice(`Phòng ${missingCodes.join(', ')} hiện không còn trống. Vui lòng chọn phòng khác thay thế.`)
           }
           dispatch({ type: 'RECONCILE_INVENTORY', availableCabins: res.cabins })
+        } else {
+          // Even when filtered, reconcile any selected room explicitly reported unavailable in this slice
+          const unavailableInSlice = new Set(res.cabins.filter(c => !c.available).map(c => c.cruiseCabinId))
+          const missingCodes = roomsRef.current
+            .filter(r => unavailableInSlice.has(r.cruiseCabinId))
+            .map(r => r.cabinCode)
+          if (missingCodes.length > 0) {
+            setRemovedNotice(`Phòng ${missingCodes.join(', ')} hiện không còn trống. Vui lòng chọn phòng khác thay thế.`)
+            for (const r of roomsRef.current) {
+              if (unavailableInSlice.has(r.cruiseCabinId)) {
+                dispatch({ type: 'REMOVE_CABIN', cruiseCabinId: r.cruiseCabinId })
+              }
+            }
+          }
         }
         setCabinsSettledKey(cabinsRequestKey)
       })
@@ -775,18 +790,21 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
                     <Field htmlFor="cc-detail-pax" label="Tổng số hành khách của nhóm *">
                       <input
                         id="cc-detail-pax"
-                        type="number"
-                        min={1}
-                        max={Math.max(1, remainingCapacity)}
-                        value={state.totalPassengers}
+                        type="text"
+                        inputMode="numeric"
+                        value={paxDraft ?? String(state.totalPassengers)}
                         onChange={e => {
-                          const val = Number(e.target.value)
-                          if (Number.isFinite(val) && val >= 1) {
-                            dispatch({ type: 'SET_TOTAL_PASSENGERS', totalPassengers: val })
+                          const raw = e.target.value.replace(/[^\d]/g, '')
+                          setPaxDraft(raw)
+                          const val = Number(raw)
+                          if (raw !== '' && Number.isInteger(val) && val >= 1) {
+                            const clamped = Math.min(val, Math.max(1, remainingCapacity))
+                            dispatch({ type: 'SET_TOTAL_PASSENGERS', totalPassengers: clamped })
                             setPendingSuggestion(null)
                             clearQuoteError()
                           }
                         }}
+                        onBlur={() => setPaxDraft(null)}
                       />
                     </Field>
 

@@ -808,7 +808,7 @@ test('R3 A06, A07, A08 & A09: Separate hold deadline from QR deadline, EXCEPTION
   assert.equal(evaluateCancelActionGuard(badHold, tBeforeBoth).canCancel, false)
   assert.equal(evaluateCancelActionGuard(badHold, tBeforeBoth).needsReload, true)
 
-  // R3-03 EXCEPTION + CANCEL: PAY blocked, CANCEL allowed per BE policy while flagging hasPaymentException
+  // R3-03 + BE-23 EXCEPTION + CANCEL: BOTH PAY and self-CANCEL blocked while payment is in EXCEPTION reconciliation
   const exceptionBooking = makeSampleBooking({
     holdExpiresAt: holdAt,
     paymentStatus: 'EXCEPTION',
@@ -816,8 +816,9 @@ test('R3 A06, A07, A08 & A09: Separate hold deadline from QR deadline, EXCEPTION
   })
   assert.equal(evaluatePaymentActionGuard(exceptionBooking, tBeforeBoth).canPay, false)
   const exCancel = evaluateCancelActionGuard(exceptionBooking, tBeforeBoth)
-  assert.equal(exCancel.canCancel, true)
+  assert.equal(exCancel.canCancel, false)
   assert.equal(exCancel.hasPaymentException, true)
+  assert.ok(exCancel.blockReason)
 
   // Contradictory PAID + PENDING_PAYMENT: BOTH PAY and CANCEL locked with needsReload
   const contradictory = makeSampleBooking({

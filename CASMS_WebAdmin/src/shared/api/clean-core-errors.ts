@@ -39,6 +39,7 @@ export class CleanCoreApiError extends Error {
   readonly code?: string
   readonly field?: string
   readonly serverToday?: string
+  readonly correlationId?: string
   readonly issues?: readonly CleanCoreStructuredIssue[]
   readonly blockers?: readonly CleanCoreOperationalBlocker[]
   readonly retryableRead: boolean
@@ -50,6 +51,7 @@ export class CleanCoreApiError extends Error {
     code?: string
     field?: string
     serverToday?: string
+    correlationId?: string
     issues?: readonly CleanCoreStructuredIssue[]
     blockers?: readonly CleanCoreOperationalBlocker[]
     retryableRead?: boolean
@@ -61,6 +63,7 @@ export class CleanCoreApiError extends Error {
     this.code = params.code
     this.field = params.field
     this.serverToday = params.serverToday
+    this.correlationId = params.correlationId
     this.issues = params.issues
     this.blockers = params.blockers
     this.retryableRead = params.retryableRead ?? false
@@ -133,7 +136,11 @@ export function mapCleanCoreHttpMessage(
       case 'LAST_ACTIVE_ADMIN':
         return 'Không thể thực hiện vì đây là tài khoản Quản trị hệ thống đang hoạt động duy nhất.'
       case 'OPERATIONAL_BLOCKER':
-        return 'Tài khoản đang nắm giữ phân công vận hành còn hiệu lực. Cần Quản lý vận hành bàn giao trước khi tiếp tục.'
+        return context === 'admin-users'
+          ? 'Tài khoản đang nắm giữ phân công vận hành còn hiệu lực. Cần Quản lý vận hành bàn giao trước khi tiếp tục.'
+          : 'Không thể thực hiện vì mục này đang gắn với chuyến du thuyền hoặc lịch trình vận hành đang hiệu lực. Vui lòng rà soát các ràng buộc liên quan trước khi tiếp tục.'
+      case 'PASSENGER_SELF_SERVICE_REQUIRED':
+        return 'Tài khoản Hành khách chỉ được đăng ký và kích hoạt tự phục vụ trên cổng đặt chỗ, không thể tạo hoặc đặt lại từ màn hình quản trị.'
       case 'ACCOUNT_DISABLED':
         return 'Không thể đổi vai trò của tài khoản đang bị vô hiệu hóa. Hãy kích hoạt lại tài khoản trước.'
       case 'ACCOUNT_PENDING_ACTIVATION':
@@ -182,6 +189,50 @@ export function mapCleanCoreHttpMessage(
         return 'Số đăng ký tàu phải gồm 2–60 ký tự in hoa (A–Z, 0–9, _, ., -), không chứa khoảng trắng.'
       case 'INVALID_REGISTRATION_COUNTRY':
         return 'Mã quốc gia đăng ký tàu không hợp lệ (cần mã ISO 2 ký tự hợp lệ, ví dụ: VN, SG).'
+      case 'INVALID_PORT_COUNTRY':
+        return 'Mã quốc gia của cảng phải gồm đúng 2 chữ cái viết hoa theo chuẩn ISO (ví dụ: VN, SG).'
+      // V47 Fleet Standard, Maintenance & Placement codes
+      case 'MAINTENANCE_OVERLAPS_COMMITTED_CRUISE':
+        return 'Khung thời gian bảo trì bị trùng với chuyến du thuyền đang chờ phê duyệt, đã phê duyệt hoặc đang vận hành.'
+      case 'STANDARD_APPROVED_PROFILE_IMMUTABLE':
+        return 'Không thể hạ trạng thái cấu hình phòng đã phê duyệt khi phiên bản mô hình đang là mẫu chuẩn đã duyệt.'
+      case 'ACTIVITY_AREA_MODEL_MISMATCH':
+        return 'Khu vực trên tàu không khớp phiên bản mô hình hiện hành của tàu. Vui lòng tải lại danh sách khu vực.'
+      case 'SHORE_PORT_DESTINATION_MISMATCH':
+        return 'Điểm đến trên bờ không thuộc cảng của điểm dừng đã chọn.'
+      case 'OFFERING_UPDATE_WINDOW_CONFLICT':
+        return 'Không thể cập nhật dịch vụ vì xung đột với các khung phục vụ hiện có của chuyến.'
+      case 'HISTORICAL_CABIN_IMMUTABLE':
+        return 'Phòng thuộc phiên bản mô hình lịch sử nên không thể chỉnh sửa.'
+      case 'MODEL_CABIN_REQUIRED':
+        return 'Tàu sử dụng mô hình chuẩn bắt buộc liên kết phòng với mã phòng trên mô hình.'
+      case 'CABIN_PROFILE_UNAPPROVED':
+        return 'Cấu hình phòng trên phiên bản mô hình chưa được phê duyệt chuẩn.'
+      case 'CABIN_TYPE_MODEL_MISMATCH':
+        return 'Hạng phòng đã chọn không nằm trong danh mục hạng phòng tương thích với phiên bản mô hình của tàu.'
+      case 'CABIN_TYPE_INACTIVE':
+        return 'Hạng phòng đã ngừng áp dụng nên không thể gán mới.'
+      case 'MODEL_CABIN_ALREADY_BOUND':
+        return 'Mã phòng mô hình này đã được gắn với một phòng khác trên tàu.'
+      case 'MODEL_NOT_IN_STANDARD_CATALOG':
+      case 'STANDARD_CATALOG_MODEL_REQUIRED':
+        return 'Hệ thống yêu cầu chọn mô hình tàu thuộc danh mục chuẩn đã được phê duyệt.'
+      case 'MODEL_NOT_STANDARD_ELIGIBLE':
+        return 'Phiên bản mô hình tàu chưa đủ điều kiện áp dụng chuẩn.'
+      case 'PROFILES_REQUIRED':
+        return 'Phiên bản mô hình cần cấu hình đầy đủ danh sách hồ sơ phòng trước khi phê duyệt.'
+      case 'INVALID_OCCUPANCY_BOUNDS':
+      case 'OCCUPANCY_MISMATCH_WITH_CABIN_TYPE':
+        return 'Giới hạn số khách của phòng không khớp với cấu hình hạng phòng.'
+      case 'CAPACITY_EXCEEDS_STANDARD_MODEL':
+      case 'PROFILE_CHANGE_VIOLATES_SHIP_CAPACITY':
+        return 'Sức chứa khai thác vượt quá giới hạn thiết kế của mô hình tàu hoặc tổng sức chứa phòng đang hoạt động.'
+      case 'CUTOVER_CONFIRMATION_REQUIRED':
+        return 'Cần xác nhận rõ phương án chuyển đổi mô hình tàu trước khi áp dụng.'
+      case 'CUTOVER_PLAN_HASH_MISMATCH':
+        return 'Phương án chuyển đổi mô hình đã thay đổi sau bước chạy thử. Vui lòng chạy thử lại để đối chiếu.'
+      case 'ALTERNATIVE_CABIN_TYPE_CAPACITY_MISMATCH':
+        return 'Hạng phòng thay thế có sức chứa không tương thích với phương án chuyển đổi.'
       // BE-H03 / BE-H04: Commercial Catalog & Supplier Content
       case 'TEAM_CODE_ALREADY_EXISTS':
         return 'Mã gói đội nhân sự này đã tồn tại. Vui lòng đổi sang mã gói đội mới.'
@@ -269,6 +320,7 @@ export function parseCleanCoreHttpError(
   let code: string | undefined
   let field: string | undefined
   let serverToday: string | undefined
+  let correlationId: string | undefined
   let issues: readonly CleanCoreStructuredIssue[] | undefined
   let blockers: readonly CleanCoreOperationalBlocker[] | undefined
   const isJson = Boolean(contentType && contentType.toLowerCase().includes('application/json'))
@@ -286,6 +338,9 @@ export function parseCleanCoreHttpError(
         if (typeof parsed.serverToday === 'string' && parsed.serverToday.trim()) {
           serverToday = parsed.serverToday.trim()
         }
+        if (typeof parsed.correlationId === 'string' && parsed.correlationId.trim()) {
+          correlationId = parsed.correlationId.trim()
+        }
         issues = extractSafeIssues(parsed.issues)
         blockers = extractSafeBlockers(parsed.blockers)
       }
@@ -301,6 +356,7 @@ export function parseCleanCoreHttpError(
     code,
     field,
     serverToday,
+    correlationId,
     issues,
     blockers,
     retryableRead: status === 503 || status >= 500,

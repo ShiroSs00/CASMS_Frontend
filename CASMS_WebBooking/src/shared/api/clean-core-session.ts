@@ -7,9 +7,21 @@
 
 let cleanCoreToken: string | null = null
 let sessionGeneration = 0
+let serverClockOffsetMs = 0
 const activeControllers = new Set<AbortController>()
 const unauthorizedListeners = new Set<() => void>()
 const cleanupHooks = new Set<() => void>()
+
+export function recordCleanCoreServerDate(dateHeader: string | null | undefined): void {
+  if (!dateHeader) return
+  const serverMs = Date.parse(dateHeader)
+  if (!Number.isFinite(serverMs)) return
+  serverClockOffsetMs = serverMs - Date.now()
+}
+
+export function getCleanCoreServerNowMs(): number {
+  return Date.now() + serverClockOffsetMs
+}
 
 export function getCleanCoreAccessToken(): string | null {
   return cleanCoreToken
@@ -65,7 +77,9 @@ export function notifyCleanCoreUnauthorized(requestGeneration: number): void {
     return
   }
   clearCleanCoreSession()
-  unauthorizedListeners.forEach(listener => listener())
+  unauthorizedListeners.forEach(listener => {
+    try { listener() } catch { /* ignore listener errors */ }
+  })
 }
 
 export function subscribeCleanCoreUnauthorized(listener: () => void): () => void {
@@ -88,7 +102,12 @@ export function decodeJwtExpMs(token: string): number | null {
   try {
     const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/')
     const padded = base64 + '='.repeat((4 - (base64.length % 4)) % 4)
-    const json = atob(padded)
+    const binary = atob(padded)
+    const bytes = new Uint8Array(binary.length)
+    for (let i = 0; i < binary.length; i += 1) {
+      bytes[i] = binary.charCodeAt(i)
+    }
+    const json = new TextDecoder().decode(bytes)
     const payload: unknown = JSON.parse(json)
     if (typeof payload === 'object' && payload !== null && 'exp' in payload) {
       const exp = (payload as { exp?: unknown }).exp
