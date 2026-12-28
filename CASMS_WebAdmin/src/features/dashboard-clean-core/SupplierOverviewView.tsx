@@ -7,7 +7,7 @@ import {
   type SupplierAnalyticsDashboard,
 } from './dashboard-api'
 import {
-  addDaysYmd,
+  reportStartYmd,
   cruiseStatusTone,
   formatCompactVnd,
   formatCruiseStatusLabel,
@@ -26,6 +26,7 @@ import {
   KpiTileStrip,
   ProgressRow,
   type KpiTileEntry,
+  DashboardFilterFields,
 } from './DashboardPrimitives'
 import { DonutChart, GroupedHorizontalBarChart } from './DashboardCharts'
 import styles from './Dashboard.module.css'
@@ -52,7 +53,7 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
   const rangeError = from && to && from > to ? 'Ngày bắt đầu không thể lớn hơn ngày kết thúc.' : null
   const reqKey = `${actorId}|${from}|${to}|${reloadTick}`
   const loading = !rangeError && snap?.reqKey !== reqKey
-  const data = snap?.data ?? null
+  const data = !rangeError && snap?.reqKey === reqKey ? snap.data : null
   const error = snap?.reqKey === reqKey ? snap.error : null
   const staleNotice = snap?.reqKey === reqKey ? snap.staleNotice : null
 
@@ -74,12 +75,7 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
         if (controller.signal.aborted || seq !== reqSeqRef.current) return
         if (err instanceof CleanCoreApiError && err.kind === 'abort') return
         const msg = err instanceof CleanCoreApiError ? err.message : 'Không thể tải dữ liệu tổng quan đối tác.'
-        setSnap(prev => ({
-          reqKey,
-          data: prev?.data ?? null,
-          error: msg,
-          staleNotice: prev?.data ? `Tải lại thất bại (${msg}). Đang hiển thị số liệu đã tải trước đó.` : null,
-        }))
+        setSnap({ reqKey, data: null, error: msg, staleNotice: null })
       })
 
     return () => controller.abort()
@@ -159,9 +155,9 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
             <span className={styles.presetLabel}>Kỳ thống kê:</span>
             {([
               { id: 'all', label: 'Toàn bộ', f: '', t: '' },
-              { id: '30d', label: '30 ngày', f: addDaysYmd(todayYmd, -30), t: todayYmd },
+              { id: '30d', label: '30 ngày', f: reportStartYmd(todayYmd, 30), t: todayYmd },
               { id: 'month', label: 'Tháng này', f: `${todayYmd.slice(0, 7)}-01`, t: todayYmd },
-              { id: '90d', label: '90 ngày', f: addDaysYmd(todayYmd, -90), t: todayYmd },
+              { id: '90d', label: '90 ngày', f: reportStartYmd(todayYmd, 90), t: todayYmd },
             ] as const).map(p => {
               const active = from === p.f && to === p.t
               return (
@@ -184,7 +180,7 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
           </span>
         </div>
 
-        <div className={styles.filterGrid2}>
+        <DashboardFilterFields label="Chọn khoảng ngày khác" grid={styles.filterGrid2}>
           <div className={styles.filterField}>
             <label htmlFor="sup-from" className={styles.filterLabel}>Từ ngày (VN)</label>
             <input id="sup-from" type="date" className={styles.filterControl} value={from} onChange={e => setFrom(e.target.value)} />
@@ -193,7 +189,7 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
             <label htmlFor="sup-to" className={styles.filterLabel}>Đến ngày (VN)</label>
             <input id="sup-to" type="date" className={styles.filterControl} value={to} onChange={e => setTo(e.target.value)} />
           </div>
-        </div>
+        </DashboardFilterFields>
 
         {(from || to) && (
           <div className={styles.filterActiveRow}>

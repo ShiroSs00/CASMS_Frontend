@@ -11,6 +11,8 @@ import { formatDateTimeIct } from '../lib/clean-core-format'
 import {
   buildPassengerEntitlementSummary,
   resolveJourneyStopPhase,
+  passengerBenefitState,
+  selectRelevantTripStop,
 } from '../lib/passenger-overview'
 import overviewStyles from '../pages/CleanCoreMyTripsOverview.module.css'
 
@@ -41,9 +43,7 @@ export function PassengerJourneyTimeline({
   if (ordered.length === 0) return null
 
   const activeStop = ordered.find(s => s.seq === selectedSeq)
-    ?? ordered.find(s => resolveJourneyStopPhase(s, nowMs) === 'ARRIVED')
-    ?? ordered.find(s => resolveJourneyStopPhase(s, nowMs) === 'UPCOMING')
-    ?? ordered[0]
+    ?? selectRelevantTripStop(detail, nowMs)?.stop
 
   return (
     <section className={overviewStyles.vizCard} aria-label="Dòng thời gian hành trình chuyến đi">
@@ -60,14 +60,14 @@ export function PassengerJourneyTimeline({
       <ol className={overviewStyles.journeyStepper}>
         {ordered.map(stop => {
           const phase = resolveJourneyStopPhase(stop, nowMs)
-          const isSelected = activeStop.seq === stop.seq
+          const isSelected = activeStop?.seq === stop.seq
           const portLabel = stop.portName ?? stop.portCode
           const phaseLabel = phase === 'DEPARTED'
             ? 'Đã rời cảng'
             : phase === 'ARRIVED'
               ? 'Đang tại cảng'
-              : 'Chặng sắp tới'
-          const arrival = stop.effectiveArrivalAt ?? stop.plannedArrivalAt
+              : phase === 'AWAITING' ? 'Chờ cập nhật từ tàu' : 'Chặng sắp tới'
+          const arrival = stop.actualArrivedAt ?? stop.effectiveArrivalAt ?? stop.plannedArrivalAt
           return (
             <li key={`${stop.seq}-${stop.portCode}`} className={overviewStyles.journeyStepItem}>
               <button
@@ -93,7 +93,7 @@ export function PassengerJourneyTimeline({
                   </span>
                   <strong className={overviewStyles.journeyStepPort}>{portLabel}</strong>
                   <span className={overviewStyles.journeyStepTime}>
-                    {arrival ? formatDateTimeIct(arrival) : 'Đang cập nhật giờ'}
+                    {arrival ? (stop.actualArrivedAt ? 'Đến lúc ' : 'Dự kiến đến ') + formatDateTimeIct(arrival) : 'Đang cập nhật giờ'}
                   </span>
                   {stop.delayMinutes !== null && stop.delayMinutes > 0 && (
                     <Badge label={`Lệch ${stop.delayMinutes} phút`} tone="warning" />
@@ -105,50 +105,56 @@ export function PassengerJourneyTimeline({
         })}
       </ol>
 
-      <div className={overviewStyles.journeyDetailBox} role="status" aria-live="polite">
-        <div className={overviewStyles.journeyDetailTop}>
-          <strong>Chặng {activeStop.seq}: {activeStop.portName ?? activeStop.portCode}</strong>
-          {activeStop.allAboardDeadlineAt && (
-            <Badge label={`Hạn lên tàu lại: ${formatDateTimeIct(activeStop.allAboardDeadlineAt)}`} tone="info" />
-          )}
-        </div>
-        <div className={overviewStyles.journeyDetailFacts}>
-          <span>
-            Đến dự kiến / hiệu lực:{' '}
-            <strong>
-              {activeStop.effectiveArrivalAt || activeStop.plannedArrivalAt
-                ? formatDateTimeIct(activeStop.effectiveArrivalAt ?? activeStop.plannedArrivalAt!)
-                : 'Chưa cập nhật'}
-            </strong>
-          </span>
-          <span>
-            Rời cảng hiệu lực:{' '}
-            <strong>
-              {activeStop.effectiveDepartureAt || activeStop.plannedDepartureAt
-                ? formatDateTimeIct(activeStop.effectiveDepartureAt ?? activeStop.plannedDepartureAt!)
-                : 'Chưa cập nhật'}
-            </strong>
-          </span>
-          {activeStop.earliestDisembarkAt && (
+      {!activeStop ? (
+        <p className={overviewStyles.vizNote}>Chưa có chặng tiếp theo. Chọn một chặng để xem chi tiết.</p>
+      ) : (
+        <div className={overviewStyles.journeyDetailBox} role="status" aria-live="polite">
+          <div className={overviewStyles.journeyDetailTop}>
+            <strong>Chặng {activeStop.seq}: {activeStop.portName ?? activeStop.portCode}</strong>
+            {activeStop.allAboardDeadlineAt && !activeStop.actualDepartedAt && Date.parse(activeStop.allAboardDeadlineAt) > nowMs && (
+              <Badge label={`Hạn lên tàu lại: ${formatDateTimeIct(activeStop.allAboardDeadlineAt)}`} tone="info" />
+            )}
+          </div>
+          <div className={overviewStyles.journeyDetailFacts}>
             <span>
-              Lên bờ sớm nhất: <strong>{formatDateTimeIct(activeStop.earliestDisembarkAt)}</strong>
+              {activeStop.actualArrivedAt ? 'Đã đến lúc' : 'Dự kiến đến lúc'}{' '}
+              <strong>
+                {activeStop.actualArrivedAt ?? activeStop.effectiveArrivalAt ?? activeStop.plannedArrivalAt
+                  ? formatDateTimeIct(activeStop.actualArrivedAt ?? activeStop.effectiveArrivalAt ?? activeStop.plannedArrivalAt!)
+                  : 'Chưa cập nhật'}
+              </strong>
             </span>
+            <span>
+              {activeStop.actualDepartedAt ? 'Đã rời cảng lúc' : 'Dự kiến rời cảng lúc'}{' '}
+              <strong>
+                {activeStop.actualDepartedAt ?? activeStop.effectiveDepartureAt ?? activeStop.plannedDepartureAt
+                  ? formatDateTimeIct(activeStop.actualDepartedAt ?? activeStop.effectiveDepartureAt ?? activeStop.plannedDepartureAt!)
+                  : 'Chưa cập nhật'}
+              </strong>
+            </span>
+            {activeStop.earliestDisembarkAt && (
+              <span>
+                Lên bờ sớm nhất: <strong>{formatDateTimeIct(activeStop.earliestDisembarkAt)}</strong>
+              </span>
+            )}
+          </div>
+          {activeStop.publicSafeMessage && (
+            <p className={overviewStyles.vizNote}>{activeStop.publicSafeMessage}</p>
           )}
         </div>
-        {activeStop.publicSafeMessage && (
-          <p className={overviewStyles.vizNote}>{activeStop.publicSafeMessage}</p>
-        )}
-      </div>
+      )}
     </section>
   )
 }
 
 export function PassengerEntitlementProgress({
   detail,
+  nowMs,
 }: {
   detail: PersonalTripDetailView
+  nowMs: number
 }) {
-  const summary = buildPassengerEntitlementSummary(detail)
+  const summary = buildPassengerEntitlementSummary(detail, nowMs)
   const [focusedKey, setFocusedKey] = useState<string | null>(null)
 
   if (summary.totalCount === 0) return null
@@ -156,24 +162,23 @@ export function PassengerEntitlementProgress({
   const segments = [
     { key: 'used', label: 'Đã sử dụng', count: summary.usedCount, color: 'var(--success, #167347)' },
     { key: 'scheduled', label: 'Đang có khung giờ', count: summary.scheduledNowCount, color: 'var(--fg-2, #0E6B7A)' },
-    { key: 'available', label: 'Sẵn sàng dùng', count: summary.availableCount, color: 'var(--fg, #0B2A4A)' },
-    { key: 'other', label: 'Khác / hết hiệu lực', count: summary.otherCount, color: 'var(--border, #718391)' },
+    { key: 'available', label: 'Còn hiệu lực', count: summary.availableCount, color: 'var(--fg, #0B2A4A)' },
+    { key: 'future', label: 'Chưa đến hạn', count: summary.futureCount, color: 'var(--ocevie-gold-text, #8A6900)' },
+    { key: 'expired', label: 'Hết hiệu lực', count: summary.expiredCount, color: 'var(--muted, #506777)' },
+    { key: 'other', label: 'Chưa xác định', count: summary.otherCount, color: 'var(--border, #718391)' },
   ].filter(s => s.count > 0)
 
   const focused = segments.find(s => s.key === focusedKey) ?? null
 
   const stateBadgeFor = (ent: PersonalTripDetailView['entitlements'][number]) => {
-    const st = (ent.entitlementState ?? ent.status ?? '').toUpperCase()
-    if (st === 'USED' || st === 'CONSUMED' || st === 'REDEEMED' || st === 'COMPLETED') {
-      return { label: 'Đã sử dụng', tone: 'success' as const }
+    switch (passengerBenefitState(ent, nowMs)) {
+      case 'used': return { label: 'Đã sử dụng', tone: 'success' as const }
+      case 'scheduled': return { label: 'Đang có khung giờ', tone: 'info' as const }
+      case 'available': return { label: 'Còn hiệu lực', tone: 'neutral' as const }
+      case 'expired': return { label: 'Hết hiệu lực', tone: 'warning' as const }
+      case 'future': return { label: 'Chưa đến hạn', tone: 'neutral' as const }
+      default: return { label: 'Chưa xác định', tone: 'warning' as const }
     }
-    if (ent.currentlyScheduled && (st === 'AVAILABLE' || st === 'ACTIVE' || !st)) {
-      return { label: 'Đang có khung giờ', tone: 'info' as const }
-    }
-    if (st === 'AVAILABLE' || st === 'ACTIVE') {
-      return { label: 'Sẵn sàng dùng', tone: 'neutral' as const }
-    }
-    return { label: 'Hết hiệu lực', tone: 'warning' as const }
   }
 
   return (

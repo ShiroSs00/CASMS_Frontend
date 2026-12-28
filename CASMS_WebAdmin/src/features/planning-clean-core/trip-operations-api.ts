@@ -70,6 +70,8 @@ export type AffectedOperationalActivityView = {
   stopId: string | null
   plannedStartsAt: string | null
   plannedEndsAt: string | null
+  status?: string | null
+  severity?: string | null
   impactReason: string
 }
 
@@ -167,6 +169,8 @@ function decodeOperationalStop(raw: unknown): OperationalStopTimelineView {
       code: 'INVALID_OPERATIONAL_STOP',
     })
   }
+  const estimate = isRecord(raw.currentEstimate) ? raw.currentEstimate : raw
+  const actual = isRecord(raw.actual) ? raw.actual : raw
   return {
     stopId: str(raw, 'stopId', str(raw, 'id')),
     seq: num(raw, 'seq'),
@@ -175,10 +179,10 @@ function decodeOperationalStop(raw: unknown): OperationalStopTimelineView {
     portName: optStr(raw, 'portName'),
     plannedArrivalAt: optStr(raw, 'plannedArrivalAt'),
     plannedDepartureAt: optStr(raw, 'plannedDepartureAt'),
-    estimatedArrivalAt: optStr(raw, 'estimatedArrivalAt'),
-    estimatedDepartureAt: optStr(raw, 'estimatedDepartureAt'),
-    actualArrivalAt: optStr(raw, 'actualArrivalAt'),
-    actualDepartureAt: optStr(raw, 'actualDepartureAt'),
+    estimatedArrivalAt: optStr(estimate, 'estimatedArrivalAt'),
+    estimatedDepartureAt: optStr(estimate, 'estimatedDepartureAt'),
+    actualArrivalAt: optStr(actual, 'actualArrivalAt'),
+    actualDepartureAt: optStr(actual, 'actualDepartureAt'),
     estimatedDelayMinutes: optNum(raw, 'estimatedDelayMinutes') ?? optNum(raw, 'delayMinutes'),
     actualDelayMinutes: optNum(raw, 'actualDelayMinutes'),
   }
@@ -190,9 +194,11 @@ function decodeAffectedActivity(raw: unknown): AffectedOperationalActivityView |
     windowId: optStr(raw, 'windowId') ?? optStr(raw, 'offeringWindowId'),
     offeringName: str(raw, 'offeringName', str(raw, 'activityName', 'Hoạt động bị ảnh hưởng')),
     stopId: optStr(raw, 'stopId') ?? optStr(raw, 'cruisePortId'),
-    plannedStartsAt: optStr(raw, 'plannedStartsAt') ?? optStr(raw, 'startsAt'),
-    plannedEndsAt: optStr(raw, 'plannedEndsAt') ?? optStr(raw, 'endsAt'),
-    impactReason: str(raw, 'impactReason', str(raw, 'reason', 'Cần quản lý hoạt động rà soát lại lịch trình.')),
+    plannedStartsAt: optStr(raw, 'fixedActivityStartsAt') ?? optStr(raw, 'plannedStartsAt') ?? optStr(raw, 'startsAt'),
+    plannedEndsAt: optStr(raw, 'fixedActivityEndsAt') ?? optStr(raw, 'plannedEndsAt') ?? optStr(raw, 'endsAt'),
+    status: optStr(raw, 'status'),
+    severity: optStr(raw, 'severity'),
+    impactReason: optStr(raw, 'summary') ?? str(raw, 'impactReason', str(raw, 'reason', 'Cần quản lý hoạt động rà soát lại lịch trình.')),
   }
 }
 
@@ -205,11 +211,19 @@ export function decodeOperationalTimeline(raw: unknown): OperationalTimelineView
       code: 'INVALID_OPERATIONAL_TIMELINE',
     })
   }
+  // An absent warning feed is not evidence that the schedule is clear.
+  const warnings = 'activityImpactWarnings' in raw ? raw.activityImpactWarnings : raw.affectedActivities
+  if (!Array.isArray(warnings) || !warnings.every(isRecord) || !Array.isArray(raw.stops)) {
+    throw new CleanCoreApiError({
+      message: 'Chưa thể đối chiếu lịch cảng và cảnh báo hoạt động.',
+      status: 502, kind: 'malformed', code: 'INVALID_OPERATIONAL_TIMELINE',
+    })
+  }
   return {
     cruiseId: str(raw, 'cruiseId'),
     cruiseStatus: str(raw, 'cruiseStatus', str(raw, 'status', 'IN_PROGRESS')),
     revision: num(raw, 'revision', 1),
-    stops: Array.isArray(raw.stops) ? raw.stops.map(decodeOperationalStop) : [],
+    stops: raw.stops.map(decodeOperationalStop),
     incidents: Array.isArray(raw.incidents)
       ? raw.incidents.filter(isRecord).map(i => ({
           id: str(i, 'id'),
@@ -239,9 +253,7 @@ export function decodeOperationalTimeline(raw: unknown): OperationalTimelineView
           recordedBy: optStr(e, 'recordedBy'),
         }))
       : [],
-    affectedActivities: Array.isArray(raw.affectedActivities)
-      ? raw.affectedActivities.map(decodeAffectedActivity).filter((x): x is AffectedOperationalActivityView => x !== null)
-      : [],
+    affectedActivities: warnings.map(decodeAffectedActivity).filter((x): x is AffectedOperationalActivityView => x !== null),
   }
 }
 

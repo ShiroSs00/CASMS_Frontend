@@ -12,7 +12,7 @@ import {
   type FinanceReconciliationsPage,
 } from './dashboard-api'
 import {
-  addDaysYmd,
+  reportStartYmd,
   cruiseStatusTone,
   formatCompactVnd,
   formatCruiseStatusLabel,
@@ -40,6 +40,7 @@ import {
   KpiTileStrip,
   PaginationControls,
   type KpiTileEntry,
+  DashboardFilterFields,
 } from './DashboardPrimitives'
 import {
   DonutChart,
@@ -74,7 +75,7 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
   const navigate = useNavigate()
   const [defaultRange] = useState(() => {
     const toDate = todayVnYmd()
-    return { from: addDaysYmd(toDate, -30), to: toDate }
+    return { from: reportStartYmd(toDate, 30), to: toDate }
   })
 
   const [from, setFrom] = useState(defaultRange.from)
@@ -147,24 +148,11 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
         if (controller.signal.aborted || seq !== dashSeqRef.current) return
         if (err instanceof CleanCoreApiError && err.kind === 'abort') return
         const msg = err instanceof CleanCoreApiError ? err.message : 'Không thể tải tổng quan tài chính lúc này.'
-        setDashSnap(prev => {
-          if (prev && prev.scopeKey === currentScopeKey && prev.data) {
-            return {
-              reqKey: currentReqKey,
-              scopeKey: currentScopeKey,
-              data: prev.data,
-              error: msg,
-              staleNotice: `Tải lại thất bại (${msg}). Đang hiển thị số liệu đã tải trước đó cùng kỳ lọc.`,
-            }
-          }
-          return {
-            reqKey: currentReqKey,
-            scopeKey: currentScopeKey,
-            data: null,
-            error: msg,
-            staleNotice: null,
-          }
-        })
+        setDashSnap({ reqKey: currentReqKey, scopeKey: currentScopeKey, data: null, error: msg, staleNotice: null })
+        setSelectedCruiseRow(null)
+        setReconMetric(null)
+        setReconSnap(null)
+        if (err instanceof CleanCoreApiError && [401, 403].includes(err.status)) setKnownCruises([])
       })
 
     return () => controller.abort()
@@ -299,10 +287,10 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
           <div className={styles.presetRow} role="group" aria-label="Chọn nhanh khoảng ngày Việt Nam">
             <span className={styles.presetLabel}>Khoảng nhanh:</span>
             {([
-              { id: '7d', label: '7 ngày', fromVal: addDaysYmd(defaultRange.to, -7), toVal: defaultRange.to },
+              { id: '7d', label: '7 ngày', fromVal: reportStartYmd(defaultRange.to, 7), toVal: defaultRange.to },
               { id: '30d', label: '30 ngày', fromVal: defaultRange.from, toVal: defaultRange.to },
               { id: 'month', label: 'Tháng này', fromVal: `${defaultRange.to.slice(0, 7)}-01`, toVal: defaultRange.to },
-              { id: '90d', label: '90 ngày', fromVal: addDaysYmd(defaultRange.to, -90), toVal: defaultRange.to },
+              { id: '90d', label: '90 ngày', fromVal: reportStartYmd(defaultRange.to, 90), toVal: defaultRange.to },
             ] as const).map(preset => {
               const isActive = from === preset.fromVal && to === preset.toVal
               return (
@@ -327,7 +315,7 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
           </span>
         </div>
 
-        <div className={styles.filterGrid5}>
+        <DashboardFilterFields label="Tùy chỉnh kỳ và lọc chuyến" grid={styles.filterGrid5}>
           <div className={styles.filterField}>
             <label htmlFor="fin-from" className={styles.filterLabel}>Từ ngày (VN)</label>
             <input
@@ -358,7 +346,7 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
             >
               <option value="PLANNED_DEPARTURE">Khởi hành dự kiến</option>
               <option value="BOOKING_CREATED">Ngày tạo đơn</option>
-              <option value="PAYMENT_RECEIVED">Ngày tiền về</option>
+              <option value="PAYMENT_RECEIVED">Ngày xác minh giao dịch</option>
               <option value="ACTUAL_COMPLETION">Cập nhật hoàn thành</option>
             </select>
           </div>
@@ -390,7 +378,7 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
               ))}
             </select>
           </div>
-        </div>
+        </DashboardFilterFields>
 
         {(statusFilter || cruiseIdFilter || dateBasis !== 'PLANNED_DEPARTURE' || from !== defaultRange.from || to !== defaultRange.to) && (
           <div className={styles.filterActiveRow}>
@@ -486,6 +474,21 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
               { id: 'PARTNERS', label: 'Đối tác & hợp đồng', count: data.commissionBySupplier.length },
             ]}
           />
+
+          {activeTab !== 'PARTNERS' && (
+            <p className={styles.cardSubtitle}>
+              {dateBasis === 'BOOKING_CREATED'
+                ? 'Doanh thu gồm toàn bộ đơn xác nhận của chuyến có đơn xác nhận được tạo trong kỳ. '
+                : dateBasis === 'PAYMENT_RECEIVED'
+                  ? 'Doanh thu tính cho toàn chuyến có giao dịch được xác minh trong kỳ. '
+                  : dateBasis === 'ACTUAL_COMPLETION'
+                    ? 'Doanh thu tính theo lần cập nhật của chuyến đã hoàn thành. '
+                    : 'Doanh thu tính theo ngày khởi hành dự kiến. '}
+              {activeTab === 'RECONCILIATION' && (
+                <>Tiền đã khớp tính theo {dateBasis === 'PAYMENT_RECEIVED' ? 'ngày xác minh giao dịch' : 'ngày khởi hành dự kiến'}, không lọc theo trạng thái chuyến.</>
+              )}
+            </p>
+          )}
 
           {activeTab === 'RECONCILIATION' && (
             <>
@@ -940,7 +943,7 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
         </Modal>
       )}
 
-      {selectedCruiseRow && (
+      {data && selectedCruiseRow && (
         <Modal
           variant="drawer"
           protectChanges={false}

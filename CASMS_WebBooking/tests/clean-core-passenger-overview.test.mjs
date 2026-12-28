@@ -5,6 +5,7 @@ import { clearCleanCoreSession, setCleanCoreAccessToken } from '../src/shared/ap
 import { getPassengerHome } from '../src/features/booking/api/clean-core-passenger-api.ts'
 import {
   buildPassengerEntitlementSummary,
+  passengerBenefitState,
   extractScheduledEntitlementHighlights,
   formatPassengerCount,
   resolveJourneyStopPhase,
@@ -231,4 +232,34 @@ test('PAX-OV-04: resolveJourneyStopPhase and buildPassengerEntitlementSummary re
   assert.equal(summary.availableCount, 1)
   assert.equal(summary.otherCount, 0)
   assert.equal(summary.byCategory.length, 3)
+})
+
+test('PAX-R1: a schedule is not proof of arrival or departure', () => {
+  const now = Date.parse('2026-12-28T03:00:00Z')
+  const stop = { seq: 1, actualStatus: 'NOT_RECORDED', plannedArrivalAt: '2026-12-28T01:00:00Z',
+    allAboardDeadlineAt: '2026-12-28T01:45:00Z', plannedDepartureAt: '2026-12-28T02:00:00Z' }
+  assert.equal(resolveJourneyStopPhase(stop, now), 'AWAITING')
+  assert.equal(selectRelevantTripStop({ itinerary: [stop, { ...stop, seq: 2 }] }, now), null)
+  const arrived = { ...stop, actualStatus: 'RECORDED', actualArrivedAt: stop.plannedArrivalAt }
+  assert.equal(resolveJourneyStopPhase(arrived, now), 'ARRIVED')
+  assert.equal(selectRelevantTripStop({ itinerary: [arrived] }, now)?.allAboardDeadlineAt, null)
+  const departed = { ...arrived, plannedDepartureAt: '2026-12-28T05:00:00Z', actualDepartedAt: stop.plannedDepartureAt }
+  assert.equal(selectRelevantTripStop({ itinerary: [departed] }, now), null)
+})
+
+test('PAX-R1: HAS_ENTITLEMENT preserves status and separates service window from right validity', () => {
+  const now = Date.parse('2026-12-28T03:00:00Z')
+  const win = { startsAt: '2026-12-28T02:30:00Z', endsAt: '2026-12-28T03:30:00Z' }
+  const item = { entitlementState: 'HAS_ENTITLEMENT', status: 'ACTIVE', currentlyScheduled: true,
+    validFrom: '2026-12-27T00:00:00Z', validTo: '2026-12-29T00:00:00Z', scheduledWindows: [win] }
+  const detail = { entitlements: [item] }
+  assert.equal(buildPassengerEntitlementSummary(detail, now).scheduledNowCount, 1)
+  assert.equal(passengerBenefitState(item, Date.parse(win.startsAt)), 'scheduled')
+  assert.equal(passengerBenefitState(item, Date.parse(win.endsAt)), 'available')
+  assert.equal(extractScheduledEntitlementHighlights(detail, Date.parse(win.endsAt)).length, 0)
+  assert.equal(passengerBenefitState(item, Date.parse(item.validTo)), 'expired')
+  assert.equal(buildPassengerEntitlementSummary(detail, Date.parse(item.validTo)).expiredCount, 1)
+  assert.equal(buildPassengerEntitlementSummary(detail, Date.parse(item.validFrom) - 1).futureCount, 1)
+  assert.equal(passengerBenefitState({ ...item, status: 'REVOKED' }, now), 'expired')
+  assert.equal(passengerBenefitState({ ...item, status: 'UNKNOWN' }, now), 'unknown')
 })

@@ -70,12 +70,8 @@ export function AdminOverviewView({ actorId, ports }: { actorId: string; ports: 
         if (controller.signal.aborted || seq !== dashSeqRef.current) return
         if (err instanceof CleanCoreApiError && err.kind === 'abort') return
         const msg = err instanceof CleanCoreApiError ? err.message : 'Không thể tải tổng quan tài khoản hệ thống.'
-        setDashSnap(prev => ({
-          reqKey,
-          data: prev?.data ?? null,
-          error: msg,
-          staleNotice: prev?.data ? `Tải lại thất bại (${msg}). Đang hiển thị số liệu đã tải trước đó.` : null,
-        }))
+        setDashSnap({ reqKey, data: null, error: msg, staleNotice: null })
+        setUsersSnap(null)
       })
 
     return () => controller.abort()
@@ -83,7 +79,7 @@ export function AdminOverviewView({ actorId, ports }: { actorId: string; ports: 
 
   const usersReqKey = `${actorId}|${statusTab}|${roleFilter}|${usersReloadTick}`
   const usersLoading = usersSnap?.reqKey !== usersReqKey
-  const usersPage = usersSnap?.reqKey === usersReqKey ? usersSnap.data : null
+  const usersPage = data && usersSnap?.reqKey === usersReqKey ? usersSnap.data : null
   const usersError = usersSnap?.reqKey === usersReqKey ? usersSnap.error : null
 
   useEffect(() => {
@@ -196,7 +192,16 @@ export function AdminOverviewView({ actorId, ports }: { actorId: string; ports: 
       {error && !data && (
         <Notice tone="error" title="Chưa thể tải tổng quan quản trị">
           <p style={{ margin: '0 0 10px' }}>{error}</p>
-          <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setReloadTick(t => t + 1)}>
+          <Button
+            type="button"
+            tone="secondary"
+            size="compact"
+            autoWidth
+            onClick={() => {
+              setReloadTick(t => t + 1)
+              setUsersReloadTick(t => t + 1)
+            }}
+          >
             Thử lại
           </Button>
         </Notice>

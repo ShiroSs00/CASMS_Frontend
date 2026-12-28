@@ -46,6 +46,8 @@ export type DashboardAffectedActivityPort = {
   stopId: string | null
   plannedStartsAt: string | null
   plannedEndsAt: string | null
+  status?: string | null
+  severity?: string | null
   impactReason: string
 }
 

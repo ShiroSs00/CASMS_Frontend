@@ -63,12 +63,8 @@ export function CruiseManagerOverviewView({ actorId }: { actorId: string }) {
         if (controller.signal.aborted || seq !== reqSeqRef.current) return
         if (err instanceof CleanCoreApiError && err.kind === 'abort') return
         const msg = err instanceof CleanCoreApiError ? err.message : 'Không thể tải tổng quan kế hoạch chuyến.'
-        setSnap(prev => ({
-          reqKey,
-          data: prev?.data ?? null,
-          error: msg,
-          staleNotice: prev?.data ? `Tải lại thất bại (${msg}). Đang hiển thị số liệu đã tải trước đó.` : null,
-        }))
+        setSnap({ reqKey, data: null, error: msg, staleNotice: null })
+        setSelectedCruise(null)
       })
 
     return () => controller.abort()
@@ -249,7 +245,7 @@ export function CruiseManagerOverviewView({ actorId }: { actorId: string }) {
                           : m.confirmedPassengers > 0
                             ? 'teal'
                             : 'muted',
-                        detail: `${formatCruiseStatusLabel(m.status)} · còn trống ${Math.max(0, m.maxPassengers - m.confirmedPassengers)} chỗ`,
+                        detail: `${formatCruiseStatusLabel(m.status)} · đã xác nhận ${m.confirmedPassengers}/${m.maxPassengers} khách`,
                       }))}
                       onSelectItem={item => {
                         const found = cruises.find(c => c.cruiseId === item.id)

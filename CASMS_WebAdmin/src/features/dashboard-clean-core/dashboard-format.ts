@@ -399,7 +399,7 @@ export function formatFinanceDateBasisLabel(basis: string): string {
     case 'BOOKING_CREATED':
       return 'Theo ngày tạo đơn đặt chỗ'
     case 'PAYMENT_RECEIVED':
-      return 'Theo ngày xác nhận tiền về'
+      return 'Theo ngày xác minh giao dịch'
     case 'RECONCILIATION_CREATED_AT':
       return 'Theo ngày tạo hồ sơ đối soát'
     default:
@@ -518,4 +518,9 @@ export function formatSettlementStatusLabel(status: string | null | undefined): 
     default:
       return 'Trạng thái khác'
   }
+}
+
+/** Calendar reports include both from and to in Vietnam time. */
+export function reportStartYmd(to: string, days: 7 | 30 | 90): string {
+  return addDaysYmd(to, 1 - days)
 }

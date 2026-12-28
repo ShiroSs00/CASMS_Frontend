@@ -48,9 +48,12 @@ import {
   prioritizeCruiseManagerItems,
   prioritizeShipManagerShips,
   selectDefaultStaffCruise,
+  isActiveActivityImpactWarning,
+  partitionAsmCruises,
   windowCoversNext24Hours,
 } from '../src/features/dashboard-clean-core/dashboard-logic.ts'
-import { formatAsOfLabel, formatVnd } from '../src/features/dashboard-clean-core/dashboard-format.ts'
+import { decodeOperationalTimeline } from '../src/features/planning-clean-core/trip-operations-api.ts'
+import { formatAsOfLabel, formatFinanceDateBasisLabel, formatVnd, reportStartYmd } from '../src/features/dashboard-clean-core/dashboard-format.ts'
 
 const CID_1 = '11111111-1111-4111-8111-111111111111'
 const CID_2 = '22222222-2222-4222-8222-222222222222'
@@ -731,4 +734,68 @@ test('DASH-06: Data visualization builders compute accurate status stacks, occup
   assert.equal(fullWf.eligible, true)
   assert.equal(fullWf.steps[0].endVnd, 148_000_000)
   assert.equal(fullWf.steps[fullWf.steps.length - 1].endVnd, 56_000_000)
+})
+
+test('DASH-R1: operational layers, impact warnings and missing feed', () => {
+  const planned = '2026-12-28T02:00:00Z'
+  const estimate = '2026-12-28T02:05:00Z'
+  const actual = '2026-12-28T02:10:00Z'
+  const raw = {
+    stops: [{ stopId: 's', seq: 1, portCode: 'CB', plannedArrivalAt: planned,
+      currentEstimate: { estimatedArrivalAt: estimate }, actual: { actualArrivalAt: actual } }],
+    activityImpactWarnings: [{ cruisePortId: 's', offeringWindowId: 'w', offeringName: 'Kayak',
+      fixedActivityStartsAt: planned, fixedActivityEndsAt: actual, summary: 'Trễ', status: 'ACTIVE', severity: 'WARNING' }],
+  }
+  const t = decodeOperationalTimeline(raw)
+  assert.deepEqual([t.stops[0].plannedArrivalAt, t.stops[0].estimatedArrivalAt, t.stops[0].actualArrivalAt], [planned, estimate, actual])
+  assert.deepEqual(t.affectedActivities, [{ stopId: 's', windowId: 'w', offeringName: 'Kayak',
+    plannedStartsAt: planned, plannedEndsAt: actual, impactReason: 'Trễ', status: 'ACTIVE', severity: 'WARNING' }])
+  assert.throws(() => decodeOperationalTimeline({ stops: [] }), CleanCoreApiError)
+  assert.throws(() => decodeOperationalTimeline({ stops: [], activityImpactWarnings: [null] }), CleanCoreApiError)
+  assert.equal(decodeOperationalTimeline({ stops: [], activityImpactWarnings: [] }).affectedActivities.length, 0)
+  assert.equal(decodeOperationalTimeline({ stops: [{ actualArrivalAt: actual }], affectedActivities: [] }).stops[0].actualArrivalAt, actual)
+})
+
+test('DASH-R2: only active sales interrupt approval work', () => {
+  const cruise = { cruiseId: 'x', status: 'APPROVED', saleControl: 'OPEN', transactionReady: false,
+    code: 'X', shipName: 'Tàu A', departureAt: '2026-12-29T01:00:00Z', inspectionStatus: 'READY' }
+  for (const saleState of ['CLOSED', 'NOT_YET_OPEN', 'OPEN']) {
+    const work = classifyOperationsWorkItems([{ ...cruise, saleState },
+      { ...cruise, cruiseId: 'y', code: 'Y', status: 'PENDING_APPROVAL', saleControl: 'NOT_OPEN' }], Date.parse('2026-12-28T03:00:00Z'))
+    assert.equal(work.leadItem.kind, saleState === 'OPEN' ? 'OPEN_SALE_NOT_READY' : 'APPROVAL_QUEUE')
+  }
+})
+
+test('DASH-R2: inclusive Vietnam reporting range and mismatched profit', () => {
+  for (const end of ['2026-12-28', '2027-01-02', '2028-03-01']) {
+    for (const n of [7, 30, 90]) assert.equal(1 + (Date.parse(end) - Date.parse(reportStartYmd(end, n))) / 86400000, n)
+  }
+  const valid = { revenueByCruise: [{}], incompleteCruiseCount: 0, completeCruiseCount: 1,
+    roomRevenueVnd: 90, companyCommissionVnd: 10, companyRevenueVnd: 100,
+    verifiedManagementCostVnd: 10, verifiedOperatingCostVnd: 15, realizedProfitVnd: 75 }
+  assert.equal(buildFinanceWaterfallSteps(valid).eligible, true)
+  assert.equal(buildFinanceWaterfallSteps({ ...valid, companyRevenueVnd: 105 }).eligible, false)
+  assert.equal(buildFinanceWaterfallSteps({ ...valid, realizedProfitVnd: 70 }).eligible, false)
+})
+
+test('DASH-R2: preserve both completed service cruises in order', () => {
+  const items = ['one', 'two'].map(id => ({ id, status: 'COMPLETED' }))
+  const groups = partitionAsmCruises(items)
+  assert.deepEqual(groups.finished, items)
+  assert.equal(groups.operating.length + groups.preparing.length, 0)
+})
+
+test('DASH-R4-AUDIT: filter CLEARED/RESOLVED activity impact warnings & keep PAYMENT_RECEIVED label aligned', () => {
+  const timeline = decodeOperationalTimeline({
+    stops: [],
+    activityImpactWarnings: [
+      { cruisePortId: 's1', offeringWindowId: 'w1', offeringName: 'Kayak', summary: 'Đang trễ', status: 'ACTIVE', severity: 'WARNING' },
+      { cruisePortId: 's1', offeringWindowId: 'w2', offeringName: 'Buffet', summary: 'Đã hết lệch', status: 'CLEARED', severity: 'WARNING' },
+      { cruisePortId: 's1', offeringWindowId: 'w3', offeringName: 'Spa', summary: 'Đã xử lý', status: 'RESOLVED', severity: 'INFO' },
+      { cruisePortId: 's1', offeringWindowId: 'w4', offeringName: 'Legacy', summary: 'Không có status' },
+    ],
+  })
+  const active = timeline.affectedActivities.filter(isActiveActivityImpactWarning)
+  assert.deepEqual(active.map(w => w.offeringName), ['Kayak', 'Legacy'])
+  assert.equal(formatFinanceDateBasisLabel('PAYMENT_RECEIVED'), 'Theo ngày xác minh giao dịch')
 })

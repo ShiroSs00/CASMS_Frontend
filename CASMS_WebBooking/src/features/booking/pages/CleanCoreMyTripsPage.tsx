@@ -77,7 +77,22 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
   const homeSeqRef = useRef(0)
   const listSeqRef = useRef(0)
   const detailSeqRef = useRef(0)
-  const [mountNowMs] = useState(() => Date.now())
+  const [nowMs, setNowMs] = useState(() => Date.now())
+  useEffect(() => {
+    const update = () => setNowMs(Date.now())
+    const resume = () => {
+      if (document.visibilityState === 'visible') {
+        update()
+        setDetailReloadTick(t => t + 1)
+      }
+    }
+    const timer = window.setInterval(update, 15_000)
+    document.addEventListener('visibilitychange', resume)
+    return () => {
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', resume)
+    }
+  }, [])
 
   useEffect(() => {
     document.title = 'Chuyến đi của tôi — OceVie'
@@ -204,10 +219,10 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
   }, [debouncedQ, phase, requestKey])
 
   const focus = useMemo(() => (home ? resolvePassengerOverviewFocus(home) : null), [home])
-  const relevantStop = useMemo(() => (currentDetail ? selectRelevantTripStop(currentDetail) : null), [currentDetail])
+  const relevantStop = useMemo(() => (currentDetail ? selectRelevantTripStop(currentDetail, nowMs) : null), [currentDetail, nowMs])
   const scheduledBenefits = useMemo(
-    () => (currentDetail ? extractScheduledEntitlementHighlights(currentDetail) : []),
-    [currentDetail],
+    () => (currentDetail ? extractScheduledEntitlementHighlights(currentDetail, nowMs) : []),
+    [currentDetail, nowMs],
   )
   const conflictingActiveTrips = useMemo(
     () => trips.filter(t => t.cruiseStatus === 'IN_PROGRESS'),
@@ -384,7 +399,7 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
                       </div>
                       {relevantStop.departureAt && (
                         <p className={overviewStyles.boardingSub}>
-                          Giờ rời cảng hiệu lực: {formatDateTimeIct(relevantStop.departureAt)}
+                          Dự kiến rời cảng: {formatDateTimeIct(relevantStop.departureAt)}
                         </p>
                       )}
                     </>
@@ -468,7 +483,7 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
                         </dd>
                       </div>
                       <div className={overviewStyles.factRow}>
-                        <dt className={overviewStyles.factTerm}>Quyền lợi đang hiệu lực</dt>
+                        <dt className={overviewStyles.factTerm}>Quyền lợi đã cấp</dt>
                         <dd className={overviewStyles.factValue}>
                           {formatPassengerCount(home.currentTrip.activeEntitlementCount, 'mục')}
                         </dd>
@@ -507,8 +522,8 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
 
           {focus === 'CURRENT' && home.currentTrip?.isParticipant && currentDetail && !currentDetailLoading && (
             <div className={overviewStyles.vizGrid}>
-              <PassengerJourneyTimeline detail={currentDetail} nowMs={mountNowMs} />
-              <PassengerEntitlementProgress detail={currentDetail} />
+              <PassengerJourneyTimeline detail={currentDetail} nowMs={nowMs} />
+              <PassengerEntitlementProgress detail={currentDetail} nowMs={nowMs} />
             </div>
           )}
 
@@ -559,7 +574,7 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
                   )}
                   {home.nearestUpcomingTrip.isParticipant && (
                     <div className={overviewStyles.factRow}>
-                      <dt className={overviewStyles.factTerm}>Quyền lợi hiệu lực</dt>
+                      <dt className={overviewStyles.factTerm}>Quyền lợi đã cấp</dt>
                       <dd className={overviewStyles.factValue}>
                         {formatPassengerCount(home.nearestUpcomingTrip.activeEntitlementCount, 'mục')}
                       </dd>
@@ -642,7 +657,7 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
               <strong className={overviewStyles.statValue}>{formatPassengerCount(home.completedTripCount, 'chuyến')}</strong>
             </div>
             <div className={overviewStyles.statBox}>
-              <span className={overviewStyles.statLabel}>Quyền lợi hiệu lực</span>
+              <span className={overviewStyles.statLabel}>Quyền lợi đã cấp</span>
               <strong className={overviewStyles.statValue}>{formatPassengerCount(home.totalActiveEntitlementCount, 'mục')}</strong>
             </div>
             <div className={overviewStyles.statBox}>
