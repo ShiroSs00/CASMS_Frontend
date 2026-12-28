@@ -200,6 +200,10 @@ export function mapCleanCoreHttpMessage(
         return 'Khu vực trên tàu không khớp phiên bản mô hình hiện hành của tàu. Vui lòng tải lại danh sách khu vực.'
       case 'SHORE_PORT_DESTINATION_MISMATCH':
         return 'Điểm đến trên bờ không thuộc cảng của điểm dừng đã chọn.'
+      case 'PORT_SCOPE_MISMATCH':
+        return 'Không thể đổi phạm vi quốc gia khi hải trình vẫn còn cảng dừng không thuộc quốc gia mới. Vui lòng cập nhật lại các điểm dừng trước.'
+      case 'SALE_CLOSE_AFTER_DEPARTURE':
+        return 'Thời điểm đóng bán không thể sau thời điểm khởi hành của chuyến.'
       case 'OFFERING_UPDATE_WINDOW_CONFLICT':
         return 'Không thể cập nhật dịch vụ vì xung đột với các khung phục vụ hiện có của chuyến.'
       case 'HISTORICAL_CABIN_IMMUTABLE':

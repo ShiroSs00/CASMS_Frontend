@@ -17,6 +17,7 @@ import {
   CabinPriceBatchError,
   COST_GROUP_LABELS,
   COST_TYPE_LABELS,
+  COST_VERIFICATION_STATUS_LABELS,
   createCruiseCost,
   createCruisePackage,
   deleteCruiseCabinPrice,
@@ -936,6 +937,15 @@ export function StudioCommercialTab({
           >
             {costs.map(c => {
               const isManual = c.derivedSource === 'MANUAL'
+              const isLockedByFinance = c.verificationStatus === 'SUBMITTED' || c.verificationStatus === 'VERIFIED'
+              const verTone =
+                c.verificationStatus === 'VERIFIED'
+                  ? 'success'
+                  : c.verificationStatus === 'SUBMITTED'
+                    ? 'info'
+                    : c.verificationStatus === 'RETURNED'
+                      ? 'warning'
+                      : 'neutral'
               return (
                 <tr key={c.id}>
                   <td className={styles.nowrap}>{COST_GROUP_LABELS[c.costGroup]}</td>
@@ -945,9 +955,16 @@ export function StudioCommercialTab({
                     <Badge label={isManual ? 'Nhập thủ công' : 'Tự động từ kế hoạch'} tone={isManual ? 'neutral' : 'success'} />
                   </td>
                   <td className={styles.numericCell}><strong>{formatVndAmount(c.estimatedVnd)}</strong></td>
-                  <td className={styles.numericCell}>{c.actualVnd !== null ? formatVndAmount(c.actualVnd) : 'Chưa quyết toán'}</td>
+                  <td className={styles.numericCell}>
+                    <div>{c.actualVnd !== null ? formatVndAmount(c.actualVnd) : 'Chưa quyết toán'}</div>
+                    {c.verificationStatus && (c.actualVnd !== null || c.verificationStatus !== 'UNVERIFIED') && (
+                      <div style={{ marginTop: 4 }}>
+                        <Badge label={COST_VERIFICATION_STATUS_LABELS[c.verificationStatus]} tone={verTone} />
+                      </div>
+                    )}
+                  </td>
                   <td>
-                    {canEditPricingAndCosts && isManual && (
+                    {canEditPricingAndCosts && isManual && !isLockedByFinance && (
                       <div className={styles.actionRow}>
                         <Button
                           type="button"

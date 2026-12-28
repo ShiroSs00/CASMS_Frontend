@@ -32,6 +32,7 @@ import {
   TIMING_INCIDENT_CATEGORY_LABELS,
   type ActualStopEventType,
   type ActualStopEventView,
+  type OperationalEstimatePayloadInput,
   type OperationalEstimatePreviewResponse,
   type OperationalTimelineView,
   type TimingIncidentCategory,
@@ -88,7 +89,19 @@ export function PortOperationsWorkspacePage({
   const [estReason, setEstReason] = useState('')
   const [estInternalNote, setEstInternalNote] = useState('')
   const [estPublicNotice, setEstPublicNotice] = useState('')
-  const [estPreview, setEstPreview] = useState<OperationalEstimatePreviewResponse | null>(null)
+  const [previewResult, setEstPreview] = useState<{
+    value: OperationalEstimatePreviewResponse
+    input: OperationalEstimatePayloadInput
+    timeline: OperationalTimelineView
+    key: string
+  } | null>(null)
+  const previewSeq = useRef(0)
+  function invalidateEstimate() {
+    previewSeq.current += 1
+    estimateAttemptRef.current.reset()
+    setEstPreview(null)
+    setModalError(null)
+  }
   const estimateAttemptRef = useRef(createIdempotencyAttempt())
 
   // Actual stop event / correction form
@@ -156,7 +169,7 @@ export function PortOperationsWorkspacePage({
 
   const selectedCruise = cruises.find(c => c.id === selectedCruiseId) ?? null
   const cruiseStatus = timeline?.cruiseStatus ?? selectedCruise?.status ?? ''
-  const canWrite = actorRole === 'STAFF_MANAGER' && cruiseStatus === 'IN_PROGRESS' && Boolean(timeline)
+  const canWrite = actorRole === 'STAFF_MANAGER' && cruiseStatus === 'IN_PROGRESS' && !loadingTimeline && timeline?.cruiseId === selectedCruiseId
 
   async function handleSubmitIncident(e: FormEvent) {
     e.preventDefault()
@@ -217,34 +230,36 @@ export function PortOperationsWorkspacePage({
     }
   }
 
-  function resolveStopBaseRevision(stopId: string): number {
-    const matched = timeline?.stops.find(s => s.stopId === stopId)
-    return matched ? matched.estimateRevision : 0
-  }
+  const targetStop = timeline?.stops.find(stop => stop.stopId === estStopId)
+  const previewMatches = previewResult && previewResult.timeline === timeline
+    && previewResult.key === timelineKey && previewResult.input.stopId === estStopId
+    && previewResult.input.baseRevision === targetStop?.estimateRevision
+  const estPreview = previewMatches ? previewResult.value : null
 
   async function handlePreviewEstimate(e: FormEvent) {
     e.preventDefault()
-    if (busy || !timeline || !canWrite) return
+    if (busy || !timeline || !canWrite || targetStop?.estimateRevision == null) return
+    const seq = ++previewSeq.current
     setBusy(true)
     setModalError(null)
+    setEstPreview(null)
     try {
-      const preview = await previewOperationalEstimate({
-        cruiseId: timeline.cruiseId,
-        input: {
-          baseRevision: resolveStopBaseRevision(estStopId),
-          stopId: estStopId,
-          mode: estMode,
-          delayDeltaMinutes: estMode === 'DELTA' ? Number(estDeltaMin) : undefined,
-          estimatedArrivalAt: estMode === 'ABSOLUTE' ? toIctOffsetTimestamp(estArrLocal) : undefined,
-          estimatedDepartureAt: estMode === 'ABSOLUTE' ? toIctOffsetTimestamp(estDepLocal) : undefined,
-          reason: estReason || null,
-          internalNote: estInternalNote || null,
-          publicNotice: estPublicNotice || null,
-        },
-      })
-      setEstPreview(preview)
+      const input: OperationalEstimatePayloadInput = {
+        baseRevision: targetStop.estimateRevision,
+        stopId: estStopId,
+        mode: estMode,
+        delayDeltaMinutes: estMode === 'DELTA' ? Number(estDeltaMin) : undefined,
+        estimatedArrivalAt: estMode === 'ABSOLUTE' ? toIctOffsetTimestamp(estArrLocal) : undefined,
+        estimatedDepartureAt: estMode === 'ABSOLUTE' ? toIctOffsetTimestamp(estDepLocal) : undefined,
+        reason: estReason || null,
+        internalNote: estInternalNote || null,
+        publicNotice: estPublicNotice || null,
+      }
+      const value = await previewOperationalEstimate({ cruiseId: timeline.cruiseId, input })
+      if (seq === previewSeq.current) setEstPreview({ value, input, timeline, key: timelineKey })
     } catch (err) {
-      setEstPreview(null)
+      if (seq !== previewSeq.current) return
+      if (err instanceof CleanCoreApiError && err.status === 409) setReloadTick(t => t + 1)
       setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể xem trước tác động cập nhật dự kiến.')
     } finally {
       setBusy(false)
@@ -252,18 +267,8 @@ export function PortOperationsWorkspacePage({
   }
 
   async function handleCommitEstimate() {
-    if (busy || !timeline || !estPreview || !estPreview.feasible || !canWrite) return
-    const payloadInput = {
-      baseRevision: resolveStopBaseRevision(estStopId),
-      stopId: estStopId,
-      mode: estMode,
-      delayDeltaMinutes: estMode === 'DELTA' ? Number(estDeltaMin) : undefined,
-      estimatedArrivalAt: estMode === 'ABSOLUTE' ? toIctOffsetTimestamp(estArrLocal) : undefined,
-      estimatedDepartureAt: estMode === 'ABSOLUTE' ? toIctOffsetTimestamp(estDepLocal) : undefined,
-      reason: estReason || null,
-      internalNote: estInternalNote || null,
-      publicNotice: estPublicNotice || null,
-    }
+    if (busy || !timeline || !previewResult || estPreview?.feasible !== true || !canWrite) return
+    const payloadInput = previewResult.input
     const fingerprint = JSON.stringify({ cruiseId: timeline.cruiseId, ...payloadInput })
     setBusy(true)
     setModalError(null)
@@ -280,9 +285,9 @@ export function PortOperationsWorkspacePage({
       setFeedback('Đã cập nhật mốc dự kiến vận hành. Kế hoạch gốc và giờ hoạt động không bị tự động thay đổi.')
       setReloadTick(t => t + 1)
     } catch (err) {
-      estimateAttemptRef.current.reset()
+      setEstPreview(null)
       if (err instanceof CleanCoreApiError && err.status === 409) {
-        setEstPreview(null)
+        estimateAttemptRef.current.reset()
         setModalError('Phiên bản dòng thời gian đã thay đổi. Vui lòng tải lại và xem trước lại trước khi lưu.')
         setReloadTick(t => t + 1)
       } else {
@@ -312,6 +317,7 @@ export function PortOperationsWorkspacePage({
       occurredAt: occurredIso,
       supersedesEventId: actSupersedesEvent?.id ?? null,
       correctionReason: actCorrectionReason.trim(),
+      operationalNote: actInternalNote.trim() || actPublicNotice.trim() || null,
     })
     setBusy(true)
     setModalError(null)
@@ -339,7 +345,13 @@ export function PortOperationsWorkspacePage({
       setReloadTick(t => t + 1)
     } catch (err) {
       actualAttemptRef.current.reset()
-      setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể ghi nhận sự kiện thực tế.')
+      setModalError(
+        err instanceof CleanCoreApiError && err.status === 422
+          ? 'Mốc thời gian thực tế không hợp lệ theo trình tự chuyến (rời cảng trước ≤ đến cảng ≤ xuống bờ < trở lại tàu ≤ rời cảng ≤ đến cảng sau).'
+          : err instanceof CleanCoreApiError
+            ? err.message
+            : 'Không thể ghi nhận sự kiện thực tế.',
+      )
     } finally {
       setBusy(false)
     }
@@ -678,8 +690,8 @@ export function PortOperationsWorkspacePage({
           footer={
             <div className={styles.modalFooter}>
               <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={busy} onClick={() => setModal(null)}>Hủy</Button>
-              <Button type="submit" form="cc-estimate-form" tone="secondary" autoWidth busy={busy}>Xem trước tác động</Button>
-              <Button type="button" tone="primary" autoWidth busy={busy} disabled={!estPreview || !estPreview.feasible} onClick={() => void handleCommitEstimate()}>
+              <Button type="submit" form="cc-estimate-form" disabled={!canWrite || targetStop?.estimateRevision == null} tone="secondary" autoWidth busy={busy}>Xem trước tác động</Button>
+              <Button type="button" tone="primary" autoWidth busy={busy} disabled={!canWrite || estPreview?.feasible !== true} onClick={() => void handleCommitEstimate()}>
                 Lưu mốc dự kiến
               </Button>
             </div>
@@ -687,40 +699,45 @@ export function PortOperationsWorkspacePage({
         >
           <form id="cc-estimate-form" className={styles.formStack} onSubmit={handlePreviewEstimate} noValidate>
             {modalError && <Notice tone="error" title="Không thể cập nhật dự kiến">{modalError}</Notice>}
+            {targetStop?.estimateRevision == null && !loadingTimeline && (
+              <Notice tone="warning" title="Chưa xác định được phiên bản giờ dự kiến">
+                <Button type="button" tone="secondary" autoWidth onClick={() => setReloadTick(t => t + 1)}>Tải lại lịch cảng</Button>
+              </Notice>
+            )}
             <Field htmlFor="est-stop" label="Điểm dừng *">
-              <select id="est-stop" value={estStopId} onChange={e => { estimateAttemptRef.current.reset(); setEstPreview(null); setEstStopId(e.target.value) }}>
+              <select id="est-stop" value={estStopId} onChange={e => { invalidateEstimate(); setEstStopId(e.target.value) }}>
                 {timeline.stops.map(s => <option key={s.stopId} value={s.stopId}>#{s.seq} {s.portName ?? s.portCode}</option>)}
               </select>
             </Field>
             <Field htmlFor="est-mode" label="Phương thức cập nhật *">
-              <select id="est-mode" value={estMode} onChange={e => { estimateAttemptRef.current.reset(); setEstPreview(null); setEstMode(e.target.value as 'DELTA' | 'ABSOLUTE') }}>
+              <select id="est-mode" value={estMode} onChange={e => { invalidateEstimate(); setEstMode(e.target.value as 'DELTA' | 'ABSOLUTE') }}>
                 <option value="DELTA">Dời theo số phút thay đổi (VD: +30 phút)</option>
                 <option value="ABSOLUTE">Nhập mốc giờ dự kiến tuyệt đối</option>
               </select>
             </Field>
             {estMode === 'DELTA' ? (
               <Field htmlFor="est-delta" label="Số phút thay đổi (khác 0) *">
-                <input id="est-delta" type="number" step={1} placeholder="VD: 30" value={estDeltaMin} onChange={e => { estimateAttemptRef.current.reset(); setEstPreview(null); setEstDeltaMin(e.target.value) }} />
+                <input id="est-delta" type="number" step={1} placeholder="VD: 30" value={estDeltaMin} onChange={e => { invalidateEstimate(); setEstDeltaMin(e.target.value) }} />
               </Field>
             ) : (
               <div className={styles.formGrid}>
                 <Field htmlFor="est-arr" label="Giờ đến dự kiến mới">
-                  <input id="est-arr" type="datetime-local" value={estArrLocal} onChange={e => { estimateAttemptRef.current.reset(); setEstPreview(null); setEstArrLocal(e.target.value) }} />
+                  <input id="est-arr" type="datetime-local" value={estArrLocal} onChange={e => { invalidateEstimate(); setEstArrLocal(e.target.value) }} />
                 </Field>
                 <Field htmlFor="est-dep" label="Giờ rời dự kiến mới">
-                  <input id="est-dep" type="datetime-local" value={estDepLocal} onChange={e => { estimateAttemptRef.current.reset(); setEstPreview(null); setEstDepLocal(e.target.value) }} />
+                  <input id="est-dep" type="datetime-local" value={estDepLocal} onChange={e => { invalidateEstimate(); setEstDepLocal(e.target.value) }} />
                 </Field>
               </div>
             )}
             <Field htmlFor="est-reason" label="Lý do cập nhật">
-              <input id="est-reason" type="text" value={estReason} onChange={e => { estimateAttemptRef.current.reset(); setEstPreview(null); setEstReason(e.target.value) }} />
+              <input id="est-reason" type="text" value={estReason} onChange={e => { invalidateEstimate(); setEstReason(e.target.value) }} />
             </Field>
             <div className={styles.formGrid}>
               <Field htmlFor="est-internal" label="Ghi chú nội bộ">
-                <input id="est-internal" type="text" value={estInternalNote} onChange={e => { estimateAttemptRef.current.reset(); setEstPreview(null); setEstInternalNote(e.target.value) }} />
+                <input id="est-internal" type="text" value={estInternalNote} onChange={e => { invalidateEstimate(); setEstInternalNote(e.target.value) }} />
               </Field>
               <Field htmlFor="est-public" label="Thông báo công khai (tùy chọn)">
-                <input id="est-public" type="text" value={estPublicNotice} onChange={e => { estimateAttemptRef.current.reset(); setEstPreview(null); setEstPublicNotice(e.target.value) }} />
+                <input id="est-public" type="text" value={estPublicNotice} onChange={e => { invalidateEstimate(); setEstPublicNotice(e.target.value) }} />
               </Field>
             </div>
             {estPreview && (

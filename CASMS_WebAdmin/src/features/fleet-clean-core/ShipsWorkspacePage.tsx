@@ -20,6 +20,7 @@ import {
   type ReferencePickerOption,
 } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
+import { getCleanCoreServerNowMs } from '@/shared/api/clean-core-session'
 import { DateTime24Field } from '@/shared/components/DateTime24Field'
 import { SHIP_TIME_ZONE, wallTimeToInstant } from '@/shared/lib/journey-time'
 import {
@@ -1559,7 +1560,7 @@ export function ShipsWorkspacePage({
     if (mutating || !selectedShip) return
     setMutating(true)
     try {
-      await cancelShipMaintenanceBlock({ shipId: selectedShip.id, blockId: block.id })
+      await cancelShipMaintenanceBlock({ shipId: selectedShip.id, blockId: block.id, revision: block.revision })
       setFeedback({
         title: 'Đã hủy lịch bảo trì',
         message: 'Lịch bảo trì đã chuyển sang trạng thái Đã hủy.',
@@ -1568,8 +1569,16 @@ export function ShipsWorkspacePage({
       })
       void refreshMaintenanceOnly(selectedShip.id)
     } catch (err) {
-      const msg = err instanceof CleanCoreApiError ? err.message : 'Không thể hủy lịch bảo trì.'
+      const msg =
+        err instanceof CleanCoreApiError && err.status === 409
+          ? 'Không thể hủy lịch bảo trì vì lịch đã kết thúc hoặc vừa có thay đổi. Danh sách đang được tải lại.'
+          : err instanceof CleanCoreApiError
+            ? err.message
+            : 'Không thể hủy lịch bảo trì.'
       setDetailSlice(prev => (prev.shipId === selectedShip.id ? { ...prev, shipError: msg } : prev))
+      if (err instanceof CleanCoreApiError && err.status === 409) {
+        void refreshMaintenanceOnly(selectedShip.id)
+      }
     } finally {
       setMutating(false)
     }
@@ -3110,6 +3119,7 @@ export function ShipsWorkspacePage({
                           : b.scopeType === 'CABIN'
                             ? cabins.find(c => c.id === b.shipCabinId)?.code ?? 'Phòng trên tàu'
                             : (b.shipAreaId ? areaById.get(b.shipAreaId)?.name : null) ?? 'Khu vực trên tàu'
+                      const ended = Number.isFinite(Date.parse(b.endsAt)) && Date.parse(b.endsAt) <= getCleanCoreServerNowMs()
                       return (
                         <tr key={b.id}>
                           <td className={styles.nowrap}>
@@ -3122,12 +3132,12 @@ export function ShipsWorkspacePage({
                           <td>{b.reason || '—'}</td>
                           <td className={styles.nowrap}>
                             <Badge
-                              label={b.status === 'SCHEDULED' ? 'Đã lên lịch' : 'Đã hủy'}
-                              tone={b.status === 'SCHEDULED' ? 'warning' : 'neutral'}
+                              label={b.status === 'SCHEDULED' ? (ended ? 'Đã kết thúc' : 'Đã lên lịch') : 'Đã hủy'}
+                              tone={b.status === 'SCHEDULED' && !ended ? 'warning' : 'neutral'}
                             />
                           </td>
                           <td>
-                            {isShipManager && b.status === 'SCHEDULED' && (
+                            {isShipManager && b.status === 'SCHEDULED' && !ended && (
                               <Button type="button" tone="secondary" size="compact" autoWidth disabled={mutating} onClick={() => void handleCancelMaintenance(b)}>
                                 Hủy lịch
                               </Button>

@@ -12,6 +12,7 @@ import {
   formatCompactVnd,
   formatCruiseStatusLabel,
   formatPercent,
+  formatSupplierDateBasisLabel,
   formatSupplierKindLabel,
   formatVnd,
   formatYmdDisplay,
@@ -32,6 +33,7 @@ import { DonutChart, GroupedHorizontalBarChart } from './DashboardCharts'
 import styles from './Dashboard.module.css'
 
 type SupplierTab = 'SCHEDULE' | 'CATALOG' | 'SETTLEMENT'
+type SupplierDateBasis = 'PLANNED_DEPARTURE' | 'USAGE_OCCURRED'
 
 type SupplierSnap = {
   reqKey: string
@@ -45,13 +47,14 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
   const [todayYmd] = useState(() => todayVnYmd())
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
+  const [dateBasis, setDateBasis] = useState<SupplierDateBasis>('PLANNED_DEPARTURE')
   const [reloadTick, setReloadTick] = useState(0)
   const [snap, setSnap] = useState<SupplierSnap | null>(null)
   const [activeTab, setActiveTab] = useState<SupplierTab>('SCHEDULE')
   const reqSeqRef = useRef(0)
 
   const rangeError = from && to && from > to ? 'Ngày bắt đầu không thể lớn hơn ngày kết thúc.' : null
-  const reqKey = `${actorId}|${from}|${to}|${reloadTick}`
+  const reqKey = `${actorId}|${from}|${to}|${dateBasis}|${reloadTick}`
   const loading = !rangeError && snap?.reqKey !== reqKey
   const data = !rangeError && snap?.reqKey === reqKey ? snap.data : null
   const error = snap?.reqKey === reqKey ? snap.error : null
@@ -65,6 +68,7 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
     getSupplierOwnAnalytics({
       from: from || undefined,
       to: to || undefined,
+      dateBasis,
       signal: controller.signal,
     })
       .then(res => {
@@ -79,7 +83,7 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
       })
 
     return () => controller.abort()
-  }, [from, rangeError, reqKey, to])
+  }, [dateBasis, from, rangeError, reqKey, to])
 
   const prioritized = useMemo(
     () => (data ? prioritizeSupplierCruises(data) : { servingSchedule: [], settlementItems: [] }),
@@ -133,7 +137,7 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
           <h1 className={styles.pageTitle}>{data ? data.supplierName : 'Dịch vụ và công nợ của tôi'}</h1>
           <p className={styles.pageSubtitle}>
             {data
-              ? `${formatSupplierKindLabel(data.supplierKind)} · Lịch phục vụ theo chuyến và đối soát công nợ`
+              ? `${formatSupplierKindLabel(data.supplierKind)} · ${formatSupplierDateBasisLabel(data.meta.dateBasis ?? dateBasis)}`
               : 'Theo dõi lịch phục vụ, danh mục và đối soát thanh toán'}
           </p>
         </div>
@@ -185,7 +189,7 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
           </span>
         </div>
 
-        <DashboardFilterFields label="Chọn khoảng ngày khác" grid={styles.filterGrid2}>
+        <DashboardFilterFields label="Chọn khoảng ngày và mốc thống kê" grid={styles.filterGrid3}>
           <div className={styles.filterField}>
             <label htmlFor="sup-from" className={styles.filterLabel}>Từ ngày (VN)</label>
             <input id="sup-from" type="date" className={styles.filterControl} value={from} onChange={e => setFrom(e.target.value)} />
@@ -194,18 +198,38 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
             <label htmlFor="sup-to" className={styles.filterLabel}>Đến ngày (VN)</label>
             <input id="sup-to" type="date" className={styles.filterControl} value={to} onChange={e => setTo(e.target.value)} />
           </div>
+          <div className={styles.filterField}>
+            <label htmlFor="sup-basis" className={styles.filterLabel}>Mốc ngày thống kê</label>
+            <select
+              id="sup-basis"
+              className={styles.filterControl}
+              value={dateBasis}
+              onChange={e => setDateBasis(e.target.value as SupplierDateBasis)}
+            >
+              <option value="PLANNED_DEPARTURE">Ngày khởi hành chuyến</option>
+              <option value="USAGE_OCCURRED">Ngày phát sinh sử dụng</option>
+            </select>
+          </div>
         </DashboardFilterFields>
 
-        {(from || to) && (
+        {(from || to || dateBasis !== 'PLANNED_DEPARTURE') && (
           <div className={styles.filterActiveRow}>
             <div className={styles.filterChipList}>
-              <button type="button" className={styles.filterChip} onClick={() => { setFrom(''); setTo('') }}>
-                <span>Khoảng ngày: {from ? formatYmdDisplay(from) : 'Từ đầu'} – {to ? formatYmdDisplay(to) : 'Hiện tại'}</span>
-                <span aria-hidden="true">×</span>
-              </button>
+              {(from || to) && (
+                <button type="button" className={styles.filterChip} onClick={() => { setFrom(''); setTo('') }}>
+                  <span>Khoảng ngày: {from ? formatYmdDisplay(from) : 'Từ đầu'} – {to ? formatYmdDisplay(to) : 'Hiện tại'}</span>
+                  <span aria-hidden="true">×</span>
+                </button>
+              )}
+              {dateBasis !== 'PLANNED_DEPARTURE' && (
+                <button type="button" className={styles.filterChip} onClick={() => setDateBasis('PLANNED_DEPARTURE')}>
+                  <span>{formatSupplierDateBasisLabel(dateBasis)}</span>
+                  <span aria-hidden="true">×</span>
+                </button>
+              )}
             </div>
-            <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => { setFrom(''); setTo('') }}>
-              Xem toàn bộ
+            <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => { setFrom(''); setTo(''); setDateBasis('PLANNED_DEPARTURE') }}>
+              Đặt lại bộ lọc
             </Button>
           </div>
         )}

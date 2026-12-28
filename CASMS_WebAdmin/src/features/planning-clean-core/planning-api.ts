@@ -602,6 +602,8 @@ export type CruiseCabinView = {
   status: string
 }
 
+export type CruiseCostVerificationStatus = 'UNVERIFIED' | 'SUBMITTED' | 'VERIFIED' | 'RETURNED'
+
 export type CruiseCostView = {
   id: string
   costGroup: CostGroup
@@ -610,6 +612,8 @@ export type CruiseCostView = {
   estimatedVnd: number
   actualVnd: number | null
   derivedSource: string
+  verificationStatus?: CruiseCostVerificationStatus | null
+  revision?: number | null
 }
 
 export type OccupancyScenario = {
@@ -719,6 +723,13 @@ export const COST_TYPE_LABELS: Readonly<Record<CostType, string>> = {
   FUEL: 'Nhiên liệu vận hành',
   SHIP_PORT_FEE: 'Phí cảng & neo đậu',
   OTHER: 'Chi phí vận hành khác',
+}
+
+export const COST_VERIFICATION_STATUS_LABELS: Readonly<Record<CruiseCostVerificationStatus, string>> = {
+  UNVERIFIED: 'Chưa nộp xác minh',
+  SUBMITTED: 'Đã nộp chờ duyệt',
+  VERIFIED: 'Đã xác minh',
+  RETURNED: 'Trả lại chỉnh sửa',
 }
 
 export const READINESS_GROUP_LABELS: Readonly<Record<string, string>> = {
@@ -1579,8 +1590,16 @@ export function decodeOfferingWindow(raw: unknown): OfferingWindowView {
   }
 }
 
+const VALID_COST_VERIFICATION_STATUSES = new Set<string>(['UNVERIFIED', 'SUBMITTED', 'VERIFIED', 'RETURNED'])
+
 export function decodeCruiseCost(raw: unknown): CruiseCostView {
   if (!isRecord(raw)) malformed('INVALID_CRUISE_COST')
+  const rawVerStatus = optStr(raw, 'verificationStatus')
+  const verificationStatus = rawVerStatus && VALID_COST_VERIFICATION_STATUSES.has(rawVerStatus)
+    ? (rawVerStatus as CruiseCostVerificationStatus)
+    : null
+  const rawRev = optNum(raw, 'revision')
+  const revision = rawRev !== null && Number.isSafeInteger(rawRev) && rawRev >= 0 ? rawRev : null
   return {
     id: str(raw, 'id'),
     costGroup: str(raw, 'costGroup', 'OPERATION') as CostGroup,
@@ -1589,6 +1608,8 @@ export function decodeCruiseCost(raw: unknown): CruiseCostView {
     estimatedVnd: num(raw, 'estimatedVnd'),
     actualVnd: optNum(raw, 'actualVnd'),
     derivedSource: str(raw, 'derivedSource', 'MANUAL'),
+    verificationStatus,
+    revision,
   }
 }
 
@@ -2029,13 +2050,20 @@ export function listCruises(params: { signal?: AbortSignal; fetchImpl?: typeof f
   })
 }
 
-export function getCruiseDetail(params: { cruiseId: string; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
+export function getCruiseDetail(params: { cruiseId: string; verifyTeams?: boolean; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
   return cleanCoreRequest({
     method: 'GET',
     path: `/cruises/${params.cruiseId}`,
     auth: 'required',
     signal: params.signal,
-    decode: decodeCruiseDetail,
+    decode: raw => {
+      if (params.verifyTeams && (!isRecord(raw) || raw.id !== params.cruiseId
+        || !Array.isArray(raw.teams) || !raw.teams.every(t => isRecord(t)
+          && (t.teamRole === 'SHIP_CREW' || t.teamRole === 'HOUSEKEEPING_CREW')
+          && optStr(t, 'supplierTeamId') && optStr(t, 'contractId'))
+        || new Set(raw.teams.map(t => t.teamRole)).size !== raw.teams.length)) malformed('INVALID_TEAM_READBACK')
+      return decodeCruiseDetail(raw)
+    },
     fetchImpl: params.fetchImpl,
   })
 }
@@ -2393,7 +2421,8 @@ export async function assignCruiseTeam(params: {
     body: params.team,
     signal: params.signal,
     decode: (raw): CruiseTeamView => {
-      if (!isRecord(raw)) malformed('INVALID_CRUISE_TEAM')
+      if (!isRecord(raw) || raw.teamRole !== params.team.teamRole || raw.supplierTeamId !== params.team.supplierTeamId
+        || raw.contractId !== params.team.contractId) malformed('INVALID_CRUISE_TEAM')
       return {
         id: str(raw, 'id'),
         teamRole: str(raw, 'teamRole') as TeamRole,
@@ -2418,9 +2447,25 @@ export async function assignCruiseTeam(params: {
  * BE PUT /api/cruises/{id}/teams accepts a single CruiseTeamInput per request and returns CruiseTeamView
  * alongside X-Cruise-Revision. Assigns each selected team sequentially, threading the updated revision.
  */
+export type TeamSelection = Pick<CruiseTeamView, 'teamRole' | 'supplierTeamId' | 'contractId'>
+
+export function pendingCruiseTeams(requested: readonly TeamSelection[], saved: readonly TeamSelection[]) {
+  return requested.filter(t => !saved.some(s => s.teamRole === t.teamRole
+    && s.supplierTeamId === t.supplierTeamId && s.contractId === t.contractId))
+}
+
+export function teamCostsMatch(teams: readonly CruiseTeamView[], costs: readonly CruiseCostView[]) {
+  const derived = costs.filter(c => c.derivedSource.startsWith('TEAM:'))
+  return derived.length === teams.length && teams.every(t => {
+    const rows = derived.filter(c => c.derivedSource === 'TEAM:' + t.teamRole)
+    return rows.length === 1 && rows[0].costGroup === 'MANAGEMENT'
+      && t.totalCostVnd > 0 && rows[0].estimatedVnd === t.totalCostVnd
+  })
+}
+
 export async function replaceCruiseTeams(params: {
   cruiseId: string
-  teams: readonly { teamRole: TeamRole; supplierTeamId: string; contractId: string }[]
+  teams: readonly TeamSelection[]
   revision: number
   signal?: AbortSignal
   fetchImpl?: typeof fetch
@@ -2436,14 +2481,19 @@ export async function replaceCruiseTeams(params: {
       fetchImpl: params.fetchImpl,
     })
     saved.push(team)
-    if (cruiseRevision !== null) {
+    if (cruiseRevision !== null && cruiseRevision > currentRev) {
       currentRev = cruiseRevision
-    } else if (i + 1 < params.teams.length) {
+    } else {
       const refreshed = await getCruiseDetail({
+        verifyTeams: true,
         cruiseId: params.cruiseId,
         signal: params.signal,
         fetchImpl: params.fetchImpl,
       })
+      if (refreshed.id !== params.cruiseId || refreshed.revision <= currentRev
+        || pendingCruiseTeams(params.teams.slice(0, i + 1), refreshed.teams).length) {
+        malformed('TEAM_READBACK_MISMATCH')
+      }
       currentRev = refreshed.revision
     }
   }
@@ -3123,7 +3173,10 @@ export function listCruiseCosts(params: { cruiseId: string; signal?: AbortSignal
     path: `/cruises/${params.cruiseId}/costs`,
     auth: 'required',
     signal: params.signal,
-    decode: raw => (Array.isArray(raw) ? raw.map(decodeCruiseCost) : []),
+    decode: raw => {
+      if (!Array.isArray(raw)) malformed('INVALID_COST_LIST')
+      return raw.map(decodeCruiseCost)
+    },
     fetchImpl: params.fetchImpl,
   })
 }

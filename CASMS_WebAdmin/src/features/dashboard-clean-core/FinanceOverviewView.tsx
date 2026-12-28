@@ -205,9 +205,38 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
 
   const profitSummary = useMemo(() => (data ? buildFinanceProfitSummary(data) : null), [data])
 
-  const reconScopeText = cruiseIdFilter
+  function findScope(keys: readonly string[]) {
+    for (const key of keys) {
+      const item = data?.scopes?.[key]
+      if (item) return item
+    }
+    return null
+  }
+
+  function metricScope(keys: readonly string[], fallback: string): string {
+    const item = findScope(keys)
+    if (!item) return fallback
+    if (item.scope === 'SYSTEM_WIDE_ALL_TIME') {
+      return 'Toàn hệ thống, toàn thời gian (không áp dụng bộ lọc)'
+    }
+    const names: Record<string, string> = {
+      status: 'trạng thái chuyến', cruiseId: 'chuyến', shipId: 'tàu', dateBasis: 'mốc doanh thu', from: 'từ ngày', to: 'đến ngày',
+    }
+    const ignored = item.ignoredFilters.map(k => Object.hasOwn(names, k) ? names[k] : 'bộ lọc khác')
+    const date = formatFinanceDateBasisLabel(item.effectiveDateBasis)
+    if (date === 'Theo kỳ truy vấn') return 'Chưa xác định được mốc thời gian của chỉ số này.'
+    const scopeNote = item.scope === 'CRUISE_SCOPED_BY_RECONCILIATION_CREATED_AT' ? 'Chỉ trong chuyến đã chọn' : ''
+    return [date, scopeNote, ignored.length ? 'Không áp dụng ' + ignored.join(', ') : ''].filter(Boolean).join(' · ')
+  }
+
+  const matchedReceiptsScope = findScope(['matchedReceipts', 'matchedReceiptsVnd'])
+  const matchedReceiptsIgnoresStatus = !matchedReceiptsScope || matchedReceiptsScope.ignoredFilters.includes('status')
+  const matchedScope = metricScope(['matchedReceipts', 'matchedReceiptsVnd'],
+    (dateBasis === 'PAYMENT_RECEIVED' ? 'Theo ngày xác minh giao dịch' : 'Theo ngày khởi hành dự kiến')
+    + ' · Không lọc trạng thái chuyến')
+  const reconScopeText = metricScope(['reconciliations', 'unallocatedReceiptsVnd'], cruiseIdFilter
     ? 'Theo ngày tạo hồ sơ đối soát · Chỉ trong chuyến đã chọn'
-    : 'Theo ngày tạo hồ sơ đối soát · Toàn hệ thống (không áp dụng lọc tàu/trạng thái/mốc ngày)'
+    : 'Theo ngày tạo hồ sơ đối soát · Không lọc trạng thái chuyến')
 
   const kpiEntries: readonly KpiTileEntry[] = useMemo(() => {
     if (!data) return []
@@ -218,7 +247,7 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
         icon: 'receiptText',
         label: 'Tiền đã khớp',
         value: formatCompactVnd(data.matchedReceiptsVnd),
-        caption: `Giá trị đặt chỗ xác nhận: ${formatCompactVnd(data.confirmedBookingValueVnd)}`,
+        caption: matchedScope,
         tone: 'info',
       },
       {
@@ -248,7 +277,7 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
         onClick: () => setActiveTab('PARTNERS'),
       },
     ]
-  }, [data, reconScopeText])
+  }, [data, reconScopeText, matchedScope])
 
   const dashboardAmountForOpenRecon = useMemo(() => {
     if (!data || !reconMetric) return null
@@ -347,7 +376,7 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
               <option value="PLANNED_DEPARTURE">Khởi hành dự kiến</option>
               <option value="BOOKING_CREATED">Ngày tạo đơn</option>
               <option value="PAYMENT_RECEIVED">Ngày xác minh giao dịch</option>
-              <option value="ACTUAL_COMPLETION">Cập nhật hoàn thành</option>
+              <option value="ACTUAL_COMPLETION">Ngày kết thúc thực tế</option>
             </select>
           </div>
           <div className={styles.filterField}>
@@ -436,7 +465,7 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
 
       {dateBasis === 'ACTUAL_COMPLETION' && (
         <Notice tone="info" title="Lưu ý mốc ngày chuyến hoàn thành">
-          Mốc lọc này đối chiếu theo thời điểm cập nhật gần nhất của các chuyến ở trạng thái hoàn thành, không phải mốc hoàn tất bất biến.
+          Chỉ tính chuyến đã hoàn thành. Nếu thiếu giờ về thực tế, hệ thống dùng thời điểm cập nhật cuối của chuyến.
         </Notice>
       )}
 
@@ -482,10 +511,10 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
                 : dateBasis === 'PAYMENT_RECEIVED'
                   ? 'Doanh thu tính cho toàn chuyến có giao dịch được xác minh trong kỳ. '
                   : dateBasis === 'ACTUAL_COMPLETION'
-                    ? 'Doanh thu tính theo lần cập nhật của chuyến đã hoàn thành. '
+                    ? 'Doanh thu tính theo ngày hoàn thành của chuyến. '
                     : 'Doanh thu tính theo ngày khởi hành dự kiến. '}
-              {activeTab === 'RECONCILIATION' && (
-                <>Tiền đã khớp tính theo {dateBasis === 'PAYMENT_RECEIVED' ? 'ngày xác minh giao dịch' : 'ngày khởi hành dự kiến'}, không lọc theo trạng thái chuyến.</>
+              {activeTab === 'RECONCILIATION' && statusFilter && matchedReceiptsIgnoresStatus && (
+                <strong>Tiền đã khớp có thể bao gồm chuyến ở trạng thái khác.</strong>
               )}
             </p>
           )}
@@ -545,7 +574,6 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
                     <FactList
                       items={[
                         { term: 'Tổng doanh thu công ty (phòng + hoa hồng)', value: formatVnd(data.companyRevenueVnd) },
-                        { term: 'Tiền đã khớp theo đặt chỗ', value: formatVnd(data.matchedReceiptsVnd) },
                         { term: 'Phải trả đối tác dịch vụ', value: formatVnd(data.commercialSupplierPayableVnd) },
                         { term: 'Phải trả thuê đội nhân sự', value: formatVnd(data.crewSupplierPayableVnd) },
                       ]}
@@ -739,7 +767,7 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
                 <div className={styles.cardHeader}>
                   <div className={styles.cardTitleGroup}>
                     <h2 className={styles.cardTitle}>Phát sinh theo đối tác cung ứng</h2>
-                    <p className={styles.cardSubtitle}>Dịch vụ thương mại trong các đơn xác nhận (không áp dụng lọc mốc ngày doanh thu và trạng thái chuyến)</p>
+                    <p className={styles.cardSubtitle}>{metricScope(['cabinAndCommission', 'commissionBySupplier'], 'Đơn xác nhận theo ngày khởi hành dự kiến · Không lọc trạng thái chuyến')}</p>
                   </div>
                   <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/finance/contracts')}>
                     Mở quản lý hợp đồng
@@ -798,7 +826,7 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
                   />
                   {Object.keys(data.settlementStatusCounts).length > 0 && (
                     <div>
-                      <h3 className={styles.drawerSectionTitle}>Số phiếu quyết toán theo trạng thái (toàn hệ thống)</h3>
+                      <h3 className={styles.drawerSectionTitle}>Số phiếu quyết toán theo trạng thái · {metricScope(['statusCounters', 'settlementStatusCounts'], 'Toàn hệ thống, không áp dụng bộ lọc')}</h3>
                       <FactList
                         items={Object.entries(data.settlementStatusCounts).map(([k, v]) => ({
                           term: formatSettlementStatusLabel(k),

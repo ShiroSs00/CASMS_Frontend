@@ -24,7 +24,7 @@ import {
   validatePasswordStrength,
   validatePhoneInput,
 } from '../src/features/customer-auth/clean-core/clean-core-customer-iam.ts'
-import { requestPassengerClaim } from '../src/features/booking/api/clean-core-passenger-api.ts'
+import { requestPassengerClaim, verifyPassengerClaim } from '../src/features/booking/api/clean-core-passenger-api.ts'
 import {
   formatDateTimeIct,
   formatOperationalStatusLabel,
@@ -303,6 +303,44 @@ test('W2-B-BE146: WebBooking sync with BE PR #146 (BE-04, BE-11, BE-23)', async 
       err => err instanceof CleanCoreApiError && err.code === 'PASSWORD_UNCHANGED',
     )
     assert.equal(fetched, false)
+  } finally {
+    clearCleanCoreSession()
+  }
+})
+
+test('FE-A: claim accepts the known passenger on older servers, never substitutes a challenge ID', async () => {
+  clearCleanCoreSession()
+  setCleanCoreAccessToken('claim-fixture')
+  const response = {
+    challengeId: '11111111-1111-4111-8111-111111111111',
+    destinationMasked: '09****88', expiresAt: '2027-01-01T00:15:00Z',
+  }
+  const run = (id, fields) => requestPassengerClaim({
+    bookingCode: 'OV-TEST', bookingPassengerId: id, fetchImpl: async () => jsonResponse({ ...response, ...fields }),
+  })
+  try {
+    assert.equal((await run(PAX_ID)).bookingPassengerId, PAX_ID)
+    assert.equal((await run(null)).bookingPassengerId, null)
+    await assert.rejects(run(PAX_ID, { bookingPassengerId: response.challengeId }), { code: 'INVALID_CLAIM_REQUEST_RESPONSE' })
+    await assert.rejects(run(null, { bookingPassengerId: 'bad' }), { code: 'INVALID_CLAIM_REQUEST_RESPONSE' })
+    await assert.rejects(run(null, { expiresAt: 'invalid' }), { code: 'INVALID_CLAIM_REQUEST_RESPONSE' })
+  } finally {
+    clearCleanCoreSession()
+  }
+})
+
+test('FE-A: claim verification rejects mismatched passengers and pending states', async () => {
+  clearCleanCoreSession()
+  setCleanCoreAccessToken('claim-fixture')
+  const bookingId = '11111111-1111-4111-8111-111111111111'
+  const verify = (id, status) => verifyPassengerClaim({
+    bookingPassengerId: PAX_ID, otpCode: '123456',
+    fetchImpl: async () => jsonResponse({ bookingId, bookingPassengerId: id, linkStatus: status }),
+  })
+  try {
+    assert.equal((await verify(PAX_ID, 'ACTIVE')).linkStatus, 'ACTIVE')
+    await assert.rejects(verify(bookingId, 'ACTIVE'), { code: 'INVALID_CLAIM_VERIFY_RESPONSE' })
+    await assert.rejects(verify(PAX_ID, 'PENDING_VERIFICATION'), { code: 'INVALID_CLAIM_VERIFY_RESPONSE' })
   } finally {
     clearCleanCoreSession()
   }

@@ -39,6 +39,11 @@ import {
   previewShipReplacement,
   reconcileCruiseCabins,
   replaceCruiseShip,
+  replaceCruiseTeams,
+  pendingCruiseTeams,
+  teamCostsMatch,
+  TEAM_ROLE_LABELS,
+  type TeamSelection,
   type CabinReconcileResult,
   type CruiseCostView,
   type CruiseDetail,
@@ -240,6 +245,8 @@ export function CruiseStudioPage({
   const [settledContextKey, setSettledContextKey] = useState<string>('')
   const loadSeqRef = useRef(0)
   const studioAbortRef = useRef<AbortController | null>(null)
+  const teamWrite = useRef<AbortController | null>(null)
+  const teamCheck = useRef<{ key: string; requested: TeamSelection[]; reason: string | null } | null>(null)
   const actorKey = `${actorMode}:${actorUserId ?? ''}`
   const expectedContextKey = `${cruiseId ?? ''}|${actorKey}`
   const activeSyncPending =
@@ -354,7 +361,8 @@ export function CruiseStudioPage({
       }
     }
     try {
-      const detail = await getCruiseDetail({ cruiseId, signal })
+      const check = teamCheck.current?.key === reqContextKey ? teamCheck.current : null
+      const detail = await getCruiseDetail({ cruiseId, signal, verifyTeams: Boolean(check) })
       if (signal.aborted || seq !== loadSeqRef.current) return null
       if (!detail || detail.id !== cruiseId) {
         setCruise(null)
@@ -386,6 +394,16 @@ export function CruiseStudioPage({
         regsRes,
       ] = settled
 
+      if (check) {
+        const currentCosts = await listCruiseCosts({ cruiseId, signal })
+        if (signal.aborted || seq !== loadSeqRef.current) return null
+        if (!teamCostsMatch(detail.teams, currentCosts)) {
+          throw new CleanCoreApiError({ status: 502, kind: 'malformed', code: 'TEAM_COST_MISMATCH',
+            message: 'Chi phí chưa khớp với đội đã phân công. Hãy tải lại trước khi lưu tiếp.' })
+        }
+        setCosts(currentCosts)
+        teamCheck.current = null
+      }
       setCruise(detail)
       setItinerary(itinRes.status === 'fulfilled' ? itinRes.value : null)
       setOfferings(offsRes.status === 'fulfilled' ? offsRes.value : [])
@@ -414,7 +432,18 @@ export function CruiseStudioPage({
       setSyncPending(prev => (prev && prev.cruiseId === cruiseId && prev.actorKey === actorKey ? null : prev))
       setError(null)
       setLoadErrorKind(null)
-      if (opts?.successMessage !== undefined) {
+      if (check) {
+        const missing = pendingCruiseTeams(check.requested, detail.teams)
+        if (missing.length) {
+          const saved = check.requested.filter(t => !missing.includes(t))
+          const names = (teams: TeamSelection[]) => teams.map(t => TEAM_ROLE_LABELS[t.teamRole]).join(', ')
+          setFeedback(null)
+          setError([saved.length ? `Đã lưu ${names(saved)}.` : '', `Chưa lưu lựa chọn cho ${names(missing)}.`,
+            check.reason, 'Đã tải lại dữ liệu. Kiểm tra lựa chọn rồi lưu đội còn thiếu.'].filter(Boolean).join(' '))
+        } else {
+          setFeedback('Đã đối chiếu đội thuê ngoài và chi phí quản lý với dữ liệu mới nhất.')
+        }
+      } else if (opts?.successMessage !== undefined) {
         setFeedback(opts.successMessage)
       }
       setLoading(false)
@@ -606,6 +635,9 @@ export function CruiseStudioPage({
     return () => {
       cancelled = true
       studioAbortRef.current?.abort()
+      teamWrite.current?.abort()
+      teamWrite.current = null
+      teamCheck.current = null
     }
   }, [cruiseId, reloadStudio])
 
@@ -681,6 +713,32 @@ export function CruiseStudioPage({
     setError(null)
     setSyncPending({ cruiseId, actorKey, kind, message })
   }, [cruiseId, actorKey])
+
+  async function handleSaveTeams(requested: TeamSelection[]) {
+    if (!cruiseId || !cruise || cruise.id !== cruiseId || teamWrite.current || activeSyncPending) return
+    const controller = new AbortController()
+    teamWrite.current = controller
+    setFeedback(null)
+    setError(null)
+    let reason: string | null = null
+    try {
+      await replaceCruiseTeams({ cruiseId, teams: requested, revision: cruise.revision, signal: controller.signal })
+    } catch (err) {
+      if (controller.signal.aborted) return
+      reason = err instanceof CleanCoreApiError && err.status === 409
+        ? 'Lựa chọn xung đột với dữ liệu hiện tại.'
+        : err instanceof CleanCoreApiError && err.kind === 'http' ? err.message : 'Chưa nhận được xác nhận lưu.'
+    }
+    if (controller.signal.aborted) return
+    // A timeout can still mean a committed PUT. Recover from GETs, never replay the batch.
+    teamCheck.current = { key: expectedContextKey, requested, reason }
+    handleMarkSyncPending(reason ? 'timeout-unknown' : 'write-unverified', 'Cần đối chiếu đội đã lưu và chi phí trước khi tiếp tục. Nếu chưa tải được, hãy thử lại đồng bộ.')
+    try {
+      await reloadStudio()
+    } finally {
+      if (teamWrite.current === controller) teamWrite.current = null
+    }
+  }
 
   const handleRetrySync = useCallback(async () => {
     if (retryingSync) return
@@ -1345,6 +1403,7 @@ export function CruiseStudioPage({
           }}
           renderAsmPicker={renderAsmPicker}
           renderOpsManagerPicker={renderOpsManagerPicker}
+          onSaveTeams={handleSaveTeams}
           onMutated={handleMutated}
         />
       )}

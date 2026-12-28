@@ -385,7 +385,51 @@ export type CruiseFinanceRow = {
   actualProfitVnd: number | null
 }
 
+// Optional per-metric hints. Older servers omit scopes. Do not infer missing filters.
+export type FinanceScope = {
+  effectiveDateBasis: string
+  appliedFilters: string[]
+  ignoredFilters: string[]
+  scope: string
+  note?: string | null
+}
+const KNOWN_FINANCE_SCOPE_KEYS = [
+  // Canonical BE PR #147 (BE-15) keys
+  'revenueAndCruises',
+  'cabinAndCommission',
+  'matchedReceipts',
+  'reconciliations',
+  'statusCounters',
+  // Backward-compatible alias keys
+  'matchedReceiptsVnd',
+  'commissionBySupplier',
+  'settlementStatusCounts',
+  'unallocatedReceiptsVnd',
+] as const
+
+export function decodeFinanceScopes(raw: unknown): Record<string, FinanceScope> {
+  const scopes: Record<string, FinanceScope> = {}
+  if (!isRecord(raw)) return scopes
+  for (const key of KNOWN_FINANCE_SCOPE_KEYS) {
+    const item = raw[key]
+    if (!isRecord(item) || typeof item.effectiveDateBasis !== 'string' || typeof item.scope !== 'string'
+      || !Array.isArray(item.appliedFilters) || !Array.isArray(item.ignoredFilters)
+      || !item.appliedFilters.every(v => typeof v === 'string')
+      || !item.ignoredFilters.every(v => typeof v === 'string')
+      || item.appliedFilters.some(v => Array.isArray(item.ignoredFilters) && item.ignoredFilters.includes(v))) continue
+    scopes[key] = {
+      effectiveDateBasis: item.effectiveDateBasis,
+      scope: item.scope,
+      appliedFilters: item.appliedFilters,
+      ignoredFilters: item.ignoredFilters,
+      ...(typeof item.note === 'string' && item.note.trim() ? { note: item.note.trim() } : {}),
+    }
+  }
+  return scopes
+}
+
 export type FinanceDashboardView = {
+  scopes?: Record<string, FinanceScope>
   meta: ReportMetadata
   confirmedBookings: number
   paidPassengers: number
@@ -429,6 +473,7 @@ export function decodeFinanceDashboard(raw: unknown): FinanceDashboardView {
   }
   return {
     meta: decodeReportMetadata(raw.meta),
+    scopes: decodeFinanceScopes(raw.scopes),
     confirmedBookings: reqSafeInt(raw, 'confirmedBookings', 'INVALID_FIN_BOOKINGS'),
     paidPassengers: reqSafeInt(raw, 'paidPassengers', 'INVALID_FIN_PAX'),
     soldCabins: reqSafeInt(raw, 'soldCabins', 'INVALID_FIN_CABINS'),

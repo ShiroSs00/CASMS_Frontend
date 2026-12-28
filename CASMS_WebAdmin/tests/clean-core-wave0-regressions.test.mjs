@@ -20,7 +20,9 @@ import {
   validateCleanCoreActivationInput,
 } from '../src/features/auth/clean-core/clean-core-iam.ts'
 import {
+  getSupplierOwnAnalytics,
   listCruiseOfflineReviews,
+  decodeFinanceScopes,
 } from '../src/features/dashboard-clean-core/dashboard-api.ts'
 import {
   computeNiceCeiling,
@@ -32,6 +34,7 @@ import {
   formatPercent,
   formatReconciliationStatusLabel,
   formatSettlementStatusLabel,
+  formatSupplierDateBasisLabel,
   formatVnd,
   formatVnTime,
 } from '../src/features/dashboard-clean-core/dashboard-format.ts'
@@ -47,16 +50,23 @@ import {
   formatContractStatusLabel,
 } from '../src/features/catalog-clean-core/catalog-api.ts'
 import {
+  cancelShipMaintenanceBlock,
+  decodeModelVersion,
   decodeShip,
   patchShipOfferingPlacement,
 } from '../src/features/fleet-clean-core/fleet-api.ts'
 import {
+  decodeCruiseCost,
   formatVnDateTime,
   getCruiseDepartureReadiness,
   replaceCruiseTeams,
+  pendingCruiseTeams,
+  teamCostsMatch,
 } from '../src/features/planning-clean-core/planning-api.ts'
 import {
   buildOperationalEstimatePayload,
+  decodeOperationalTimeline,
+  normalizeActualEventType,
   getOperationalTimeline,
   listActualStopEvents,
   previewOperationalEstimate,
@@ -637,4 +647,230 @@ test('W2-BE146: WebAdmin sync with BE PR #146 (BE-04, BE-05, BE-15, BE-18, BE-19
 
   // BE-15: ACTUAL_COMPLETION label reflects actual_return_at basis
   assert.match(formatFinanceDateBasisLabel('ACTUAL_COMPLETION'), /kết thúc thực tế/i)
+})
+
+test('FE-B: optional filter metadata never conflates scopes or trusts malformed filters', () => {
+  const scope = { scope: 'BANK', effectiveDateBasis: 'PAYMENT_RECEIVED', appliedFilters: ['from', 'to'], ignoredFilters: ['status'] }
+  assert.deepEqual(decodeFinanceScopes(undefined), {})
+  assert.deepEqual(decodeFinanceScopes({
+    matchedReceiptsVnd: scope, commissionBySupplier: { ...scope, ignoredFilters: ['to'] },
+    settlementStatusCounts: { ...scope, ignoredFilters: 'status' },
+  }), { matchedReceiptsVnd: scope })
+})
+
+test('FE-C: preview requires real feasibility, correct identifiers and complete impact feeds', async () => {
+  seedSession()
+  const input = { stopId: STOP_1, baseRevision: 3, mode: 'DELTA', delayDeltaMinutes: 30 }
+  const valid = {
+    cruiseId: CRUISE_ID, targetStopId: STOP_1, feasible: true, projectedStops: [{ stopId: STOP_1 }],
+    projectedActivityImpacts: [], downstreamConflicts: [],
+  }
+  const run = delta => previewOperationalEstimate({ cruiseId: CRUISE_ID, input, fetchImpl: async () => jsonResponse({ ...valid, ...delta }) })
+  try {
+    for (const delta of [
+      { feasible: undefined }, { feasible: 'false' }, { feasible: 1 }, { feasible: null },
+      { cruiseId: SHIP_ID }, { targetStopId: PORT_1 }, { baseRevision: 9 },
+      { projectedStops: [] }, { projectedActivityImpacts: null }, { downstreamConflicts: undefined },
+      { downstreamConflicts: [{ message: 'Xung đột', severity: 'BLOCKER' }] },
+    ]) await assert.rejects(run(delta), { code: 'INVALID_ESTIMATE_PREVIEW' })
+    assert.equal((await run({ feasible: false })).feasible, false)
+    assert.equal((await run({})).feasible, true)
+  } finally {
+    clearCleanCoreSession()
+  }
+})
+
+test('FE-C: incomplete estimates stay readable without creating a writable revision or a fictional arrival', () => {
+  const timeline = decodeOperationalTimeline({
+    stops: [{ stopId: STOP_1, currentEstimate: { estimatedArrivalAt: '2026-12-28T09:00:00Z' } },
+      { stopId: PORT_1, currentEstimate: null }],
+    activityImpactWarnings: [],
+  })
+  assert.equal(timeline.stops[0].estimateRevision, null)
+  assert.equal(timeline.stops[1].estimateRevision, 0)
+  assert.throws(() => normalizeActualEventType('FUTURE_EVENT'), { code: 'INVALID_ACTUAL_EVENT_TYPE' })
+  assert.throws(() => decodeOperationalTimeline({ stops: [], activityImpactWarnings: [], incidents: [{ category: 'NEW' }] }),
+    { code: 'INVALID_INCIDENT_CATEGORY' })
+})
+
+test('FE-D: only unsaved team selections can be retried. Derived costs must match once per role', () => {
+  const first = { teamRole: 'SHIP_CREW', supplierTeamId: TEAM_1, contractId: CONTRACT_1, totalCostVnd: 200 }
+  const second = { teamRole: 'HOUSEKEEPING_CREW', supplierTeamId: TEAM_2, contractId: CONTRACT_1, totalCostVnd: 500 }
+  assert.deepEqual(pendingCruiseTeams([first, second], [first]), [second])
+  assert.deepEqual(pendingCruiseTeams([first, second], [first, second]), [])
+  assert.deepEqual(pendingCruiseTeams([first], [{ ...first, contractId: TEAM_2 }]), [first])
+  const cost = { costGroup: 'MANAGEMENT', derivedSource: 'TEAM:SHIP_CREW', estimatedVnd: 200 }
+  assert.equal(teamCostsMatch([first], [cost]), true)
+  assert.equal(teamCostsMatch([first], [cost, cost]), false)
+  assert.equal(teamCostsMatch([first], [{ ...cost, estimatedVnd: 199 }]), false)
+  assert.equal(teamCostsMatch([first, second], [cost]), false)
+})
+
+test('FE-D: a missing final revision triggers a canonical read, unrelated readbacks are rejected', async () => {
+  seedSession()
+  const team = { teamRole: 'SHIP_CREW', supplierTeamId: TEAM_1, contractId: CONTRACT_1 }
+  const run = teams => replaceCruiseTeams({
+    cruiseId: CRUISE_ID, teams: [team], revision: 10,
+    fetchImpl: async (_url, init) => init.method === 'PUT' ? jsonResponse(team)
+      : jsonResponse({ id: CRUISE_ID, status: 'DRAFT', revision: 12, teams }),
+  })
+  try {
+    assert.equal((await run([team])).cruiseRevision, 12)
+    await assert.rejects(run([]), { code: 'TEAM_READBACK_MISMATCH' })
+    await assert.rejects(run(undefined), { code: 'INVALID_TEAM_READBACK' })
+  } finally {
+    clearCleanCoreSession()
+  }
+})
+
+test('BE-147 Sync: BE-14, BE-15, BE-16, BE-18, BE-19, BE-20, BE-22 contract alignment', async () => {
+  // BE-14: CruiseCostView decodes verificationStatus & revision (backward compatible when omitted)
+  const costNew = decodeCruiseCost({
+    id: STOP_1,
+    costGroup: 'OPERATION',
+    costType: 'FUEL',
+    description: 'Nhiên liệu',
+    estimatedVnd: 30_000_000,
+    actualVnd: 29_500_000,
+    derivedSource: 'MANUAL',
+    verificationStatus: 'SUBMITTED',
+    revision: 3,
+  })
+  assert.equal(costNew.verificationStatus, 'SUBMITTED')
+  assert.equal(costNew.revision, 3)
+
+  const costLegacy = decodeCruiseCost({
+    id: STOP_1,
+    costGroup: 'OPERATION',
+    costType: 'FUEL',
+    description: 'Nhiên liệu',
+    estimatedVnd: 30_000_000,
+    actualVnd: null,
+    derivedSource: 'MANUAL',
+  })
+  assert.equal(costLegacy.verificationStatus, null)
+  assert.equal(costLegacy.revision, null)
+
+  // BE-15: decodeFinanceScopes supports all 5 canonical BE PR #147 keys & ALL_TIME label
+  const be147Scopes = decodeFinanceScopes({
+    revenueAndCruises: { scope: 'FILTERED_CRUISE_COHORT', effectiveDateBasis: 'ACTUAL_COMPLETION', appliedFilters: ['status'], ignoredFilters: [], note: 'Cohort' },
+    cabinAndCommission: { scope: 'FILTERED_CRUISE_COHORT', effectiveDateBasis: 'ACTUAL_COMPLETION', appliedFilters: ['status'], ignoredFilters: [], note: 'Cohort' },
+    matchedReceipts: { scope: 'FILTERED_CRUISE_COHORT', effectiveDateBasis: 'ACTUAL_COMPLETION', appliedFilters: ['status'], ignoredFilters: [] },
+    reconciliations: { scope: 'SYSTEM_WIDE_BY_RECONCILIATION_CREATED_AT', effectiveDateBasis: 'RECONCILIATION_CREATED_AT', appliedFilters: ['from', 'to'], ignoredFilters: ['status'] },
+    statusCounters: { scope: 'SYSTEM_WIDE_ALL_TIME', effectiveDateBasis: 'ALL_TIME', appliedFilters: [], ignoredFilters: ['status'] },
+  })
+  assert.deepEqual(Object.keys(be147Scopes).sort(), [
+    'cabinAndCommission',
+    'matchedReceipts',
+    'reconciliations',
+    'revenueAndCruises',
+    'statusCounters',
+  ])
+  assert.equal(be147Scopes.matchedReceipts.ignoredFilters.length, 0)
+  assert.equal(formatFinanceDateBasisLabel('ALL_TIME'), 'Toàn thời gian')
+  assert.equal(formatFinanceDateBasisLabel('RECONCILIATION_CREATED_AT'), 'Theo ngày tạo hồ sơ đối soát')
+
+  // BE-16: Supplier analytics dateBasis=USAGE_OCCURRED
+  assert.match(formatSupplierDateBasisLabel('USAGE_OCCURRED'), /phát sinh sử dụng/i)
+  seedSession()
+  try {
+    let seenUrl = ''
+    await getSupplierOwnAnalytics({
+      from: '2026-12-01',
+      to: '2026-12-28',
+      dateBasis: 'USAGE_OCCURRED',
+      fetchImpl: async url => {
+        seenUrl = String(url)
+        return jsonResponse({
+          meta: { dateBasis: 'USAGE_OCCURRED', from: '2026-12-01', to: '2026-12-28', timezone: 'Asia/Ho_Chi_Minh', currency: 'VND', asOf: '2026-12-28T10:00:00Z', dataCompleteness: 'COMPLETE', metricSemantics: null },
+          supplierId: SUPPLIER_1,
+          supplierName: 'NCC Demo',
+          supplierKind: 'SERVICE_ACTIVITY',
+          activeOfferings: 2,
+          activeMenus: 1,
+          activeProducts: 4,
+          activeContracts: 1,
+          expiringContracts: 0,
+          upcomingCruises: 0,
+          inProgressCruises: 1,
+          completedCruises: 0,
+          distinctEligiblePassengers: 10,
+          distinctServedPassengers: 8,
+          utilizationPercent: 80,
+          validUsageEvents: 8,
+          totalProductQuantity: 12,
+          avgQuantityPerServedPassenger: 1.5,
+          distinctAttendedPassengers: 5,
+          onboardAttendanceEvents: 3,
+          onshoreAttendanceEvents: 2,
+          commercialGrossVnd: 1_000_000,
+          commercialCommissionVnd: 100_000,
+          commercialPayableVnd: 900_000,
+          crewRentalPayableVnd: 0,
+          totalPayableVnd: 900_000,
+          settledPaidVnd: 0,
+          outstandingPayableVnd: 900_000,
+          productBreakdown: [],
+          cruiseBreakdown: [],
+        })
+      },
+    })
+    assert.match(seenUrl, /dateBasis=USAGE_OCCURRED/)
+
+    // BE-19: cancelShipMaintenanceBlock sends revision in body when provided
+    let maintCancelBody = null
+    await cancelShipMaintenanceBlock({
+      shipId: SHIP_ID,
+      blockId: STOP_1,
+      revision: 4,
+      fetchImpl: async (_url, init) => {
+        maintCancelBody = JSON.parse(String(init.body))
+        return jsonResponse({
+          id: STOP_1,
+          shipId: SHIP_ID,
+          scopeType: 'SHIP',
+          shipCabinId: null,
+          shipAreaId: null,
+          startsAt: '2027-01-01T00:00:00Z',
+          endsAt: '2027-01-02T00:00:00Z',
+          reason: 'Bảo dưỡng',
+          status: 'CANCELLED',
+          revision: 5,
+          createdBy: null,
+          createdAt: null,
+          cancelledBy: null,
+          cancelledAt: '2026-12-28T10:00:00Z',
+        })
+      },
+    })
+    assert.deepEqual(maintCancelBody, { revision: 4 })
+  } finally {
+    clearCleanCoreSession()
+  }
+
+  // BE-18: decodeModelVersion decodes standardEligibility
+  const mv = decodeModelVersion({
+    id: STOP_1,
+    modelId: PORT_1,
+    version: 2,
+    manifestSha256: 'abc',
+    manifest: {},
+    binaryAssetAvailable: true,
+    standardEligibility: 'STANDARD_APPROVED',
+  })
+  assert.equal(mv.standardEligibility, 'STANDARD_APPROVED')
+
+  // BE-20 & BE-22: PORT_SCOPE_MISMATCH and SALE_CLOSE_AFTER_DEPARTURE error copy
+  const scopeErr = parseCleanCoreHttpError(
+    409,
+    JSON.stringify({ status: 409, error: 'Conflict', code: 'PORT_SCOPE_MISMATCH', field: 'scopeCountry' }),
+    'application/json',
+  )
+  assert.match(scopeErr.message, /phạm vi quốc gia/i)
+  const saleErr = parseCleanCoreHttpError(
+    422,
+    JSON.stringify({ status: 422, error: 'Unprocessable Entity', code: 'SALE_CLOSE_AFTER_DEPARTURE' }),
+    'application/json',
+  )
+  assert.match(saleErr.message, /đóng bán/i)
 })
