@@ -77,12 +77,9 @@ export function ShipManagerOverviewView({ actorId, ports }: { actorId: string; p
         if (controller.signal.aborted || seq !== reqSeqRef.current) return
         if (err instanceof CleanCoreApiError && err.kind === 'abort') return
         const msg = err instanceof CleanCoreApiError ? err.message : 'Không thể tải tổng quan tình trạng tàu.'
-        setDashSnap(prev => ({
-          reqKey,
-          data: prev?.data ?? null,
-          error: msg,
-          staleNotice: prev?.data ? `Tải lại thất bại (${msg}). Đang hiển thị số liệu đã tải trước đó.` : null,
-        }))
+        setDashSnap({ reqKey, data: null, error: msg, staleNotice: null })
+        setSelectedShip(null)
+        setMaintSnap(null)
       })
 
     return () => controller.abort()
@@ -153,7 +150,7 @@ export function ShipManagerOverviewView({ actorId, ports }: { actorId: string; p
         icon: 'bedDouble',
         label: 'Phòng đang hoạt động',
         value: String(data.totalActiveCabins),
-        caption: 'Tổng phòng sẵn sàng khai thác',
+        caption: 'Tổng phòng đang hoạt động',
         tone: 'info',
       },
       {
@@ -225,7 +222,7 @@ export function ShipManagerOverviewView({ actorId, ports }: { actorId: string; p
                       ariaLabel="Biểu đồ donut tỷ lệ phòng hoạt động và phòng ngừng khai thác"
                       summaryInsight={
                         totals.totalCabins > 0
-                          ? `${formatPercent(cabinReadyPct)} phòng sẵn sàng khai thác (${totals.activeCabins}/${totals.totalCabins} phòng)${totals.inactiveCabins > 0 ? ` · ${totals.inactiveCabins} phòng đang tạm ngừng.` : '.'}`
+                          ? `${formatPercent(cabinReadyPct)} phòng đang hoạt động (${totals.activeCabins}/${totals.totalCabins} phòng)${totals.inactiveCabins > 0 ? ` · ${totals.inactiveCabins} phòng đang tạm ngừng.` : '.'}`
                           : 'Chưa ghi nhận phòng trên các tàu phụ trách.'
                       }
                       slices={[

@@ -21,11 +21,12 @@ import {
   formatSaleStateLabel,
   formatVnShortDateTime,
 } from './dashboard-format'
-import { partitionAsmCruises } from './dashboard-logic'
+import { isActiveActivityImpactWarning, partitionAsmCruises } from './dashboard-logic'
 import {
   ActionRow,
   PaginationControls,
   ProgressRow,
+  DashboardFilterFields,
 } from './DashboardPrimitives'
 import { GroupedHorizontalBarChart } from './DashboardCharts'
 import styles from './Dashboard.module.css'
@@ -43,6 +44,7 @@ type AsmDetailSnap = {
   cruiseId: string
   timeline: DashboardTimelinePort | null
   offerings: readonly DashboardCruiseOfferingPort[]
+  usageFailed?: boolean
   usageMetrics: readonly OfferingUsageMetric[]
   error: string | null
 }
@@ -54,7 +56,7 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
   const [debouncedQ, setDebouncedQ] = useState('')
   const [statusFilter, setStatusFilter] = useState('')
   const [saleStateFilter, setSaleStateFilter] = useState('')
-  const [sortBy, setSortBy] = useState<'ACTIONABLE' | 'DEPARTURE_ASC' | 'DEPARTURE_DESC' | 'UPDATED_DESC'>('ACTIONABLE')
+  const [sortBy, setSortBy] = useState<'ACTIONABLE' | 'DEPARTURE_ASC' | 'DEPARTURE_DESC'>('ACTIONABLE')
   const [pageNum, setPageNum] = useState(0)
   const [reloadTick, setReloadTick] = useState(0)
 
@@ -76,7 +78,7 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
 
   const reqKey = `${actorId}|${debouncedQ.trim()}|${statusFilter}|${saleStateFilter}|${sortBy}|${pageNum}|${reloadTick}`
   const loading = listSnap?.reqKey !== reqKey
-  const summaryPage = listSnap?.data ?? null
+  const summaryPage = listSnap?.reqKey === reqKey ? listSnap.data : null
   const error = listSnap?.reqKey === reqKey ? listSnap.error : null
 
   useEffect(() => {
@@ -104,11 +106,13 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
       .catch(err => {
         if (controller.signal.aborted || seq !== listSeqRef.current) return
         if (err instanceof CleanCoreApiError && err.kind === 'abort') return
-        setListSnap(prev => ({
+        setSelectedCruiseId(null)
+        setDetailSnap(null)
+        setListSnap({
           reqKey,
-          data: prev?.data ?? null,
+          data: null,
           error: err instanceof CleanCoreApiError ? err.message : 'Không thể tải danh sách chuyến phụ trách.',
-        }))
+        })
       })
 
     return () => controller.abort()
@@ -134,18 +138,30 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
     const shouldLoadTimeline = selectedCruise.status === 'IN_PROGRESS' || selectedCruise.status === 'APPROVED'
     const shouldLoadUsage = selectedCruise.status === 'IN_PROGRESS' || selectedCruise.status === 'COMPLETED'
 
-    Promise.all([
+    Promise.allSettled([
       shouldLoadTimeline
-        ? ports.loadOperationalTimeline(cid, controller.signal).catch(() => null)
+        ? ports.loadOperationalTimeline(cid, controller.signal)
         : Promise.resolve(null),
-      ports.loadCruiseOfferings(cid, controller.signal).catch(() => [] as readonly DashboardCruiseOfferingPort[]),
+      ports.loadCruiseOfferings(cid, controller.signal),
       shouldLoadUsage
-        ? listCruiseUsageMetrics({ cruiseId: cid, signal: controller.signal }).catch(() => [] as readonly OfferingUsageMetric[])
+        ? listCruiseUsageMetrics({ cruiseId: cid, signal: controller.signal })
         : Promise.resolve([] as readonly OfferingUsageMetric[]),
     ])
       .then(([timeline, offerings, usageMetrics]) => {
         if (controller.signal.aborted || seq !== detailSeqRef.current) return
-        setDetailSnap({ key: detailKey, cruiseId: cid, timeline, offerings, usageMetrics, error: null })
+        const missing = [
+          timeline.status === 'rejected' && 'lịch cảng và cảnh báo',
+          offerings.status === 'rejected' && 'dịch vụ',
+          usageMetrics.status === 'rejected' && 'mức sử dụng',
+        ].filter(Boolean)
+        setDetailSnap({
+          key: detailKey, cruiseId: cid,
+          timeline: timeline.status === 'fulfilled' ? timeline.value : null,
+          offerings: offerings.status === 'fulfilled' ? offerings.value : [],
+          usageMetrics: usageMetrics.status === 'fulfilled' ? usageMetrics.value : [],
+          usageFailed: usageMetrics.status === 'rejected',
+          error: missing.length ? `Chưa tải được ${missing.join(', ')}.` : null,
+        })
       })
       .catch(err => {
         if (controller.signal.aborted || seq !== detailSeqRef.current) return
@@ -215,7 +231,7 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
       </div>
 
       <section className={styles.filterBar} aria-label="Tìm kiếm và lọc chuyến phụ trách">
-        <div className={styles.filterGrid4}>
+        <DashboardFilterFields label="Tìm kiếm và lọc chuyến" grid={styles.filterGrid4}>
           <div className={styles.filterField}>
             <label htmlFor="asm-q" className={styles.filterLabel}>Tìm theo mã hoặc tên chuyến</label>
             <input
@@ -241,6 +257,7 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
               <option value="PENDING_APPROVAL">Chờ phê duyệt</option>
               <option value="DRAFT">Bản nháp</option>
               <option value="COMPLETED">Đã hoàn thành</option>
+              <option value="CANCELLED">Đã hủy</option>
             </select>
           </div>
           <div className={styles.filterField}>
@@ -264,15 +281,14 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
               id="asm-sort"
               className={styles.filterControl}
               value={sortBy}
-              onChange={e => { setSortBy(e.target.value as 'ACTIONABLE' | 'DEPARTURE_ASC' | 'DEPARTURE_DESC' | 'UPDATED_DESC'); setPageNum(0) }}
+              onChange={e => { setSortBy(e.target.value as 'ACTIONABLE' | 'DEPARTURE_ASC' | 'DEPARTURE_DESC'); setPageNum(0) }}
             >
               <option value="ACTIONABLE">Ưu tiên cần xử lý</option>
               <option value="DEPARTURE_ASC">Khởi hành sớm nhất</option>
               <option value="DEPARTURE_DESC">Khởi hành muộn nhất</option>
-              <option value="UPDATED_DESC">Mới cập nhật nhất</option>
             </select>
           </div>
-        </div>
+        </DashboardFilterFields>
 
         {(q.trim() || statusFilter || saleStateFilter || sortBy !== 'ACTIONABLE') && (
           <div className={styles.filterActiveRow}>
@@ -393,6 +409,28 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
             </section>
           </div>
 
+          {partitioned.finished.length > 0 && (
+            <section className={styles.card} aria-label="Chuyến đã kết thúc hoặc bị hủy">
+              <div className={styles.cardHeader}>
+                <h2 className={styles.cardTitle}>Chuyến đã kết thúc hoặc bị hủy</h2>
+              </div>
+              <div className={styles.rowList}>
+                {partitioned.finished.map(c => (
+                  <ActionRow
+                    key={c.id}
+                    eyebrow={`${c.code} · ${c.shipName}`}
+                    title={c.title}
+                    subtitle={`Khởi hành ${formatVnShortDateTime(c.departureAt)}`}
+                    badgeLabel={formatCruiseStatusLabel(c.status)}
+                    badgeTone={cruiseStatusTone(c.status)}
+                    highlight={selectedCruiseId === c.id}
+                    onClick={() => setSelectedCruiseId(c.id)}
+                  />
+                ))}
+              </div>
+            </section>
+          )}
+
           <section className={styles.card} aria-label="Phân trang danh sách chuyến">
             <PaginationControls
               page={summaryPage.page}
@@ -433,16 +471,18 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
                   </Notice>
                 )}
 
-                {!detailLoading && detailBundle && detailBundle.cruiseId === selectedCruise.id && (
+                {!detailLoading && detailBundle && detailBundle.cruiseId === selectedCruise.id && (() => {
+                  const activeWarnings = detailBundle.timeline?.affectedActivities.filter(isActiveActivityImpactWarning) ?? []
+                  return (
                   <>
-                    {detailBundle.timeline && detailBundle.timeline.affectedActivities.length > 0 && (
+                    {activeWarnings.length > 0 && (
                       <div style={{ display: 'grid', gap: 10 }}>
                         <h3 className={styles.drawerSectionTitle}>Xung đột giờ hoạt động với lịch cảng</h3>
                         <DataTable
                           label="Cảnh báo xung đột giờ hoạt động"
                           headers={['Hoạt động', 'Khung giờ hoạt động', 'Thời gian tàu ở cảng (hiệu lực)', 'Ảnh hưởng']}
                         >
-                          {detailBundle.timeline.affectedActivities.map((w, idx) => {
+                          {activeWarnings.map((w, idx) => {
                             const stopInfo = w.stopId ? stopById.get(w.stopId) : null
                             return (
                               <tr key={w.windowId ?? `${w.offeringName}-${idx}`}>
@@ -465,7 +505,11 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
 
                     <div>
                       <h3 className={styles.drawerSectionTitle}>Mức độ sử dụng dịch vụ trên chuyến</h3>
-                      {detailBundle.usageMetrics.length === 0 ? (
+                      {detailBundle.usageFailed ? (
+                        <p className={styles.cardSubtitle} style={{ marginTop: 6 }}>
+                          Chưa thể xác định mức sử dụng. Hãy tải lại chi tiết.
+                        </p>
+                      ) : detailBundle.usageMetrics.length === 0 ? (
                         <p className={styles.cardSubtitle} style={{ marginTop: 6 }}>
                           {selectedCruise.status === 'IN_PROGRESS' || selectedCruise.status === 'COMPLETED'
                             ? 'Chưa có số liệu sử dụng dịch vụ ghi nhận cho chuyến này.'
@@ -481,7 +525,7 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
                             formatScaleTick={v => `${v} khách`}
                             summaryInsight={
                               detailBundle.usageMetrics.length > 0
-                                ? `Chuyến ${selectedCruise.code} có ${detailBundle.usageMetrics.length} dịch vụ ghi nhận sử dụng: ${detailBundle.usageMetrics.map(m => `${m.offeringName} (${formatPercent(m.utilizationPercent)})`).join(' · ')}.`
+                                ? `Chuyến ${selectedCruise.code} có ${detailBundle.usageMetrics.length} dịch vụ được theo dõi: ${detailBundle.usageMetrics.map(m => `${m.offeringName} (${formatPercent(m.utilizationPercent)})`).join(' · ')}.`
                                 : undefined
                             }
                             series={[
@@ -549,7 +593,8 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
                       )}
                     </div>
                   </>
-                )}
+                  )
+                })()}
               </div>
             </section>
           )}

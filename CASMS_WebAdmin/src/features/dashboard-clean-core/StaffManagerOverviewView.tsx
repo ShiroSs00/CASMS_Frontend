@@ -20,6 +20,7 @@ import {
 } from './dashboard-format'
 import {
   getStaffCruisePhaseGroup,
+  isActiveActivityImpactWarning,
   selectDefaultStaffCruise,
 } from './dashboard-logic'
 import {
@@ -92,12 +93,10 @@ export function StaffManagerOverviewView({ actorId, ports }: { actorId: string; 
         if (controller.signal.aborted || seq !== dashSeqRef.current) return
         if (err instanceof CleanCoreApiError && err.kind === 'abort') return
         const msg = err instanceof CleanCoreApiError ? err.message : 'Không thể tải tổng quan công việc trên chuyến.'
-        setDashSnap(prev => ({
-          reqKey,
-          data: prev?.data ?? null,
-          error: msg,
-          staleNotice: prev?.data ? `Tải lại thất bại (${msg}). Đang hiển thị số liệu đã tải trước đó.` : null,
-        }))
+        setDashSnap({ reqKey, data: null, error: msg, staleNotice: null })
+        setTimelineSnap(null)
+        setReviewsSnap(null)
+        setReviewsOpen(false)
       })
 
     return () => controller.abort()
@@ -415,21 +414,28 @@ export function StaffManagerOverviewView({ actorId, ports }: { actorId: string; 
                         </div>
                       </div>
                       <div className={styles.cardBody}>
-                        {timeline && timeline.affectedActivities.length > 0 ? (
-                          <Notice tone="warning" title={`${timeline.affectedActivities.length} hoạt động bị ảnh hưởng bởi lịch cảng`}>
-                            <ul style={{ margin: 0, paddingLeft: 18 }}>
-                              {timeline.affectedActivities.map((w, i) => (
-                                <li key={w.windowId ?? `${w.offeringName}-${i}`}>
-                                  <strong>{w.offeringName}</strong>: {w.impactReason || `${formatVnShortDateTime(w.plannedStartsAt)} – ${formatVnShortDateTime(w.plannedEndsAt)}`}
-                                </li>
-                              ))}
-                            </ul>
-                          </Notice>
-                        ) : (
-                          <Notice tone="info" title="Chưa ghi nhận cảnh báo lệch giờ hoạt động">
-                            Lịch hoạt động cố định hiện khớp với mốc cảng hiệu lực.
-                          </Notice>
-                        )}
+                        {!timeline ? (
+                          <p className={styles.cardSubtitle}>
+                            {timelineLoading ? 'Đang đối chiếu cảnh báo…' : 'Chưa thể kiểm tra ảnh hưởng của lịch cảng. Hãy thử tải lại lịch.'}
+                          </p>
+                        ) : (() => {
+                          const activeWarnings = timeline.affectedActivities.filter(isActiveActivityImpactWarning)
+                          return activeWarnings.length > 0 ? (
+                            <Notice tone="warning" title={`${activeWarnings.length} hoạt động bị ảnh hưởng bởi lịch cảng`}>
+                              <ul style={{ margin: 0, paddingLeft: 18 }}>
+                                {activeWarnings.map((w, i) => (
+                                  <li key={w.windowId ?? `${w.offeringName}-${i}`}>
+                                    <strong>{w.offeringName}</strong>: {w.impactReason || `${formatVnShortDateTime(w.plannedStartsAt)} – ${formatVnShortDateTime(w.plannedEndsAt)}`}
+                                  </li>
+                                ))}
+                              </ul>
+                            </Notice>
+                          ) : (
+                            <Notice tone="info" title="Chưa ghi nhận cảnh báo lệch giờ hoạt động">
+                              Chưa có hoạt động bị cảnh báo trong lần cập nhật này.
+                            </Notice>
+                          )
+                        })()}
                       </div>
                       <div className={styles.rowList}>
                         <ActionRow

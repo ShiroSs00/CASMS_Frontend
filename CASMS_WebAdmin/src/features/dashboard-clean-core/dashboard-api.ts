@@ -814,7 +814,7 @@ export async function listCruiseSummaries(params: {
   departureTo?: string
   page?: number
   size?: number
-  sort?: 'ACTIONABLE' | 'DEPARTURE_DESC' | 'DEPARTURE_ASC' | 'UPDATED_DESC'
+  sort?: 'ACTIONABLE' | 'DEPARTURE_DESC' | 'DEPARTURE_ASC'
   signal?: AbortSignal
   fetchImpl?: typeof fetch
 } = {}) {

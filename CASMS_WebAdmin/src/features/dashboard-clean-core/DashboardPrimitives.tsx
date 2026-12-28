@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Badge, Button, Icon, Notice, type IconName } from '@/shared/ui'
 import type { OperationsCruiseItem, ReportMetadata } from './dashboard-api'
 import {
@@ -19,6 +19,28 @@ import {
   type ScheduleWindowSpec,
 } from './dashboard-logic'
 import styles from './Dashboard.module.css'
+
+export function DashboardFilterFields({ label, grid, children }: {
+  label: string
+  grid: string
+  children: ReactNode
+}) {
+  const id = useId()
+  const [expanded, setExpanded] = useState(false)
+  return (
+    <>
+      <div className={styles.mobileFilterToggle}>
+        <Button type="button" tone="secondary" aria-controls={id} aria-expanded={expanded} onClick={() => setExpanded(!expanded)}>
+          {expanded ? 'Thu gọn bộ lọc' : label}
+          <Icon name={expanded ? 'chevronUp' : 'chevronDown'} size={16} />
+        </Button>
+      </div>
+      <div id={id} className={`${grid} ${expanded ? '' : styles.mobileFilterCollapsed}`}>
+        {children}
+      </div>
+    </>
+  )
+}
 
 export function DashboardFreshnessBar({
   meta,

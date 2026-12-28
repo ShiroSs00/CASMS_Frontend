@@ -74,6 +74,10 @@
   box-shadow: var(--ocevie-shadow-panel);
 }
 
+.mobileFilterToggle {
+  display: none;
+}
+
 .filterToolbarHeader {
   display: flex;
   flex-wrap: wrap;
@@ -823,7 +827,8 @@
 
 .factTerm {
   color: var(--muted);
-  flex: 0 1 auto;
+  flex: 1 1 0;
+  min-width: 0;
 }
 
 .factValue {
@@ -831,7 +836,10 @@
   color: var(--fg);
   font-weight: 600;
   text-align: right;
-  overflow-wrap: anywhere;
+  flex: 0 1 auto;
+  max-width: 60%;
+  overflow-wrap: break-word;
+  font-variant-numeric: tabular-nums;
 }
 
 /* Fleet Gantt Calendar */
@@ -1239,6 +1247,14 @@
 }
 
 @media (max-width: 760px) {
+  .mobileFilterToggle {
+    display: grid;
+  }
+
+  .filterBar .mobileFilterCollapsed {
+    display: none;
+  }
+
   .filterGrid5,
   .filterGrid4,
   .filterGrid3,
@@ -1295,6 +1311,21 @@
   .summaryFooter,
   .paginationBar {
     padding-inline: 14px;
+  }
+
+  .tabList:not(:has(> :nth-child(4))) {
+    gap: 4px;
+  }
+
+  .tabList:not(:has(> :nth-child(4))) .tabBtn {
+    flex: 1 1 0;
+    min-width: 0;
+    gap: 4px;
+    justify-content: center;
+    white-space: normal;
+    text-wrap: balance;
+    padding-block: 8px;
+    font-size: 13px;
   }
 
   .tabListFlush {
@@ -1989,7 +2020,34 @@
   }
 
   .groupedBarSingle {
-    grid-template-columns: 92px minmax(0, 1fr) 68px;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 8px;
+  }
+
+  .groupedBarSeriesName {
+    grid-column: 1;
+    grid-row: 1;
+    white-space: normal;
+    overflow: visible;
+    text-overflow: clip;
+  }
+
+  .groupedBarNum {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .groupedBarSingle .hbarTrackThick {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .groupedScaleRow {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .groupedScaleRow > span {
+    display: none;
   }
 
   .readinessStepsTrack {

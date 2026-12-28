@@ -175,6 +175,19 @@ export type OperationsWorkItem = {
   tone: 'error' | 'warning' | 'info' | 'neutral'
 }
 
+export function needsSaleReview(c: OperationsCruiseItem): boolean {
+  return c.status === 'APPROVED' && c.saleControl === 'OPEN' && c.saleState === 'OPEN' && !c.transactionReady
+}
+
+/**
+ * BE listActivityImpactWarningsInternal returns both ACTIVE and CLEARED rows.
+ * Only ACTIVE warnings (or legacy entries without a status field) represent live conflicts.
+ */
+export function isActiveActivityImpactWarning(warning: { status?: string | null }): boolean {
+  const st = warning.status?.trim().toUpperCase()
+  return !st || st === 'ACTIVE'
+}
+
 export function classifyOperationsWorkItems(
   cruises: readonly OperationsCruiseItem[],
   nowMs: number,
@@ -209,7 +222,7 @@ export function classifyOperationsWorkItems(
       })
     }
 
-    if (c.saleControl === 'OPEN' && !c.transactionReady) {
+    if (needsSaleReview(c)) {
       actionable.push({
         cruise: c,
         kind: 'OPEN_SALE_NOT_READY',
@@ -697,6 +710,17 @@ export function buildFinanceWaterfallSteps(data: FinanceDashboardView): FinanceW
       completedSubtotalVnd: data.completedRealizedProfitSubtotalVnd,
     }
   }
+  if (data.companyRevenueVnd !== data.roomRevenueVnd + data.companyCommissionVnd
+    || data.realizedProfitVnd !== data.companyRevenueVnd - data.verifiedManagementCostVnd - data.verifiedOperatingCostVnd) {
+    return {
+      eligible: false,
+      reason: 'Tổng doanh thu hoặc lợi nhuận chưa khớp với các khoản thành phần. Cần đối chiếu trước khi vẽ biểu đồ.',
+      completeCruiseCount: data.completeCruiseCount,
+      incompleteCruiseCount: data.incompleteCruiseCount,
+      completedSubtotalVnd: null,
+    }
+  }
+
   const steps: FinanceWaterfallStep[] = []
   let cursor = 0
 
@@ -714,36 +738,10 @@ export function buildFinanceWaterfallSteps(data: FinanceDashboardView): FinanceW
   addPositive('room', 'Doanh thu phòng', data.roomRevenueVnd)
   addPositive('commission', 'Hoa hồng gói', data.companyCommissionVnd)
   const revSubtotal = data.companyRevenueVnd
-  if (cursor !== revSubtotal) {
-    const diff = revSubtotal - cursor
-    steps.push({
-      id: 'rev-adj',
-      label: 'Doanh thu khác',
-      kind: diff >= 0 ? 'increase' : 'decrease',
-      deltaVnd: diff,
-      startVnd: cursor,
-      endVnd: revSubtotal,
-    })
-    cursor = revSubtotal
-  }
   steps.push({ id: 'company-rev', label: 'Doanh thu công ty', kind: 'subtotal', deltaVnd: revSubtotal, startVnd: 0, endVnd: revSubtotal })
 
   addCost('mgmt-cost', 'CP quản lý', data.verifiedManagementCostVnd)
   addCost('ops-cost', 'CP vận hành', data.verifiedOperatingCostVnd)
-
-  // Reconcile if backend realizedProfitVnd reflects additional verified cost items (e.g. crew/other verified cost)
-  if (cursor !== data.realizedProfitVnd) {
-    const residual = data.realizedProfitVnd - cursor
-    steps.push({
-      id: 'other-verified',
-      label: residual < 0 ? 'CP xác minh khác' : 'Điều chỉnh xác minh',
-      kind: residual >= 0 ? 'increase' : 'decrease',
-      deltaVnd: residual,
-      startVnd: cursor,
-      endVnd: data.realizedProfitVnd,
-    })
-    cursor = data.realizedProfitVnd
-  }
 
   steps.push({
     id: 'realized-profit',

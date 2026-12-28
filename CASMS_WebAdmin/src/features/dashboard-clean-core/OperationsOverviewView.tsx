@@ -31,6 +31,8 @@ import {
 import {
   buildOperationsStatusBreakdown,
   classifyOperationsWorkItems,
+  isActiveActivityImpactWarning,
+  needsSaleReview,
   computeVnScheduleWindow,
   detectOperationsReadinessDiscrepancy,
   isScheduleWindowOverlapConfirmed,
@@ -45,6 +47,7 @@ import {
   FleetCalendarPanel,
   KpiTileStrip,
   type KpiTileEntry,
+  DashboardFilterFields,
 } from './DashboardPrimitives'
 import { StackedStatusBarChart, type ChartTone } from './DashboardCharts'
 import styles from './Dashboard.module.css'
@@ -213,24 +216,11 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
         const msg = err instanceof CleanCoreApiError
           ? err.message
           : 'Không thể tải dữ liệu tổng quan vận hành lúc này.'
-        setDashSnap(prev => {
-          if (prev && prev.scopeKey === currentScopeKey && prev.data) {
-            return {
-              reqKey: currentReqKey,
-              scopeKey: currentScopeKey,
-              data: prev.data,
-              error: msg,
-              staleNotice: `Kết nối tải lại thất bại (${msg}). Đang giữ số liệu đã tải trước đó cùng phạm vi; mở chi tiết hồ sơ trước khi thực hiện thao tác nghiệp vụ.`,
-            }
-          }
-          return {
-            reqKey: currentReqKey,
-            scopeKey: currentScopeKey,
-            data: null,
-            error: msg,
-            staleNotice: null,
-          }
-        })
+        setDashSnap({ reqKey: currentReqKey, scopeKey: currentScopeKey, data: null, error: msg, staleNotice: null })
+        setSelectedCruise(null)
+        setMetricDrawer(null)
+        setDetailSnap(null)
+        if (err instanceof CleanCoreApiError && [401, 403].includes(err.status)) setKnownShips([])
       })
 
     return () => controller.abort()
@@ -249,19 +239,32 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
     const shouldFetchDeparture = selectedCruise.status === 'APPROVED' || selectedCruise.status === 'IN_PROGRESS'
     const shouldFetchTimeline = selectedCruise.status === 'IN_PROGRESS'
 
-    Promise.all([
+    Promise.allSettled([
       ports.loadCruiseDetail(cid, controller.signal),
-      ports.loadCruiseReadiness(cid, controller.signal).catch(() => null),
+      ports.loadCruiseReadiness(cid, controller.signal),
       shouldFetchDeparture
-        ? ports.loadCruiseDepartureReadiness(cid, controller.signal).catch(() => null)
+        ? ports.loadCruiseDepartureReadiness(cid, controller.signal)
         : Promise.resolve(null),
       shouldFetchTimeline
-        ? ports.loadOperationalTimeline(cid, controller.signal).catch(() => null)
+        ? ports.loadOperationalTimeline(cid, controller.signal)
         : Promise.resolve(null),
     ])
       .then(([cruise, readiness, departureReadiness, timeline]) => {
         if (controller.signal.aborted || seq !== detailSeqRef.current) return
-        setDetailSnap({ key: detailKey, cruise, readiness, departureReadiness, timeline, error: null })
+        const missing = [
+          cruise.status === 'rejected' && 'hồ sơ chuyến',
+          readiness.status === 'rejected' && 'điều kiện bán',
+          departureReadiness.status === 'rejected' && 'điều kiện khởi hành',
+          timeline.status === 'rejected' && 'lịch cảng và cảnh báo',
+        ].filter(Boolean)
+        setDetailSnap({
+          key: detailKey,
+          cruise: cruise.status === 'fulfilled' ? cruise.value : null,
+          readiness: readiness.status === 'fulfilled' ? readiness.value : null,
+          departureReadiness: departureReadiness.status === 'fulfilled' ? departureReadiness.value : null,
+          timeline: timeline.status === 'fulfilled' ? timeline.value : null,
+          error: missing.length ? `Chưa đối chiếu được ${missing.join(', ')}.` : null,
+        })
       })
       .catch(err => {
         if (controller.signal.aborted || seq !== detailSeqRef.current) return
@@ -320,6 +323,7 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
 
   const kpiEntries: readonly KpiTileEntry[] = useMemo(() => {
     if (!data) return []
+    const needsReview = data.cruises.filter(needsSaleReview).length
     return [
       {
         id: 'in-progress',
@@ -342,29 +346,23 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
       {
         id: 'open-sale',
         icon: 'calendarCheck',
-        label: 'Đã bật bán / Nhận đặt',
+        label: 'Nhận đặt / Đã bật bán',
         value: `${data.sellableTransactionReadyCount} / ${data.openSaleCount}`,
         caption: `${data.openSaleCount} chuyến đã bật bán · ${data.sellableTransactionReadyCount} sẵn sàng nhận đặt chỗ`,
-        tone: data.openSaleNotTransactionReadyCount > 0 ? 'warning' : 'success',
+        tone: needsReview > 0 ? 'warning' : 'success',
         onClick: () => setMetricDrawer('OPEN_SALE'),
       },
       {
         id: 'not-tx-ready',
         icon: 'triangleAlert',
-        label: covers24h ? 'Bật bán chưa đặt được' : 'Cần rà soát bán / lịch',
-        value: String(data.openSaleNotTransactionReadyCount),
-        caption: data.openSaleNotTransactionReadyCount > 0
-          ? 'Cần kiểm tra điều kiện giao dịch'
-          : data.totalOpenOfflineReviews > 0
-            ? `${data.totalOpenOfflineReviews} bản ghi ngoại tuyến chờ rà soát`
-            : covers24h
-              ? `${classified.upcomingNext24h.length} chuyến khởi hành trong 24 giờ tới`
-              : 'Trong cửa sổ đang xem',
-        tone: data.openSaleNotTransactionReadyCount > 0 ? 'error' : 'success',
-        onClick: () => setMetricDrawer(data.openSaleNotTransactionReadyCount > 0 ? 'OPEN_SALE_NOT_READY' : 'UPCOMING'),
+        label: 'Đang mở bán, chưa nhận đặt',
+        value: String(needsReview),
+        caption: needsReview > 0 ? 'Cần kiểm tra điều kiện giao dịch' : 'Không có chuyến bị chặn trong giờ bán',
+        tone: needsReview > 0 ? 'error' : 'success',
+        onClick: () => setMetricDrawer('OPEN_SALE_NOT_READY'),
       },
     ]
-  }, [classified.upcomingNext24h.length, covers24h, data])
+  }, [data])
 
   const detailReadiness = detailData?.readiness ?? null
   const discrepancy = useMemo(() => {
@@ -409,8 +407,8 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
         }
       case 'OPEN_SALE_NOT_READY':
         return {
-          title: 'Chuyến đã bật bán nhưng chưa sẵn sàng nhận đặt chỗ',
-          list: cruisesList.filter(c => c.saleControl === 'OPEN' && !c.transactionReady),
+          title: 'Chuyến trong giờ bán chưa nhận đặt chỗ',
+          list: cruisesList.filter(needsSaleReview),
         }
       case 'UPCOMING':
         return {
@@ -441,7 +439,7 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
       </div>
 
       <section className={styles.filterBar} aria-label="Bộ lọc vận hành theo tàu và trạng thái">
-        <div className={styles.filterGrid4}>
+        <DashboardFilterFields label="Lọc tàu và trạng thái" grid={styles.filterGrid4}>
           <div className={styles.filterField}>
             <label htmlFor="ops-ship-filter" className={styles.filterLabel}>Lọc theo tàu</label>
             <select
@@ -473,6 +471,7 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
               <option value="APPROVED">Đã phê duyệt</option>
               <option value="IN_PROGRESS">Đang vận hành</option>
               <option value="COMPLETED">Đã hoàn thành</option>
+              <option value="CANCELLED">Đã hủy</option>
             </select>
           </div>
 
@@ -508,7 +507,7 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
               <option value="INSPECTION">Chưa đạt kiểm tra tàu</option>
             </select>
           </div>
-        </div>
+        </DashboardFilterFields>
 
         {hasOpsFilters && (
           <div className={styles.filterActiveRow}>
@@ -783,7 +782,7 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
                       <div className={styles.tableCellStack}>
                         <span>{formatSaleControlLabel(c.saleControl)}</span>
                         <span className={styles.tableCellSub}>
-                          {c.saleControl === 'OPEN'
+                          {c.saleControl === 'OPEN' && c.saleState === 'OPEN'
                             ? (c.transactionReady ? 'Đang nhận đặt chỗ' : 'Chưa nhận được đặt chỗ')
                             : formatSaleStateLabel(c.saleState)}
                         </span>
@@ -836,12 +835,12 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
                   eyebrow={`${c.shipName} · ${formatVnShortDateTime(c.departureAt)}`}
                   title={`${c.code} · ${c.title}`}
                   subtitle={
-                    c.saleControl === 'OPEN' && !c.transactionReady
+                    needsSaleReview(c)
                       ? `Đã bật bán nhưng chưa nhận đặt chỗ: ${formatTransactionNotReadyReason(c.transactionNotReadyReason)}`
-                      : `${formatCruiseStatusLabel(c.status)} · ${formatSaleControlLabel(c.saleControl)}`
+                      : `${formatCruiseStatusLabel(c.status)} · ${formatSaleStateLabel(c.saleState)}`
                   }
-                  badgeLabel={c.saleControl === 'OPEN' ? (c.transactionReady ? 'Nhận đặt chỗ' : 'Chưa đặt được') : formatCruiseStatusLabel(c.status)}
-                  badgeTone={c.saleControl === 'OPEN' && !c.transactionReady ? 'error' : cruiseStatusTone(c.status)}
+                  badgeLabel={c.saleControl === 'OPEN' && c.saleState === 'OPEN' ? (c.transactionReady ? 'Nhận đặt chỗ' : 'Chưa đặt được') : formatCruiseStatusLabel(c.status)}
+                  badgeTone={needsSaleReview(c) ? 'error' : cruiseStatusTone(c.status)}
                   onClick={() => {
                     setMetricDrawer(null)
                     setSelectedCruise(c)
@@ -911,7 +910,7 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
               </Notice>
             )}
 
-            {selectedCruise.saleControl === 'OPEN' && !(detailData?.readiness?.transactionReady ?? selectedCruise.transactionReady) && (
+            {(detailData?.cruise?.status ?? selectedCruise.status) === 'APPROVED' && selectedCruise.saleControl === 'OPEN' && (detailData?.readiness?.saleState ?? selectedCruise.saleState) === 'OPEN' && !(detailData?.readiness?.transactionReady ?? selectedCruise.transactionReady) && (
               <Notice tone="error" title="Đã bật bán nhưng khách chưa thể đặt chỗ">
                 {formatTransactionNotReadyReason(selectedCruise.transactionNotReadyReason)}
               </Notice>
@@ -927,13 +926,13 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
                 { term: 'Trạng thái khung bán', value: formatSaleStateLabel(detailData?.readiness?.saleState ?? selectedCruise.saleState) },
                 {
                   term: 'Điều kiện mở bán (chi tiết)',
-                  value: detailData?.readiness
+                  value: detailError && !detailData?.readiness ? 'Chưa đối chiếu được' : detailData?.readiness
                     ? (detailData.readiness.sellable ? 'Đạt điều kiện mở bán' : 'Chưa đạt điều kiện mở bán')
                     : (selectedCruise.sellable ? 'Sàng lọc tổng quan: Đạt (đang đối chiếu)' : 'Sàng lọc tổng quan: Chưa đạt'),
                 },
                 {
                   term: 'Khả năng nhận giao dịch đặt chỗ',
-                  value: detailData?.readiness
+                  value: detailError && !detailData?.readiness ? 'Chưa đối chiếu được' : detailData?.readiness
                     ? (detailData.readiness.transactionReady ? 'Sẵn sàng nhận đặt chỗ' : 'Chưa thể nhận đặt chỗ')
                     : (selectedCruise.transactionReady ? 'Sàng lọc tổng quan: Sẵn sàng' : 'Chưa sẵn sàng'),
                 },
@@ -984,12 +983,14 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
               </>
             )}
 
-            {detailData?.timeline && (
+            {detailData?.timeline && (() => {
+              const activeWarnings = detailData.timeline.affectedActivities.filter(isActiveActivityImpactWarning)
+              return (
               <>
                 <h3 className={styles.drawerSectionTitle}>Nhật trình vận hành thực tế (Kế hoạch · Dự kiến · Thực tế)</h3>
-                {detailData.timeline.affectedActivities.length > 0 && (
-                  <Notice tone="warning" title={`Có ${detailData.timeline.affectedActivities.length} cảnh báo ảnh hưởng hoạt động`}>
-                    {detailData.timeline.affectedActivities.map(w => `${w.offeringName}: ${w.impactReason}`).join(' · ')}
+                {activeWarnings.length > 0 && (
+                  <Notice tone="warning" title={`Có ${activeWarnings.length} cảnh báo ảnh hưởng hoạt động`}>
+                    {activeWarnings.map(w => `${w.offeringName}: ${w.impactReason}`).join(' · ')}
                   </Notice>
                 )}
                 <div className={styles.timelineList} style={{ padding: '4px 0' }}>
@@ -1026,7 +1027,8 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
                   })}
                 </div>
               </>
-            )}
+              )
+            })()}
 
             <Notice tone="info" title="Quy trình phê duyệt và mở bán">
               Mọi thao tác phê duyệt, trả lại hồ sơ hoặc mở/tạm dừng/đóng bán được thực hiện đầy đủ trong Studio hồ sơ chuyến để đảm bảo đúng kiểm soát phiên bản, lý do trả lại và nguyên tắc người gửi khác người duyệt.
