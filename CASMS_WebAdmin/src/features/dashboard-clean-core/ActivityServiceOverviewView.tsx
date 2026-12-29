@@ -525,6 +525,7 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
                             subtitle="Thanh trên là tổng khách có quyền dùng; thanh dưới là số khách thực tế đã sử dụng (riêng cho chuyến đang chọn)"
                             unit="Đơn vị: hành khách"
                             ariaLabel={`Biểu đồ cột nhóm khách có quyền và đã sử dụng dịch vụ trên chuyến ${selectedCruise.code}`}
+                            initialLimit={6}
                             formatScaleTick={v => `${v} khách`}
                             summaryInsight={
                               detailBundle.usageMetrics.length > 0

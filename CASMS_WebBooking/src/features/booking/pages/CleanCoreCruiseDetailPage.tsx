@@ -22,8 +22,12 @@ import {
   formatDateIct,
   formatDateTimeIct,
   formatDurationLabel,
+  formatSaleOpenScheduleLabel,
   formatTimeIct,
   formatVnd,
+  isUuid,
+  localizeVenueSummary,
+  sanitizeCustomerFacingCopy,
 } from '../lib/clean-core-format'
 import {
   resolveCabinTypeImage,
@@ -54,37 +58,42 @@ function BenefitCardList({
   }
   return (
     <ul className={styles.benefitList}>
-      {items.map(item => (
-        <li key={item.cruiseOfferingId || item.name}>
-          <strong>{item.name}</strong>{' '}
-          <span className={styles.mutedText}>
-            ({BENEFIT_CATEGORY_LABELS[item.benefitCategory] ?? item.benefitCategory}
-            {item.locationSummary ? ` · ${item.locationSummary}` : ''})
-          </span>
-          {(item.description || item.usageConditions || item.scheduledWindows.length > 0 || item.coverageMode) && (
-            <details className={styles.detailsDisclosure}>
-              <summary>Xem điều kiện &amp; khung giờ</summary>
-              <div style={{ display: 'grid', gap: 4, paddingTop: 4 }}>
-                {item.coverageMode && (
-                  <div>Hình thức: {COVERAGE_MODE_LABELS[item.coverageMode] ?? item.coverageMode}</div>
-                )}
-                {item.description && <div>{item.description}</div>}
-                {item.usageConditions && <div>Điều kiện áp dụng: {item.usageConditions}</div>}
-                {item.scheduledWindows.length > 0 && (
-                  <div>
-                    Khung giờ:{' '}
-                    {item.scheduledWindows.map(w => (
-                      <span key={w.windowId} className={styles.tabular} style={{ marginRight: 10 }}>
-                        {formatDateTimeIct(w.startsAt)}–{formatTimeIct(w.endsAt)} (tối đa {w.capacity} khách)
-                      </span>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </details>
-          )}
-        </li>
-      ))}
+      {items.map(item => {
+        const cleanDesc = sanitizeCustomerFacingCopy(item.description)
+        const cleanCond = sanitizeCustomerFacingCopy(item.usageConditions)
+        const cleanLocation = localizeVenueSummary(item.locationSummary)
+        return (
+          <li key={item.cruiseOfferingId || item.name}>
+            <strong>{item.name}</strong>{' '}
+            <span className={styles.mutedText}>
+              ({BENEFIT_CATEGORY_LABELS[item.benefitCategory] ?? item.benefitCategory}
+              {cleanLocation ? ` · ${cleanLocation}` : ''})
+            </span>
+            {(cleanDesc || cleanCond || item.scheduledWindows.length > 0 || item.coverageMode) && (
+              <details className={styles.detailsDisclosure}>
+                <summary>Xem điều kiện &amp; khung giờ</summary>
+                <div style={{ display: 'grid', gap: 4, paddingTop: 4 }}>
+                  {item.coverageMode && (
+                    <div>Hình thức: {COVERAGE_MODE_LABELS[item.coverageMode] ?? item.coverageMode}</div>
+                  )}
+                  {cleanDesc && <div>{cleanDesc}</div>}
+                  {cleanCond && <div>Điều kiện áp dụng: {cleanCond}</div>}
+                  {item.scheduledWindows.length > 0 && (
+                    <div>
+                      Khung giờ:{' '}
+                      {item.scheduledWindows.map(w => (
+                        <span key={w.windowId} className={styles.tabular} style={{ marginRight: 10 }}>
+                          {formatDateTimeIct(w.startsAt)}–{formatTimeIct(w.endsAt)} (tối đa {w.capacity} khách)
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </details>
+            )}
+          </li>
+        )
+      })}
     </ul>
   )
 }
@@ -147,12 +156,13 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
     })
   }, [cruiseId, dispatch, initialPaxParam])
 
+  const validCruiseId = isUuid(cruiseId)
   const detailRequestKey = `${cruiseId ?? ''}|${reloadTick}`
-  const loading = Boolean(cruiseId) && detailSettledKey !== detailRequestKey
+  const loading = validCruiseId && detailSettledKey !== detailRequestKey
 
   // Load cruise detail
   useEffect(() => {
-    if (!cruiseId) return
+    if (!validCruiseId) return
     const controller = new AbortController()
     getPublicCruiseDetail({ cruiseId, signal: controller.signal })
       .then(res => {
@@ -174,14 +184,14 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
         setDetailSettledKey(detailRequestKey)
       })
     return () => controller.abort()
-  }, [cruiseId, detailRequestKey])
+  }, [cruiseId, detailRequestKey, validCruiseId])
 
   const cabinsRequestKey = `${detail?.id ?? ''}|${detail?.sellable ? '1' : '0'}|${filterCabinTypeId}|${filterRoomOccupancy}|${reloadTick}`
   const cabinsLoading = Boolean(detail?.sellable) && cabinsSettledKey !== cabinsRequestKey
 
   // Load available cabins when sellable
   useEffect(() => {
-    if (!cruiseId || !detail?.sellable) return
+    if (!validCruiseId || !detail?.sellable) return
     const controller = new AbortController()
     const parsedRoomOcc = filterRoomOccupancy.trim() ? Number(filterRoomOccupancy) : undefined
     getPublicCruiseAvailableCabins({
@@ -239,7 +249,7 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
         setCabinsSettledKey(cabinsRequestKey)
       })
     return () => controller.abort()
-  }, [cabinsRequestKey, cruiseId, detail?.sellable, dispatch, filterCabinTypeId, filterRoomOccupancy])
+  }, [cabinsRequestKey, cruiseId, detail?.sellable, dispatch, filterCabinTypeId, filterRoomOccupancy, validCruiseId])
 
   async function handleRequestQuoteClick() {
     const res = await requestQuote()
@@ -403,15 +413,21 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
   if (error || !detail) {
     return (
       <div className={styles.container}>
-        <Notice tone="error" title="Chuyến du thuyền không khả dụng">
-          <p style={{ margin: '0 0 12px' }}>{error ?? 'Chuyến du thuyền không tồn tại hoặc không còn hiển thị công khai.'}</p>
+        <Notice tone="error" title={!validCruiseId ? 'Mã chuyến đi không hợp lệ' : 'Chuyến du thuyền không khả dụng'}>
+          <p style={{ margin: '0 0 12px' }}>
+            {!validCruiseId
+              ? 'Đường dẫn chuyến du thuyền bạn truy cập không hợp lệ. Vui lòng chọn một chuyến từ danh mục công bố.'
+              : (error ?? 'Chuyến du thuyền không tồn tại hoặc không còn hiển thị công khai.')}
+          </p>
           <div className={styles.actionRow}>
             <Button type="button" tone="secondary" autoWidth onClick={() => navigate('/cruises')}>
               Quay về danh sách chuyến
             </Button>
-            <Button type="button" tone="primary" autoWidth onClick={() => setReloadTick(t => t + 1)}>
-              Thử tải lại
-            </Button>
+            {validCruiseId && (
+              <Button type="button" tone="primary" autoWidth onClick={() => setReloadTick(t => t + 1)}>
+                Thử tải lại
+              </Button>
+            )}
           </div>
         </Notice>
       </div>
@@ -520,12 +536,17 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
         <Notice tone={availView.tone === 'info' ? 'info' : 'warning'} title={availView.label}>
           <p style={{ margin: 0 }}>
             {availView.reason}
-            {detail.saleState === 'NOT_YET_OPEN' && detail.saleOpenAt ? (
-              <>
-                {' '}Thời gian mở bán công bố:{' '}
-                <strong className={styles.tabular}>{formatDateTimeIct(detail.saleOpenAt)}</strong>.
-              </>
-            ) : null}
+            {detail.saleState === 'NOT_YET_OPEN' && detail.saleOpenAt ? (() => {
+              const openInfo = formatSaleOpenScheduleLabel(detail.saleOpenAt)
+              return openInfo.isPast ? (
+                <> Trạng thái hiện tại: <strong>{openInfo.text}</strong>.</>
+              ) : (
+                <>
+                  {' '}Thời gian mở bán công bố:{' '}
+                  <strong className={styles.tabular}>{openInfo.text}</strong>.
+                </>
+              )
+            })() : null}
           </p>
         </Notice>
       )}
@@ -657,8 +678,13 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
                           )}
                         </div>
                         <div style={{ display: 'grid', gap: 6 }}>
-                          <strong className={styles.selectableCardTitle}>{pkg.name}</strong>
-                          <span className={styles.priceHighlight}>{formatVnd(pkg.unitPriceVnd)} / khách</span>
+                          <strong className={styles.selectableCardTitle} title={pkg.name}>{pkg.name}</strong>
+                          <div className={styles.metaRow}>
+                            <span className={styles.priceHighlight}>{formatVnd(pkg.unitPriceVnd)} / khách</span>
+                            {pkg.benefits && pkg.benefits.length > 0 && (
+                              <Badge label={`Gồm ${pkg.benefits.length} quyền lợi`} tone="neutral" />
+                            )}
+                          </div>
                         </div>
                         <BenefitCardList
                           items={pkg.benefits}
@@ -719,7 +745,7 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
                       </Button>
                     )}
                   </div>
-                  <div className={styles.cabinList}>
+                  <div className={detail.cabinTypes.length === 2 || detail.cabinTypes.length === 4 ? styles.cabinTypeGridEven : styles.cabinList}>
                     {detail.cabinTypes.map(ct => {
                       const active = availView.canRequestQuote && filterCabinTypeId === ct.cabinTypeId
                       const cabinVisual = resolveCabinTypeImage({ code: ct.code, name: ct.name })
@@ -935,7 +961,7 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
 
                   {cabinsLoading ? (
                     <Loading label="Đang tải danh sách phòng trống…" />
-                  ) : groupedCabins.length === 0 ? (
+                  ) : cabinsError && groupedCabins.length === 0 ? null : groupedCabins.length === 0 ? (
                     <Empty title="Không có phòng trống phù hợp với bộ lọc hiện tại">
                       {hasCabinFilter && (
                         <div style={{ marginTop: 10 }}>
@@ -1006,7 +1032,7 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
                                       </div>
                                       <div className={styles.mutedText}>
                                         Sức chứa: {cabin.minOccupancy}–{cabin.maxOccupancy} khách
-                                        {(cabin.deckName || cabin.deckCode) ? ` · ${cabin.deckName ?? cabin.deckCode}` : ''}
+                                        {(cabin.deckName || cabin.deckCode) ? ` · ${localizeVenueSummary(cabin.deckName) ?? cabin.deckCode}` : ''}
                                       </div>
                                       <div className={styles.priceValue}>{formatVnd(cabin.approvedRoomPriceVnd)} / phòng</div>
 
@@ -1056,15 +1082,16 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
                                           </div>
                                           <Button
                                             type="button"
-                                            tone="text"
+                                            tone="danger"
                                             size="compact"
                                             autoWidth
+                                            aria-label={`Bỏ chọn phòng ${cabin.cabinCode}`}
                                             onClick={() => {
                                               dispatch({ type: 'REMOVE_CABIN', cruiseCabinId: cabin.cruiseCabinId })
                                               clearQuoteError()
                                             }}
                                           >
-                                            Bỏ phòng {cabin.cabinCode}
+                                            Bỏ chọn
                                           </Button>
                                         </div>
                                       ) : (
@@ -1129,13 +1156,13 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
                 <span>Số phòng đã chọn</span>
                 <strong className={styles.tabular}>{state.rooms.length} phòng</strong>
               </li>
-              {detail.saleState === 'OPEN' && detail.saleCloseAt && (
+              {availView.canProceedBooking && detail.saleCloseAt && (
                 <li className={styles.summaryRow} style={{ fontSize: '0.85rem' }}>
                   <span className={styles.mutedText}>Nhận đặt chỗ đến</span>
                   <span className={styles.tabular}>{formatDateTimeIct(detail.saleCloseAt)}</span>
                 </li>
               )}
-              {state.rooms.map(r => {
+              {!(quote && isQuoteFresh) && state.rooms.map(r => {
                 const deckLabel = r.deckName || r.deckCode
                 return (
                   <li key={r.cruiseCabinId} className={styles.summaryRow} style={{ fontSize: '0.85rem' }}>
@@ -1187,10 +1214,12 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
                             <span className={styles.priceValue}>{formatVnd(r.roomPriceVnd)}</span>
                           </li>
                         ))}
-                        <li className={styles.summaryRow}>
-                          <span>Tổng tiền phòng</span>
-                          <span className={styles.priceValue}>{formatVnd(quote.roomTotalVnd)}</span>
-                        </li>
+                        {quote.rooms.length > 1 && (
+                          <li className={styles.summaryRow}>
+                            <span>Tổng tiền phòng ({quote.rooms.length} phòng)</span>
+                            <span className={styles.priceValue}>{formatVnd(quote.roomTotalVnd)}</span>
+                          </li>
+                        )}
                         <li className={styles.summaryRow}>
                           <span>Gói ({formatVnd(quote.packageUnitPriceVnd)} × {quote.passengerCount} khách)</span>
                           <span className={styles.priceValue}>{formatVnd(quote.packageTotalVnd)}</span>

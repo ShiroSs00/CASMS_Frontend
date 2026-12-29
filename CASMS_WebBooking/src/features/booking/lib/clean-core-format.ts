@@ -6,6 +6,123 @@
 
 export const ICT_TIMEZONE = 'Asia/Ho_Chi_Minh'
 
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+export function isUuid(value: string | null | undefined): value is string {
+  return typeof value === 'string' && UUID_REGEX.test(value.trim())
+}
+
+export function formatSaleOpenScheduleLabel(saleOpenAt: string | null | undefined, nowMs: number = Date.now()): { isPast: boolean; text: string } {
+  if (!saleOpenAt) return { isPast: false, text: 'Sắp mở bán' }
+  const parsed = Date.parse(saleOpenAt)
+  if (!Number.isNaN(parsed) && parsed <= nowMs) {
+    return { isPast: true, text: 'Đang chờ kích hoạt mở bán' }
+  }
+  return { isPast: false, text: formatDateTimeIct(saleOpenAt) }
+}
+
+const LOCATION_CONTEXT_LABELS: Readonly<Record<string, string>> = {
+  ONBOARD: 'Trên tàu',
+  ONSHORE: 'Trên bờ',
+  SHORE: 'Trên bờ',
+  PORT: 'Tại cảng',
+  TERMINAL: 'Tại bến cảng',
+}
+
+export function formatLocationContextLabel(raw: string | null | undefined): string | null {
+  if (!raw) return null
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  const upper = trimmed.toUpperCase()
+  if (LOCATION_CONTEXT_LABELS[upper]) return LOCATION_CONTEXT_LABELS[upper]
+  if (/^[A-Z0-9_]+$/.test(trimmed)) return null
+  return trimmed
+}
+
+const RESTRICTED_SHIP_AREA_TYPES = new Set(['TECH', 'TECHNICAL', 'CREW', 'CREW_ONLY', 'STAFF_ONLY', 'RESTRICTED', 'SERVICE_BACK'])
+
+export function isPassengerVisibleShipArea(area: {
+  areaType?: string | null
+  areaCode?: string | null
+  displayName?: string | null
+}): boolean {
+  const type = (area.areaType ?? '').trim().toUpperCase()
+  if (RESTRICTED_SHIP_AREA_TYPES.has(type)) return false
+  const code = (area.areaCode ?? '').trim().toUpperCase()
+  if (
+    code === 'TECH'
+    || code.startsWith('TECH-')
+    || code.endsWith('-TECH')
+    || code.includes('CREW_ONLY')
+    || code.includes('BRIDGE_EXT')
+    || code.includes('WHEELHOUSE')
+  ) {
+    return false
+  }
+  const name = (area.displayName ?? '').toLocaleLowerCase('vi-VN')
+  if (
+    name.includes('không cho khách')
+    || name.includes('khu kỹ thuật')
+    || name.includes('nội bộ thủy thủ')
+    || name.includes('wheelhouse')
+    || name.includes('bridge envelope')
+  ) {
+    return false
+  }
+  return true
+}
+
+const INTERNAL_SEED_COPY_PATTERN =
+  /gói mô phỏng nghiệp vụ|giá ước tính,\s*không phải báo giá|payable\s*ncc|không có payable|f1\s*demo|do not use to dispatch|synthetic\s+simulation|giả định phòng lab|phân công mô phỏng/i
+
+const INTERNAL_TEMPLATE_BRAND_CLAUSE_PATTERN =
+  /\s*của\s+mẫu\s+(?:bhaya\s+soul|capella(?:\s+cruise)?|[A-Za-z0-9._-]{2,}(?:\s+[A-Za-z0-9._-]{2,})?)/gi
+
+const VENUE_EN_TO_VI: readonly [RegExp, string][] = [
+  [/\bObservation\s+Deck\b/gi, 'Boong quan sát'],
+  [/\bTerrace\s+Restaurant\b/gi, 'Nhà hàng sân hiên'],
+  [/\bIndoor\s+Lounge\s+Bar\b/gi, 'Quầy bar phòng chờ'],
+  [/\bLounge\s+Bar\b/gi, 'Quầy bar phòng chờ'],
+  [/\bMain\s+Dining\s+Room\b/gi, 'Phòng ăn chính'],
+  [/\bDining\s+Room\b/gi, 'Phòng ăn'],
+  [/\bSun\s*Deck\b/gi, 'Boong tắm nắng'],
+  [/\bSky\s+Deck\b/gi, 'Boong thượng'],
+  [/\bUpper\s+Deck\b/gi, 'Boong trên'],
+  [/\bMain\s+Deck\b/gi, 'Boong chính'],
+  [/\bLower\s+Deck\b/gi, 'Boong dưới'],
+  [/\bSpa\s*&\s*Wellness\b/gi, 'Khu Spa & Thư giãn'],
+]
+
+/**
+ * Localizes leaked English onboard venue/deck labels inside customer-facing summaries.
+ */
+export function localizeVenueSummary(raw: string | null | undefined): string | null {
+  if (!raw) return null
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  let result = trimmed
+  for (const [pattern, replacement] of VENUE_EN_TO_VI) {
+    result = result.replace(pattern, replacement)
+  }
+  return result
+}
+
+/**
+ * Suppresses internal seed/QA annotations frozen in historical DB records so customers never see internal notes.
+ */
+export function sanitizeCustomerFacingCopy(raw: string | null | undefined): string | null {
+  if (!raw) return null
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  if (INTERNAL_SEED_COPY_PATTERN.test(trimmed)) return null
+  const cleaned = trimmed
+    .replace(INTERNAL_TEMPLATE_BRAND_CLAUSE_PATTERN, ' trên tàu')
+    .replace(/\s+trên tàu\s+trên tàu/gi, ' trên tàu')
+    .replace(/\s+([.,;:])/g, '$1')
+    .trim()
+  return localizeVenueSummary(cleaned)
+}
+
 export function formatVnd(amount: number | null | undefined, fallback = 'Chưa công bố'): string {
   if (amount === null || amount === undefined || !Number.isFinite(amount)) return fallback
   return `${Math.round(amount).toLocaleString('vi-VN')} ₫`
@@ -147,6 +264,7 @@ const TIMING_STATUS_LABELS: Readonly<Record<string, string>> = {
 }
 
 const PROVISIONING_LABELS: Readonly<Record<string, string>> = {
+  NOT_STARTED: 'Chưa khởi tạo (chờ thanh toán)',
   COMPLETED: 'Hoàn tất',
   PENDING: 'Đang xử lý',
   IN_PROGRESS: 'Đang xử lý',

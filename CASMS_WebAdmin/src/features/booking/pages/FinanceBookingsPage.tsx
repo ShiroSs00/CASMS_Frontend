@@ -251,7 +251,7 @@ function FinanceWorkspace() {
                   <td className={styles.numericCell}>{item.agreedFareAmount != null && item.currency ? bookingMoney(item.agreedFareAmount, item.currency) : 'Chưa có'}</td>
                   <td>
                     <Button
-                      tone="text"
+                      tone="secondary"
                       size="compact"
                       autoWidth
                       aria-controls="finance-selected-ledger"
@@ -605,7 +605,7 @@ function BookingInvoiceSettlementPanel({
                 <td>{bookingWhen(inv.issuedAt)}</td>
                 <td>
                   <Button
-                    tone="text"
+                    tone="secondary"
                     size="compact"
                     autoWidth
                     aria-expanded={expandedInvoice === inv.invoiceId}

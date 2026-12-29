@@ -22,6 +22,7 @@ import {
   DashboardFreshnessBar,
   FactList,
   KpiTileStrip,
+  PaginationControls,
   type KpiTileEntry,
 } from './DashboardPrimitives'
 import { HorizontalBarChart, ReadinessStepsChart } from './DashboardCharts'
@@ -42,6 +43,10 @@ export function CruiseManagerOverviewView({ actorId }: { actorId: string }) {
   const [tableSearch, setTableSearch] = useState('')
   const [tableStatus, setTableStatus] = useState('')
   const [onlyMissing, setOnlyMissing] = useState(false)
+  const [tablePage, setTablePage] = useState(0)
+  const [tablePageSize, setTablePageSize] = useState(8)
+  const [draftsExpanded, setDraftsExpanded] = useState(false)
+  const [trackingExpanded, setTrackingExpanded] = useState(false)
   const reqSeqRef = useRef(0)
 
   const reqKey = `${actorId}|${reloadTick}`
@@ -225,6 +230,7 @@ export function CruiseManagerOverviewView({ actorId }: { actorId: string }) {
                       subtitle="Thanh đầy 100% tương ứng giới hạn hành khách tối đa của từng chuyến"
                       unit="Đơn vị: hành khách"
                       ariaLabel="Biểu đồ thanh ngang tỷ lệ lấp đầy hành khách theo chuyến"
+                      initialLimit={6}
                       scaleLabels={['0%', '50%', '100% sức chứa']}
                       summaryInsight={
                         topOcc && topOcc.occupancyPercent !== null
@@ -278,28 +284,44 @@ export function CruiseManagerOverviewView({ actorId }: { actorId: string }) {
                   </Empty>
                 </div>
               ) : (
-                <div className={styles.rowList}>
-                  {draftTasks.map(item => {
-                    const isReturned = item.latestReviewDecision === 'RETURNED'
-                    return (
-                      <ActionRow
-                        key={item.cruiseId}
-                        eyebrow={`${item.code} · Tàu ${item.shipCode} · Đi ${formatVnShortDateTime(item.departureAt)}`}
-                        eyebrowTone={isReturned ? 'warning' : 'info'}
-                        title={isReturned ? `Chỉnh sửa hồ sơ bị trả lại · ${item.title}` : `Hoàn thiện bản nháp · ${item.title}`}
-                        subtitle={
-                          isReturned && item.latestReviewReason
-                            ? `Lý do trả lại: ${item.latestReviewReason}`
-                            : missingSummary(item)
-                        }
-                        badgeLabel={isReturned ? 'Bị trả lại' : item.blockerCount > 0 ? `${item.blockerCount} mục thiếu` : 'Bản nháp'}
-                        badgeTone={isReturned ? 'warning' : item.blockerCount > 0 ? 'info' : 'neutral'}
-                        highlight={isReturned}
-                        onClick={() => setSelectedCruise(item)}
-                      />
-                    )
-                  })}
-                </div>
+                <>
+                  <div className={styles.rowList}>
+                    {(draftsExpanded ? draftTasks : draftTasks.slice(0, 6)).map(item => {
+                      const isReturned = item.latestReviewDecision === 'RETURNED'
+                      return (
+                        <ActionRow
+                          key={item.cruiseId}
+                          eyebrow={`${item.code} · Tàu ${item.shipCode} · Đi ${formatVnShortDateTime(item.departureAt)}`}
+                          eyebrowTone={isReturned ? 'warning' : 'info'}
+                          title={isReturned ? `Chỉnh sửa hồ sơ bị trả lại · ${item.title}` : `Hoàn thiện bản nháp · ${item.title}`}
+                          subtitle={
+                            isReturned && item.latestReviewReason
+                              ? `Lý do trả lại: ${item.latestReviewReason}`
+                              : missingSummary(item)
+                          }
+                          badgeLabel={isReturned ? 'Bị trả lại' : item.blockerCount > 0 ? `${item.blockerCount} mục thiếu` : 'Bản nháp'}
+                          badgeTone={isReturned ? 'warning' : item.blockerCount > 0 ? 'info' : 'neutral'}
+                          highlight={isReturned}
+                          onClick={() => setSelectedCruise(item)}
+                        />
+                      )
+                    })}
+                  </div>
+                  {draftTasks.length > 6 && (
+                    <div className={styles.listExpandFooter}>
+                      <span className={styles.cardSubtitle}>
+                        Đang hiện {draftsExpanded ? draftTasks.length : 6} / {draftTasks.length} hồ sơ
+                      </span>
+                      <button
+                        type="button"
+                        className={styles.chartToggleBtn}
+                        onClick={() => setDraftsExpanded(v => !v)}
+                      >
+                        {draftsExpanded ? 'Thu gọn' : `Xem thêm ${draftTasks.length - 6} hồ sơ`}
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
             </section>
 
@@ -318,19 +340,35 @@ export function CruiseManagerOverviewView({ actorId }: { actorId: string }) {
                   </Empty>
                 </div>
               ) : (
-                <div className={styles.rowList}>
-                  {trackingList.slice(0, 8).map(item => (
-                    <ActionRow
-                      key={item.cruiseId}
-                      eyebrow={`${item.code} · Tàu ${item.shipCode}`}
-                      title={item.title}
-                      subtitle={`Đi ${formatVnShortDateTime(item.departureAt)} · ${item.confirmedPassengers} / ${item.maxPassengers} khách xác nhận · ${formatSaleControlLabel(item.saleControl)}`}
-                      badgeLabel={formatCruiseStatusLabel(item.status)}
-                      badgeTone={cruiseStatusTone(item.status)}
-                      onClick={() => setSelectedCruise(item)}
-                    />
-                  ))}
-                </div>
+                <>
+                  <div className={styles.rowList}>
+                    {(trackingExpanded ? trackingList : trackingList.slice(0, 6)).map(item => (
+                      <ActionRow
+                        key={item.cruiseId}
+                        eyebrow={`${item.code} · Tàu ${item.shipCode}`}
+                        title={item.title}
+                        subtitle={`Đi ${formatVnShortDateTime(item.departureAt)} · ${item.confirmedPassengers} / ${item.maxPassengers} khách xác nhận · ${formatSaleControlLabel(item.saleControl)}`}
+                        badgeLabel={formatCruiseStatusLabel(item.status)}
+                        badgeTone={cruiseStatusTone(item.status)}
+                        onClick={() => setSelectedCruise(item)}
+                      />
+                    ))}
+                  </div>
+                  {trackingList.length > 6 && (
+                    <div className={styles.listExpandFooter}>
+                      <span className={styles.cardSubtitle}>
+                        Đang hiện {trackingExpanded ? trackingList.length : 6} / {trackingList.length} hồ sơ
+                      </span>
+                      <button
+                        type="button"
+                        className={styles.chartToggleBtn}
+                        onClick={() => setTrackingExpanded(v => !v)}
+                      >
+                        {trackingExpanded ? 'Thu gọn' : `Xem thêm ${trackingList.length - 6} hồ sơ`}
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
             </section>
           </div>
@@ -356,7 +394,7 @@ export function CruiseManagerOverviewView({ actorId }: { actorId: string }) {
                     className={styles.filterControlCompact}
                     placeholder="Mã chuyến, tên hải trình, mã tàu…"
                     value={tableSearch}
-                    onChange={e => setTableSearch(e.target.value)}
+                    onChange={e => { setTableSearch(e.target.value); setTablePage(0) }}
                   />
                 </div>
                 <div className={styles.filterFieldCompact} style={{ maxWidth: 210 }}>
@@ -365,7 +403,7 @@ export function CruiseManagerOverviewView({ actorId }: { actorId: string }) {
                     id="cm-table-status"
                     className={styles.filterControlCompact}
                     value={tableStatus}
-                    onChange={e => setTableStatus(e.target.value)}
+                    onChange={e => { setTableStatus(e.target.value); setTablePage(0) }}
                   >
                     <option value="">Tất cả trước chuyến</option>
                     <option value="RETURNED">Bị trả lại</option>
@@ -374,11 +412,22 @@ export function CruiseManagerOverviewView({ actorId }: { actorId: string }) {
                     <option value="APPROVED">Đã phê duyệt</option>
                   </select>
                 </div>
+                <div className={styles.filterFieldCompact} style={{ flex: '0 0 118px' }}>
+                  <label htmlFor="cm-table-size" className={styles.filterLabel}>Hiển thị</label>
+                  <select
+                    id="cm-table-size"
+                    className={styles.filterControlCompact}
+                    value={tablePageSize}
+                    onChange={e => { setTablePageSize(Number(e.target.value)); setTablePage(0) }}
+                  >
+                    {[8, 15, 30].map(n => <option key={n} value={n}>{n} dòng/trang</option>)}
+                  </select>
+                </div>
                 <button
                   type="button"
                   className={`${styles.presetBtn} ${onlyMissing ? styles.presetBtnActive : ''}`.trim()}
                   aria-pressed={onlyMissing}
-                  onClick={() => setOnlyMissing(v => !v)}
+                  onClick={() => { setOnlyMissing(v => !v); setTablePage(0) }}
                 >
                   Chỉ hồ sơ thiếu hạng mục
                 </button>
@@ -392,6 +441,7 @@ export function CruiseManagerOverviewView({ actorId }: { actorId: string }) {
                       setTableSearch('')
                       setTableStatus('')
                       setOnlyMissing(false)
+                      setTablePage(0)
                     }}
                   >
                     Xóa lọc
@@ -408,13 +458,19 @@ export function CruiseManagerOverviewView({ actorId }: { actorId: string }) {
                     : 'Thử xóa bộ lọc để xem toàn bộ hồ sơ trước chuyến được phân công.'}
                 </Empty>
               </div>
-            ) : (
+            ) : (() => {
+              const totalPages = Math.max(1, Math.ceil(filteredPreDepartureList.length / tablePageSize))
+              const safePage = Math.min(tablePage, totalPages - 1)
+              const pagedItems = filteredPreDepartureList.slice(safePage * tablePageSize, (safePage + 1) * tablePageSize)
+              return (
+              <>
               <DataTable
                 label="Danh sách hồ sơ trước chuyến"
                 numericColumns={[6]}
-                headers={['Chuyến & tàu', 'Trạng thái', 'Khởi hành', 'Hải trình', 'Giá phòng', 'Đội nhân sự', 'Dự toán chi phí', 'Hạn đóng bán']}
+                compact
+                headers={['Chuyến & tàu', 'Trạng thái', 'Khởi hành', 'Hải trình', 'Giá phòng', 'Đội nhân sự', 'Dự toán chi phí', 'Thao tác']}
               >
-                {filteredPreDepartureList.map(item => (
+                {pagedItems.map(item => (
                   <tr key={item.cruiseId}>
                     <td>
                       <div className={styles.tableCellStack}>
@@ -442,11 +498,25 @@ export function CruiseManagerOverviewView({ actorId }: { actorId: string }) {
                       <Badge label={item.missingTeams ? 'Còn thiếu' : 'Đã có'} tone={item.missingTeams ? 'warning' : 'success'} />
                     </td>
                     <td className={styles.numericCell}>{formatVnd(item.estimatedCostVnd)}</td>
-                    <td>{item.saleCloseAt ? formatVnShortDateTime(item.saleCloseAt) : 'Chưa đặt hạn'}</td>
+                    <td>
+                      <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setSelectedCruise(item)}>
+                        <Icon name="eye" size={14} />
+                        <span>Chi tiết</span>
+                      </Button>
+                    </td>
                   </tr>
                 ))}
               </DataTable>
-            )}
+              <PaginationControls
+                page={safePage}
+                size={tablePageSize}
+                totalElements={filteredPreDepartureList.length}
+                loading={false}
+                onPageChange={setTablePage}
+              />
+              </>
+              )
+            })()}
           </section>
         </>
       )}

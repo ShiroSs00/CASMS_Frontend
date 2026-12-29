@@ -36,7 +36,12 @@ export function CustomerModelScene({ shipId, modelId, manifest, cabins, selected
   const file = deck?.asset ?? manifest.assets.exterior
   function pick(name: string) {
     const target = manifest.cabins.find(value => value.nodeName === name) ?? manifest.areas?.find(value => value.nodeName === name)
-    if (target) { setNode(name); setDeck(decks.some(value => value.id === target.deckId) ? target.deckId : '') }
+    if (target) {
+      setNode(name)
+      setDeck(decks.some(value => value.id === target.deckId) ? target.deckId : '')
+      return true
+    }
+    return false
   }
   return <section className={styles.explorer} aria-label="Khám phá tàu và cabin bằng mô hình 3D">
     <header><p className={styles.eyebrow}>KHÔNG GIAN TRÊN TÀU · 3D</p><h2>{onSelectCabin ? 'Xem vị trí, chọn phòng của bạn' : 'Khám phá từng boong tàu'}</h2><p>Chọn boong, chạm vào cabin hoặc khu vực để xem chi tiết. Bạn cũng có thể chọn bằng danh sách bên dưới.</p></header>

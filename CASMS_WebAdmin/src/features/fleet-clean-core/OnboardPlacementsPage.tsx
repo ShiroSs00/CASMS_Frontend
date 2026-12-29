@@ -28,6 +28,8 @@ import {
   placeOfferingOnboard,
   retireShipOfferingPlacement,
   type FleetArea,
+  type FleetAvailabilityMode,
+  type FleetDailyAvailabilityWindow,
   type FleetOfferingLocation,
   type FleetOfferingPlacementCandidate,
   type FleetOfferingPlacementDetail,
@@ -140,6 +142,10 @@ export function OnboardPlacementsPage({
     error: null,
   })
   const [conditions, setConditions] = useState('')
+  const [availMode, setAvailMode] = useState<FleetAvailabilityMode>('UNCONFIGURED')
+  const [availStart, setAvailStart] = useState('08:00')
+  const [availEnd, setAvailEnd] = useState('21:00')
+  const [availNotes, setAvailNotes] = useState('')
   const [saving, setSaving] = useState(false)
   const savingRef = useRef(false)
   const [formError, setFormError] = useState<string | null>(null)
@@ -148,6 +154,10 @@ export function OnboardPlacementsPage({
   const [detailPlacement, setDetailPlacement] = useState<FleetOfferingPlacementDetail | null>(null)
   const [detailMode, setDetailMode] = useState<'view' | 'edit' | 'confirm-retire' | 'confirm-delete'>('view')
   const [editConditions, setEditConditions] = useState('')
+  const [editAvailMode, setEditAvailMode] = useState<FleetAvailabilityMode>('UNCONFIGURED')
+  const [editAvailStart, setEditAvailStart] = useState('08:00')
+  const [editAvailEnd, setEditAvailEnd] = useState('21:00')
+  const [editAvailNotes, setEditAvailNotes] = useState('')
   const [detailBusy, setDetailBusy] = useState(false)
   const [detailError, setDetailError] = useState<string | null>(null)
 
@@ -274,6 +284,14 @@ export function OnboardPlacementsPage({
       setDetailPlacement(detail)
       setDetailMode('view')
       setEditConditions(detail.operatingConditions ?? '')
+      setEditAvailMode(
+        detail.availabilityMode === 'FULL_VOYAGE' || detail.availabilityMode === 'FIXED_DAILY_WINDOWS'
+          ? detail.availabilityMode
+          : 'UNCONFIGURED',
+      )
+      setEditAvailStart(detail.availabilityWindows?.[0]?.startTime ?? '08:00')
+      setEditAvailEnd(detail.availabilityWindows?.[0]?.endTime ?? '21:00')
+      setEditAvailNotes(detail.availabilityNotes ?? '')
     } catch (err) {
       if (controller.signal.aborted || seq !== detailReqSeqRef.current) return
       if (err instanceof CleanCoreApiError && err.kind === 'abort') return
@@ -286,6 +304,14 @@ export function OnboardPlacementsPage({
   async function handleUpdatePlacement(e: FormEvent) {
     e.preventDefault()
     if (!selectedShipId || loadedShipId !== selectedShipId || !detailPlacement || detailBusy) return
+    let windows: FleetDailyAvailabilityWindow[] | undefined
+    if (editAvailMode === 'FIXED_DAILY_WINDOWS') {
+      if (!/^\d{2}:\d{2}$/.test(editAvailStart) || !/^\d{2}:\d{2}$/.test(editAvailEnd) || editAvailStart >= editAvailEnd) {
+        setDetailError('Khung giờ hoạt động cố định phải hợp lệ (giờ mở < giờ đóng theo định dạng HH:mm).')
+        return
+      }
+      windows = [{ startTime: editAvailStart, endTime: editAvailEnd }]
+    }
     setDetailBusy(true)
     setDetailError(null)
     try {
@@ -294,11 +320,15 @@ export function OnboardPlacementsPage({
         placementId: detailPlacement.id,
         operatingConditions: editConditions,
         revision: detailPlacement.revision,
+        availabilityMode: editAvailMode,
+        availabilityTimezone: 'Asia/Ho_Chi_Minh',
+        availabilityWindows: windows ?? [],
+        availabilityNotes: editAvailNotes.trim() || null,
       })
       setDetailPlacement(updated)
       setEditConditions(updated.operatingConditions ?? '')
       setDetailMode('view')
-      setFeedback('Đã cập nhật điều kiện cung ứng của vị trí bố trí.')
+      setFeedback('Đã cập nhật điều kiện cung ứng và lịch hoạt động của vị trí bố trí.')
       setReloadTick(t => t + 1)
     } catch (err) {
       setDetailError(err instanceof CleanCoreApiError ? err.message : 'Không thể cập nhật điều kiện cung ứng.')
@@ -444,6 +474,14 @@ export function OnboardPlacementsPage({
       }
       return
     }
+    let windows: FleetDailyAvailabilityWindow[] | undefined
+    if (availMode === 'FIXED_DAILY_WINDOWS') {
+      if (!/^\d{2}:\d{2}$/.test(availStart) || !/^\d{2}:\d{2}$/.test(availEnd) || availStart >= availEnd) {
+        setFormError('Khung giờ hoạt động hàng ngày phải hợp lệ (giờ bắt đầu < giờ kết thúc theo định dạng HH:mm).')
+        return
+      }
+      windows = [{ startTime: availStart, endTime: availEnd }]
+    }
     savingRef.current = true
     setSaving(true)
     setFormError(null)
@@ -455,6 +493,10 @@ export function OnboardPlacementsPage({
         modelVersionId: selectedShip.modelVersionId,
         shipAreaId: selectedAreaId,
         operatingConditions: conditions,
+        availabilityMode: availMode,
+        availabilityTimezone: 'Asia/Ho_Chi_Minh',
+        availabilityWindows: windows,
+        availabilityNotes: availNotes.trim() || undefined,
       })
       if (!created.operationallyEligible) {
         setFeedback('Đã lưu bố trí. Dịch vụ chưa đủ điều kiện vận hành.')
@@ -507,6 +549,10 @@ export function OnboardPlacementsPage({
                 setSelectedOfferingId('')
                 setOfferingSearch('')
                 setConditions('')
+                setAvailMode('UNCONFIGURED')
+                setAvailStart('08:00')
+                setAvailEnd('21:00')
+                setAvailNotes('')
                 setFormError(null)
                 setFormErrorCode(null)
                 setAppliedCandQ('')
@@ -624,7 +670,9 @@ export function OnboardPlacementsPage({
               <div className={styles.desktopTable}>
                 <DataTable
                   label="Danh sách bố trí dịch vụ trên tàu"
-                  headers={['Dịch vụ / Hoạt động', 'Khu vực trên tàu', 'Điều kiện vận hành', 'Trạng thái bố trí', 'Khả năng vận hành', '']}
+                  headers={['Dịch vụ / Hoạt động', 'Khu vực trên tàu', 'Điều kiện vận hành', 'Trạng thái', 'Khả năng vận hành', '']}
+                  compact
+                  stickyLastColumn
                 >
                   {placements.map(p => {
                     const area = p.shipAreaId ? areaById.get(p.shipAreaId) : null
@@ -637,15 +685,15 @@ export function OnboardPlacementsPage({
                     const placementStatusTone = p.status === 'ACTIVE' ? 'success' : 'neutral'
                     return (
                       <tr key={p.id}>
-                        <td>
+                        <td style={{ maxWidth: 230 }}>
                           <EntityIdentity name={displayName} code={metaLine} />
                         </td>
-                        <td>
+                        <td style={{ maxWidth: 200 }}>
                           {area ? (
                             <EntityIdentity name={area.name} code={`Boong ${area.deckCode} · ${FLEET_AREA_TYPE_LABELS[area.areaType]}`} />
                           ) : '—'}
                         </td>
-                        <td>{p.operatingConditions ?? '—'}</td>
+                        <td style={{ maxWidth: 210 }}>{p.operatingConditions ?? '—'}</td>
                         <td className={styles.nowrap}>
                           <Badge label={placementStatusLabel} tone={placementStatusTone} />
                         </td>
@@ -895,6 +943,26 @@ export function OnboardPlacementsPage({
             <Field htmlFor="place-cond" label="Điều kiện vận hành (tùy chọn)">
               <input id="place-cond" type="text" maxLength={2000} value={conditions} onChange={e => setConditions(e.target.value)} disabled={saving} />
             </Field>
+            <Field htmlFor="place-avail-mode" label="Chế độ giờ phục vụ (múi giờ Việt Nam)">
+              <select id="place-avail-mode" value={availMode} onChange={e => setAvailMode(e.target.value as FleetAvailabilityMode)} disabled={saving}>
+                <option value="UNCONFIGURED">Chưa cấu hình khung giờ</option>
+                <option value="FULL_VOYAGE">Phục vụ xuyên suốt chuyến</option>
+                <option value="FIXED_DAILY_WINDOWS">Khung giờ cố định hàng ngày</option>
+              </select>
+            </Field>
+            {availMode === 'FIXED_DAILY_WINDOWS' && (
+              <div className={styles.formGrid}>
+                <Field htmlFor="place-avail-start" label="Giờ mở cửa (HH:mm)">
+                  <input id="place-avail-start" type="time" value={availStart} onChange={e => setAvailStart(e.target.value)} disabled={saving} />
+                </Field>
+                <Field htmlFor="place-avail-end" label="Giờ đóng cửa (HH:mm)">
+                  <input id="place-avail-end" type="time" value={availEnd} onChange={e => setAvailEnd(e.target.value)} disabled={saving} />
+                </Field>
+              </div>
+            )}
+            <Field htmlFor="place-avail-notes" label="Ghi chú lịch phục vụ (tùy chọn)">
+              <input id="place-avail-notes" type="text" maxLength={500} value={availNotes} onChange={e => setAvailNotes(e.target.value)} disabled={saving} />
+            </Field>
           </form>
         </Modal>
       )}
@@ -1045,6 +1113,26 @@ export function OnboardPlacementsPage({
                       onChange={e => setEditConditions(e.target.value)}
                       disabled={detailBusy}
                     />
+                  </Field>
+                  <Field htmlFor="edit-place-avail-mode" label="Chế độ giờ phục vụ (múi giờ Việt Nam)">
+                    <select id="edit-place-avail-mode" value={editAvailMode} onChange={e => setEditAvailMode(e.target.value as FleetAvailabilityMode)} disabled={detailBusy}>
+                      <option value="UNCONFIGURED">Chưa cấu hình khung giờ</option>
+                      <option value="FULL_VOYAGE">Phục vụ xuyên suốt chuyến</option>
+                      <option value="FIXED_DAILY_WINDOWS">Khung giờ cố định hàng ngày</option>
+                    </select>
+                  </Field>
+                  {editAvailMode === 'FIXED_DAILY_WINDOWS' && (
+                    <div className={styles.formGrid}>
+                      <Field htmlFor="edit-place-avail-start" label="Giờ mở cửa (HH:mm)">
+                        <input id="edit-place-avail-start" type="time" value={editAvailStart} onChange={e => setEditAvailStart(e.target.value)} disabled={detailBusy} />
+                      </Field>
+                      <Field htmlFor="edit-place-avail-end" label="Giờ đóng cửa (HH:mm)">
+                        <input id="edit-place-avail-end" type="time" value={editAvailEnd} onChange={e => setEditAvailEnd(e.target.value)} disabled={detailBusy} />
+                      </Field>
+                    </div>
+                  )}
+                  <Field htmlFor="edit-place-avail-notes" label="Ghi chú lịch phục vụ (tùy chọn)">
+                    <input id="edit-place-avail-notes" type="text" maxLength={500} value={editAvailNotes} onChange={e => setEditAvailNotes(e.target.value)} disabled={detailBusy} />
                   </Field>
                 </form>
               )}

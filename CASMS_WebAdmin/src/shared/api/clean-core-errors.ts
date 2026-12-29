@@ -216,6 +216,14 @@ export function mapCleanCoreHttpMessage(
         return 'Hạng phòng đã chọn không nằm trong danh mục hạng phòng tương thích với phiên bản mô hình của tàu.'
       case 'CABIN_TYPE_INACTIVE':
         return 'Hạng phòng đã ngừng áp dụng nên không thể gán mới.'
+      case 'CABIN_TYPE_IN_USE':
+        return 'Không thể ngừng áp dụng hạng phòng vì vẫn còn mô hình tàu, phòng trên tàu hoặc chuyến du thuyền đang sử dụng.'
+      case 'POS_DEVICE_NOT_ACTIVE':
+        return 'Thiết bị POS hiện không ở trạng thái hoạt động nên không thể cập nhật phạm vi dịch vụ.'
+      case 'ALREADY_LINKED':
+        return 'Tài khoản này đã được liên kết với hành khách trong chuyến đi.'
+      case 'OTP_RESEND_COOLDOWN':
+        return 'Bạn vừa yêu cầu gửi mã xác minh. Vui lòng chờ hết thời gian giãn cách trước khi gửi lại.'
       case 'MODEL_CABIN_ALREADY_BOUND':
         return 'Mã phòng mô hình này đã được gắn với một phòng khác trên tàu.'
       case 'MODEL_NOT_IN_STANDARD_CATALOG':
@@ -264,12 +272,36 @@ export function mapCleanCoreHttpMessage(
         return 'Thông tin phiên bản đồng bộ không hợp lệ. Vui lòng tải lại trang.'
       case 'INVALID_STATE_TRANSITION':
         return 'Trạng thái hiện tại không cho phép thực hiện thao tác chuyển trạng thái này.'
+      // PR #150 (BE-W2-02, BE-W2-09, BE-PLAN-01..06) & Offline Sync
+      case 'SALE_WINDOW_CLOSED':
+        return 'Cửa sổ mở bán đã đóng hoặc chuyến đã quá thời điểm khởi hành nên không thể bật mở bán.'
+      case 'RESOLUTION_NOTE_REQUIRED':
+        return 'Vui lòng nhập ghi chú xử lý đối soát.'
+      case 'RESOLUTION_NOTE_TOO_LONG':
+        return 'Ghi chú xử lý đối soát không được vượt quá 2.000 ký tự.'
+      case 'REFUND_CONFIRMATION_REQUIRED':
+        return 'Hồ sơ đối soát này yêu cầu xác nhận hoàn tiền hoặc nhập mã tham chiếu hoàn tiền trước khi chốt.'
+      case 'RECONCILIATION_ALREADY_RESOLVED':
+        return 'Hồ sơ đối soát này đã được xử lý và chốt trước đó.'
+      case 'ONBOARD_PLACEMENT_INVALID':
+        return 'Vị trí bố trí dịch vụ trên tàu không còn hoạt động hoặc không thuộc tàu hiện tại.'
+      case 'ONBOARD_PLACEMENT_REQUIRED':
+        return 'Dịch vụ trên tàu cần được gắn với vị trí bố trí đang hoạt động trước khi trình duyệt.'
+      case 'OFFERING_WINDOWS_REQUIRED':
+        return 'Dịch vụ theo khung giờ cố định cần ít nhất một khung phục vụ hợp lệ trên lịch trình chuyến.'
+      case 'PACKAGE_CAPACITY_INSUFFICIENT':
+        return 'Sức chứa dịch vụ trong gói nhỏ hơn sức chứa tối thiểu của hạng phòng trên chuyến.'
+      case 'LEGACY_V34_UNRECOVERABLE_PAYLOAD':
+        return 'Bản ghi ngoại tuyến phiên bản cũ không đủ dữ liệu để xử lý lại tự động; chỉ có thể từ chối và đóng.'
       default:
         break
     }
   }
   if (context === 'login' && status === 401) {
     return 'Tên đăng nhập hoặc mật khẩu không đúng, hoặc tài khoản chưa được kích hoạt.'
+  }
+  if (context === 'login' && status === 429) {
+    return 'Bạn đã đăng nhập sai quá nhiều lần. Tài khoản tạm khóa đăng nhập trong ít phút, vui lòng thử lại sau.'
   }
   if (context === 'change-password' && status === 401) {
     return 'Mật khẩu hiện tại không đúng. Vui lòng kiểm tra lại.'
@@ -310,6 +342,7 @@ export function mapCleanCoreHttpMessage(
       ? 'Yêu cầu không đáp ứng quy tắc nghiệp vụ hiện hành. Vui lòng kiểm tra lại điều kiện áp dụng.'
       : 'Dữ liệu không đáp ứng quy tắc nghiệp vụ. Vui lòng kiểm tra lại.'
   }
+  if (status === 429) return 'Bạn đang gửi quá nhiều yêu cầu trong thời gian ngắn. Vui lòng chờ một lát rồi thử lại.'
   if (status === 503) return 'Dịch vụ hoặc hạ tầng liên quan hiện tạm thời chưa sẵn sàng. Vui lòng thử lại sau.'
   if (status >= 500) return 'Hệ thống đang gặp sự cố tạm thời. Vui lòng thử lại sau ít phút.'
   return 'Yêu cầu chưa thể thực hiện lúc này. Vui lòng thử lại sau.'

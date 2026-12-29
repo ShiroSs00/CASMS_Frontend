@@ -1,5 +1,6 @@
 export { Badge, Button, ButtonLink, DataTable, Empty, Field, FormErrorSummary, Loading, Modal, Notice, PageHeader, Panel } from './Primitives'
 export { CleanCoreDateInput } from './CleanCoreDateInput'
+export { PasswordInput } from './PasswordInput'
 export { BrandLogo } from './BrandLogo'
 export { PermissionLink } from './PermissionLink'
 export { ConnectionNotice } from './ConnectionNotice'

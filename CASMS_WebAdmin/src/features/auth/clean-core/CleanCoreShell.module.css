@@ -107,7 +107,7 @@
 .accountRole {
   font-size: 0.75rem;
   color: var(--sand, #dbc9a7);
-  max-width: 220px;
+  max-width: 340px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

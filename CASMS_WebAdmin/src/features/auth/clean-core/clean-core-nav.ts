@@ -56,7 +56,11 @@ export function getCleanCoreNavGroups(role: WebAdminCleanCoreRole): readonly Cle
         items: [
           { to: '/overview', label: 'Tổng quan', icon: 'layoutGrid' },
           { to: '/ops/cruises', label: 'Phê duyệt & mở bán', icon: 'calendarCheck' },
+          { to: '/ops/weather', label: 'Giám sát thời tiết', icon: 'radar' },
+          { to: '/ops/port-operations', label: 'Vận hành cảng', icon: 'clock' },
+          { to: '/ops/templates', label: 'Khung chuyến', icon: 'clipboardList' },
           { to: '/ops/route-legs', label: 'Chặng di chuyển', icon: 'route' },
+          { to: '/ops/governance', label: 'Quy định & mẫu T-3', icon: 'clipboardCheck' },
           { to: '/ops/fleet', label: 'Danh sách tàu', icon: 'anchor' },
           { to: '/ops/cabin-types', label: 'Danh mục hạng phòng', icon: 'bedDouble' },
           { to: '/ops/ports', label: 'Cảng và điểm đến', icon: 'mapPin' },
@@ -108,6 +112,7 @@ export function getCleanCoreNavGroups(role: WebAdminCleanCoreRole): readonly Cle
         title: 'Tài chính',
         items: [
           { to: '/overview', label: 'Tổng quan', icon: 'layoutGrid' },
+          { to: '/finance/operations', label: 'Chi phí & quyết toán', icon: 'receiptText' },
           { to: '/finance/contracts', label: 'Hợp đồng và đơn giá', icon: 'wallet' },
         ],
       }]
@@ -121,6 +126,7 @@ export function getCleanCoreNavGroups(role: WebAdminCleanCoreRole): readonly Cle
           { to: '/supplier/menus', label: 'Thực đơn', icon: 'bookOpen' },
           { to: '/supplier/contracts', label: 'Hợp đồng và đơn giá', icon: 'receiptText' },
           { to: '/supplier/teams', label: 'Đội nhân sự', icon: 'usersRound' },
+          { to: '/supplier/shore-confirmations', label: 'Xác nhận tour bờ', icon: 'calendarCheck' },
         ],
       }]
   }

@@ -104,6 +104,7 @@ export function ActionOverflowMenu({
   align?: 'end' | 'start'
 }) {
   const [open, setOpen] = useState(false)
+  const [openUp, setOpenUp] = useState(false)
   const menuId = useId()
   const wrapRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -177,6 +178,15 @@ export function ActionOverflowMenu({
         aria-busy={busy || undefined}
         onClick={() => {
           const next = !open
+          if (next && triggerRef.current) {
+            const rect = triggerRef.current.getBoundingClientRect()
+            const estimatedHeight = items.length * 40 + 24
+            const scrollRegion = triggerRef.current.closest<HTMLElement>('[role="region"]')
+            const bottomBound = scrollRegion
+              ? Math.min(window.innerHeight, scrollRegion.getBoundingClientRect().bottom)
+              : window.innerHeight
+            setOpenUp(rect.bottom + estimatedHeight > bottomBound && rect.top - estimatedHeight > 40)
+          }
           setOpen(next)
           if (next) {
             requestAnimationFrame(() => focusEnabled(0, 1))
@@ -190,7 +200,7 @@ export function ActionOverflowMenu({
           id={menuId}
           role="menu"
           aria-label={label}
-          className={`${styles.overflowMenu} ${align === 'start' ? styles.overflowMenuStart : ''}`.trim()}
+          className={`${styles.overflowMenu} ${align === 'start' ? styles.overflowMenuStart : ''} ${openUp ? styles.overflowMenuUp : ''}`.trim()}
           onKeyDown={handleMenuKeyDown}
         >
           {items.map((item, idx) => {
@@ -290,10 +300,42 @@ export function FormErrorSummary({ errors }: { errors: Record<string, string | u
     <Button tone="text" onClick={event => event.currentTarget.closest('form')?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()}>Đến trường cần kiểm tra</Button>
   </section>
 }
-export function DataTable({ headers, children, label, numericColumns = [] }: { headers: string[]; children: ReactNode; label: string; numericColumns?: readonly number[] }) {
+export function DataTable({
+  headers,
+  children,
+  label,
+  numericColumns = [],
+  stickyLastColumn = false,
+  compact = false,
+}: {
+  headers: string[]
+  children: ReactNode
+  label: string
+  numericColumns?: readonly number[]
+  stickyLastColumn?: boolean
+  compact?: boolean
+}) {
   return <div className={styles.tableScroll} tabIndex={0} role="region" aria-label={label}>
-    <table className={styles.table}><caption className={styles.srOnly}>{label}</caption><thead><tr>{headers.map((header, index) => <th scope="col" data-numeric={numericColumns.includes(index) || undefined} key={`${header}-${index}`}>{header || <span className={styles.srOnly}>Thao tác</span>}</th>)}</tr></thead><tbody>{children}</tbody></table>
+    <table className={`${styles.table} ${stickyLastColumn ? styles.tableStickyLast : ''} ${compact ? styles.tableCompact : ''}`.trim()}><caption className={styles.srOnly}>{label}</caption><thead><tr>{headers.map((header, index) => <th scope="col" data-numeric={numericColumns.includes(index) || undefined} key={`${header}-${index}`}>{header || <span className={styles.srOnly}>Thao tác</span>}</th>)}</tr></thead><tbody>{children}</tbody></table>
   </div>
+}
+export function DateRangeCell({
+  from,
+  to,
+  fromPrefix,
+  toPrefix = '→ ',
+}: {
+  from: string
+  to?: string | null
+  fromPrefix?: string
+  toPrefix?: string
+}) {
+  return (
+    <span className={styles.dateRangeCell}>
+      <span className={styles.dateRangeLine}>{fromPrefix ? `${fromPrefix}${from}` : from}</span>
+      {to && <span className={styles.dateRangeSubline}>{toPrefix}{to}</span>}
+    </span>
+  )
 }
 export function EntityIdentity({
   name,

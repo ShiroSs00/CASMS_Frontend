@@ -408,6 +408,7 @@ export type CruiseItineraryView = {
 
 export type InsertStopOptionView = {
   mode: string
+  status?: FeasibilityStatus
   feasible: boolean
   candidateEarliestArrivalAt: string | null
   candidateLatestDepartureAt: string | null
@@ -602,7 +603,7 @@ export type CruiseCabinView = {
   status: string
 }
 
-export type CruiseCostVerificationStatus = 'UNVERIFIED' | 'SUBMITTED' | 'VERIFIED' | 'RETURNED'
+export type CruiseCostVerificationStatus = 'MISSING' | 'UNVERIFIED' | 'SUBMITTED' | 'VERIFIED' | 'RETURNED'
 
 export type CruiseCostView = {
   id: string
@@ -614,6 +615,8 @@ export type CruiseCostView = {
   derivedSource: string
   verificationStatus?: CruiseCostVerificationStatus | null
   revision?: number | null
+  returnReason?: string | null
+  returnedAt?: string | null
 }
 
 export type OccupancyScenario = {
@@ -726,6 +729,7 @@ export const COST_TYPE_LABELS: Readonly<Record<CostType, string>> = {
 }
 
 export const COST_VERIFICATION_STATUS_LABELS: Readonly<Record<CruiseCostVerificationStatus, string>> = {
+  MISSING: 'Chưa nộp duyệt',
   UNVERIFIED: 'Chưa nộp xác minh',
   SUBMITTED: 'Đã nộp chờ duyệt',
   VERIFIED: 'Đã xác minh',
@@ -813,12 +817,14 @@ export function formatCountryLabel(code: string | null | undefined): string {
 
 export function formatBreakEvenStatusLabel(status: string | null | undefined): string {
   switch (status) {
+    case 'FEASIBLE':
     case 'ACHIEVABLE':
     case 'REACHABLE':
       return 'Khả thi đạt mục tiêu'
     case 'INFEASIBLE':
     case 'UNREACHABLE':
       return 'Không khả thi với cấu hình hiện tại'
+    case 'INCOMPLETE':
     case 'INSUFFICIENT_DATA':
       return 'Chưa đủ dữ liệu giá hoặc chi phí'
     default:
@@ -939,15 +945,49 @@ export const FEASIBILITY_ISSUE_COPY_VI: Readonly<Record<string, string>> = {
   STOP_TIME_INVALID: 'Mốc thời gian tại điểm dừng không hợp lệ. Vui lòng kiểm tra lại giờ đến và giờ rời.',
   SHIP_INSPECTION_MISSING: 'Chưa có hồ sơ kiểm tra tàu trước khởi hành.',
   T3_INSPECTION_NOT_READY: 'Hồ sơ kiểm tra tàu trước khởi hành chưa đạt trạng thái Đã sẵn sàng.',
+  CRUISE_NOT_APPROVED: 'Chuyến du thuyền chưa ở trạng thái Đã phê duyệt.',
+  SHIP_NOT_ACTIVE: 'Tàu được phân công hiện không ở trạng thái đang khai thác.',
+  SHIP_MANAGER_REQUIRED: 'Chưa phân công Quản lý tàu đang hoạt động cho tàu này.',
+  CRUISE_ASM_REQUIRED: 'Cần phân công đúng 1 Quản lý hoạt động & dịch vụ đang hoạt động.',
+  CRUISE_ASM_MISSING: 'Chưa phân công Quản lý hoạt động & dịch vụ cho chuyến.',
+  CRUISE_STAFF_MANAGER_MISSING: 'Chưa phân công Quản lý nhân sự chuyến trước khởi hành.',
+  RENTAL_TEAMS_INCOMPLETE: 'Chưa hoàn thiện đủ đội thuyền viên và đội buồng phòng cho chuyến.',
+  SHIP_CREW_TEAM_REQUIRED: 'Chưa gắn gói đội thuyền viên đã phê duyệt.',
+  HOUSEKEEPING_TEAM_REQUIRED: 'Chưa gắn gói đội buồng phòng đã phê duyệt.',
+  ACTIVE_PENDING_BOOKING_HOLDS: 'Còn giữ chỗ đặt phòng đang chờ thanh toán chưa kết thúc.',
+  ONBOARD_PLACEMENT_INVALID: 'Vị trí bố trí dịch vụ trên tàu không còn hợp lệ hoặc không thuộc tàu này.',
+  ONBOARD_PLACEMENT_REQUIRED: 'Dịch vụ trên tàu cần gắn vị trí khu vực bố trí hợp lệ.',
+  PACKAGE_CAPACITY_INSUFFICIENT: 'Sức chứa dịch vụ trong gói không đáp ứng số khách của chuyến.',
+  TOUR_LOCATION_MISMATCH: 'Địa điểm hoạt động trên bờ không khớp với cảng dừng tương ứng.',
+  RESOURCE_TIME_CONFLICT: 'Lịch tàu bị trùng thời gian với một chuyến du thuyền đã cam kết khác.',
+  SHIP_MAINTENANCE_CONFLICT: 'Tàu có lịch bảo trì trùng khung thời gian của chuyến.',
+  CABIN_TYPE_PRICE_MISSING: 'Còn hạng phòng chưa thiết lập đơn giá mở bán.',
+  CABIN_UNAVAILABLE_OR_MAINTENANCE: 'Có phòng thuộc chuyến đang ngừng hoạt động hoặc trùng lịch bảo trì.',
+  CRUISE_CABINS_MISSING: 'Chưa cấu hình danh sách phòng hoạt động cho chuyến.',
+  MAX_PASSENGERS_EXCEEDS_SHIP_CAPACITY: 'Số khách tối đa của chuyến vượt quá sức chứa khai thác của tàu.',
+  MAX_PASSENGERS_EXCEEDS_CABIN_CAPACITY: 'Số khách tối đa vượt quá tổng sức chứa phòng khả dụng.',
+  SHORE_WINDOW_UNKNOWN: 'Hoạt động trên bờ chưa có đầy đủ khung giờ xuống bờ và hạn lên tàu lại.',
+  SUPPLIER_INACTIVE: 'Đối tác cung ứng của một dịch vụ thương mại hiện không hoạt động.',
+  CONTRACT_NOT_ACTIVE: 'Hợp đồng của một dịch vụ thương mại chưa ở trạng thái đang hiệu lực.',
+  OFFERING_RETIRED: 'Một dịch vụ hoặc hoạt động trong chương trình đã ngừng áp dụng.',
+  RATE_NOT_APPROVED: 'Đơn giá thương mại của dịch vụ chưa được phê duyệt.',
+  CONTRACT_DATE_OUT_OF_RANGE: 'Thời hạn hợp đồng không bao phủ toàn bộ lịch trình chuyến.',
+  RATE_DATE_OUT_OF_RANGE: 'Thời hạn đơn giá thương mại không bao phủ lịch trình chuyến.',
+  OFFERING_WINDOWS_REQUIRED: 'Dịch vụ theo khung giờ cần thiết lập tối thiểu 1 khung giờ phục vụ.',
+  TEAM_SUPPLIER_INACTIVE: 'Đối tác cung ứng đội nhân sự thuê ngoài hiện không hoạt động.',
+  TEAM_CONTRACT_NOT_ACTIVE: 'Hợp đồng đội nhân sự thuê ngoài chưa ở trạng thái đang hiệu lực.',
+  TEAM_NOT_APPROVED: 'Gói đội nhân sự thuê ngoài chưa được phê duyệt.',
+  TEAM_CONTRACT_EXPIRED: 'Hợp đồng đội nhân sự không bao phủ thời gian chuyến.',
+  SERVICE_PACKAGE_REQUIRED: 'Cần cấu hình tối thiểu 1 gói nghỉ dưỡng đang hoạt động.',
 }
 
 export function formatFeasibilityIssueVi(issue: FeasibilityIssue): string {
   const mapped = issue.code ? FEASIBILITY_ISSUE_COPY_VI[issue.code] : undefined
   if (mapped) return mapped
   const safeSuggestion = sanitizeIssueText(issue.suggestion)
-  if (safeSuggestion) return safeSuggestion
+  if (safeSuggestion && !/^[A-Z0-9_]+$/.test(safeSuggestion)) return safeSuggestion
   const safeMessage = sanitizeIssueText(issue.message)
-  if (safeMessage) return safeMessage
+  if (safeMessage && !/^[A-Z0-9_]+$/.test(safeMessage)) return safeMessage
   return 'Cần kiểm tra lại thông số lịch trình và điều kiện áp dụng.'
 }
 
@@ -1590,7 +1630,7 @@ export function decodeOfferingWindow(raw: unknown): OfferingWindowView {
   }
 }
 
-const VALID_COST_VERIFICATION_STATUSES = new Set<string>(['UNVERIFIED', 'SUBMITTED', 'VERIFIED', 'RETURNED'])
+const VALID_COST_VERIFICATION_STATUSES = new Set<string>(['MISSING', 'UNVERIFIED', 'SUBMITTED', 'VERIFIED', 'RETURNED'])
 
 export function decodeCruiseCost(raw: unknown): CruiseCostView {
   if (!isRecord(raw)) malformed('INVALID_CRUISE_COST')
@@ -1610,6 +1650,8 @@ export function decodeCruiseCost(raw: unknown): CruiseCostView {
     derivedSource: str(raw, 'derivedSource', 'MANUAL'),
     verificationStatus,
     revision,
+    returnReason: optStr(raw, 'returnReason'),
+    returnedAt: optStr(raw, 'returnedAt'),
   }
 }
 
@@ -2154,18 +2196,24 @@ export function previewInsertStop(params: {
         beforeStopId: str(raw, 'beforeStopId'),
         candidatePortId: str(raw, 'candidatePortId'),
         options: Array.isArray(raw.options)
-          ? raw.options.filter(isRecord).map(o => ({
-              mode: str(o, 'mode'),
-              feasible: Boolean(o.feasible),
-              candidateEarliestArrivalAt: optStr(o, 'candidateEarliestArrivalAt'),
-              candidateLatestDepartureAt: optStr(o, 'candidateLatestDepartureAt'),
-              maxStayMinutes: optNum(o, 'maxStayMinutes'),
-              requestedStayMinutes: num(o, 'requestedStayMinutes'),
-              remainingSlackMinutes: optNum(o, 'remainingSlackMinutes'),
-              downstreamShiftMinutes: optNum(o, 'downstreamShiftMinutes'),
-              shiftedCruiseReturnAt: optStr(o, 'shiftedCruiseReturnAt'),
-              issues: decodeIssues(o.issues),
-            }))
+          ? raw.options.filter(isRecord).map(o => {
+              const status = typeof o.status === 'string'
+                ? normalizeFeasibilityStatus(o.status)
+                : (o.feasible === true ? 'FEASIBLE' : 'BLOCKED')
+              return {
+                mode: str(o, 'mode'),
+                status,
+                feasible: status === 'FEASIBLE' || o.feasible === true,
+                candidateEarliestArrivalAt: optStr(o, 'candidateEarliestArrivalAt'),
+                candidateLatestDepartureAt: optStr(o, 'candidateLatestDepartureAt'),
+                maxStayMinutes: optNum(o, 'maxStayMinutes'),
+                requestedStayMinutes: num(o, 'requestedStayMinutes'),
+                remainingSlackMinutes: optNum(o, 'remainingSlackMinutes'),
+                downstreamShiftMinutes: optNum(o, 'downstreamShiftMinutes'),
+                shiftedCruiseReturnAt: optStr(o, 'shiftedCruiseReturnAt'),
+                issues: decodeIssues(o.issues),
+              }
+            })
           : [],
       }
     },
@@ -2837,10 +2885,25 @@ export function listWeatherReviews(params: { cruiseId: string; signal?: AbortSig
   })
 }
 
+export type DepartureWeatherAdvisoryView = {
+  coverageScope: string | null
+  lastFetchedAt: string | null
+  activeAlertCount: number
+  unreviewedAlertCount: number
+  staleOrMissingData: boolean
+  currentItineraryReviewed: boolean
+  policyNote: string | null
+}
+
 export type DepartureReadinessView = {
   cruiseId: string
   departureReady: boolean
+  inspectionReady: boolean | null
   inspectionStatus: string | null
+  confirmedPassengers: number | null
+  checkedInPassengers: number | null
+  pendingHoldsCount: number | null
+  weatherAdvisory: DepartureWeatherAdvisoryView | null
   blockers: readonly ReadinessBlocker[]
   issues: readonly FeasibilityIssue[]
 }
@@ -2853,19 +2916,29 @@ export function getCruiseDepartureReadiness(params: { cruiseId: string; signal?:
     signal: params.signal,
     decode: (raw): DepartureReadinessView => {
       if (!isRecord(raw)) malformed('INVALID_DEPARTURE_READINESS')
-      // BE TripOpsDtos.DepartureReadiness returns { ready, inspectionReady, blockers: List<String> }.
-      // Support both canonical BE keys and legacy mock keys.
+      // BE TripOpsDtos.DepartureReadiness returns { ready, inspectionReady, confirmedPassengers, checkedInPassengers, pendingHoldsCount, blockers, weatherAdvisory }.
       const ready =
         typeof raw.ready === 'boolean'
           ? raw.ready
           : typeof raw.departureReady === 'boolean'
             ? raw.departureReady
             : false
+      const inspectionReady = typeof raw.inspectionReady === 'boolean' ? raw.inspectionReady : null
       const inspectionStatus =
         optStr(raw, 'inspectionStatus')
-        ?? (typeof raw.inspectionReady === 'boolean'
-          ? (raw.inspectionReady ? 'READY' : 'PENDING')
-          : null)
+        ?? (inspectionReady !== null ? (inspectionReady ? 'READY' : 'PENDING') : null)
+      const wa = isRecord(raw.weatherAdvisory) ? raw.weatherAdvisory : null
+      const weatherAdvisory: DepartureWeatherAdvisoryView | null = wa
+        ? {
+            coverageScope: optStr(wa, 'coverageScope'),
+            lastFetchedAt: optStr(wa, 'lastFetchedAt'),
+            activeAlertCount: num(wa, 'activeAlertCount', 0),
+            unreviewedAlertCount: num(wa, 'unreviewedAlertCount', 0),
+            staleOrMissingData: wa.staleOrMissingData === true,
+            currentItineraryReviewed: wa.currentItineraryReviewed === true,
+            policyNote: optStr(wa, 'policyNote'),
+          }
+        : null
       const blockers: ReadinessBlocker[] = []
       if (Array.isArray(raw.blockers)) {
         for (const b of raw.blockers) {
@@ -2890,7 +2963,12 @@ export function getCruiseDepartureReadiness(params: { cruiseId: string; signal?:
       return {
         cruiseId: str(raw, 'cruiseId', params.cruiseId),
         departureReady: ready,
+        inspectionReady,
         inspectionStatus,
+        confirmedPassengers: optNum(raw, 'confirmedPassengers'),
+        checkedInPassengers: optNum(raw, 'checkedInPassengers'),
+        pendingHoldsCount: optNum(raw, 'pendingHoldsCount'),
+        weatherAdvisory,
         blockers,
         issues: decodeIssues(raw.issues),
       }
@@ -3415,10 +3493,61 @@ function decodeShoreConfirmation(raw: unknown): ShoreTripConfirmationView {
     confirmedCapacity: num(raw, 'confirmedCapacity'),
     status: str(raw, 'status', 'ACTIVE'),
     sourceReference: optStr(raw, 'sourceReference'),
-    confirmedByUserId: optStr(raw, 'confirmedByUserId') ?? optStr(raw, 'createdBy'),
-    createdAt: optStr(raw, 'createdAt'),
+    confirmedByUserId: optStr(raw, 'confirmedBy') ?? optStr(raw, 'confirmedByUserId') ?? optStr(raw, 'createdBy'),
+    createdAt: optStr(raw, 'confirmedAt') ?? optStr(raw, 'createdAt'),
     revokedAt: optStr(raw, 'revokedAt'),
   }
+}
+
+export type ShoreConfirmationCandidateView = {
+  offeringId: string
+  offeringCode: string
+  offeringName: string
+  supplierId: string
+  supplierName: string
+  placementId: string | null
+  destinationId: string | null
+  portId: string | null
+  capacity: number | null
+  durationMinutes: number | null
+  hasGeneralAvailabilityForStop: boolean
+  confirmationRequired: boolean
+  existingConfirmations: readonly ShoreTripConfirmationView[]
+}
+
+export function listShoreConfirmationCandidates(params: {
+  cruiseId: string
+  stopId: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: `/cruises/${params.cruiseId}/stops/${params.stopId}/shore-confirmation-candidates`,
+    auth: 'required',
+    signal: params.signal,
+    decode: (raw): readonly ShoreConfirmationCandidateView[] => {
+      if (!Array.isArray(raw)) return []
+      return raw.filter(isRecord).map(r => ({
+        offeringId: str(r, 'offeringId'),
+        offeringCode: str(r, 'offeringCode'),
+        offeringName: str(r, 'offeringName'),
+        supplierId: str(r, 'supplierId'),
+        supplierName: str(r, 'supplierName'),
+        placementId: optStr(r, 'placementId'),
+        destinationId: optStr(r, 'destinationId'),
+        portId: optStr(r, 'portId'),
+        capacity: optNum(r, 'capacity'),
+        durationMinutes: optNum(r, 'durationMinutes'),
+        hasGeneralAvailabilityForStop: r.hasGeneralAvailabilityForStop === true,
+        confirmationRequired: r.confirmationRequired === true,
+        existingConfirmations: Array.isArray(r.existingConfirmations)
+          ? r.existingConfirmations.map(decodeShoreConfirmation)
+          : [],
+      }))
+    },
+    fetchImpl: params.fetchImpl,
+  })
 }
 
 export function listShoreConfirmations(params: { cruiseId: string; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
@@ -3772,6 +3901,151 @@ export function listCruiseRegulations(params: { cruiseId: string; signal?: Abort
             body: str(r, 'body'),
           }))
         : [],
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function createRegulation(params: {
+  code: string
+  scopeKind: 'COMMON' | 'SPECIFIC'
+  title: string
+  body: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: '/regulations',
+    auth: 'required',
+    body: {
+      code: params.code.trim().toUpperCase(),
+      scopeKind: params.scopeKind,
+      title: params.title.trim(),
+      body: params.body.trim(),
+    },
+    signal: params.signal,
+    decode: (raw): CruiseRegulationView => {
+      if (!isRecord(raw)) malformed('INVALID_REGULATION')
+      return {
+        regulationId: str(raw, 'regulationId') || str(raw, 'id'),
+        code: str(raw, 'code'),
+        version: num(raw, 'version', 1),
+        scopeKind: str(raw, 'scopeKind'),
+        title: str(raw, 'title'),
+        body: str(raw, 'body'),
+      }
+    },
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export type InspectionChecklistTemplateItem = {
+  itemCode: string
+  label: string
+  mandatory: boolean
+  seq: number
+}
+
+export type InspectionChecklistTemplateView = {
+  id: string
+  code: string
+  version: number
+  name: string
+  t3Policy: string
+  t3PolicyConfirmed: boolean
+  status: string
+  sourceReference: string | null
+  items: readonly InspectionChecklistTemplateItem[]
+}
+
+function decodeInspectionChecklistTemplate(raw: unknown): InspectionChecklistTemplateView {
+  if (!isRecord(raw)) malformed('INVALID_INSPECTION_TEMPLATE')
+  return {
+    id: str(raw, 'id'),
+    code: str(raw, 'code'),
+    version: num(raw, 'version', 1),
+    name: str(raw, 'name'),
+    t3Policy: str(raw, 't3Policy', 'CALENDAR_DAYS_3_VN'),
+    t3PolicyConfirmed: raw.t3PolicyConfirmed === true,
+    status: str(raw, 'status', 'ACTIVE'),
+    sourceReference: optStr(raw, 'sourceReference'),
+    items: Array.isArray(raw.items)
+      ? raw.items.filter(isRecord).map((it, idx) => ({
+          itemCode: str(it, 'itemCode'),
+          label: str(it, 'label'),
+          mandatory: it.mandatory !== false,
+          seq: num(it, 'seq', idx + 1),
+        }))
+      : [],
+  }
+}
+
+export function listInspectionChecklistTemplates(params: { signal?: AbortSignal; fetchImpl?: typeof fetch } = {}) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: '/inspection-checklist-templates',
+    auth: 'required',
+    signal: params.signal,
+    decode: raw => (Array.isArray(raw) ? raw.map(decodeInspectionChecklistTemplate) : []),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function createInspectionChecklistTemplate(params: {
+  code: string
+  name: string
+  t3Policy: 'CALENDAR_DAYS_3_VN' | 'HOURS_72'
+  t3PolicyConfirmed: boolean
+  sourceReference?: string | null
+  items: readonly InspectionChecklistTemplateItem[]
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: '/inspection-checklist-templates',
+    auth: 'required',
+    body: {
+      code: params.code.trim().toUpperCase(),
+      name: params.name.trim(),
+      t3Policy: params.t3Policy,
+      t3PolicyConfirmed: params.t3PolicyConfirmed,
+      sourceReference: params.sourceReference?.trim() || null,
+      items: params.items.map((it, idx) => ({
+        itemCode: it.itemCode.trim().toUpperCase(),
+        label: it.label.trim(),
+        mandatory: it.mandatory,
+        seq: it.seq || idx + 1,
+      })),
+    },
+    signal: params.signal,
+    decode: decodeInspectionChecklistTemplate,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function submitCruiseActualCost(params: {
+  cruiseId: string
+  costId: string
+  actualVnd: number
+  evidenceRef?: string | null
+  note?: string | null
+  revision?: number | null
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/cruises/${params.cruiseId}/costs/${params.costId}/submit-actual`,
+    auth: 'required',
+    body: {
+      actualVnd: params.actualVnd,
+      ...(params.evidenceRef?.trim() ? { evidenceRef: params.evidenceRef.trim() } : {}),
+      ...(params.note?.trim() ? { note: params.note.trim() } : {}),
+      ...(params.revision !== undefined && params.revision !== null ? { revision: params.revision } : {}),
+    },
+    signal: params.signal,
+    decode: raw => (isRecord(raw) ? raw : {}),
     fetchImpl: params.fetchImpl,
   })
 }

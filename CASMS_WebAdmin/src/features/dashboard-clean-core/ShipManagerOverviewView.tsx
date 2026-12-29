@@ -25,6 +25,7 @@ import {
   DashboardFreshnessBar,
   FactList,
   KpiTileStrip,
+  PaginationControls,
   ProgressRow,
   type KpiTileEntry,
 } from './DashboardPrimitives'
@@ -52,8 +53,11 @@ export function ShipManagerOverviewView({ actorId, ports }: { actorId: string; p
   const [selectedShip, setSelectedShip] = useState<ShipManagerShipItem | null>(null)
   const [shipSearch, setShipSearch] = useState('')
   const [shipFilter, setShipFilter] = useState<'ALL' | 'ATTENTION' | 'READY'>('ALL')
+  const [shipPage, setShipPage] = useState(0)
+  const SHIP_PAGE_SIZE = 6
   const [maintReloadTick, setMaintReloadTick] = useState(0)
   const [maintSnap, setMaintSnap] = useState<MaintSnap | null>(null)
+  const [nowMs] = useState(() => Date.now())
 
   const reqSeqRef = useRef(0)
   const maintSeqRef = useRef(0)
@@ -303,7 +307,7 @@ export function ShipManagerOverviewView({ actorId, ports }: { actorId: string; p
                         type="button"
                         className={`${styles.presetBtn} ${shipFilter === opt.id ? styles.presetBtnActive : ''}`.trim()}
                         aria-pressed={shipFilter === opt.id}
-                        onClick={() => setShipFilter(opt.id)}
+                        onClick={() => { setShipFilter(opt.id); setShipPage(0) }}
                       >
                         {opt.label}
                       </button>
@@ -317,7 +321,7 @@ export function ShipManagerOverviewView({ actorId, ports }: { actorId: string; p
                       className={styles.filterControlCompact}
                       placeholder="Tên tàu, mã tàu…"
                       value={shipSearch}
-                      onChange={e => setShipSearch(e.target.value)}
+                      onChange={e => { setShipSearch(e.target.value); setShipPage(0) }}
                     />
                   </div>
                 </div>
@@ -325,13 +329,18 @@ export function ShipManagerOverviewView({ actorId, ports }: { actorId: string; p
 
               {filteredShips.length === 0 ? (
                 <Empty title="Không có tàu phù hợp bộ lọc hiện tại">
-                  <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => { setShipSearch(''); setShipFilter('ALL') }}>
+                  <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => { setShipSearch(''); setShipFilter('ALL'); setShipPage(0) }}>
                     Xem tất cả tàu
                   </Button>
                 </Empty>
-              ) : (
+              ) : (() => {
+                const totalShipPages = Math.max(1, Math.ceil(filteredShips.length / SHIP_PAGE_SIZE))
+                const safeShipPage = Math.min(shipPage, totalShipPages - 1)
+                const pagedShips = filteredShips.slice(safeShipPage * SHIP_PAGE_SIZE, (safeShipPage + 1) * SHIP_PAGE_SIZE)
+                return (
+                <>
                 <div className={styles.pairGrid}>
-                  {filteredShips.map(ship => {
+                  {pagedShips.map(ship => {
                 const totalCabins = ship.activeCabins + ship.inactiveCabins
                 const totalAreas = ship.activeAreas + ship.inactiveAreas
                 const posStats = computeShipOperatingPosStats(ship)
@@ -390,20 +399,51 @@ export function ShipManagerOverviewView({ actorId, ports }: { actorId: string; p
                         </Notice>
                       )}
 
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-                        <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate(`/ship/fleet/${ship.shipId}`)}>
-                          Mở hồ sơ tàu
-                        </Button>
-                        <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setSelectedShip(ship)}>
-                          Xem lịch bảo trì ({ship.scheduledMaintenanceCount})
-                        </Button>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                        <button
+                          type="button"
+                          className={`${styles.shipCardActionBtn} ${styles.shipCardBtnTeal}`}
+                          onClick={() => navigate(`/ship/fleet/${ship.shipId}`)}
+                        >
+                          <Icon name="ship" size={14} />
+                          <span>Hồ sơ tàu</span>
+                        </button>
+                        <button
+                          type="button"
+                          className={`${styles.shipCardActionBtn} ${ship.pendingInspections > 0 ? styles.shipCardBtnWarn : styles.shipCardBtnNavy}`}
+                          onClick={() => navigate(`/ship/fleet/${ship.shipId}?tab=inspections`)}
+                        >
+                          <Icon name="clipboardCheck" size={14} />
+                          <span>Kiểm tra T-3 ({ship.pendingInspections})</span>
+                        </button>
+                        <button
+                          type="button"
+                          className={`${styles.shipCardActionBtn} ${styles.shipCardBtnNavy}`}
+                          onClick={() => setSelectedShip(ship)}
+                        >
+                          <Icon name="calendarDays" size={14} />
+                          <span>Lịch bảo trì ({ship.scheduledMaintenanceCount})</span>
+                        </button>
                       </div>
                     </div>
                   </section>
                 )
               })}
                 </div>
-              )}
+                {filteredShips.length > SHIP_PAGE_SIZE && (
+                  <section className={styles.card} aria-label="Phân trang danh sách tàu phụ trách">
+                    <PaginationControls
+                      page={safeShipPage}
+                      size={SHIP_PAGE_SIZE}
+                      totalElements={filteredShips.length}
+                      loading={false}
+                      onPageChange={setShipPage}
+                    />
+                  </section>
+                )}
+                </>
+                )
+              })()}
             </>
           )}
         </>
@@ -449,26 +489,28 @@ export function ShipManagerOverviewView({ actorId, ports }: { actorId: string; p
               </Notice>
             )}
             {!maintLoading && maintBlocks && (() => {
-              const scheduledBlocks = maintBlocks.filter(b => b.status === 'SCHEDULED')
-              const cancelledCount = maintBlocks.length - scheduledBlocks.length
-              return scheduledBlocks.length === 0 ? (
-                <Empty title="Chưa có lịch bảo trì đang lên lịch">
-                  {cancelledCount > 0
-                    ? `Tàu có ${cancelledCount} khung bảo trì đã hủy trước đó và hiện không có lịch bảo trì đang hiệu lực.`
+              const activeScheduledBlocks = maintBlocks.filter(
+                b => b.status === 'SCHEDULED' && (Number.isNaN(Date.parse(b.endsAt)) || Date.parse(b.endsAt) > nowMs),
+              )
+              const pastOrCancelledCount = maintBlocks.length - activeScheduledBlocks.length
+              return activeScheduledBlocks.length === 0 ? (
+                <Empty title="Không có lịch bảo trì đang hoặc sắp diễn ra">
+                  {pastOrCancelledCount > 0
+                    ? `Tàu có ${pastOrCancelledCount} khung bảo trì đã kết thúc hoặc đã hủy trước đó; hiện không còn lịch bảo trì đang hiệu lực.`
                     : 'Tàu hiện không có khối bảo trì nào đang lên lịch.'}
                 </Empty>
               ) : (
                 <>
-                  {cancelledCount > 0 && (
+                  {pastOrCancelledCount > 0 && (
                     <p className={styles.cardSubtitle} style={{ margin: 0 }}>
-                      Đang hiển thị {scheduledBlocks.length} lịch bảo trì hiệu lực (đã ẩn {cancelledCount} lịch đã hủy).
+                      Đang hiển thị {activeScheduledBlocks.length} lịch bảo trì đang/sắp diễn ra (đã ẩn {pastOrCancelledCount} lịch đã kết thúc hoặc đã hủy).
                     </p>
                   )}
                   <DataTable
                     label={`Lịch bảo trì tàu ${selectedShip.name}`}
                     headers={['Phạm vi', 'Trạng thái', 'Thời gian (giờ VN)', 'Lý do']}
                   >
-                    {scheduledBlocks.map(block => (
+                    {activeScheduledBlocks.map(block => (
                     <tr key={block.id}>
                       <td>
                         <Badge

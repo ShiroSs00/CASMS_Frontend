@@ -39,6 +39,7 @@ export type CleanCoreIdentity = {
   username: string
   role: CleanCoreHumanRole
   supplierId: string | null
+  fleetCapabilities?: readonly string[]
 }
 
 export type CleanCoreStaffSession = {
@@ -131,7 +132,10 @@ export function decodeCleanCoreIdentity(raw: unknown): CleanCoreIdentity {
       code: 'SUPPLIER_IDENTITY_MISSING_TENANT',
     })
   }
-  return { id, username: username.trim(), role: typedRole, supplierId: normalizedSupplierId }
+  const fleetCapabilities = Array.isArray(raw.fleetCapabilities)
+    ? raw.fleetCapabilities.filter((c): c is string => typeof c === 'string' && c.trim().length > 0).map(c => c.trim())
+    : []
+  return { id, username: username.trim(), role: typedRole, supplierId: normalizedSupplierId, fleetCapabilities }
 }
 
 export function validateCleanCoreLoginInput(username: string, password: string): { username?: string; password?: string } {

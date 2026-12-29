@@ -2,6 +2,7 @@ import { useRef, useState, type FormEvent } from 'react'
 import {
   Badge,
   Button,
+  DataTable,
   Empty,
   Field,
   Modal,
@@ -24,8 +25,107 @@ import {
   type CruiseReviewEventView,
   type DepartureReadinessView,
 } from './planning-api'
+import {
+  closeCruiseSync,
+  completeCruiseVoyage,
+  confirmCruiseZeroSyncSources,
+  markSyncSourceDiagnostic,
+  reopenCruiseSync,
+  resolveCruiseOfflineReview,
+  startCruiseVoyage,
+  type CruiseOfflineReviewItem,
+  type CruiseSyncStatusView,
+  type OfflineReviewResolutionAction,
+  type ShipInspectionView,
+  type SyncSourceSummaryView,
+} from './trip-operations-api'
 import { deriveStudioReadinessPresentation } from './planning-integrity'
 import styles from './PlanningWorkspace.module.css'
+
+const SYNC_STATUS_LABELS: Readonly<Record<string, string>> = {
+  NOT_STARTED: 'Chưa bắt đầu thu thập',
+  AWAITING_SYNC: 'Đang chờ đồng bộ từ thiết bị',
+  COLLECTING: 'Đang thu thập dữ liệu',
+  REVIEW_REQUIRED: 'Có bản ghi cần rà soát',
+  READY_TO_CLOSE: 'Sẵn sàng chốt đồng bộ',
+  CLOSED: 'Đã chốt đồng bộ chuyến',
+}
+
+function formatSyncClosureBlockerVi(raw: string): string {
+  const trimmed = raw.trim()
+  const [prefix, detail] = trimmed.split(':')
+  switch (prefix) {
+    case 'CRUISE_NOT_COMPLETED':
+      return 'Chuyến chưa hoàn thành vận hành.'
+    case 'ZERO_SOURCES_NOT_CONFIRMED':
+      return 'Chưa xác nhận không có nguồn thiết bị ngoại tuyến cho chuyến.'
+    case 'UNRECONCILED_EXPECTED_SOURCES':
+    case 'MISSING_SOURCES':
+      return detail ? `Còn ${detail} nguồn thiết bị ngoại tuyến chưa hoàn tất đồng bộ.` : 'Vẫn còn nguồn ngoại tuyến chưa hoàn tất đồng bộ.'
+    case 'OPEN_OFFLINE_REVIEWS':
+      return detail ? `Còn ${detail} bản ghi ngoại tuyến đang chờ rà soát xử lý.` : 'Còn bản ghi ngoại tuyến chờ rà soát xử lý.'
+    case 'ALREADY_CLOSED':
+      return 'Đồng bộ dữ liệu chuyến đã được chốt trước đó.'
+    case 'MISSING_SYNC_STATE':
+      return 'Chưa có trạng thái thu thập đồng bộ cho chuyến.'
+    default:
+      return 'Vẫn còn điều kiện đồng bộ cần hoàn tất trước khi chốt.'
+  }
+}
+
+function formatInspectionDueStatusBadge(dueStatus: string | null | undefined): { label: string; tone: 'success' | 'warning' | 'error' | 'neutral' } {
+  switch ((dueStatus ?? '').toUpperCase()) {
+    case 'READY': return { label: 'Hạn kiểm tra: Đã đạt T-3', tone: 'success' }
+    case 'FAILED': return { label: 'Hạn kiểm tra: Chưa đạt', tone: 'error' }
+    case 'OVERDUE': return { label: 'Hạn kiểm tra: Quá hạn', tone: 'error' }
+    case 'IN_PROGRESS': return { label: 'Hạn kiểm tra: Đang kiểm tra', tone: 'warning' }
+    case 'DUE': return { label: 'Hạn kiểm tra: Đến hạn T-3', tone: 'warning' }
+    case 'NOT_DUE': return { label: 'Hạn kiểm tra: Chưa đến hạn', tone: 'neutral' }
+    default: return { label: 'Hạn kiểm tra: Chưa xác định', tone: 'neutral' }
+  }
+}
+
+function formatOfflineEventTypeVi(eventType: string): string {
+  switch (eventType.toUpperCase()) {
+    case 'CHECK_IN': return 'Thủ tục đầu chuyến'
+    case 'SERVICE_USAGE': return 'Sử dụng dịch vụ trên tàu'
+    case 'ACTIVITY_ATTENDANCE': return 'Điểm danh hoạt động'
+    default: return 'Sự kiện ngoại tuyến'
+  }
+}
+
+function formatOfflineReviewReasonVi(reasonCode: string | null | undefined): string {
+  if (!reasonCode) return 'Cần kiểm tra đối chiếu'
+  switch (reasonCode.trim().toUpperCase()) {
+    case 'UPLOAD_OUTSIDE_GRACE_PERIOD': return 'Đồng bộ quá thời hạn cho phép sau chuyến'
+    case 'FUTURE_OCCURRENCE_TIMESTAMP': return 'Thời điểm ghi nhận vượt quá giờ hiện tại của máy chủ'
+    case 'OCCURRENCE_BEFORE_CAPTURE_AUTHORIZATION': return 'Thời điểm ghi nhận trước mốc mở phiên thiết bị'
+    case 'OCCURRENCE_OUTSIDE_VOYAGE_WINDOW': return 'Thời điểm ghi nhận nằm ngoài khung vận hành chuyến'
+    case 'OCCURRENCE_BEFORE_VOYAGE_START': return 'Thời điểm ghi nhận trước khi chuyến khởi hành'
+    case 'OCCURRENCE_BEFORE_CHECKIN_WINDOW': return 'Thời điểm ghi nhận trước khung giờ làm thủ tục'
+    case 'INVALID_PAYLOAD': return 'Dữ liệu bản ghi ngoại tuyến không hợp lệ'
+    case 'INVALID_CREDENTIAL_OR_QR': return 'Mã hành khách hoặc khóa thiết bị không hợp lệ'
+    case 'NOT_ENTITLED_OR_FORBIDDEN': return 'Hành khách không có quyền lợi hoặc vượt phạm vi thiết bị'
+    case 'RESOURCE_NOT_FOUND': return 'Không tìm thấy hành khách, dịch vụ hoặc khung giờ tương ứng'
+    case 'STATE_CONFLICT': return 'Xung đột trạng thái khi đồng bộ (trùng hoặc đã hủy)'
+    case 'BUSINESS_RULE_VIOLATION': return 'Vi phạm quy tắc nghiệp vụ của chuyến hoặc dịch vụ'
+    case 'DATA_INTEGRITY_CONFLICT': return 'Xung đột toàn vẹn dữ liệu khi đồng bộ'
+    case 'VALIDATION_FAILED': return 'Bản ghi ngoại tuyến không đạt kiểm tra hợp lệ'
+    default: return 'Cần nhân sự phụ trách đối chiếu'
+  }
+}
+
+function formatSyncSourceStatusVi(status: string): { label: string; tone: 'success' | 'warning' | 'error' | 'neutral' } {
+  switch (status.toUpperCase()) {
+    case 'RECONCILED':
+    case 'COMPLETED': return { label: 'Đã đối chiếu', tone: 'success' }
+    case 'DIAGNOSTIC_FLAGGED':
+    case 'FAILED': return { label: 'Đã đánh dấu sự cố', tone: 'error' }
+    case 'EXPECTED':
+    case 'PENDING': return { label: 'Chờ đồng bộ', tone: 'warning' }
+    default: return { label: 'Đang theo dõi', tone: 'neutral' }
+  }
+}
 
 export type StudioSectionKey =
   | 'overview'
@@ -73,6 +173,13 @@ export function StudioReviewTab({
   readiness,
   readinessError,
   departureReadiness,
+  departureReadinessError,
+  shipInspection,
+  shipInspectionError,
+  syncStatus,
+  syncStatusError,
+  offlineReviews = [],
+  offlineReviewsError,
   regulations = [],
   regulationsError,
   reviewHistory,
@@ -91,6 +198,13 @@ export function StudioReviewTab({
   readiness: CruiseReadiness | null
   readinessError?: string | null
   departureReadiness?: DepartureReadinessView | null
+  departureReadinessError?: string | null
+  shipInspection?: ShipInspectionView | null
+  shipInspectionError?: string | null
+  syncStatus?: CruiseSyncStatusView | null
+  syncStatusError?: string | null
+  offlineReviews?: readonly CruiseOfflineReviewItem[]
+  offlineReviewsError?: string | null
   regulations?: readonly CruiseRegulationView[]
   regulationsError?: string | null
   reviewHistory: readonly CruiseReviewEventView[]
@@ -112,6 +226,21 @@ export function StudioReviewTab({
   const [rejectReason, setRejectReason] = useState('')
   const [rejectError, setRejectError] = useState<string | null>(null)
   const [saleModal, setSaleModal] = useState<{ action: SaleActionKind; rev: number } | null>(null)
+  const [voyageModal, setVoyageModal] = useState<{ action: 'start' | 'complete'; rev: number } | null>(null)
+  const [voyageNote, setVoyageNote] = useState('')
+  const [syncModal, setSyncModal] = useState<'confirm-zero' | 'close' | 'reopen' | null>(null)
+  const [syncModalText, setSyncModalText] = useState('')
+  const [syncModalError, setSyncModalError] = useState<string | null>(null)
+  const [cancelModalRev, setCancelModalRev] = useState<number | null>(null)
+  const [cancelReason, setCancelReason] = useState('')
+  const [cancelError, setCancelError] = useState<string | null>(null)
+  const [diagTarget, setDiagTarget] = useState<SyncSourceSummaryView | null>(null)
+  const [diagNote, setDiagNote] = useState('')
+  const [diagError, setDiagError] = useState<string | null>(null)
+  const [reviewResolveTarget, setReviewResolveTarget] = useState<CruiseOfflineReviewItem | null>(null)
+  const [reviewResolveAction, setReviewResolveAction] = useState<OfflineReviewResolutionAction>('APPROVE_REPROCESS')
+  const [reviewResolveNote, setReviewResolveNote] = useState('')
+  const [reviewResolveError, setReviewResolveError] = useState<string | null>(null)
 
   const actionLockRef = useRef(false)
   const isSyncLocked = Boolean(syncPending)
@@ -119,6 +248,180 @@ export function StudioReviewTab({
   const canSubmit = actorMode === 'cm' && cruise.status === 'DRAFT'
   const canReviewOps = actorMode === 'ops' && cruise.status === 'PENDING_APPROVAL'
   const canControlSale = actorMode === 'ops' && cruise.status === 'APPROVED'
+  const canStartVoyage = actorMode === 'ops' && cruise.status === 'APPROVED'
+  const canCompleteVoyage = actorMode === 'ops' && cruise.status === 'IN_PROGRESS'
+  const canCancelCruise =
+    (actorMode === 'cm' && cruise.status === 'DRAFT')
+    || (actorMode === 'ops' && (cruise.status === 'DRAFT' || cruise.status === 'PENDING_APPROVAL' || cruise.status === 'APPROVED' || cruise.status === 'IN_PROGRESS'))
+  const isDepartureReadyEffective = Boolean(departureReadiness?.departureReady)
+
+  async function handleCancelSubmit(e: FormEvent) {
+    e.preventDefault()
+    if (actionLockRef.current || busy || isSyncLocked) return
+    const trimmed = cancelReason.trim()
+    if (!trimmed) {
+      setCancelError('Vui lòng nhập lý do hủy chuyến du thuyền.')
+      return
+    }
+    if (trimmed.length > 1000) {
+      setCancelError('Lý do hủy chuyến không vượt quá 1.000 ký tự.')
+      return
+    }
+    actionLockRef.current = true
+    setBusy(true)
+    setCancelError(null)
+    try {
+      await transitionCruiseLifecycle({
+        cruiseId: cruise.id,
+        action: 'cancel',
+        revision: cruise.revision,
+        reason: trimmed,
+      })
+      setCancelModalRev(null)
+      setCancelReason('')
+      await onMutated('Đã hủy chuyến du thuyền và đóng nhận đặt chỗ.')
+    } catch (err) {
+      setCancelError(err instanceof CleanCoreApiError ? err.message : 'Không thể hủy chuyến du thuyền.')
+    } finally {
+      actionLockRef.current = false
+      setBusy(false)
+    }
+  }
+
+  async function handleMarkSourceDiagnostic(e: FormEvent) {
+    e.preventDefault()
+    if (!diagTarget || actionLockRef.current || busy || isSyncLocked) return
+    const trimmed = diagNote.trim()
+    if (!trimmed) {
+      setDiagError('Vui lòng nhập ghi chú mô tả sự cố nguồn thiết bị.')
+      return
+    }
+    actionLockRef.current = true
+    setBusy(true)
+    setDiagError(null)
+    try {
+      await markSyncSourceDiagnostic({ cruiseId: cruise.id, sourceId: diagTarget.sourceId, note: trimmed })
+      setDiagTarget(null)
+      setDiagNote('')
+      await onMutated('Đã ghi nhận đánh dấu sự cố cho nguồn thiết bị ngoại tuyến.')
+    } catch (err) {
+      setDiagError(err instanceof CleanCoreApiError ? err.message : 'Không thể đánh dấu sự cố nguồn.')
+    } finally {
+      actionLockRef.current = false
+      setBusy(false)
+    }
+  }
+
+  async function handleResolveOfflineReviewItem(e: FormEvent) {
+    e.preventDefault()
+    if (!reviewResolveTarget || actionLockRef.current || busy || isSyncLocked) return
+    const trimmed = reviewResolveNote.trim()
+    if (!trimmed) {
+      setReviewResolveError('Vui lòng nhập ghi chú lý do xử lý bản ghi ngoại tuyến.')
+      return
+    }
+    actionLockRef.current = true
+    setBusy(true)
+    setReviewResolveError(null)
+    try {
+      const effectiveAction: OfflineReviewResolutionAction = reviewResolveTarget.legacyV34 ? 'REJECT_CLOSE' : reviewResolveAction
+      await resolveCruiseOfflineReview({
+        cruiseId: cruise.id,
+        reviewId: reviewResolveTarget.reviewId,
+        action: effectiveAction,
+        note: trimmed,
+      })
+      setReviewResolveTarget(null)
+      setReviewResolveNote('')
+      await onMutated(
+        effectiveAction === 'APPROVE_REPROCESS'
+          ? 'Đã chấp nhận và xử lý lại bản ghi ngoại tuyến.'
+          : 'Đã từ chối và đóng bản ghi ngoại tuyến.',
+      )
+    } catch (err) {
+      setReviewResolveError(err instanceof CleanCoreApiError ? err.message : 'Không thể xử lý bản ghi ngoại tuyến.')
+    } finally {
+      actionLockRef.current = false
+      setBusy(false)
+    }
+  }
+
+  async function handleVoyageLifecycleSubmit(e: FormEvent) {
+    e.preventDefault()
+    if (!voyageModal || actionLockRef.current || busy || isSyncLocked) return
+    actionLockRef.current = true
+    setBusy(true)
+    setError(null)
+    try {
+      if (voyageModal.action === 'start') {
+        await startCruiseVoyage({ cruiseId: cruise.id, revision: cruise.revision, note: voyageNote })
+      } else {
+        await completeCruiseVoyage({ cruiseId: cruise.id, revision: cruise.revision, note: voyageNote })
+      }
+      const successMsg =
+        voyageModal.action === 'start'
+          ? 'Đã chuyển chuyến du thuyền sang trạng thái Đang vận hành.'
+          : 'Đã xác nhận hoàn thành vận hành chuyến du thuyền.'
+      setVoyageModal(null)
+      setVoyageNote('')
+      try {
+        await onMutated(successMsg)
+      } catch {
+        onMarkSyncPending?.('write-unverified', `${successMsg} Chưa tải lại được dữ liệu mới nhất — vui lòng bấm "Thử lại đồng bộ".`)
+      }
+    } catch (err) {
+      setVoyageModal(null)
+      if (err instanceof CleanCoreApiError && (err.kind === 'timeout' || err.kind === 'network')) {
+        onMarkSyncPending?.('timeout-unknown', 'Chưa xác nhận được kết quả chuyển trạng thái vận hành do mất kết nối. Vui lòng bấm "Thử lại đồng bộ" để đối chiếu.')
+      } else if (err instanceof CleanCoreApiError && (err.status === 409 || err.status === 422)) {
+        setError(err.message)
+        onReload?.()
+      } else {
+        setError(err instanceof CleanCoreApiError ? err.message : 'Không thể chuyển trạng thái vận hành chuyến.')
+      }
+    } finally {
+      actionLockRef.current = false
+      setBusy(false)
+    }
+  }
+
+  async function handleSyncClosureSubmit(e: FormEvent) {
+    e.preventDefault()
+    if (!syncModal || actionLockRef.current || busy || isSyncLocked) return
+    const trimmed = syncModalText.trim()
+    if ((syncModal === 'confirm-zero' || syncModal === 'reopen') && !trimmed) {
+      setSyncModalError(
+        syncModal === 'confirm-zero'
+          ? 'Vui lòng nhập ghi chú xác nhận không có nguồn ngoại tuyến.'
+          : 'Vui lòng nhập lý do mở lại đồng bộ chuyến.',
+      )
+      return
+    }
+    actionLockRef.current = true
+    setBusy(true)
+    setSyncModalError(null)
+    try {
+      let msg = ''
+      if (syncModal === 'confirm-zero') {
+        await confirmCruiseZeroSyncSources({ cruiseId: cruise.id, note: trimmed })
+        msg = 'Đã xác nhận chuyến không phát sinh nguồn thiết bị ngoại tuyến.'
+      } else if (syncModal === 'close') {
+        await closeCruiseSync({ cruiseId: cruise.id, note: trimmed || null })
+        msg = 'Đã chốt đồng bộ dữ liệu ngoại tuyến của chuyến.'
+      } else {
+        await reopenCruiseSync({ cruiseId: cruise.id, reason: trimmed })
+        msg = 'Đã mở lại phiên đồng bộ dữ liệu chuyến.'
+      }
+      setSyncModal(null)
+      setSyncModalText('')
+      await onMutated(msg)
+    } catch (err) {
+      setSyncModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể cập nhật trạng thái đồng bộ chuyến.')
+    } finally {
+      actionLockRef.current = false
+      setBusy(false)
+    }
+  }
 
   const submitterUnknown = canReviewOps && !cruise.submittedBy
   const isSelfApprover = canReviewOps && Boolean(actorUserId && cruise.submittedBy && actorUserId === cruise.submittedBy)
@@ -263,6 +566,7 @@ export function StudioReviewTab({
     readiness,
     loading: !readiness && !readinessError,
     error: readinessError ?? null,
+    cruiseStatus: cruise.status,
   })
   const saleOpenBlockedByReadiness = !readiness || !readiness.approvalReady || readinessPresentation.state === 'inconsistent'
 
@@ -396,11 +700,137 @@ export function StudioReviewTab({
                           Đóng bán
                         </Button>
                       )}
+                      {canStartVoyage && (
+                        <Button
+                          type="button"
+                          tone="secondary"
+                          autoWidth
+                          busy={busy}
+                          disabled={isSyncLocked || !isDepartureReadyEffective || Boolean(departureReadinessError)}
+                          onClick={() => {
+                            if (!isSyncLocked) {
+                              setError(null)
+                              setVoyageNote('')
+                              setVoyageModal({ action: 'start', rev: cruise.revision })
+                            }
+                          }}
+                        >
+                          Bắt đầu khởi hành
+                        </Button>
+                      )}
+                      {canCompleteVoyage && (
+                        <Button
+                          type="button"
+                          tone="primary"
+                          autoWidth
+                          busy={busy}
+                          disabled={isSyncLocked}
+                          onClick={() => {
+                            if (!isSyncLocked) {
+                              setError(null)
+                              setVoyageNote('')
+                              setVoyageModal({ action: 'complete', rev: cruise.revision })
+                            }
+                          }}
+                        >
+                          Hoàn thành chuyến
+                        </Button>
+                      )}
+                      {canCancelCruise && (
+                        <Button
+                          type="button"
+                          tone="danger"
+                          autoWidth
+                          busy={busy}
+                          disabled={isSyncLocked}
+                          onClick={() => {
+                            if (!isSyncLocked) {
+                              setCancelReason('')
+                              setCancelError(null)
+                              setCancelModalRev(cruise.revision)
+                            }
+                          }}
+                        >
+                          Hủy chuyến
+                        </Button>
+                      )}
+                    </div>
+                  )}
+
+                  {canCompleteVoyage && !canControlSale && (
+                    <div className={styles.actionRow}>
+                      <Button
+                        type="button"
+                        tone="primary"
+                        autoWidth
+                        busy={busy}
+                        disabled={isSyncLocked}
+                        onClick={() => {
+                          if (!isSyncLocked) {
+                            setError(null)
+                            setVoyageNote('')
+                            setVoyageModal({ action: 'complete', rev: cruise.revision })
+                          }
+                        }}
+                      >
+                        Hoàn thành chuyến
+                      </Button>
+                      {canCancelCruise && (
+                        <Button
+                          type="button"
+                          tone="danger"
+                          autoWidth
+                          busy={busy}
+                          disabled={isSyncLocked}
+                          onClick={() => {
+                            if (!isSyncLocked) {
+                              setCancelReason('')
+                              setCancelError(null)
+                              setCancelModalRev(cruise.revision)
+                            }
+                          }}
+                        >
+                          Hủy chuyến
+                        </Button>
+                      )}
+                    </div>
+                  )}
+
+                  {!canReviewOps && !canControlSale && !canCompleteVoyage && canCancelCruise && (
+                    <div className={styles.actionRow}>
+                      <Button
+                        type="button"
+                        tone="danger"
+                        autoWidth
+                        busy={busy}
+                        disabled={isSyncLocked}
+                        onClick={() => {
+                          if (!isSyncLocked) {
+                            setCancelReason('')
+                            setCancelError(null)
+                            setCancelModalRev(cruise.revision)
+                          }
+                        }}
+                      >
+                        Hủy chuyến
+                      </Button>
                     </div>
                   )}
                 </>
               )}
             </div>
+
+            {cruise.status === 'CANCELLED' && (
+              <Notice tone="warning" title="Chuyến du thuyền đã bị hủy — hồ sơ chỉ để lưu trữ & tra cứu">
+                Hồ sơ ở trạng thái <strong>Đã hủy</strong> đã đóng bán và không thể phê duyệt hoặc mở bán lại.
+              </Notice>
+            )}
+
+            {cruise.status === 'COMPLETED' && (
+              <Notice tone="info" title="Chuyến du thuyền đã hoàn thành vận hành">
+                Hồ sơ ở trạng thái <strong>Hoàn thành</strong> được giữ ở chế độ chỉ đọc để đối chiếu sau chuyến.
+              </Notice>
+            )}
 
             {approveBlockedReason && (
               <Notice tone="warning" title="Không thể tự phê duyệt hoặc thiếu thông tin người gửi">
@@ -454,12 +884,12 @@ export function StudioReviewTab({
                       </span>
                       <Button
                         type="button"
-                        tone="text"
+                        tone="secondary"
                         size="compact"
                         autoWidth
                         onClick={() => onNavigateSection(checkSectionMap[c.group] ?? 'overview')}
                       >
-                        Xem chi tiết →
+                        Xem chi tiết
                       </Button>
                     </div>
                   ))}
@@ -474,6 +904,18 @@ export function StudioReviewTab({
               </div>
             )}
           </div>
+        </Panel>
+      ) : cruise.status === 'CANCELLED' ? (
+        <Panel title="Trạng thái hồ sơ chuyến">
+          <Notice tone="warning" title="Chuyến du thuyền đã bị hủy — hồ sơ chỉ để lưu trữ & tra cứu">
+            Hồ sơ ở trạng thái <strong>Đã hủy</strong> (Phiên bản #{cruise.revision}) đã đóng bán và không thể gửi duyệt, phê duyệt hoặc khởi hành.
+          </Notice>
+        </Panel>
+      ) : cruise.status === 'COMPLETED' ? (
+        <Panel title="Trạng thái hồ sơ chuyến">
+          <Notice tone="info" title="Chuyến du thuyền đã hoàn thành vận hành">
+            Hồ sơ ở trạng thái <strong>Hoàn thành</strong> (Phiên bản #{cruise.revision}) được giữ ở chế độ chỉ đọc để đối chiếu sau chuyến.
+          </Notice>
         </Panel>
       ) : (
         <Panel title="Chuẩn bị & gửi phê duyệt kế hoạch">
@@ -504,16 +946,32 @@ export function StudioReviewTab({
                 </span>
               </div>
               {canSubmit && !isSyncLocked && (
-                <Button
-                  type="button"
-                  tone="primary"
-                  autoWidth
-                  busy={busy}
-                  disabled={isSyncLocked || !readiness || !readiness.planningReady || readinessPresentation.state === 'inconsistent' || readinessPresentation.blockerCount > 0}
-                  onClick={() => void executeTransition('submit', 'Đã gửi hồ sơ kế hoạch chuyến du thuyền sang Quản lý vận hành phê duyệt.')}
-                >
-                  Gửi phê duyệt kế hoạch
-                </Button>
+                <div className={styles.actionRow}>
+                  <Button
+                    type="button"
+                    tone="danger"
+                    autoWidth
+                    busy={busy}
+                    disabled={isSyncLocked}
+                    onClick={() => {
+                      setCancelReason('')
+                      setCancelError(null)
+                      setCancelModalRev(cruise.revision)
+                    }}
+                  >
+                    Hủy bản nháp
+                  </Button>
+                  <Button
+                    type="button"
+                    tone="primary"
+                    autoWidth
+                    busy={busy}
+                    disabled={isSyncLocked || !readiness || !readiness.planningReady || readinessPresentation.state === 'inconsistent' || readinessPresentation.blockerCount > 0}
+                    onClick={() => void executeTransition('submit', 'Đã gửi hồ sơ kế hoạch chuyến du thuyền sang Quản lý vận hành phê duyệt.')}
+                  >
+                    Gửi phê duyệt kế hoạch
+                  </Button>
+                </div>
               )}
             </div>
           </div>
@@ -542,13 +1000,47 @@ export function StudioReviewTab({
               <div className={styles.kpiCard}>
                 <span className={styles.kpiLabel}>Sẵn sàng lập kế hoạch</span>
                 <span className={styles.kpiValue}>
-                  <Badge label={readiness.planningReady ? 'Đạt điều kiện gửi duyệt' : 'Chưa đạt'} tone={readiness.planningReady ? 'success' : 'warning'} />
+                  <Badge
+                    label={
+                      cruise.status === 'CANCELLED'
+                        ? 'Đã hủy'
+                        : cruise.status === 'COMPLETED'
+                          ? 'Hoàn thành'
+                          : readiness.planningReady
+                            ? 'Đạt điều kiện gửi duyệt'
+                            : 'Chưa đạt'
+                    }
+                    tone={
+                      cruise.status === 'CANCELLED' || cruise.status === 'COMPLETED'
+                        ? 'neutral'
+                        : readiness.planningReady
+                          ? 'success'
+                          : 'warning'
+                    }
+                  />
                 </span>
               </div>
               <div className={styles.kpiCard}>
                 <span className={styles.kpiLabel}>Sẵn sàng phê duyệt</span>
                 <span className={styles.kpiValue}>
-                  <Badge label={readiness.approvalReady ? 'Đạt điều kiện duyệt' : 'Chưa đạt'} tone={readiness.approvalReady ? 'success' : 'warning'} />
+                  <Badge
+                    label={
+                      cruise.status === 'CANCELLED'
+                        ? 'Đã hủy'
+                        : cruise.status === 'COMPLETED'
+                          ? 'Hoàn thành'
+                          : readiness.approvalReady
+                            ? 'Đạt điều kiện duyệt'
+                            : 'Chưa đạt'
+                    }
+                    tone={
+                      cruise.status === 'CANCELLED' || cruise.status === 'COMPLETED'
+                        ? 'neutral'
+                        : readiness.approvalReady
+                          ? 'success'
+                          : 'warning'
+                    }
+                  />
                 </span>
               </div>
               <div className={styles.kpiCard}>
@@ -589,18 +1081,38 @@ export function StudioReviewTab({
               </div>
             </div>
 
-            {departureReadiness && !departureReadiness.departureReady && (
+            {departureReadinessError && (
+              <Notice tone="warning" title="Chưa thể xác minh điều kiện khởi hành">
+                <div className={styles.cardHeaderRow}>
+                  <span>{departureReadinessError} Thao tác bắt đầu khởi hành tạm khóa cho đến khi đối chiếu xong.</span>
+                  {onReload && (
+                    <Button type="button" tone="secondary" size="compact" autoWidth onClick={onReload}>
+                      Thử tải lại
+                    </Button>
+                  )}
+                </div>
+              </Notice>
+            )}
+
+            {cruise.status !== 'CANCELLED' && cruise.status !== 'COMPLETED' && departureReadiness && !departureReadiness.departureReady && (
               <Notice
                 tone={departureReadiness.inspectionStatus === 'PENDING' ? 'warning' : 'error'}
                 title={
-                  departureReadiness.inspectionStatus === 'PENDING'
-                    ? 'Hồ sơ kiểm tra tàu: Chờ kiểm tra'
+                  departureReadiness.inspectionReady === false
+                    ? 'Hồ sơ kiểm tra tàu T-3 chưa hoàn tất'
                     : 'Chưa đủ điều kiện khởi hành'
                 }
               >
-                <p style={{ margin: '4px 0 0' }}>
-                  Tàu chưa hoàn tất kiểm tra trước khởi hành. Điều kiện khởi hành được theo dõi độc lập với phê duyệt kế hoạch.
-                </p>
+                {departureReadiness.inspectionReady === false && (
+                  <p style={{ margin: '4px 0 0' }}>
+                    Tàu chưa hoàn tất kiểm tra trước khởi hành. Điều kiện khởi hành được theo dõi độc lập với phê duyệt kế hoạch.
+                  </p>
+                )}
+                {(departureReadiness.confirmedPassengers !== null || departureReadiness.checkedInPassengers !== null || departureReadiness.pendingHoldsCount !== null) && (
+                  <p className={styles.metaText} style={{ margin: '4px 0 0' }}>
+                    Hành khách xác nhận: <strong>{departureReadiness.confirmedPassengers ?? 0}</strong> · Đã làm thủ tục: <strong>{departureReadiness.checkedInPassengers ?? 0}</strong> · Giữ chỗ đang chờ thanh toán: <strong>{departureReadiness.pendingHoldsCount ?? 0}</strong>
+                  </p>
+                )}
                 {departureReadiness.blockers.length > 0 && (
                   <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
                     {departureReadiness.blockers.map((b, idx) => (
@@ -609,6 +1121,22 @@ export function StudioReviewTab({
                       </li>
                     ))}
                   </ul>
+                )}
+              </Notice>
+            )}
+
+            {cruise.status !== 'CANCELLED' && cruise.status !== 'COMPLETED' && departureReadiness?.weatherAdvisory && (
+              <Notice
+                tone={departureReadiness.weatherAdvisory.unreviewedAlertCount > 0 || departureReadiness.weatherAdvisory.staleOrMissingData ? 'warning' : 'info'}
+                title="Khuyến nghị thời tiết trước khởi hành"
+              >
+                <div>
+                  Cảnh báo hoạt động: <strong>{departureReadiness.weatherAdvisory.activeAlertCount}</strong> · Chưa rà soát: <strong>{departureReadiness.weatherAdvisory.unreviewedAlertCount}</strong>
+                  {departureReadiness.weatherAdvisory.staleOrMissingData ? ' · Dữ liệu thời tiết cũ hoặc chưa đầy đủ' : ''}
+                  {departureReadiness.weatherAdvisory.lastFetchedAt ? ` · Cập nhật lúc ${formatVnDateTime(departureReadiness.weatherAdvisory.lastFetchedAt)}` : ''}
+                </div>
+                {departureReadiness.weatherAdvisory.policyNote && (
+                  <div className={styles.metaText} style={{ marginTop: 4 }}>{departureReadiness.weatherAdvisory.policyNote}</div>
                 )}
               </Notice>
             )}
@@ -654,8 +1182,8 @@ export function StudioReviewTab({
                             />
                           </div>
                           {chk.blockerCount > 0 && canJump && (
-                            <Button type="button" tone="text" size="compact" autoWidth onClick={() => onNavigateSection(targetSec)}>
-                              Đi đến khu vực cần sửa →
+                            <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => onNavigateSection(targetSec)}>
+                              Đi tới sửa
                             </Button>
                           )}
                         </div>
@@ -666,6 +1194,305 @@ export function StudioReviewTab({
               )
             })}
           </div>
+        </Panel>
+      )}
+
+      {/* Read-only T-3 Ship Inspection Checklist Summary */}
+      {shipInspectionError && !shipInspection && (
+        <Notice tone="error" title="Không tải được hồ sơ kiểm tra tàu T-3">
+          <div className={styles.cardHeaderRow}>
+            <span>{shipInspectionError}</span>
+            {onReload && (
+              <Button type="button" tone="secondary" size="compact" autoWidth onClick={onReload}>
+                Thử tải lại
+              </Button>
+            )}
+          </div>
+        </Notice>
+      )}
+      {shipInspection && (() => {
+        const dueBadge = formatInspectionDueStatusBadge(shipInspection.dueStatus)
+        return (
+        <Panel
+          title={`Hồ sơ kiểm tra tàu trước khởi hành T-3 (${shipInspection.items.filter(i => i.passed).length}/${shipInspection.items.length} hạng mục đạt)`}
+          subtitle={
+            shipInspection.departureReady
+              ? 'Tàu đã hoàn tất tất cả hạng mục kiểm tra bắt buộc và sẵn sàng khởi hành.'
+              : 'Quản lý tàu thực hiện đánh dấu kiểm tra tại màn Quản lý tàu → tab Kiểm tra T-3.'
+          }
+        >
+          <div className={styles.stack} style={{ gap: 10 }}>
+            <div className={styles.actionRow}>
+              <Badge
+                label={shipInspection.departureReady ? 'Đạt điều kiện khởi hành' : 'Chưa hoàn tất kiểm tra'}
+                tone={shipInspection.departureReady ? 'success' : 'warning'}
+              />
+              {shipInspection.dueStatus && (
+                <Badge label={dueBadge.label} tone={dueBadge.tone} />
+              )}
+            </div>
+            {shipInspection.items.length === 0 ? (
+              <Empty title="Chưa có hạng mục kiểm tra T-3 nào được khởi tạo" />
+            ) : (
+              <DataTable
+                label="Danh sách hạng mục kiểm tra tàu T-3"
+                headers={['Hạng mục', 'Bắt buộc', 'Kết quả', 'Ghi chú minh chứng', 'Thời điểm kiểm tra']}
+                compact
+              >
+                {shipInspection.items.map(item => (
+                  <tr key={item.id}>
+                    <td>
+                      <strong>{item.label}</strong>
+                      <div className={styles.metaText}>{item.itemCode}</div>
+                    </td>
+                    <td className={styles.nowrap}>{item.mandatory ? 'Bắt buộc' : 'Khuyến nghị'}</td>
+                    <td className={styles.nowrap}>
+                      <Badge label={item.passed ? 'Đạt' : 'Chưa đạt'} tone={item.passed ? 'success' : item.mandatory ? 'warning' : 'neutral'} />
+                    </td>
+                    <td>{item.evidenceNote ?? '—'}</td>
+                    <td className={styles.nowrap}>{item.checkedAt ? formatVnDateTime(item.checkedAt) : 'Chưa kiểm tra'}</td>
+                  </tr>
+                ))}
+              </DataTable>
+            )}
+          </div>
+        </Panel>
+        )
+      })()}
+
+      {/* OPS Offline Sync Closure & Reopen Panel (IN_PROGRESS / COMPLETED) */}
+      {actorMode === 'ops' && (cruise.status === 'IN_PROGRESS' || cruise.status === 'COMPLETED') && (
+        <Panel
+          title="Đồng bộ dữ liệu ngoại tuyến & chốt dữ liệu chuyến"
+          subtitle="Đối chiếu toàn bộ nguồn thiết bị POS / nhân sự trước khi chốt dữ liệu phục vụ quyết toán."
+        >
+          {syncStatusError ? (
+            <Notice tone="error" title="Chưa thể tải trạng thái đồng bộ chuyến">
+              <div className={styles.cardHeaderRow}>
+                <span>{syncStatusError}</span>
+                {onReload && (
+                  <Button type="button" tone="secondary" size="compact" autoWidth onClick={onReload}>
+                    Thử tải lại
+                  </Button>
+                )}
+              </div>
+            </Notice>
+          ) : !syncStatus ? (
+            <Empty title="Chưa có dữ liệu đồng bộ cho chuyến này" />
+          ) : (
+            <div className={styles.stack} style={{ gap: 12 }}>
+              <div className={styles.availabilityBanner}>
+                <div className={styles.stack} style={{ gap: 4 }}>
+                  <div className={styles.actionRow}>
+                    <Badge
+                      label={SYNC_STATUS_LABELS[syncStatus.syncStatus] ?? syncStatus.syncStatus}
+                      tone={syncStatus.syncStatus === 'CLOSED' ? 'success' : syncStatus.eligibleToClose ? 'info' : 'warning'}
+                    />
+                    <span className={styles.metaText}>
+                      Nguồn đồng bộ: <strong>{syncStatus.reconciledSourceCount}/{syncStatus.expectedSourceCount}</strong> · Bản ghi chờ rà soát: <strong>{syncStatus.openReviewCount}</strong> · Chấp nhận: <strong>{syncStatus.acceptedOfflineCount}</strong> · Từ chối: <strong>{syncStatus.rejectedOfflineCount}</strong>
+                    </span>
+                  </div>
+                  {syncStatus.closedAt && (
+                    <span className={styles.metaText}>
+                      Đã chốt lúc {formatVnDateTime(syncStatus.closedAt)}{syncStatus.closureNote ? ` · Ghi chú: ${syncStatus.closureNote}` : ''}
+                    </span>
+                  )}
+                  {syncStatus.reopenedAt && (
+                    <span className={styles.metaText}>
+                      Mở lại gần nhất lúc {formatVnDateTime(syncStatus.reopenedAt)}{syncStatus.reopenReason ? ` · Lý do: ${syncStatus.reopenReason}` : ''}
+                    </span>
+                  )}
+                </div>
+
+                {!isSyncLocked && (
+                  <div className={styles.actionRow}>
+                    {syncStatus.syncStatus !== 'CLOSED'
+                      && syncStatus.expectedSourceCount === 0
+                      && syncStatus.sourceInventoryStatus !== 'VERIFIED_ZERO_SOURCES' && (
+                      <Button
+                        type="button"
+                        tone="secondary"
+                        size="compact"
+                        autoWidth
+                        disabled={busy}
+                        onClick={() => {
+                          setSyncModalText('')
+                          setSyncModalError(null)
+                          setSyncModal('confirm-zero')
+                        }}
+                      >
+                        Xác nhận không có nguồn ngoại tuyến
+                      </Button>
+                    )}
+                    {cruise.status === 'COMPLETED' && syncStatus.syncStatus !== 'CLOSED' && (
+                      <Button
+                        type="button"
+                        tone="primary"
+                        size="compact"
+                        autoWidth
+                        disabled={busy || !syncStatus.eligibleToClose}
+                        onClick={() => {
+                          setSyncModalText('')
+                          setSyncModalError(null)
+                          setSyncModal('close')
+                        }}
+                      >
+                        Chốt đồng bộ chuyến
+                      </Button>
+                    )}
+                    {syncStatus.syncStatus === 'CLOSED' && (
+                      <Button
+                        type="button"
+                        tone="secondary"
+                        size="compact"
+                        autoWidth
+                        disabled={busy}
+                        onClick={() => {
+                          setSyncModalText('')
+                          setSyncModalError(null)
+                          setSyncModal('reopen')
+                        }}
+                      >
+                        Mở lại đồng bộ
+                      </Button>
+                    )}
+                  </div>
+                )}
+              </div>
+
+              {syncStatus.closureBlockers.length > 0 && syncStatus.syncStatus !== 'CLOSED' && (
+                <Notice tone="warning" title="Điều kiện còn thiếu để chốt đồng bộ chuyến">
+                  <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+                    {syncStatus.closureBlockers.map((code, idx) => (
+                      <li key={`${code}-${idx}`}>{formatSyncClosureBlockerVi(code)}</li>
+                    ))}
+                  </ul>
+                </Notice>
+              )}
+
+              {syncStatus.sources.length > 0 && (
+                <div className={styles.stack} style={{ gap: 8 }}>
+                  <strong>Danh sách nguồn thiết bị / nhân sự ngoại tuyến ({syncStatus.sources.length})</strong>
+                  <DataTable
+                    label="Nguồn đồng bộ ngoại tuyến của chuyến"
+                    headers={['Loại nguồn', 'Trạng thái', 'Số sự kiện khai báo', 'Thời điểm xác nhận', 'Ghi chú chẩn đoán', '']}
+                    compact
+                  >
+                    {syncStatus.sources.map(src => {
+                      const st = formatSyncSourceStatusVi(src.sourceStatus)
+                      return (
+                        <tr key={src.sourceId}>
+                          <td className={styles.nowrap}><strong>{src.sourceType === 'POS_DEVICE' ? 'Thiết bị POS' : 'Thiết bị nhân sự'}</strong></td>
+                          <td className={styles.nowrap}><Badge label={st.label} tone={st.tone} /></td>
+                          <td className={styles.numericCell}>{src.declaredEventCount ?? '—'}</td>
+                          <td className={styles.nowrap}>{src.acknowledgedAt ? formatVnDateTime(src.acknowledgedAt) : 'Chưa xác nhận'}</td>
+                          <td>{src.diagnosticNote ?? '—'}</td>
+                          <td className={styles.nowrap}>
+                            {syncStatus.syncStatus !== 'CLOSED' && !isSyncLocked && (
+                              <Button
+                                type="button"
+                                tone="secondary"
+                                size="compact"
+                                autoWidth
+                                disabled={busy}
+                                onClick={() => {
+                                  setDiagTarget(src)
+                                  setDiagNote(src.diagnosticNote ?? '')
+                                  setDiagError(null)
+                                }}
+                              >
+                                Đánh dấu sự cố
+                              </Button>
+                            )}
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </DataTable>
+                </div>
+              )}
+            </div>
+          )}
+        </Panel>
+      )}
+
+      {/* OPS & ASM Offline Review Resolution Workspace (S4-03) */}
+      {(actorMode === 'ops' || actorMode === 'asm') && (cruise.status === 'IN_PROGRESS' || cruise.status === 'COMPLETED') && (
+        <Panel
+          title={`Rà soát bản ghi ngoại tuyến chờ xử lý (${offlineReviews.length})`}
+          subtitle="Quản lý vận hành xử lý mọi loại bản ghi; Quản lý hoạt động & dịch vụ xử lý bản ghi sử dụng dịch vụ và điểm danh hoạt động."
+        >
+          {offlineReviewsError ? (
+            <Notice tone="error" title="Chưa thể tải danh sách bản ghi ngoại tuyến">
+              <div className={styles.cardHeaderRow}>
+                <span>{offlineReviewsError}</span>
+                {onReload && (
+                  <Button type="button" tone="secondary" size="compact" autoWidth onClick={onReload}>
+                    Thử tải lại
+                  </Button>
+                )}
+              </div>
+            </Notice>
+          ) : offlineReviews.length === 0 ? (
+            <Empty title="Không có bản ghi ngoại tuyến nào đang chờ rà soát cho chuyến này" />
+          ) : (
+            <DataTable
+              label="Bản ghi ngoại tuyến cần xử lý"
+              headers={['Loại sự kiện', 'Thời điểm ghi nhận', 'Mã lý do / Ghi chú', 'Trạng thái', 'Thao tác']}
+              compact
+            >
+              {offlineReviews.map(item => {
+                const canActorResolve =
+                  actorMode === 'ops'
+                  || (actorMode === 'asm' && (item.eventType === 'SERVICE_USAGE' || item.eventType === 'ACTIVITY_ATTENDANCE'))
+                return (
+                  <tr key={item.reviewId}>
+                    <td className={styles.nowrap}>
+                      <strong>{formatOfflineEventTypeVi(item.eventType)}</strong>
+                      {item.legacyV34 && <div className={styles.metaText}>Bản ghi cũ (chỉ cho phép từ chối & đóng)</div>}
+                    </td>
+                    <td className={styles.nowrap}>{formatVnDateTime(item.occurredAt)}</td>
+                    <td>{item.note || formatOfflineReviewReasonVi(item.reasonCode)}</td>
+                    <td className={styles.nowrap}>
+                      <Badge
+                        label={
+                          item.status === 'NEEDS_REVIEW'
+                            ? 'Chờ xử lý'
+                            : item.status === 'APPROVED_REPROCESSED' || item.status === 'RESOLVED'
+                              ? 'Đã xử lý'
+                              : item.status === 'REJECTED_CLOSED'
+                                ? 'Đã từ chối'
+                                : 'Đang theo dõi'
+                        }
+                        tone={item.status === 'NEEDS_REVIEW' ? 'warning' : 'neutral'}
+                      />
+                    </td>
+                    <td className={styles.nowrap}>
+                      {canActorResolve && !isSyncLocked ? (
+                        <Button
+                          type="button"
+                          tone="secondary"
+                          size="compact"
+                          autoWidth
+                          disabled={busy}
+                          onClick={() => {
+                            setReviewResolveTarget(item)
+                            setReviewResolveAction(item.legacyV34 ? 'REJECT_CLOSE' : 'APPROVE_REPROCESS')
+                            setReviewResolveNote('')
+                            setReviewResolveError(null)
+                          }}
+                        >
+                          Xử lý
+                        </Button>
+                      ) : (
+                        <span className={styles.metaText}>Ngoài phạm vi vai trò</span>
+                      )}
+                    </td>
+                  </tr>
+                )
+              })}
+            </DataTable>
+          )}
         </Panel>
       )}
 
@@ -871,6 +1698,209 @@ export function StudioReviewTab({
                   : 'Chuyến sẽ ngừng nhận đặt chỗ mới. Kế hoạch chuyến đã duyệt và các đơn đã ghi nhận không bị tự động hủy hay hoàn tiền.'}
             </p>
           </div>
+        </Modal>
+      )}
+      {/* OPS Start / Complete Voyage Modal */}
+      {voyageModal && !isSyncLocked && (
+        <Modal
+          title={voyageModal.action === 'start' ? 'Xác nhận bắt đầu khởi hành chuyến' : 'Xác nhận hoàn thành vận hành chuyến'}
+          onClose={() => { if (!busy) setVoyageModal(null) }}
+          busy={busy}
+          footer={
+            <div className={styles.modalFooter}>
+              <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => setVoyageModal(null)}>
+                Hủy
+              </Button>
+              <Button
+                type="submit"
+                form="cc-voyage-lifecycle-form"
+                tone="primary"
+                autoWidth
+                busy={busy}
+                disabled={voyageModal.rev !== cruise.revision}
+              >
+                {voyageModal.action === 'start' ? 'Bắt đầu khởi hành' : 'Xác nhận hoàn thành'}
+              </Button>
+            </div>
+          }
+        >
+          <form id="cc-voyage-lifecycle-form" className={styles.formStack} onSubmit={handleVoyageLifecycleSubmit} noValidate>
+            <p style={{ margin: 0 }}>
+              Chuyến: <strong>{cruise.title}</strong> ({cruise.code}) · Phiên bản <strong>#{cruise.revision}</strong>
+            </p>
+            <p style={{ margin: 0 }}>
+              {voyageModal.action === 'start'
+                ? 'Chuyến sẽ chuyển sang trạng thái Đang vận hành, ghi nhận giờ khởi hành thực tế và mở các thao tác vận hành tại cảng.'
+                : 'Chuyến sẽ chuyển sang trạng thái Hoàn thành, ghi nhận giờ kết thúc thực tế và chuyển sang giai đoạn chốt đồng bộ dữ liệu, chi phí thực tế và quyết toán.'}
+            </p>
+            <Field htmlFor="voyage-note" label="Ghi chú vận hành (không bắt buộc)">
+              <input
+                id="voyage-note"
+                type="text"
+                maxLength={500}
+                value={voyageNote}
+                onChange={e => setVoyageNote(e.target.value)}
+                disabled={busy}
+              />
+            </Field>
+          </form>
+        </Modal>
+      )}
+
+      {/* OPS Offline Sync Closure Modal */}
+      {syncModal && !isSyncLocked && (
+        <Modal
+          title={
+            syncModal === 'confirm-zero'
+              ? 'Xác nhận không có nguồn ngoại tuyến'
+              : syncModal === 'close'
+                ? 'Chốt đồng bộ dữ liệu chuyến'
+                : 'Mở lại đồng bộ dữ liệu chuyến'
+          }
+          onClose={() => { if (!busy) setSyncModal(null) }}
+          busy={busy}
+          footer={
+            <div className={styles.modalFooter}>
+              <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => setSyncModal(null)}>
+                Hủy
+              </Button>
+              <Button type="submit" form="cc-sync-closure-form" tone="primary" autoWidth busy={busy}>
+                Xác nhận
+              </Button>
+            </div>
+          }
+        >
+          <form id="cc-sync-closure-form" className={styles.formStack} onSubmit={handleSyncClosureSubmit} noValidate>
+            {syncModalError && <Notice tone="error" title="Không thể thực hiện">{syncModalError}</Notice>}
+            <Field
+              htmlFor="sync-closure-note"
+              label={
+                syncModal === 'reopen'
+                  ? 'Lý do mở lại đồng bộ (bắt buộc) *'
+                  : syncModal === 'confirm-zero'
+                    ? 'Ghi chú xác nhận không có nguồn ngoại tuyến (bắt buộc) *'
+                    : 'Ghi chú chốt đồng bộ (tùy chọn)'
+              }
+            >
+              <textarea
+                id="sync-closure-note"
+                rows={3}
+                value={syncModalText}
+                onChange={e => { setSyncModalText(e.target.value); if (syncModalError) setSyncModalError(null) }}
+                disabled={busy}
+              />
+            </Field>
+          </form>
+        </Modal>
+      )}
+      {/* Cancel Cruise Modal (S3-06) */}
+      {cancelModalRev !== null && !isSyncLocked && (
+        <Modal
+          title="Xác nhận hủy chuyến du thuyền"
+          onClose={() => { if (!busy) setCancelModalRev(null) }}
+          busy={busy}
+          footer={
+            <div className={styles.modalFooter}>
+              <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => setCancelModalRev(null)}>Quay lại</Button>
+              <Button type="submit" form="cc-cancel-cruise-form" tone="danger" autoWidth busy={busy} disabled={cancelModalRev !== cruise.revision}>
+                Xác nhận hủy chuyến
+              </Button>
+            </div>
+          }
+        >
+          <form id="cc-cancel-cruise-form" className={styles.formStack} onSubmit={handleCancelSubmit} noValidate>
+            <Notice tone="warning" title="Thao tác không thể hoàn tác">
+              Chuyến <strong>{cruise.title}</strong> ({cruise.code}) sẽ chuyển sang trạng thái Đã hủy và đóng nhận đặt chỗ vĩnh viễn.
+            </Notice>
+            <Field
+              htmlFor="cancel-cruise-reason"
+              label="Lý do hủy chuyến (bắt buộc) *"
+              error={cancelError ?? undefined}
+            >
+              <textarea
+                id="cancel-cruise-reason"
+                rows={3}
+                maxLength={1000}
+                value={cancelReason}
+                onChange={e => { setCancelReason(e.target.value); if (cancelError) setCancelError(null) }}
+                disabled={busy}
+              />
+            </Field>
+          </form>
+        </Modal>
+      )}
+
+      {/* Mark Sync Source Diagnostic Modal (S4-04) */}
+      {diagTarget && !isSyncLocked && (
+        <Modal
+          title="Đánh dấu sự cố nguồn thiết bị ngoại tuyến"
+          onClose={() => { if (!busy) setDiagTarget(null) }}
+          busy={busy}
+          footer={
+            <div className={styles.modalFooter}>
+              <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => setDiagTarget(null)}>Hủy</Button>
+              <Button type="submit" form="cc-sync-diag-form" tone="primary" autoWidth busy={busy}>Lưu ghi chú sự cố</Button>
+            </div>
+          }
+        >
+          <form id="cc-sync-diag-form" className={styles.formStack} onSubmit={handleMarkSourceDiagnostic} noValidate>
+            {diagError && <Notice tone="error" title="Không thể lưu ghi chú">{diagError}</Notice>}
+            <Field htmlFor="sync-diag-note" label="Mô tả sự cố / hướng xử lý đối chiếu *">
+              <textarea
+                id="sync-diag-note"
+                rows={3}
+                maxLength={500}
+                value={diagNote}
+                onChange={e => { setDiagNote(e.target.value); if (diagError) setDiagError(null) }}
+                disabled={busy}
+              />
+            </Field>
+          </form>
+        </Modal>
+      )}
+
+      {/* Resolve Offline Review Modal (S4-03) */}
+      {reviewResolveTarget && !isSyncLocked && (
+        <Modal
+          title={`Xử lý bản ghi ngoại tuyến: ${formatOfflineEventTypeVi(reviewResolveTarget.eventType)}`}
+          onClose={() => { if (!busy) setReviewResolveTarget(null) }}
+          busy={busy}
+          footer={
+            <div className={styles.modalFooter}>
+              <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => setReviewResolveTarget(null)}>Hủy</Button>
+              <Button type="submit" form="cc-studio-resolve-offline-form" tone="primary" autoWidth busy={busy}>Lưu quyết định</Button>
+            </div>
+          }
+        >
+          <form id="cc-studio-resolve-offline-form" className={styles.formStack} onSubmit={handleResolveOfflineReviewItem} noValidate>
+            {reviewResolveError && <Notice tone="error" title="Không thể xử lý bản ghi">{reviewResolveError}</Notice>}
+            {reviewResolveTarget.legacyV34 && (
+              <Notice tone="warning" title="Bản ghi cũ không thể xử lý lại">
+                Bản ghi thiếu dữ liệu đối chiếu phiên bản mới nên chỉ có thể từ chối và đóng.
+              </Notice>
+            )}
+            <Field htmlFor="studio-resolve-action" label="Quyết định xử lý *">
+              <select
+                id="studio-resolve-action"
+                value={reviewResolveTarget.legacyV34 ? 'REJECT_CLOSE' : reviewResolveAction}
+                onChange={e => setReviewResolveAction(e.target.value as OfflineReviewResolutionAction)}
+                disabled={busy || reviewResolveTarget.legacyV34}
+              >
+                {!reviewResolveTarget.legacyV34 && <option value="APPROVE_REPROCESS">Chấp nhận và xử lý lại</option>}
+                <option value="REJECT_CLOSE">Từ chối và đóng bản ghi</option>
+              </select>
+            </Field>
+            <Field htmlFor="studio-resolve-note" label="Ghi chú lý do xử lý (bắt buộc) *">
+              <textarea
+                id="studio-resolve-note"
+                rows={3}
+                maxLength={500}
+                value={reviewResolveNote}
+                onChange={e => { setReviewResolveNote(e.target.value); if (reviewResolveError) setReviewResolveError(null) }}
+                disabled={busy}
+              />
+            </Field>
+          </form>
         </Modal>
       )}
     </div>

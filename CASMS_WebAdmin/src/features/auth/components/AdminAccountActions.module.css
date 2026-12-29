@@ -61,7 +61,7 @@
 }
 
 .role {
-  max-width: 20ch;
+  max-width: 34ch;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -210,6 +210,12 @@
 .logoutBtn:disabled {
   cursor: wait;
   color: var(--text-secondary);
+}
+
+@media (max-width: 1100px) {
+  .role {
+    max-width: 20ch;
+  }
 }
 
 @media (max-width: 700px) {

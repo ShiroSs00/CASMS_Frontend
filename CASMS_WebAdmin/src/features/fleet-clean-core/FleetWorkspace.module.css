@@ -110,10 +110,10 @@
 }
 
 .modelIdentityCell {
-  min-width: 180px;
-  max-width: 360px;
+  min-width: 150px;
+  max-width: 240px;
   white-space: normal;
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
 }
 
 .modelNameBtn {
@@ -343,6 +343,146 @@
   border-color: var(--teal, #0e6b7a);
   background: rgba(14, 107, 122, 0.08);
   font-weight: 600;
+}
+
+/* Deck list rows with compact color-coded action buttons (OceVie tokens) */
+.deckRow {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-soft, #d5e0e4);
+  background: var(--surface, #ffffff);
+  transition: border-color var(--motion-fast, 150ms) ease, background var(--motion-fast, 150ms) ease;
+}
+
+.deckRowActive {
+  border-color: var(--fg-2, #0e6b7a);
+  background: #f2f9fa;
+}
+
+.deckSelectBtn {
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--fg, #0b2a4a);
+  font: inherit;
+  font-size: 0.9rem;
+  font-weight: 600;
+  line-height: 1.35;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.deckSelectBtn:hover {
+  color: var(--fg-2, #0e6b7a);
+}
+
+.deckSelectBtn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+  border-radius: 4px;
+}
+
+.deckCodeBadge {
+  flex: 0 0 auto;
+  font-size: 0.75rem;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--muted, #506777);
+  background: #eef3f5;
+  border: 1px solid var(--border-soft, #d5e0e4);
+  border-radius: 999px;
+  padding: 2px 8px;
+  white-space: nowrap;
+}
+
+.deckActionBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.deckPillBtn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 4px 12px;
+  border-radius: var(--radius-sm, 6px);
+  border: 1px solid transparent;
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background var(--motion-fast, 150ms) ease, border-color var(--motion-fast, 150ms) ease, color var(--motion-fast, 150ms) ease;
+}
+
+.deckPillBtn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* Distinct OceVie semantic tints: Teal for Cabins, Warm Amber/Sand for Areas, Navy-blue for POS, Slate-violet for Maintenance */
+.deckBtnCabins {
+  background: #e6f4f6;
+  border-color: #79b8c2;
+  color: #0b4f5a;
+}
+
+.deckBtnCabins:hover {
+  background: #d2ebef;
+  border-color: var(--fg-2, #0e6b7a);
+  color: #073b44;
+}
+
+.deckBtnAreas {
+  background: #fbf3e2;
+  border-color: #d6a449;
+  color: #7a4b00;
+}
+
+.deckBtnAreas:hover {
+  background: #f5e5c4;
+  border-color: var(--warn, #995700);
+  color: #5e3800;
+}
+
+.deckBtnDevices {
+  background: #eaf0f8;
+  border-color: #8ca8ca;
+  color: var(--fg, #0b2a4a);
+}
+
+.deckBtnDevices:hover {
+  background: #d9e5f4;
+  border-color: var(--fg, #0b2a4a);
+}
+
+.deckBtnMaintenance {
+  background: #eef4ec;
+  border-color: #89b99a;
+  color: #145736;
+}
+
+.deckBtnMaintenance:hover {
+  background: #dcece1;
+  border-color: var(--success, #167347);
+}
+
+.metaItemAction {
+  margin-top: 4px;
+  align-self: flex-start;
 }
 
 .desktopTable {

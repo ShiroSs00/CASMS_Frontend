@@ -21,6 +21,8 @@ import {
   formatOperationalStatusLabel,
   formatTimingStatusLabel,
   formatVnd,
+  localizeVenueSummary,
+  sanitizeCustomerFacingCopy,
 } from '../src/features/booking/lib/clean-core-format.ts'
 import {
   COMMON_VN_DESTINATION_PORTS,
@@ -334,6 +336,25 @@ test('OceVie luxury media resolver maps real VN ports, cabin types & packages to
   assert.equal(interior.src, '/images/cabins/interior.jpg')
   verifyExists(interior)
 
+  // Differentiated Suite tiers (live production audit) & South Phu Quoc coastal photo
+  const phuQuocSouth = resolveVoyageHeroImage({ title: 'An Thới – Hòn Thơm – Hòn Mây Rút 3 ngày 2 đêm', shipName: 'Sắc Biển' })
+  assert.equal(phuQuocSouth.src, '/images/ports/coastal-excursion.jpg')
+  verifyExists(phuQuocSouth)
+
+  const horizonSuite = resolveCabinTypeImage({ name: 'Horizon Suite' })
+  const signatureSuite = resolveCabinTypeImage({ name: 'Signature Suite' })
+  const symphonySuite = resolveCabinTypeImage({ name: 'Symphony Suite' })
+  const legacySuite = resolveCabinTypeImage({ name: 'Soul Legacy Suite' })
+  assert.equal(new Set([horizonSuite.src, signatureSuite.src, symphonySuite.src, legacySuite.src]).size, 4)
+  verifyExists(horizonSuite)
+  verifyExists(signatureSuite)
+  verifyExists(symphonySuite)
+  verifyExists(legacySuite)
+  assert.equal(resolveCabinTypeVietnameseDescription({ name: 'Horizon Suite' }), 'Phòng Suite tầm nhìn chân trời biển')
+  assert.equal(resolveCabinTypeVietnameseDescription({ name: 'Signature Suite' }), 'Phòng Suite đặc trưng ban công riêng')
+  assert.equal(resolveCabinTypeVietnameseDescription({ name: 'Symphony Suite' }), 'Phòng Suite cao cấp không gian rộng')
+  assert.equal(resolveCabinTypeVietnameseDescription({ name: 'Soul Legacy Suite' }), 'Phòng Suite thượng hạng toàn cảnh vịnh')
+
   assert.equal(resolveCabinTypeVietnameseDescription({ name: 'Balcony' }), 'Phòng ban công riêng hướng biển')
   assert.equal(resolveCabinTypeVietnameseDescription({ name: 'Deluxe' }), 'Phòng tiêu chuẩn cao cấp hướng biển')
   assert.equal(resolveCabinTypeVietnameseDescription({ name: 'Family twin' }), 'Phòng gia đình 2 giường đơn')
@@ -363,4 +384,14 @@ test('OceVie luxury media resolver maps real VN ports, cabin types & packages to
     verifyExists(dest.image)
     assert.ok(dest.searchQuery.length > 0)
   }
+
+  // Live audit copy hygiene: strip internal ship model template clause & localize English venue names
+  assert.equal(
+    sanitizeCustomerFacingCopy('Buổi thiền và thư giãn nhẹ tại khu vực quan sát của mẫu Bhaya Soul.'),
+    'Buổi thiền và thư giãn nhẹ tại khu vực quan sát trên tàu.',
+  )
+  assert.equal(
+    localizeVenueSummary('Observation Deck · Terrace Restaurant · Indoor Lounge Bar'),
+    'Boong quan sát · Nhà hàng sân hiên · Quầy bar phòng chờ',
+  )
 })

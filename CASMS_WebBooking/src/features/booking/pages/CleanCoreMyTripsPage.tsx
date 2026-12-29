@@ -77,6 +77,15 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
   const [claimBusy, setClaimBusy] = useState(false)
   const [claimError, setClaimError] = useState<string | null>(null)
   const [claimSuccess, setClaimSuccess] = useState<string | null>(null)
+  const [claimResendCooldownSec, setClaimResendCooldownSec] = useState(0)
+
+  useEffect(() => {
+    if (claimResendCooldownSec <= 0) return
+    const timer = window.setInterval(() => {
+      setClaimResendCooldownSec(sec => (sec <= 1 ? 0 : sec - 1))
+    }, 1000)
+    return () => window.clearInterval(timer)
+  }, [claimResendCooldownSec])
 
   const homeSeqRef = useRef(0)
   const listSeqRef = useRef(0)
@@ -284,17 +293,16 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
     setClaimChallenge(null)
     setClaimOtp('')
     setClaimError(null)
+    setClaimResendCooldownSec(0)
   }
 
   async function handleRequestClaimOtp() {
-    if (!claimTarget?.bookingCode.trim() || claimRequest.current || (!claimByCode && !claimTarget.bookingPassengerId)) return
+    if (!claimTarget?.bookingCode.trim() || claimRequest.current || claimResendCooldownSec > 0 || (!claimByCode && !claimTarget.bookingPassengerId)) return
     const controller = new AbortController()
     claimRequest.current = controller
     setClaimBusy(true)
     setClaimError(null)
     setClaimSuccess(null)
-    setClaimChallenge(null)
-    setClaimOtp('')
     try {
       const res = await requestPassengerClaim({
         bookingCode: claimTarget.bookingCode,
@@ -307,9 +315,24 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
         return
       }
       setNowMs(getCleanCoreServerNowMs())
+      setClaimOtp('')
       setClaimChallenge({ bookingPassengerId: res.bookingPassengerId, destinationMasked: res.destinationMasked, expiresAt: res.expiresAt })
+      setClaimResendCooldownSec(60)
     } catch (err) {
       if (controller.signal.aborted) return
+      if (err instanceof CleanCoreApiError && err.code === 'ALREADY_LINKED') {
+        setClaimSuccess(err.message)
+        closeClaim()
+        setHomeReloadTick(t => t + 1)
+        setListReloadTick(t => t + 1)
+        setDetailReloadTick(t => t + 1)
+        return
+      }
+      if (err instanceof CleanCoreApiError && (err.code === 'OTP_RESEND_COOLDOWN' || err.status === 429)) {
+        setClaimError(err.message)
+        setClaimResendCooldownSec(prev => (prev > 0 ? prev : 60))
+        return
+      }
       setClaimError(err instanceof CleanCoreApiError && [400, 403, 404, 409].includes(err.status)
         ? 'Không thể liên kết mã đặt chỗ này với tài khoản của bạn. Kiểm tra lại mã hoặc liên hệ hỗ trợ.'
         : err instanceof CleanCoreApiError ? err.message : 'Không thể gửi yêu cầu xác minh lúc này.')
@@ -368,6 +391,23 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
           </p>
         </div>
         <div className={styles.actionRow}>
+          {claimByCode && (
+            <Button
+              type="button"
+              tone="secondary"
+              autoWidth
+              onClick={() => {
+                setClaimSuccess(null)
+                setClaimError(null)
+                setClaimChallenge(null)
+                setClaimOtp('')
+                setClaimResendCooldownSec(0)
+                setClaimTarget({ bookingCode: '', bookingPassengerId: null, title: '' })
+              }}
+            >
+              Liên kết chuyến bằng mã đơn
+            </Button>
+          )}
           <Button type="button" tone="secondary" autoWidth onClick={() => navigate('/my-bookings')}>
             Đơn tôi đặt
           </Button>
@@ -808,7 +848,7 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
 
       {listLoading ? (
         <Loading label="Đang tải danh sách chuyến đi của bạn…" />
-      ) : trips.length === 0 ? (
+      ) : listError && trips.length === 0 ? null : trips.length === 0 ? (
         q.trim() || phase ? (
           <Empty title="Không tìm thấy chuyến đi khớp bộ lọc">
             <p className={styles.mutedText}>
@@ -970,14 +1010,17 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
                 )}
                 <div className={styles.actionRow}>
                   {!claimExpired && <Button type="submit" autoWidth busy={claimBusy} disabled={!claimOtp.trim()}>Xác nhận liên kết</Button>}
-                  <Button type="button" tone={claimExpired ? 'primary' : 'secondary'} autoWidth disabled={claimBusy}
-                    onClick={() => void handleRequestClaimOtp()}>Gửi lại mã</Button>
+                  <Button type="button" tone={claimExpired ? 'primary' : 'secondary'} autoWidth disabled={claimBusy || claimResendCooldownSec > 0}
+                    onClick={() => void handleRequestClaimOtp()}>
+                    {claimResendCooldownSec > 0 ? `Gửi lại mã sau ${claimResendCooldownSec}s` : 'Gửi lại mã'}
+                  </Button>
                   {!claimTarget.bookingPassengerId && (
                     <Button type="button" tone="secondary" autoWidth disabled={claimBusy}
                       onClick={() => {
                         setClaimChallenge(null)
                         setClaimOtp('')
                         setClaimError(null)
+                        setClaimResendCooldownSec(0)
                       }}>Đổi mã đặt chỗ</Button>
                   )}
                 </div>

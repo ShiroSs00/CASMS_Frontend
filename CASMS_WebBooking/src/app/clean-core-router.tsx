@@ -1,4 +1,4 @@
-import { createBrowserRouter } from 'react-router'
+import { createBrowserRouter, redirect } from 'react-router'
 import {
   CleanCoreCustomerActivatePage,
   CleanCoreCustomerForgotPasswordPage,
@@ -42,6 +42,8 @@ export function createCleanCoreBookingRouter() {
             { path: '/my-bookings/:bookingId', Component: CleanCoreBookingDetailRoute },
             { path: '/my-trips', Component: CleanCoreMyTripsRoute },
             { path: '/my-trips/:bookingId', Component: CleanCorePersonalTripRoute },
+            { path: '/check-in', loader: () => redirect('/my-trips') },
+            { path: '/lookup', loader: () => redirect('/my-bookings') },
             { path: '/profile', Component: CleanCoreCustomerProfilePage },
             { path: '*', Component: CleanCoreCustomerNotAvailablePage },
           ],

@@ -140,28 +140,28 @@
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 12px;
-  align-items: end;
+  align-items: start;
 }
 
 .filterGrid4 {
   display: grid;
   grid-template-columns: minmax(0, 1.5fr) repeat(3, minmax(0, 1fr));
   gap: 12px;
-  align-items: end;
+  align-items: start;
 }
 
 .filterGrid3 {
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) repeat(2, minmax(0, 1fr));
   gap: 12px;
-  align-items: end;
+  align-items: start;
 }
 
 .filterGrid2 {
   display: grid;
   grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
   gap: 12px;
-  align-items: end;
+  align-items: start;
 }
 
 .filterInlineBar {
@@ -2015,7 +2015,264 @@
   gap: 8px 18px;
 }
 
+/* Compact Supplier Receivables Overview & Paginated List Toolbar */
+.supplierDebtLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+  gap: 18px 24px;
+  align-items: center;
+}
+
+.supplierDebtBreakdown {
+  display: grid;
+  gap: 14px;
+  min-width: 0;
+}
+
+.supplierDebtHero {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 14px;
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid #e6cb99;
+  background: #fff9ee;
+}
+
+.supplierDebtHeroSettled {
+  border-color: #b7dfc8;
+  background: #f1faf4;
+}
+
+.supplierDebtHeroLabel {
+  display: block;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+
+.supplierDebtHeroValue {
+  font-family: var(--font-display);
+  font-size: clamp(20px, 2vw, 26px);
+  font-weight: 700;
+  line-height: 1.2;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.supplierSubCaption {
+  display: block;
+  font-size: 12px;
+  font-weight: 400;
+  color: var(--muted);
+  margin-top: 2px;
+}
+
+.supplierListToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: 10px 12px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--border-soft);
+  background: #fafcfd;
+}
+
+.supplierMiniStats {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--border-soft);
+  background: #fafcfd;
+}
+
+.supplierMiniStatItem {
+  display: grid;
+  gap: 2px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-soft);
+  background: var(--surface);
+  min-width: 0;
+}
+
+.supplierMiniStatLabel {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.supplierMiniStatValue {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.supplierDrawerMetrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.supplierDrawerMetricBox {
+  display: grid;
+  gap: 4px;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-soft);
+  background: #f8fbfc;
+  min-width: 0;
+}
+
+.supplierDrawerMetricHighlight {
+  border-color: #9ecbd3;
+  background: #eef7f8;
+}
+
+.supplierDrawerMetricLabel {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.supplierDrawerMetricValue {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+/* Chart expand/collapse bar & pager + Ship card semantic action pills */
+.chartExpandBar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding-top: 8px;
+  border-top: 1px solid #eef2f4;
+}
+
+.chartPagerGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.chartToggleBtn {
+  min-height: 30px;
+  padding: 2px 10px;
+  border-radius: var(--ocevie-radius-sm, 6px);
+  border: 1px solid var(--border-soft, #d5e0e4);
+  background: var(--surface, #ffffff);
+  color: var(--fg-2, #0e6b7a);
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.chartToggleBtn:hover:not(:disabled) {
+  background: #edf6f7;
+  border-color: var(--fg-2, #0e6b7a);
+}
+
+.chartToggleBtn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.chartToggleBtn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.listExpandFooter {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 10px 18px;
+  border-top: 1px solid #eef2f4;
+  background: #fafcfd;
+}
+
+.shipCardActionBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 34px;
+  padding: 4px 12px;
+  border-radius: var(--ocevie-radius-sm, 6px);
+  border: 1px solid transparent;
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--motion-fast) var(--ease-standard), border-color var(--motion-fast) var(--ease-standard);
+}
+
+.shipCardActionBtn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.shipCardBtnTeal {
+  background: #e6f4f6;
+  border-color: #79b8c2;
+  color: #0b4f5a;
+}
+
+.shipCardBtnTeal:hover {
+  background: #d2ebef;
+  border-color: var(--fg-2, #0e6b7a);
+}
+
+.shipCardBtnWarn {
+  background: #fbf3e2;
+  border-color: #d6a449;
+  color: #7a4b00;
+}
+
+.shipCardBtnWarn:hover {
+  background: #f5e5c4;
+  border-color: var(--warn, #995700);
+}
+
+.shipCardBtnNavy {
+  background: #eaf0f8;
+  border-color: #8ca8ca;
+  color: var(--fg, #0b2a4a);
+}
+
+.shipCardBtnNavy:hover {
+  background: #d9e5f4;
+  border-color: var(--fg, #0b2a4a);
+}
+
+@media (max-width: 960px) {
+  .supplierDebtLayout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .supplierMiniStats {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 @media (max-width: 680px) {
+  .supplierDrawerMetrics {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
   .donutLayout {
     grid-template-columns: minmax(0, 1fr);
   }

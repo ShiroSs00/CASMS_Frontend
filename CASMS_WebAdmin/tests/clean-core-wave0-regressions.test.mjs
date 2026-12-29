@@ -14,11 +14,13 @@ import { CleanCoreApiError, parseCleanCoreHttpError } from '../src/shared/api/cl
 import { canonicalRevision, validateCleanCoreRelativePath } from '../src/shared/api/clean-core-client.ts'
 import {
   changeCleanCorePassword,
+  decodeCleanCoreIdentity,
   peekCleanCoreActivationToken,
   safeCleanCoreStaffReturnTo,
   scrubCleanCoreActivationUrl,
   validateCleanCoreActivationInput,
 } from '../src/features/auth/clean-core/clean-core-iam.ts'
+import { decodeAdminUserSummary } from '../src/features/admin-users/admin-users-api.ts'
 import {
   getSupplierOwnAnalytics,
   listCruiseOfflineReviews,
@@ -48,11 +50,14 @@ import {
   decodeSupplierContract,
   formatCatalogStatusLabel,
   formatContractStatusLabel,
+  listSupplierShoreConfirmationCruises,
 } from '../src/features/catalog-clean-core/catalog-api.ts'
 import {
   cancelShipMaintenanceBlock,
+  decodeManagerAssignment,
   decodeModelVersion,
   decodeShip,
+  getPosDeviceOfferingScope,
   patchShipOfferingPlacement,
 } from '../src/features/fleet-clean-core/fleet-api.ts'
 import {
@@ -873,4 +878,127 @@ test('BE-147 Sync: BE-14, BE-15, BE-16, BE-18, BE-19, BE-20, BE-22 contract alig
     'application/json',
   )
   assert.match(saleErr.message, /đóng bán/i)
+})
+
+test('BE-R3 Sync: POS offering scope GET, fleetCapabilities, returnReason, managerUsername, includePortMatchedDrafts & error codes', async () => {
+  // BE-R3-05, BE-R3-10, BE-R3-16 error code mappings
+  const posInactiveErr = parseCleanCoreHttpError(
+    409,
+    JSON.stringify({ status: 409, error: 'Conflict', code: 'POS_DEVICE_NOT_ACTIVE' }),
+    'application/json',
+  )
+  assert.equal(posInactiveErr.code, 'POS_DEVICE_NOT_ACTIVE')
+  assert.match(posInactiveErr.message, /thiết bị POS/i)
+
+  const cabinInUseErr = parseCleanCoreHttpError(
+    409,
+    JSON.stringify({ status: 409, error: 'Conflict', code: 'CABIN_TYPE_IN_USE' }),
+    'application/json',
+  )
+  assert.equal(cabinInUseErr.code, 'CABIN_TYPE_IN_USE')
+  assert.match(cabinInUseErr.message, /hạng phòng/i)
+
+  // BE-R3-07: fleetCapabilities on /auth/me & /admin/users (backward-compatible when omitted)
+  const meWithCaps = decodeCleanCoreIdentity({
+    id: STOP_1,
+    username: 'ops-01',
+    role: 'OPERATIONS_MANAGER',
+    supplierId: null,
+    fleetCapabilities: ['FLEET_MODEL_CUTOVER', 'FLEET_MANAGE'],
+  })
+  assert.deepEqual(meWithCaps.fleetCapabilities, ['FLEET_MODEL_CUTOVER', 'FLEET_MANAGE'])
+  const meLegacy = decodeCleanCoreIdentity({
+    id: STOP_1,
+    username: 'ops-01',
+    role: 'OPERATIONS_MANAGER',
+    supplierId: null,
+  })
+  assert.deepEqual(meLegacy.fleetCapabilities, [])
+
+  const adminUser = decodeAdminUserSummary({
+    id: STOP_1,
+    username: 'sm-01',
+    role: 'SHIP_MANAGER',
+    status: 'ACTIVE',
+    supplierId: null,
+    supplierStatus: null,
+    activeShipAssignmentCount: 1,
+    activeCruiseAssignmentCount: 0,
+    email: 'sm01@ocevie.vn',
+    fleetCapabilities: ['SHIP_OPERATE'],
+  })
+  assert.deepEqual(adminUser.fleetCapabilities, ['SHIP_OPERATE'])
+
+  // BE-R3-17: CruiseCostView returnReason & returnedAt
+  const returnedCost = decodeCruiseCost({
+    id: STOP_1,
+    costGroup: 'OPERATION',
+    costType: 'PORT_FEE',
+    description: 'Phí cầu cảng',
+    estimatedVnd: 15_000_000,
+    actualVnd: 16_500_000,
+    derivedSource: 'MANUAL',
+    verificationStatus: 'RETURNED',
+    revision: 2,
+    returnReason: 'Thiếu biên lai cảng vụ',
+    returnedAt: '2026-12-29T08:00:00Z',
+  })
+  assert.equal(returnedCost.returnReason, 'Thiếu biên lai cảng vụ')
+  assert.equal(returnedCost.returnedAt, '2026-12-29T08:00:00Z')
+
+  // BE-R3-18 / S2-04: managerUsername in ship manager history
+  const histItem = decodeManagerAssignment({
+    id: STOP_1,
+    shipId: SHIP_ID,
+    managerUserId: PORT_1,
+    managerUsername: 'sm-02',
+    assignedBy: TEAM_1,
+    assignedAt: '2026-12-20T00:00:00Z',
+    effectiveFrom: '2026-12-20T00:00:00Z',
+    effectiveTo: null,
+    assignmentStatus: 'ACTIVE',
+    reason: 'Bàn giao phụ trách',
+    endedBy: null,
+  })
+  assert.equal(histItem.managerUsername, 'sm-02')
+
+  // BE-R3-05 GET POS offering scope & BE-R3-18 S3-07 includePortMatchedDrafts
+  seedSession()
+  try {
+    let seenPosUrl = ''
+    let seenPosMethod = ''
+    const scope = await getPosDeviceOfferingScope({
+      shipId: SHIP_ID,
+      deviceId: STOP_1,
+      fetchImpl: async (url, init) => {
+        seenPosUrl = String(url)
+        seenPosMethod = String(init?.method ?? 'GET')
+        return jsonResponse({ deviceId: STOP_1, shipId: SHIP_ID, offeringIds: [TEAM_1, TEAM_2] })
+      },
+    })
+    assert.equal(seenPosMethod, 'GET')
+    assert.match(seenPosUrl, new RegExp(`/ships/${SHIP_ID}/pos-devices/${STOP_1}/offering-scope$`))
+    assert.deepEqual(scope.offeringIds, [TEAM_1, TEAM_2])
+
+    let seenShoreWithDrafts = ''
+    await listSupplierShoreConfirmationCruises({
+      includePortMatchedDrafts: true,
+      fetchImpl: async url => {
+        seenShoreWithDrafts = String(url)
+        return jsonResponse({ items: [], total: 0, page: 0, size: 20 })
+      },
+    })
+    assert.match(seenShoreWithDrafts, /includePortMatchedDrafts=true/)
+
+    let seenShoreDefault = ''
+    await listSupplierShoreConfirmationCruises({
+      fetchImpl: async url => {
+        seenShoreDefault = String(url)
+        return jsonResponse({ items: [], total: 0, page: 0, size: 20 })
+      },
+    })
+    assert.doesNotMatch(seenShoreDefault, /includePortMatchedDrafts/)
+  } finally {
+    clearCleanCoreSession()
+  }
 })

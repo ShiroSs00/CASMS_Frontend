@@ -446,6 +446,8 @@ export type FinanceDashboardView = {
   estimatedOperatingCostVnd: number
   verifiedManagementCostVnd: number | null
   verifiedOperatingCostVnd: number | null
+  verifiedManagementCostSubtotalVnd?: number | null
+  verifiedOperatingCostSubtotalVnd?: number | null
   realizedProfitVnd: number | null
   revenueByCabinType: readonly CabinTypeRevenueRow[]
   commissionBySupplier: readonly SupplierCommissionRow[]
@@ -489,6 +491,8 @@ export function decodeFinanceDashboard(raw: unknown): FinanceDashboardView {
     estimatedOperatingCostVnd: reqSafeInt(raw, 'estimatedOperatingCostVnd', 'INVALID_FIN_EST_OPS'),
     verifiedManagementCostVnd: optSafeInt(raw, 'verifiedManagementCostVnd', 'INVALID_FIN_VER_MGMT'),
     verifiedOperatingCostVnd: optSafeInt(raw, 'verifiedOperatingCostVnd', 'INVALID_FIN_VER_OPS'),
+    verifiedManagementCostSubtotalVnd: optSafeInt(raw, 'verifiedManagementCostSubtotalVnd', 'INVALID_FIN_VER_MGMT_SUBTOTAL'),
+    verifiedOperatingCostSubtotalVnd: optSafeInt(raw, 'verifiedOperatingCostSubtotalVnd', 'INVALID_FIN_VER_OPS_SUBTOTAL'),
     realizedProfitVnd: optSafeInt(raw, 'realizedProfitVnd', 'INVALID_FIN_PROFIT'),
     revenueByCabinType: raw.revenueByCabinType.map(r => {
       if (!isRecord(r)) malformed('INVALID_FIN_CABIN_ROW', 'Dòng doanh thu theo hạng phòng không hợp lệ.')
@@ -693,6 +697,37 @@ export async function getFinanceReconciliations(params: {
     query,
     signal: params.signal,
     decode: decodeFinanceReconciliationsPage,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export async function resolveFinanceReconciliation(params: {
+  reconciliationId: string
+  resolutionNote: string
+  refundExecuted?: boolean
+  refundReference?: string | null
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  const id = assertUuidArg(params.reconciliationId, 'INVALID_RECON_ID_ARG')
+  const trimmedNote = params.resolutionNote.trim()
+  if (!trimmedNote) {
+    invalidConfig('RESOLUTION_NOTE_REQUIRED', 'Vui lòng nhập ghi chú phương án xử lý đối soát.')
+  }
+  if (trimmedNote.length > 1000) {
+    invalidConfig('RESOLUTION_NOTE_TOO_LONG', 'Ghi chú xử lý đối soát không được vượt quá 1.000 ký tự.')
+  }
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/internal/finance/reconciliations/${id}/resolve`,
+    auth: 'required',
+    body: {
+      resolutionNote: trimmedNote,
+      ...(params.refundExecuted !== undefined ? { refundExecuted: params.refundExecuted } : {}),
+      ...(params.refundReference?.trim() ? { refundReference: params.refundReference.trim() } : {}),
+    },
+    signal: params.signal,
+    decode: raw => (isRecord(raw) ? raw : {}),
     fetchImpl: params.fetchImpl,
   })
 }
@@ -1158,6 +1193,39 @@ export async function listCruiseOfflineReviews(params: {
     query,
     signal: params.signal,
     decode: decodeOfflineReviewsList,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export async function resolveDashboardOfflineReview(params: {
+  cruiseId: string
+  reviewId: string
+  action: 'APPROVE_REPROCESS' | 'REJECT_CLOSE'
+  note: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  const cruiseId = assertUuidArg(params.cruiseId, 'INVALID_OFFLINE_REVIEWS_CRUISE_ID')
+  const reviewId = assertUuidArg(params.reviewId, 'INVALID_OFFLINE_REVIEW_ID')
+  const trimmed = params.note.trim()
+  if (!trimmed) {
+    throw new CleanCoreApiError({
+      message: 'Vui lòng nhập ghi chú lý do xử lý bản ghi ngoại tuyến.',
+      status: 400,
+      kind: 'config',
+      code: 'OFFLINE_REVIEW_NOTE_REQUIRED',
+    })
+  }
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/cruises/${cruiseId}/offline-reviews/${reviewId}/resolve`,
+    auth: 'required',
+    body: {
+      action: params.action,
+      note: trimmed,
+    },
+    signal: params.signal,
+    decode: raw => (isRecord(raw) ? raw : {}),
     fetchImpl: params.fetchImpl,
   })
 }

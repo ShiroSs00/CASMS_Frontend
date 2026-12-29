@@ -420,6 +420,7 @@ export function HorizontalBarChart({
   onSelectItem,
   summaryInsight,
   scaleLabels,
+  initialLimit,
   emptyText = 'Chưa có dữ liệu để hiển thị.',
 }: {
   title: string
@@ -431,11 +432,15 @@ export function HorizontalBarChart({
   onSelectItem?: (item: HorizontalBarItem) => void
   summaryInsight?: string
   scaleLabels?: readonly [string, string, string]
+  initialLimit?: number
   emptyText?: string
 }) {
   const [focusedId, setFocusedId] = useState<string | null>(null)
+  const [expanded, setExpanded] = useState(false)
   const maxRef = items.reduce((m, it) => Math.max(m, it.maxValue ?? it.value), 0)
   const focused = items.find(i => i.id === (focusedId ?? activeId)) ?? null
+  const canCollapse = typeof initialLimit === 'number' && initialLimit > 0 && items.length > initialLimit
+  const visibleItems = canCollapse && !expanded ? items.slice(0, initialLimit) : items
 
   return (
     <div className={styles.chartBlock} role="figure" aria-label={ariaLabel}>
@@ -459,7 +464,7 @@ export function HorizontalBarChart({
       ) : (
         <>
           <div className={styles.hbarList}>
-            {items.map(item => {
+            {visibleItems.map(item => {
               const denom = item.maxValue && item.maxValue > 0 ? item.maxValue : maxRef
               const pct = denom > 0 ? Math.max(0, Math.min(100, (item.value / denom) * 100)) : 0
               const isHighlighted = focusedId === item.id || activeId === item.id
@@ -528,6 +533,21 @@ export function HorizontalBarChart({
             </div>
           )}
 
+          {canCollapse && (
+            <div className={styles.chartExpandBar}>
+              <span className={styles.cardSubtitle}>
+                Đang hiện {visibleItems.length} / {items.length} mục
+              </span>
+              <button
+                type="button"
+                className={styles.chartToggleBtn}
+                onClick={() => setExpanded(v => !v)}
+              >
+                {expanded ? 'Thu gọn' : `Xem thêm ${items.length - visibleItems.length} mục`}
+              </button>
+            </div>
+          )}
+
           {focused && (
             <div className={styles.chartTooltipBar} role="status" aria-live="polite">
               <span className={styles.legendDot} style={{ background: CHART_TONE_COLOR[focused.tone] }} aria-hidden="true" />
@@ -568,6 +588,7 @@ export function GroupedHorizontalBarChart({
   onSelectGroup,
   summaryInsight,
   formatScaleTick,
+  initialLimit,
   emptyText = 'Chưa có số liệu so sánh.',
 }: {
   title: string
@@ -579,9 +600,11 @@ export function GroupedHorizontalBarChart({
   onSelectGroup?: (group: GroupedBarGroup) => void
   summaryInsight?: string
   formatScaleTick?: (value: number) => string
+  initialLimit?: number
   emptyText?: string
 }) {
   const [focusedId, setFocusedId] = useState<string | null>(null)
+  const [expanded, setExpanded] = useState(false)
   const rawMax = groups.reduce(
     (m, g) => Math.max(m, ...g.values.map(v => Math.max(0, v.value))),
     0,
@@ -590,6 +613,8 @@ export function GroupedHorizontalBarChart({
   const seriesById = new Map(series.map(s => [s.id, s]))
   const focused = groups.find(g => g.id === focusedId) ?? null
   const fmtTick = formatScaleTick ?? ((v: number) => String(v))
+  const canCollapse = typeof initialLimit === 'number' && initialLimit > 0 && groups.length > initialLimit
+  const visibleGroups = canCollapse && !expanded ? groups.slice(0, initialLimit) : groups
 
   return (
     <div className={styles.chartBlock} role="figure" aria-label={ariaLabel}>
@@ -622,7 +647,7 @@ export function GroupedHorizontalBarChart({
       ) : (
         <>
           <div className={styles.groupedBarList}>
-            {groups.map(group => {
+            {visibleGroups.map(group => {
               const isFocused = focusedId === group.id
               const summaryText = group.values
                 .map(v => `${seriesById.get(v.seriesId)?.label ?? v.seriesId}: ${v.formattedValue}`)
@@ -714,6 +739,21 @@ export function GroupedHorizontalBarChart({
             </div>
           )}
 
+          {canCollapse && (
+            <div className={styles.chartExpandBar}>
+              <span className={styles.cardSubtitle}>
+                Đang hiện {visibleGroups.length} / {groups.length} mục
+              </span>
+              <button
+                type="button"
+                className={styles.chartToggleBtn}
+                onClick={() => setExpanded(v => !v)}
+              >
+                {expanded ? 'Thu gọn' : `Xem thêm ${groups.length - visibleGroups.length} mục`}
+              </button>
+            </div>
+          )}
+
           {focused && (
             <div className={styles.chartTooltipBar} role="status" aria-live="polite">
               <span>
@@ -749,14 +789,19 @@ export type ReadinessStepItem = {
 export function ReadinessStepsChart({
   items,
   onSelectCruiseId,
+  initialLimit = 5,
 }: {
   items: readonly ReadinessStepItem[]
   onSelectCruiseId: (cruiseId: string) => void
+  initialLimit?: number
 }) {
   const [focusedId, setFocusedId] = useState<string | null>(null)
+  const [expanded, setExpanded] = useState(false)
   const focused = items.find(i => i.cruiseId === focusedId) ?? null
   const missingAnyCount = items.filter(i => i.missingItinerary || i.missingPricing || i.missingTeams || i.blockerCount > 0).length
   const returnedCount = items.filter(i => i.isReturned).length
+  const canCollapse = initialLimit > 0 && items.length > initialLimit
+  const visibleItems = canCollapse && !expanded ? items.slice(0, initialLimit) : items
 
   const summaryText = items.length === 0
     ? 'Không có hồ sơ trước khởi hành trong phạm vi phân công.'
@@ -782,7 +827,7 @@ export function ReadinessStepsChart({
       {items.length > 0 && (
         <>
           <div className={styles.hbarList}>
-            {items.map(item => {
+            {visibleItems.map(item => {
               const checks = [
                 { key: 'itinerary', label: 'Hải trình', ok: !item.missingItinerary },
                 { key: 'pricing', label: 'Giá phòng', ok: !item.missingPricing },
@@ -827,6 +872,21 @@ export function ReadinessStepsChart({
             })}
           </div>
 
+          {canCollapse && (
+            <div className={styles.chartExpandBar}>
+              <span className={styles.cardSubtitle}>
+                Đang hiện {visibleItems.length} / {items.length} hồ sơ
+              </span>
+              <button
+                type="button"
+                className={styles.chartToggleBtn}
+                onClick={() => setExpanded(v => !v)}
+              >
+                {expanded ? 'Thu gọn' : `Xem thêm ${items.length - visibleItems.length} hồ sơ`}
+              </button>
+            </div>
+          )}
+
           {focused && (
             <div className={styles.chartTooltipBar} role="status" aria-live="polite">
               <span>
@@ -856,6 +916,11 @@ export function FinanceGroupedColumnChart({
 }) {
   const hatchPatternId = useId()
   const [focusedId, setFocusedId] = useState<string | null>(null)
+  const [chartPage, setChartPage] = useState(0)
+  const CHART_PAGE_SIZE = 8
+  const totalChartPages = Math.max(1, Math.ceil(rows.length / CHART_PAGE_SIZE))
+  const safeChartPage = Math.min(chartPage, totalChartPages - 1)
+  const visibleRows = rows.slice(safeChartPage * CHART_PAGE_SIZE, (safeChartPage + 1) * CHART_PAGE_SIZE)
   const focused = rows.find(r => r.cruiseId === focusedId) ?? null
 
   const rawMaxPos = rows.reduce((m, r) => {
@@ -890,7 +955,7 @@ export function FinanceGroupedColumnChart({
   const span = Math.max(1, maxPositive - minNegative)
   const zeroY = padTop + (maxPositive / span) * plotH
   const groupW = 166
-  const svgW = Math.max(520, padLeft + rows.length * groupW + padRight)
+  const svgW = Math.max(520, padLeft + visibleRows.length * groupW + padRight)
 
   const yOf = (val: number) => padTop + ((maxPositive - val) / span) * plotH
   const rawYTicks = rawMaxPos === 0 && rawMinNeg === 0
@@ -918,7 +983,32 @@ export function FinanceGroupedColumnChart({
             Đọc từ trái sang phải trong mỗi chuyến: Doanh thu công ty → Chi phí → Lợi nhuận thực tế (bấm vào chuyến để mở bảng chi tiết)
           </p>
         </div>
-        <span className={styles.chartUnit}>Đơn vị: VNĐ</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+          {totalChartPages > 1 && (
+            <div className={styles.chartPagerGroup} aria-label="Chuyển trang biểu đồ chuyến">
+              <span className={styles.chartUnit}>
+                Chuyến {safeChartPage * CHART_PAGE_SIZE + 1}–{Math.min(rows.length, (safeChartPage + 1) * CHART_PAGE_SIZE)} / {rows.length}
+              </span>
+              <button
+                type="button"
+                className={styles.chartToggleBtn}
+                disabled={safeChartPage <= 0}
+                onClick={() => setChartPage(p => Math.max(0, p - 1))}
+              >
+                Trước
+              </button>
+              <button
+                type="button"
+                className={styles.chartToggleBtn}
+                disabled={safeChartPage + 1 >= totalChartPages}
+                onClick={() => setChartPage(p => Math.min(totalChartPages - 1, p + 1))}
+              >
+                Sau
+              </button>
+            </div>
+          )}
+          <span className={styles.chartUnit}>Đơn vị: VNĐ</span>
+        </div>
       </div>
 
       <div className={styles.chartInsightBanner}>
@@ -979,7 +1069,7 @@ export function FinanceGroupedColumnChart({
                 )
               })}
 
-              {rows.map((row, idx) => {
+              {visibleRows.map((row, idx) => {
                 const gx = padLeft + idx * groupW + 18
                 const barW = 34
                 const gap = 10

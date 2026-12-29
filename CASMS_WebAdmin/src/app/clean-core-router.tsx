@@ -20,10 +20,15 @@ import {
   CleanCoreCruisesListRoute,
   CleanCoreCruiseStudioRoute,
   CleanCoreFinanceContractsRoute,
+  CleanCoreFinanceOperationsRoute,
   CleanCoreOpsCabinTypesRoute,
   CleanCoreOpsFleetRoute,
+  CleanCoreOpsGovernanceRoute,
+  CleanCoreOpsPortOperationsRoute,
   CleanCoreOpsPortsRoute,
   CleanCoreOpsRouteLegsRoute,
+  CleanCoreOpsTemplatesRoute,
+  CleanCoreOpsWeatherRoute,
   CleanCoreOverviewRoute,
   CleanCoreShipCabinTypesRoute,
   CleanCoreShipManagerFleetRoute,
@@ -60,6 +65,11 @@ export function createCleanCoreAdminRouter() {
         { path: '/ops/cabin-types', Component: CleanCoreOpsCabinTypesRoute },
         { path: '/ops/ports', Component: CleanCoreOpsPortsRoute },
         { path: '/ops/route-legs', Component: CleanCoreOpsRouteLegsRoute },
+        { path: '/ops/templates', Component: CleanCoreOpsTemplatesRoute },
+        { path: '/ops/templates/:templateId', Component: CleanCoreOpsTemplatesRoute },
+        { path: '/ops/governance', Component: CleanCoreOpsGovernanceRoute },
+        { path: '/ops/weather', Component: CleanCoreOpsWeatherRoute },
+        { path: '/ops/port-operations', Component: CleanCoreOpsPortOperationsRoute },
         { path: '/ops/cruises', element: <CleanCoreCruisesListRoute actorMode="ops" /> },
         { path: '/ops/cruises/:cruiseId', element: <CleanCoreCruiseStudioRoute actorMode="ops" /> },
         // CRUISE_MANAGER (P03 Cruise Planning Studio)
@@ -88,6 +98,7 @@ export function createCleanCoreAdminRouter() {
         { path: '/finance', element: <Navigate to="/finance/contracts" replace /> },
         { path: '/finance/contracts', Component: CleanCoreFinanceContractsRoute },
         { path: '/finance/contracts/:supplierId', Component: CleanCoreFinanceContractsRoute },
+        { path: '/finance/operations', Component: CleanCoreFinanceOperationsRoute },
         // SUPPLIER (hierarchical submenu routes + /workspace redirect)
         { path: '/supplier', element: <Navigate to="/supplier/offerings" replace /> },
         { path: '/supplier/workspace', element: <Navigate to="/supplier/offerings" replace /> },
@@ -96,6 +107,7 @@ export function createCleanCoreAdminRouter() {
         { path: '/supplier/menus', element: <CleanCoreSupplierSectionRoute section="menus" /> },
         { path: '/supplier/contracts', element: <CleanCoreSupplierSectionRoute section="contracts" /> },
         { path: '/supplier/teams', element: <CleanCoreSupplierSectionRoute section="teams" /> },
+        { path: '/supplier/shore-confirmations', element: <CleanCoreSupplierSectionRoute section="shore-confirmations" /> },
         // SHARED SCOPED ROUTES
         { path: '/assignments/candidates', Component: CleanCoreAssignmentCandidatesRoute },
         // P05 / FE-08 STAFF_MANAGER Port Operations

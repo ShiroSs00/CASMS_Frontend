@@ -29,7 +29,7 @@ import {
   type BookingSubmitOutcome,
   type PendingBookingReadback,
 } from '../lib/booking-submit-orchestrator'
-import { formatDateTimeIct, formatLocalDateVn, formatVnd, maskEmail } from '../lib/clean-core-format'
+import { formatDateTimeIct, formatLocalDateVn, formatVnd, isUuid, maskEmail } from '../lib/clean-core-format'
 import { useCleanCoreBookingSession } from '../state/booking-session-hooks'
 import styles from './CleanCoreBooking.module.css'
 
@@ -111,12 +111,13 @@ export function CleanCoreCheckoutPage({
     }
   }, [cruiseId, dispatch, state.cruiseId, state.rooms.length])
 
+  const validCruiseId = isUuid(cruiseId)
   const detailRequestKey = `${cruiseId ?? ''}|${isAuthenticated ? username : ''}`
-  const loadingDetail = Boolean(cruiseId && isAuthenticated) && detailSettledKey !== detailRequestKey
+  const loadingDetail = Boolean(validCruiseId && isAuthenticated) && detailSettledKey !== detailRequestKey
 
   // Load cruise detail + optional profile for "Tôi cũng là hành khách"
   useEffect(() => {
-    if (!cruiseId || !isAuthenticated) return
+    if (!validCruiseId || !isAuthenticated) return
     const controller = new AbortController()
     getPublicCruiseDetail({ cruiseId, signal: controller.signal })
       .then(res => {
@@ -142,7 +143,7 @@ export function CleanCoreCheckoutPage({
       })
 
     return () => controller.abort()
-  }, [cruiseId, detailRequestKey, isAuthenticated])
+  }, [cruiseId, detailRequestKey, isAuthenticated, validCruiseId])
 
   const detailedErrorItems = useMemo(() => {
     const items: { id: string; targetId?: string; text: string }[] = []
@@ -571,10 +572,14 @@ export function CleanCoreCheckoutPage({
   if (detailError || !detail) {
     return (
       <div className={styles.container}>
-        <Notice tone="error" title="Không thể tải thông tin chuyến">
-          <p style={{ margin: '0 0 12px' }}>{detailError ?? 'Chuyến du thuyền không khả dụng.'}</p>
-          <Button type="button" tone="secondary" autoWidth onClick={() => navigate(`/cruises/${cruiseId}`)}>
-            Quay lại chi tiết chuyến
+        <Notice tone="error" title={!validCruiseId ? 'Mã chuyến đi không hợp lệ' : 'Không thể tải thông tin chuyến'}>
+          <p style={{ margin: '0 0 12px' }}>
+            {!validCruiseId
+              ? 'Đường dẫn đặt chỗ không hợp lệ. Vui lòng chọn một chuyến du thuyền từ danh mục công bố.'
+              : (detailError ?? 'Chuyến du thuyền không khả dụng.')}
+          </p>
+          <Button type="button" tone="secondary" autoWidth onClick={() => navigate(validCruiseId ? `/cruises/${cruiseId}` : '/cruises')}>
+            {validCruiseId ? 'Quay lại chi tiết chuyến' : 'Quay về danh sách chuyến'}
           </Button>
         </Notice>
       </div>
@@ -694,7 +699,11 @@ export function CleanCoreCheckoutPage({
                     <input
                       type="checkbox"
                       checked={state.bookerIsPassenger}
-                      onChange={e => dispatch({ type: 'SET_BOOKER_IS_PASSENGER', value: e.target.checked })}
+                      onChange={e => {
+                        const checked = e.target.checked
+                        dispatch({ type: 'SET_BOOKER_IS_PASSENGER', value: checked })
+                        if (!checked) setProfileApplied(false)
+                      }}
                     />
                     <span>Tôi cũng là một trong các hành khách tham gia chuyến này</span>
                   </label>
@@ -704,10 +713,32 @@ export function CleanCoreCheckoutPage({
                     </Button>
                   )}
                 </div>
-                {profileApplied && (
+                {state.bookerIsPassenger && profileApplied && (
                   <p className={styles.mutedText}>
                     Đã điền thông tin từ hồ sơ cá nhân vào Hành khách 1. Bạn có thể chỉnh sửa lại nếu cần.
                   </p>
+                )}
+                {state.bookerIsPassenger && !profile?.normalizedPhone && (
+                  <p className={styles.mutedText}>
+                    Lưu ý: Hệ thống tự động liên kết chuyến đi cá nhân theo số điện thoại của hành khách. Hãy nhập chính xác số điện thoại của bạn ở phiếu hành khách bên dưới.
+                  </p>
+                )}
+                {unavailableCabinNotice && (
+                  <Notice tone="warning" title="Danh sách phòng trống vừa thay đổi">
+                    {unavailableCabinNotice}
+                  </Notice>
+                )}
+                {state.unassignedPassengers.length > 0 && (
+                  <Notice tone="error" title={`Còn ${state.unassignedPassengers.length} hành khách chưa được xếp phòng`}>
+                    <p style={{ margin: '0 0 8px' }}>
+                      Một phòng đã chọn trước đó vừa hết chỗ nên {state.unassignedPassengers.length} hành khách chưa có phòng. Vui lòng quay lại trang chuyến để chọn thêm phòng trống hoặc điều chỉnh số khách.
+                    </p>
+                    {cruiseId && (
+                      <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate(`/cruises/${cruiseId}`)}>
+                        Quay lại chọn phòng bổ sung
+                      </Button>
+                    )}
+                  </Notice>
                 )}
               </div>
             </Panel>
@@ -771,6 +802,7 @@ export function CleanCoreCheckoutPage({
                                           slotId: slot.slotId,
                                           targetCabinId: e.target.value,
                                         })
+                                        setReviewedQuote(null)
                                       }
                                     }}
                                   >

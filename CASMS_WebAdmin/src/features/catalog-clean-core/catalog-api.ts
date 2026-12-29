@@ -96,6 +96,8 @@ export type CommercialRate = {
   effectiveTo: string
   status: string
   revision: number
+  offeringCode?: string | null
+  offeringName?: string | null
   eligible: boolean | null
   planningEligible: boolean | null
   planningBlockerReason: string | null
@@ -406,10 +408,51 @@ export function decodeCommercialRate(raw: unknown, expectedContractId?: string):
     effectiveTo,
     status,
     revision,
+    offeringCode: optStr(raw, 'offering_code', 'offeringCode'),
+    offeringName: optStr(raw, 'offering_name', 'offeringName'),
     eligible: optBool(raw, 'eligible'),
     planningEligible: optBool(raw, 'planning_eligible', 'planningEligible'),
     planningBlockerReason: optStr(raw, 'planning_blocker_reason', 'planningBlockerReason'),
   }
+}
+
+const PRODUCT_UNIT_LABELS_VI: Readonly<Record<string, string>> = {
+  CUP: 'Ly',
+  GLASS: 'Ly',
+  MUG: 'Cốc',
+  BOTTLE: 'Chai',
+  CAN: 'Lon',
+  PLATE: 'Đĩa',
+  BOWL: 'Tô',
+  PORTION: 'Phần',
+  SERVING: 'Phần',
+  SET: 'Suất',
+  COMBO: 'Combo',
+  BOX: 'Hộp',
+  PACK: 'Gói',
+  BAG: 'Túi',
+  PIECE: 'Cái',
+  PCS: 'Cái',
+  UNIT: 'Đơn vị',
+  PAX: 'Khách',
+  PERSON: 'Khách',
+  GUEST: 'Khách',
+  HOUR: 'Giờ',
+  HR: 'Giờ',
+  SESSION: 'Buổi',
+  TRIP: 'Chuyến',
+  TICKET: 'Vé',
+  KG: 'kg',
+  G: 'g',
+  LITER: 'Lít',
+  ML: 'ml',
+}
+
+export function formatProductUnitLabelVi(raw: string | null | undefined): string {
+  if (!raw) return '—'
+  const trimmed = raw.trim()
+  if (!trimmed) return '—'
+  return PRODUCT_UNIT_LABELS_VI[trimmed.toUpperCase()] ?? trimmed
 }
 
 export function decodeCatalogOffering(raw: unknown): CatalogOffering {
@@ -639,8 +682,16 @@ export function isContractDurationValid(validFrom: string, validTo: string): boo
 }
 
 export function parseExactVnd(input: string): number | null {
-  const cleaned = input.replace(/[.,\s]/g, '')
-  if (!/^\d+$/.test(cleaned)) return null
+  const trimmed = input.trim()
+  if (!trimmed) return null
+  // Accept pure integer digits OR properly grouped 3-digit thousands separators (dot, comma, or space);
+  // reject decimal fractions such as "12.5" or "100.50" instead of silently multiplying by 10/100.
+  const isPureDigits = /^\d+$/.test(trimmed)
+  const isGroupedDot = /^\d{1,3}(?:\.\d{3})+$/.test(trimmed)
+  const isGroupedComma = /^\d{1,3}(?:,\d{3})+$/.test(trimmed)
+  const isGroupedSpace = /^\d{1,3}(?:\s\d{3})+$/.test(trimmed)
+  if (!isPureDigits && !isGroupedDot && !isGroupedComma && !isGroupedSpace) return null
+  const cleaned = trimmed.replace(/[.,\s]/g, '')
   const value = Number(cleaned)
   if (!Number.isSafeInteger(value) || value < 0) return null
   return value
@@ -1000,6 +1051,41 @@ export function createOffering(params: {
   })
 }
 
+export function editOffering(params: {
+  shipIncluded?: boolean
+  offeringId: string
+  revision: number
+  name: string
+  description?: string | null
+  kind: OfferingKind
+  locationType: OfferingLocationType
+  capacity?: number | null
+  durationMinutes?: number | null
+  requiresReservation: boolean
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  const base = params.shipIncluded ? '/internal/ship-activities' : '/supplier/me/offerings'
+  return cleanCoreRequest({
+    method: 'PATCH',
+    path: `${base}/${params.offeringId}`,
+    auth: 'required',
+    body: {
+      revision: params.revision,
+      name: params.name.trim(),
+      description: params.description?.trim() || null,
+      kind: params.shipIncluded ? 'ACTIVITY' : params.kind,
+      locationType: params.shipIncluded ? 'ONBOARD' : params.locationType,
+      capacity: params.capacity ?? null,
+      durationMinutes: params.durationMinutes ?? null,
+      requiresReservation: params.requiresReservation,
+    },
+    signal: params.signal,
+    decode: raw => decodeCatalogOffering(raw),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
 export function transitionOffering(params: {
   shipIncluded?: boolean
   offeringId: string
@@ -1052,6 +1138,33 @@ export function createProduct(params: { code: string; name: string; description?
   })
 }
 
+export function editProduct(params: {
+  productId: string
+  revision: number
+  name: string
+  description?: string | null
+  unit: string
+  status?: 'ACTIVE' | 'INACTIVE' | null
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'PATCH',
+    path: `/supplier/me/products/${params.productId}`,
+    auth: 'required',
+    body: {
+      revision: params.revision,
+      name: params.name.trim(),
+      description: params.description?.trim() || null,
+      unit: params.unit.trim(),
+      ...(params.status ? { status: params.status } : {}),
+    },
+    signal: params.signal,
+    decode: raw => decodeCatalogProduct(raw),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
 export function listMenus(params: { scope: 'me' | string; q?: string; page?: number; size?: number; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
   const path = params.scope === 'me' ? '/supplier/me/menus' : `/suppliers/${params.scope}/menus`
   const query: Record<string, string | number | undefined> = { page: params.page ?? 0, size: params.size ?? 50 }
@@ -1074,6 +1187,31 @@ export function createMenu(params: { offeringId: string; name: string; effective
     auth: 'required',
     body: {
       offeringId: params.offeringId,
+      name: params.name.trim(),
+      effectiveFrom: params.effectiveFrom,
+      effectiveTo: params.effectiveTo,
+    },
+    signal: params.signal,
+    decode: raw => decodeCatalogMenu(raw),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function editMenu(params: {
+  menuId: string
+  revision: number
+  name: string
+  effectiveFrom: string
+  effectiveTo: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'PATCH',
+    path: `/supplier/me/menus/${params.menuId}`,
+    auth: 'required',
+    body: {
+      revision: params.revision,
       name: params.name.trim(),
       effectiveFrom: params.effectiveFrom,
       effectiveTo: params.effectiveTo,
@@ -1254,7 +1392,7 @@ export function getOfferingShoreTerms(params: {
 
 export function buildPreservedShoreTermsUpsert(
   existing: ShoreTermsView | null,
-  edits:
+  edits: (
     | {
         durationBasis: 'TOTAL_INCLUSIVE'
         totalDurationMinutes: number
@@ -1267,7 +1405,15 @@ export function buildPreservedShoreTermsUpsert(
         returnTransferMinutes: number
         tourBufferMinutes: number
         sourceReference: string | null
-      },
+      }
+  ) & {
+    availabilityWindows?: readonly { start: string; end: string }[]
+    tripSpecificConfirmed?: boolean
+    confirmedCapacity?: number | null
+    effectiveFrom?: string | null
+    effectiveTo?: string | null
+    confirmedByExternal?: string | null
+  },
 ): ShoreTermsUpsert {
   const preserved: Pick<
     ShoreTermsUpsert,
@@ -1279,12 +1425,24 @@ export function buildPreservedShoreTermsUpsert(
     | 'confirmedByExternal'
     | 'confirmedAt'
   > = {
-    availabilityWindows: existing ? existing.availabilityWindows.map(w => ({ start: w.start, end: w.end })) : [],
-    tripSpecificConfirmed: existing ? existing.tripSpecificConfirmed : false,
-    ...(existing?.confirmedCapacity !== undefined ? { confirmedCapacity: existing.confirmedCapacity } : {}),
-    ...(existing?.effectiveFrom !== undefined ? { effectiveFrom: existing.effectiveFrom } : {}),
-    ...(existing?.effectiveTo !== undefined ? { effectiveTo: existing.effectiveTo } : {}),
-    ...(existing?.confirmedByExternal !== undefined ? { confirmedByExternal: existing.confirmedByExternal } : {}),
+    availabilityWindows: edits.availabilityWindows !== undefined
+      ? edits.availabilityWindows.map(w => ({ start: w.start, end: w.end }))
+      : (existing ? existing.availabilityWindows.map(w => ({ start: w.start, end: w.end })) : []),
+    tripSpecificConfirmed: edits.tripSpecificConfirmed !== undefined
+      ? edits.tripSpecificConfirmed
+      : (existing ? existing.tripSpecificConfirmed : false),
+    ...(edits.confirmedCapacity !== undefined
+      ? { confirmedCapacity: edits.confirmedCapacity }
+      : existing?.confirmedCapacity !== undefined ? { confirmedCapacity: existing.confirmedCapacity } : {}),
+    ...(edits.effectiveFrom !== undefined
+      ? { effectiveFrom: edits.effectiveFrom }
+      : existing?.effectiveFrom !== undefined ? { effectiveFrom: existing.effectiveFrom } : {}),
+    ...(edits.effectiveTo !== undefined
+      ? { effectiveTo: edits.effectiveTo }
+      : existing?.effectiveTo !== undefined ? { effectiveTo: existing.effectiveTo } : {}),
+    ...(edits.confirmedByExternal !== undefined
+      ? { confirmedByExternal: edits.confirmedByExternal }
+      : existing?.confirmedByExternal !== undefined ? { confirmedByExternal: existing.confirmedByExternal } : {}),
     ...(existing?.confirmedAt !== undefined ? { confirmedAt: existing.confirmedAt } : {}),
   }
 
@@ -1311,6 +1469,190 @@ export function buildPreservedShoreTermsUpsert(
     tourBufferMinutes: edits.tourBufferMinutes,
     sourceReference: edits.sourceReference,
   }
+}
+
+export type SupplierScopedStopView = {
+  cruisePortId: string
+  seq: number
+  portId: string
+  portCode: string
+  portName: string
+  arrivalAt: string
+  earliestDisembarkAt: string | null
+  allAboardDeadlineAt: string | null
+  departureAt: string
+  shoreAccessApplicable: boolean
+}
+
+export type SupplierScopedOfferingRef = {
+  offeringId: string
+  offeringCode: string
+  offeringName: string
+  placementId: string | null
+  destinationId: string | null
+  portId: string | null
+  capacity: number | null
+  durationMinutes: number | null
+}
+
+export type SupplierShoreConfirmationView = {
+  id: string
+  cruiseId: string
+  cruisePortId: string
+  offeringId: string
+  supplierId: string
+  confirmedStartsAt: string
+  confirmedEndsAt: string
+  confirmedCapacity: number
+  status: string
+  sourceReference: string | null
+  confirmedBy: string | null
+  confirmedAt: string | null
+}
+
+export type SupplierScopedCruiseDiscoveryItem = {
+  cruiseId: string
+  cruiseCode: string
+  cruiseTitle: string
+  cruiseStatus: string
+  departureAt: string
+  returnAt: string
+  stops: readonly SupplierScopedStopView[]
+  ownOfferings: readonly SupplierScopedOfferingRef[]
+  existingConfirmations: readonly SupplierShoreConfirmationView[]
+  allowedActions: readonly string[]
+}
+
+function decodeSupplierShoreConfirmation(raw: unknown): SupplierShoreConfirmationView {
+  if (!isRecord(raw)) malformed('INVALID_SHORE_CONFIRMATION')
+  return {
+    id: str(raw, 'id'),
+    cruiseId: str(raw, 'cruiseId', 'cruise_id'),
+    cruisePortId: str(raw, 'cruisePortId', 'cruise_port_id'),
+    offeringId: str(raw, 'offeringId', 'offering_id'),
+    supplierId: str(raw, 'supplierId', 'supplier_id'),
+    confirmedStartsAt: str(raw, 'confirmedStartsAt', 'confirmed_starts_at'),
+    confirmedEndsAt: str(raw, 'confirmedEndsAt', 'confirmed_ends_at'),
+    confirmedCapacity: num(raw, 'confirmedCapacity', 'confirmed_capacity'),
+    status: str(raw, 'status') || 'CONFIRMED',
+    sourceReference: optStr(raw, 'sourceReference', 'source_reference'),
+    confirmedBy: optStr(raw, 'confirmedBy', 'confirmed_by'),
+    confirmedAt: optStr(raw, 'confirmedAt', 'confirmed_at'),
+  }
+}
+
+export function listSupplierShoreConfirmationCruises(params: {
+  status?: string
+  q?: string
+  includePortMatchedDrafts?: boolean
+  page?: number
+  size?: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+} = {}) {
+  const query: Record<string, string | number | undefined> = { page: params.page ?? 0, size: params.size ?? 20 }
+  if (params.status?.trim()) query.status = params.status.trim()
+  if (params.q?.trim()) query.q = params.q.trim()
+  if (params.includePortMatchedDrafts === true) query.includePortMatchedDrafts = 'true'
+  return cleanCoreRequest({
+    method: 'GET',
+    path: '/supplier/me/shore-confirmation-cruises',
+    auth: 'required',
+    query,
+    signal: params.signal,
+    decode: raw => decodeCatalogPage<SupplierScopedCruiseDiscoveryItem>(raw, row => {
+      const stops = Array.isArray(row.stops)
+        ? row.stops.filter(isRecord).map(s => ({
+            cruisePortId: str(s, 'cruisePortId', 'cruise_port_id'),
+            seq: num(s, 'seq'),
+            portId: str(s, 'portId', 'port_id'),
+            portCode: str(s, 'portCode', 'port_code'),
+            portName: str(s, 'portName', 'port_name'),
+            arrivalAt: str(s, 'arrivalAt', 'arrival_at'),
+            earliestDisembarkAt: optStr(s, 'earliestDisembarkAt', 'earliest_disembark_at'),
+            allAboardDeadlineAt: optStr(s, 'allAboardDeadlineAt', 'all_aboard_deadline_at'),
+            departureAt: str(s, 'departureAt', 'departure_at'),
+            shoreAccessApplicable: Boolean(s.shoreAccessApplicable ?? s.shore_access_applicable),
+          }))
+        : []
+      const ownOfferings = Array.isArray(row.ownOfferings)
+        ? row.ownOfferings.filter(isRecord).map(o => ({
+            offeringId: str(o, 'offeringId', 'offering_id'),
+            offeringCode: str(o, 'offeringCode', 'offering_code'),
+            offeringName: str(o, 'offeringName', 'offering_name'),
+            placementId: optStr(o, 'placementId', 'placement_id'),
+            destinationId: optStr(o, 'destinationId', 'destination_id'),
+            portId: optStr(o, 'portId', 'port_id'),
+            capacity: optNum(o, 'capacity'),
+            durationMinutes: optNum(o, 'durationMinutes', 'duration_minutes'),
+          }))
+        : []
+      const existingConfirmations = Array.isArray(row.existingConfirmations)
+        ? row.existingConfirmations.map(decodeSupplierShoreConfirmation)
+        : []
+      const allowedActions = Array.isArray(row.allowedActions)
+        ? row.allowedActions.filter((a): a is string => typeof a === 'string')
+        : []
+      return {
+        cruiseId: str(row, 'cruiseId', 'cruise_id'),
+        cruiseCode: str(row, 'cruiseCode', 'cruise_code'),
+        cruiseTitle: str(row, 'cruiseTitle', 'cruise_title'),
+        cruiseStatus: str(row, 'cruiseStatus', 'cruise_status'),
+        departureAt: str(row, 'departureAt', 'departure_at'),
+        returnAt: str(row, 'returnAt', 'return_at'),
+        stops,
+        ownOfferings,
+        existingConfirmations,
+        allowedActions,
+      }
+    }, 'INVALID_SUPPLIER_SHORE_CRUISES'),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function createSupplierShoreConfirmation(params: {
+  cruiseId: string
+  cruisePortId: string
+  offeringId: string
+  confirmedStartsAt: string
+  confirmedEndsAt: string
+  confirmedCapacity: number
+  sourceReference?: string | null
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/cruises/${params.cruiseId}/shore-confirmations`,
+    auth: 'required',
+    body: {
+      cruisePortId: params.cruisePortId,
+      offeringId: params.offeringId,
+      confirmedStartsAt: params.confirmedStartsAt,
+      confirmedEndsAt: params.confirmedEndsAt,
+      confirmedCapacity: params.confirmedCapacity,
+      ...(params.sourceReference?.trim() ? { sourceReference: params.sourceReference.trim() } : {}),
+    },
+    signal: params.signal,
+    decode: decodeSupplierShoreConfirmation,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function revokeSupplierShoreConfirmation(params: {
+  cruiseId: string
+  confirmationId: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/cruises/${params.cruiseId}/shore-confirmations/${params.confirmationId}/revoke`,
+    auth: 'required',
+    signal: params.signal,
+    decode: decodeSupplierShoreConfirmation,
+    fetchImpl: params.fetchImpl,
+  })
 }
 
 export function putOfferingShoreTerms(params: {

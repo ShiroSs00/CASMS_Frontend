@@ -359,7 +359,7 @@ export async function cleanCoreBinaryRequest(options: {
   if (options.signal?.aborted) controller.abort()
 
   let timedOut = false
-  const timeoutMs = options.timeoutMs ?? 60000
+  const timeoutMs = options.timeoutMs ?? 180000
   const timer = setTimeout(() => {
     timedOut = true
     controller.abort()

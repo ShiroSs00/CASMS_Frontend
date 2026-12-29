@@ -94,7 +94,16 @@ export function CleanCoreBookingLayout() {
               Đăng xuất
             </Button>
           ) : (
-            <NavLink to="/login" className={styles.loginLink}>Đăng nhập</NavLink>
+            <NavLink
+              to={
+                location.pathname && location.pathname !== '/login' && location.pathname !== '/register' && location.pathname !== '/'
+                  ? `/login?next=${encodeURIComponent(`${location.pathname}${location.search}`)}`
+                  : '/login'
+              }
+              className={styles.loginLink}
+            >
+              Đăng nhập
+            </NavLink>
           )}
           <Button
             tone="secondary"
@@ -134,7 +143,16 @@ export function CleanCoreBookingLayout() {
               </>
             ) : (
               <>
-                <NavLink to="/login" onClick={() => setMenuLocation(null)}>Đăng nhập</NavLink>
+                <NavLink
+                  to={
+                    location.pathname && location.pathname !== '/login' && location.pathname !== '/register' && location.pathname !== '/'
+                      ? `/login?next=${encodeURIComponent(`${location.pathname}${location.search}`)}`
+                      : '/login'
+                  }
+                  onClick={() => setMenuLocation(null)}
+                >
+                  Đăng nhập
+                </NavLink>
                 <NavLink to="/register" onClick={() => setMenuLocation(null)}>Đăng ký tài khoản</NavLink>
               </>
             )}
