@@ -41,6 +41,7 @@ export type AdminUserSummary = {
   activeShipAssignmentCount: number
   activeCruiseAssignmentCount: number
   email: string | null
+  fleetCapabilities?: readonly string[]
 }
 
 export type AdminUserPage = {
@@ -176,6 +177,9 @@ export function decodeAdminUserSummary(raw: unknown): AdminUserSummary {
     'INVALID_ACTIVE_CRUISE_COUNT',
   )
   const email = typeof raw.email === 'string' && raw.email.trim() ? raw.email.trim() : null
+  const fleetCapabilities = Array.isArray(raw.fleetCapabilities)
+    ? raw.fleetCapabilities.filter((c): c is string => typeof c === 'string' && c.trim().length > 0).map(c => c.trim())
+    : []
   return {
     id,
     username: raw.username.trim(),
@@ -186,6 +190,7 @@ export function decodeAdminUserSummary(raw: unknown): AdminUserSummary {
     activeShipAssignmentCount,
     activeCruiseAssignmentCount,
     email,
+    fleetCapabilities,
   }
 }
 
@@ -474,6 +479,74 @@ export async function disableAdminUser(params: {
     context: 'admin-users',
     signal: params.signal,
     decode: raw => decodeAdminUserStatusView(raw),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export type AdminSupplierLookupItem = {
+  id: string
+  code: string
+  name: string
+  kind: string
+  status: string
+}
+
+export type AdminSupplierLookupPage = {
+  items: readonly AdminSupplierLookupItem[]
+  total: number
+  page: number
+  size: number
+}
+
+export async function lookupAdminSuppliers(params: {
+  q?: string
+  status?: string
+  kind?: string
+  page?: number
+  size?: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+} = {}): Promise<AdminSupplierLookupPage> {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: '/admin/suppliers/lookup',
+    auth: 'required',
+    context: 'admin-users',
+    query: {
+      ...(params.q?.trim() ? { q: params.q.trim() } : {}),
+      ...(params.status ? { status: params.status } : {}),
+      ...(params.kind ? { kind: params.kind } : {}),
+      page: params.page ?? 0,
+      size: params.size ?? 50,
+    },
+    signal: params.signal,
+    decode: (raw): AdminSupplierLookupPage => {
+      if (!isRecord(raw) || !Array.isArray(raw.items)) {
+        throw new CleanCoreApiError({
+          message: 'Danh sách tra cứu đối tác cung ứng không hợp lệ.',
+          status: 502,
+          kind: 'malformed',
+          code: 'INVALID_ADMIN_SUPPLIER_LOOKUP',
+        })
+      }
+      const items: AdminSupplierLookupItem[] = []
+      for (const item of raw.items) {
+        if (!isRecord(item) || typeof item.id !== 'string' || !STRICT_UUID.test(item.id)) continue
+        items.push({
+          id: item.id,
+          code: typeof item.code === 'string' ? item.code : '',
+          name: typeof item.name === 'string' ? item.name : item.id,
+          kind: typeof item.kind === 'string' ? item.kind : '',
+          status: typeof item.status === 'string' ? item.status : 'ACTIVE',
+        })
+      }
+      return {
+        items,
+        total: typeof raw.total === 'number' ? raw.total : items.length,
+        page: typeof raw.page === 'number' ? raw.page : 0,
+        size: typeof raw.size === 'number' ? raw.size : 50,
+      }
+    },
     fetchImpl: params.fetchImpl,
   })
 }

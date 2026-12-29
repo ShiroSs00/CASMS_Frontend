@@ -24,7 +24,12 @@ import {
   validatePasswordStrength,
   validatePhoneInput,
 } from '../src/features/customer-auth/clean-core/clean-core-customer-iam.ts'
-import { requestPassengerClaim, verifyPassengerClaim } from '../src/features/booking/api/clean-core-passenger-api.ts'
+import {
+  getPersonalTripShipMap,
+  requestPassengerClaim,
+  verifyPassengerClaim,
+} from '../src/features/booking/api/clean-core-passenger-api.ts'
+import { passengerBenefitState } from '../src/features/booking/lib/passenger-overview.ts'
 import {
   formatDateTimeIct,
   formatOperationalStatusLabel,
@@ -344,4 +349,73 @@ test('FE-A: claim verification rejects mismatched passengers and pending states'
   } finally {
     clearCleanCoreSession()
   }
+})
+
+test('BE-R3 Sync: ALREADY_LINKED, OTP_RESEND_COOLDOWN, ShipMap modelCabinCode & REVOKED/EXPIRED entitlementState', async () => {
+  const linkedErr = parseCleanCoreHttpError(
+    409,
+    JSON.stringify({ status: 409, error: 'Conflict', code: 'ALREADY_LINKED' }),
+    'application/json',
+    'claim',
+  )
+  assert.equal(linkedErr.code, 'ALREADY_LINKED')
+  assert.match(linkedErr.message, /đã được liên kết/i)
+
+  const cooldownErr = parseCleanCoreHttpError(
+    429,
+    JSON.stringify({ status: 429, error: 'Too Many Requests', code: 'OTP_RESEND_COOLDOWN' }),
+    'application/json',
+    'claim',
+  )
+  assert.equal(cooldownErr.code, 'OTP_RESEND_COOLDOWN')
+  assert.match(cooldownErr.message, /giãn cách/i)
+
+  // BE-R3-18 / S5-12: ShipMap cabinMarkers[].modelCabinCode
+  clearCleanCoreSession()
+  setCleanCoreAccessToken('ship-map-r3')
+  const bookingId = '11111111-1111-4111-8111-111111111111'
+  try {
+    const map = await getPersonalTripShipMap({
+      bookingId,
+      fetchImpl: async () =>
+        jsonResponse({
+          bookingId,
+          cruiseId: '22222222-2222-4222-8222-222222222222',
+          shipId: '33333333-3333-4333-8333-333333333333',
+          shipCode: 'OV-01',
+          shipName: 'Vịnh Ngọc',
+          decks: [],
+          cabinMarkers: [
+            {
+              bookingPassengerId: PAX_ID,
+              label: 'Bạn',
+              cabinCode: 'HOR-02',
+              modelCabinCode: 'CAB_D02_02',
+              cabinTypeName: 'Horizon Suite',
+              deckCode: 'D02',
+              managedCompanion: false,
+            },
+          ],
+          onboardServices: [],
+          shoreActivities: [],
+        }),
+    })
+    assert.equal(map.cabinMarkers[0].modelCabinCode, 'CAB_D02_02')
+  } finally {
+    clearCleanCoreSession()
+  }
+
+  // BE-R3-18 / S5-12: derived entitlementState EXPIRED & REVOKED
+  const now = Date.parse('2026-12-29T08:00:00Z')
+  const baseEnt = {
+    status: 'ACTIVE',
+    validFrom: '2026-12-28T00:00:00Z',
+    validTo: '2026-12-30T00:00:00Z',
+    currentlyScheduled: false,
+    scheduledWindows: [],
+  }
+  assert.equal(passengerBenefitState({ ...baseEnt, entitlementState: 'REVOKED' }, now), 'expired')
+  assert.equal(passengerBenefitState({ ...baseEnt, entitlementState: 'EXPIRED' }, now), 'expired')
+  assert.equal(passengerBenefitState({ ...baseEnt, entitlementState: 'USED' }, now), 'used')
+  assert.equal(passengerBenefitState({ ...baseEnt, entitlementState: 'HAS_ENTITLEMENT' }, now), 'available')
 })

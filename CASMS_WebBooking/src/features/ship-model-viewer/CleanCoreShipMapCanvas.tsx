@@ -18,7 +18,7 @@ export function CleanCoreShipMapCanvas({
   cacheKey: string
   loadAsset: (signal: AbortSignal) => Promise<ArrayBuffer>
   selectedNode: string
-  onPickNode?: (nodeName: string) => void
+  onPickNode?: (nodeName: string) => boolean | void
 }) {
   const hostRef = useRef<HTMLDivElement>(null)
   const sceneRef = useRef<ModelScene | null>(null)
@@ -91,8 +91,8 @@ export function CleanCoreShipMapCanvas({
   }, [requestKey])
 
   useEffect(() => {
-    if (!loading && !error && selectedNode) {
-      sceneRef.current?.select(selectedNode, true)
+    if (!loading && !error) {
+      sceneRef.current?.select(selectedNode || '', Boolean(selectedNode))
     }
   }, [error, loading, selectedNode])
 

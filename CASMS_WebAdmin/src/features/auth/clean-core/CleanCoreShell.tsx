@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router'
-import { Button, Field, Icon, Modal, Notice, PageHeader, Panel } from '@/shared/ui'
+import { Button, Field, Icon, Modal, Notice, PageHeader, Panel, PasswordInput } from '@/shared/ui'
 import {
   AdminShellFrame,
   type AdminShellNavGroup,
@@ -91,8 +91,8 @@ function CleanCoreAccountMenu({
           {initials}
         </span>
         <span className={accountStyles.identity}>
-          <span className={accountStyles.username}>{username}</span>
-          <span className={accountStyles.role}>{roleLabel}</span>
+          <span className={accountStyles.username} title={username}>{username}</span>
+          <span className={accountStyles.role} title={roleLabel}>{roleLabel}</span>
         </span>
         <span className={accountStyles.chevron} aria-hidden="true">
           <Icon name="chevronDown" size={16} />
@@ -158,9 +158,6 @@ export function CleanCoreShell({
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
-  const [showCurrentPwd, setShowCurrentPwd] = useState(false)
-  const [showNewPwd, setShowNewPwd] = useState(false)
-  const [showConfirmPwd, setShowConfirmPwd] = useState(false)
   const [pwdSuccess, setPwdSuccess] = useState(false)
   const [pwdBusy, setPwdBusy] = useState(false)
   const [pwdError, setPwdError] = useState<string | null>(null)
@@ -199,9 +196,6 @@ export function CleanCoreShell({
       setCurrentPassword('')
       setNewPassword('')
       setConfirmPassword('')
-      setShowCurrentPwd(false)
-      setShowNewPwd(false)
-      setShowConfirmPwd(false)
       setPwdSuccess(true)
       setPwdOpen(false)
       // BE increments auth_version on password change, invalidating the old JWT immediately.
@@ -263,9 +257,6 @@ export function CleanCoreShell({
               setCurrentPassword('')
               setNewPassword('')
               setConfirmPassword('')
-              setShowCurrentPwd(false)
-              setShowNewPwd(false)
-              setShowConfirmPwd(false)
               setPwdSuccess(false)
               setPwdError(null)
               setPwdOpen(true)
@@ -382,76 +373,37 @@ export function CleanCoreShell({
                 </Notice>
               )}
               <Field htmlFor="cc-pwd-current" label="Mật khẩu hiện tại *">
-                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                  <input
-                    id="cc-pwd-current"
-                    type={showCurrentPwd ? 'text' : 'password'}
-                    autoComplete="current-password"
-                    value={currentPassword}
-                    onChange={e => setCurrentPassword(e.target.value)}
-                    disabled={pwdBusy}
-                    style={{ flex: 1 }}
-                  />
-                  <Button
-                    type="button"
-                    tone="secondary"
-                    size="compact"
-                    autoWidth
-                    aria-pressed={showCurrentPwd}
-                    disabled={pwdBusy}
-                    onClick={() => setShowCurrentPwd(v => !v)}
-                  >
-                    {showCurrentPwd ? 'Ẩn' : 'Hiện'}
-                  </Button>
-                </div>
+                <PasswordInput
+                  id="cc-pwd-current"
+                  autoComplete="current-password"
+                  value={currentPassword}
+                  onChange={e => setCurrentPassword(e.target.value)}
+                  disabled={pwdBusy}
+                  showLabel="Hiện mật khẩu hiện tại"
+                  hideLabel="Ẩn mật khẩu hiện tại"
+                />
               </Field>
               <Field htmlFor="cc-pwd-new" label="Mật khẩu mới *" hint="Ít nhất 12 ký tự.">
-                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                  <input
-                    id="cc-pwd-new"
-                    type={showNewPwd ? 'text' : 'password'}
-                    autoComplete="new-password"
-                    value={newPassword}
-                    onChange={e => setNewPassword(e.target.value)}
-                    disabled={pwdBusy}
-                    style={{ flex: 1 }}
-                  />
-                  <Button
-                    type="button"
-                    tone="secondary"
-                    size="compact"
-                    autoWidth
-                    aria-pressed={showNewPwd}
-                    disabled={pwdBusy}
-                    onClick={() => setShowNewPwd(v => !v)}
-                  >
-                    {showNewPwd ? 'Ẩn' : 'Hiện'}
-                  </Button>
-                </div>
+                <PasswordInput
+                  id="cc-pwd-new"
+                  autoComplete="new-password"
+                  value={newPassword}
+                  onChange={e => setNewPassword(e.target.value)}
+                  disabled={pwdBusy}
+                  showLabel="Hiện mật khẩu mới"
+                  hideLabel="Ẩn mật khẩu mới"
+                />
               </Field>
               <Field htmlFor="cc-pwd-confirm" label="Xác nhận mật khẩu mới *">
-                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                  <input
-                    id="cc-pwd-confirm"
-                    type={showConfirmPwd ? 'text' : 'password'}
-                    autoComplete="new-password"
-                    value={confirmPassword}
-                    onChange={e => setConfirmPassword(e.target.value)}
-                    disabled={pwdBusy}
-                    style={{ flex: 1 }}
-                  />
-                  <Button
-                    type="button"
-                    tone="secondary"
-                    size="compact"
-                    autoWidth
-                    aria-pressed={showConfirmPwd}
-                    disabled={pwdBusy}
-                    onClick={() => setShowConfirmPwd(v => !v)}
-                  >
-                    {showConfirmPwd ? 'Ẩn' : 'Hiện'}
-                  </Button>
-                </div>
+                <PasswordInput
+                  id="cc-pwd-confirm"
+                  autoComplete="new-password"
+                  value={confirmPassword}
+                  onChange={e => setConfirmPassword(e.target.value)}
+                  disabled={pwdBusy}
+                  showLabel="Hiện mật khẩu xác nhận"
+                  hideLabel="Ẩn mật khẩu xác nhận"
+                />
               </Field>
             </form>
           )}

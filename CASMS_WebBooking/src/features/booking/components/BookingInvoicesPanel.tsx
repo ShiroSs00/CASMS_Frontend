@@ -78,7 +78,7 @@ export function BookingInvoicesPanel({ booking }: { booking: BookingDetail }) {
                 <td>{bookingWhen(inv.issuedAt)}</td>
                 <td>
                   <Button
-                    tone="text"
+                    tone="secondary"
                     size="compact"
                     autoWidth
                     aria-expanded={expandedId === inv.invoiceId}

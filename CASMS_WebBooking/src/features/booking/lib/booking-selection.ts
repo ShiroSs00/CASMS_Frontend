@@ -695,7 +695,7 @@ export function validateCheckoutForm(
   let bookerEmailError: string | undefined
   if (state.bookerContactEmail.trim()) {
     const email = state.bookerContactEmail.trim()
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || email.length > 254) {
+    if (!/^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$/.test(email) || email.length > 254) {
       bookerEmailError = 'Email liên hệ chưa đúng định dạng.'
       valid = false
     }
@@ -707,6 +707,15 @@ export function validateCheckoutForm(
       bookerEmailError,
       passengerErrors,
       summaryError: 'Thiếu thông tin chuyến, gói dịch vụ hoặc phòng đã chọn.',
+    }
+  }
+
+  if (state.unassignedPassengers.length > 0) {
+    return {
+      valid: false,
+      bookerEmailError,
+      passengerErrors,
+      summaryError: `Còn ${state.unassignedPassengers.length} hành khách chưa được xếp vào phòng (có thể phòng trước đó vừa hết chỗ). Vui lòng quay lại chọn thêm phòng hoặc điều chỉnh số khách trước khi tiếp tục.`,
     }
   }
 

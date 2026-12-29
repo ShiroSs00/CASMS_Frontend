@@ -3,7 +3,9 @@ import { useSearchParams } from 'react-router'
 import {
   Badge,
   Button,
+  CleanCoreDateInput,
   DataTable,
+  DateRangeCell,
   DurationInput,
   Empty,
   EntityIdentity,
@@ -25,14 +27,21 @@ import {
   suggestBusinessCode,
   todayVnLocalDate,
 } from '@/shared/lib/smart-data-entry'
+import { DateTime24Field } from '@/shared/components/DateTime24Field'
+import { SHIP_TIME_ZONE, wallTimeToInstant } from '@/shared/lib/journey-time'
 import {
   buildPreservedMenuItemsPayload,
   buildPreservedShoreTermsUpsert,
   createMenu,
   createOffering,
   createProduct,
+  createSupplierShoreConfirmation,
+  editMenu,
+  editOffering,
+  editProduct,
   formatCatalogStatusLabel,
   formatContractStatusLabel,
+  formatProductUnitLabelVi,
   formatMenuItemCountSummary,
   getMenuDetail,
   getOfferingShoreLocation,
@@ -47,6 +56,7 @@ import {
   listOfferings,
   listProducts,
   listSupplierContracts,
+  listSupplierShoreConfirmationCruises,
   parseCommissionPercentInput,
   parseExactVnd,
   parsePageIndexParam,
@@ -56,6 +66,7 @@ import {
   putOfferingShoreLocation,
   putOfferingShoreTerms,
   replaceMenuItems,
+  revokeSupplierShoreConfirmation,
   TEAM_TYPE_LABELS,
   transitionMenu,
   transitionOffering,
@@ -68,13 +79,16 @@ import {
   type CrewTeamType,
   type OfferingKind,
   type OfferingLocationType,
+  type ProductStatus,
   type ShoreLocationView,
   type ShoreTermsView,
   type SupplierContract,
+  type SupplierScopedCruiseDiscoveryItem,
+  type SupplierShoreConfirmationView,
 } from './catalog-api'
 import styles from './CatalogWorkspace.module.css'
 
-export type SupplierSection = 'offerings' | 'products' | 'menus' | 'contracts' | 'teams'
+export type SupplierSection = 'offerings' | 'products' | 'menus' | 'contracts' | 'teams' | 'shore-confirmations'
 
 export type SupplierPortOption = { id: string; code: string; name: string }
 export type SupplierDestinationOption = { id: string; portId: string; code: string; name: string }
@@ -128,10 +142,46 @@ const SECTION_META: Readonly<Record<SupplierSection, { title: string; descriptio
     emptyLabel: 'Chưa có gói đội thuê ngoài nào.',
     filteredEmptyLabel: 'Không tìm thấy gói đội phù hợp.',
   },
+  'shore-confirmations': {
+    title: 'Xác nhận tour bờ',
+    description: 'Theo dõi các chuyến du thuyền có điểm dừng phù hợp và xác nhận hoặc thu hồi lịch tổ chức hoạt động bờ của đơn vị bạn.',
+    searchLabel: 'Mã hoặc tên chuyến',
+    searchPlaceholder: 'Nhập mã hoặc tên chuyến du thuyền…',
+    itemLabel: 'chuyến',
+    emptyLabel: 'Hiện chưa có chuyến du thuyền nào phù hợp để xác nhận hoạt động bờ.',
+    filteredEmptyLabel: 'Không tìm thấy chuyến du thuyền phù hợp.',
+  },
 }
 
 function formatVnd(amount: number): string {
   return `${new Intl.NumberFormat('vi-VN').format(amount)} ₫`
+}
+
+function formatVnDateTime24(iso: string | null | undefined): string {
+  if (!iso) return '—'
+  const dt = new Date(iso)
+  if (!Number.isFinite(dt.getTime())) return iso
+  return new Intl.DateTimeFormat('vi-VN', {
+    timeZone: SHIP_TIME_ZONE,
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hourCycle: 'h23',
+  }).format(dt)
+}
+
+function formatCruiseStatusVi(status: string): string {
+  switch (status.toUpperCase()) {
+    case 'DRAFT': return 'Bản nháp'
+    case 'PENDING_APPROVAL': return 'Chờ phê duyệt'
+    case 'APPROVED': return 'Đã phê duyệt'
+    case 'IN_PROGRESS': return 'Đang khởi hành'
+    case 'COMPLETED': return 'Đã hoàn thành'
+    case 'CANCELLED': return 'Đã hủy'
+    default: return 'Đang xử lý'
+  }
 }
 
 export function SupplierPortalPage({
@@ -170,8 +220,9 @@ export function SupplierPortalPage({
     return () => window.clearTimeout(timer)
   }, [draftQuery, appliedQuery, pageSize, setSearchParams])
 
+  const [includePortMatchedDrafts, setIncludePortMatchedDrafts] = useState(true)
   const [reloadTick, setReloadTick] = useState(0)
-  const requestKey = `${section}|${appliedQuery}|${page}|${pageSize}|${reloadTick}`
+  const requestKey = `${section}|${appliedQuery}|${page}|${pageSize}|${section === 'shore-confirmations' ? includePortMatchedDrafts : ''}|${reloadTick}`
   const [settledKey, setSettledKey] = useState('')
   const listSeqRef = useRef(0)
 
@@ -180,11 +231,13 @@ export function SupplierPortalPage({
   const [menusPage, setMenusPage] = useState<CatalogPage<CatalogMenu> | null>(null)
   const [contractsPage, setContractsPage] = useState<CatalogPage<SupplierContract> | null>(null)
   const [teamsPage, setTeamsPage] = useState<CatalogPage<CrewTeamPackage> | null>(null)
+  const [shoreCruisesPage, setShoreCruisesPage] = useState<CatalogPage<SupplierScopedCruiseDiscoveryItem> | null>(null)
 
   // Selected contract & independent paginated rates state (keyed for zero stale frames)
   const [selectedContract, setSelectedContract] = useState<SupplierContract | null>(null)
   const [ratesPageIdx, setRatesPageIdx] = useState(0)
   const [ratesTick, setRatesTick] = useState(0)
+  const [rateOfferingsLookup, setRateOfferingsLookup] = useState<ReadonlyMap<string, CatalogOffering>>(() => new Map())
   const [ratesState, setRatesState] = useState<{ key: string; page: CatalogPage<CommercialRate> | null; error: string | null }>({
     key: '',
     page: null,
@@ -206,11 +259,44 @@ export function SupplierPortalPage({
   const [readbackRetrying, setReadbackRetrying] = useState(false)
 
   const [modal, setModal] = useState<
-    'offering' | 'product' | 'menu' | 'menu-items' | 'rate' | 'team' | 'shore-location' | 'shore-terms' | null
+    | 'offering'
+    | 'edit-offering'
+    | 'confirm-offering-transition'
+    | 'product'
+    | 'edit-product'
+    | 'menu'
+    | 'edit-menu'
+    | 'confirm-menu-transition'
+    | 'menu-items'
+    | 'rate'
+    | 'team'
+    | 'shore-location'
+    | 'shore-terms'
+    | 'shore-confirm-create'
+    | 'shore-confirm-revoke'
+    | null
   >(null)
   const [mutating, setMutating] = useState(false)
   const mutatingRef = useRef(false)
   const [modalError, setModalError] = useState<string | null>(null)
+
+  // Edit / lifecycle targets (S2-11, S2-12)
+  const [editOfferingTarget, setEditOfferingTarget] = useState<CatalogOffering | null>(null)
+  const [offeringTransitionTarget, setOfferingTransitionTarget] = useState<{ offering: CatalogOffering; action: 'activate' | 'retire' } | null>(null)
+  const [editProductTarget, setEditProductTarget] = useState<CatalogProduct | null>(null)
+  const [prodStatus, setProdStatus] = useState<ProductStatus>('ACTIVE')
+  const [menuTransitionTarget, setMenuTransitionTarget] = useState<{ menu: CatalogMenu; action: 'publish' | 'retire' } | null>(null)
+  const [teamPredecessor, setTeamPredecessor] = useState<CrewTeamPackage | null>(null)
+
+  // Shore confirmation modal state (S3-07)
+  const [shoreConfirmCruise, setShoreConfirmCruise] = useState<SupplierScopedCruiseDiscoveryItem | null>(null)
+  const [shoreConfirmStopId, setShoreConfirmStopId] = useState('')
+  const [shoreConfirmOfferingId, setShoreConfirmOfferingId] = useState('')
+  const [shoreConfirmStartsAt, setShoreConfirmStartsAt] = useState('')
+  const [shoreConfirmEndsAt, setShoreConfirmEndsAt] = useState('')
+  const [shoreConfirmCap, setShoreConfirmCap] = useState('')
+  const [shoreConfirmRef, setShoreConfirmRef] = useState('')
+  const [revokeConfirmTarget, setRevokeConfirmTarget] = useState<{ cruiseId: string; cruiseCode: string; confirmation: SupplierShoreConfirmationView } | null>(null)
 
   // Bounded selector catalogs loaded on modal open
   const [modalOfferings, setModalOfferings] = useState<readonly CatalogOffering[]>([])
@@ -283,6 +369,12 @@ export function SupplierPortalPage({
   const [retMin, setRetMin] = useState('')
   const [bufMin, setBufMin] = useState('')
   const [shoreSourceRef, setShoreSourceRef] = useState('')
+  const [shoreConfirmedCap, setShoreConfirmedCap] = useState('')
+  const [shoreEffFrom, setShoreEffFrom] = useState('')
+  const [shoreEffTo, setShoreEffTo] = useState('')
+  const [shoreConfirmedByExt, setShoreConfirmedByExt] = useState('')
+  const [shoreTripSpecific, setShoreTripSpecific] = useState(false)
+  const [shoreWindows, setShoreWindows] = useState<readonly { start: string; end: string }[]>([])
 
   const loading = settledKey !== requestKey
 
@@ -325,6 +417,15 @@ export function SupplierPortalPage({
         } else if (section === 'teams') {
           const res = await listCrewTeams({ supplierId: 'me', page, size: pageSize, signal: controller.signal })
           if (!controller.signal.aborted && seq === listSeqRef.current) setTeamsPage(res)
+        } else if (section === 'shore-confirmations') {
+          const res = await listSupplierShoreConfirmationCruises({
+            q: appliedQuery,
+            includePortMatchedDrafts,
+            page,
+            size: pageSize,
+            signal: controller.signal,
+          })
+          if (!controller.signal.aborted && seq === listSeqRef.current) setShoreCruisesPage(res)
         }
         if (!controller.signal.aborted && seq === listSeqRef.current) {
           setError(null)
@@ -339,7 +440,7 @@ export function SupplierPortalPage({
     }
     void run()
     return () => controller.abort()
-  }, [section, appliedQuery, page, pageSize, requestKey])
+  }, [section, appliedQuery, page, pageSize, includePortMatchedDrafts, requestKey])
 
   const ratesReqKey = section === 'contracts' && selectedContract
     ? `${selectedContract.id}|${ratesPageIdx}|${ratesTick}|${reloadTick}`
@@ -347,6 +448,20 @@ export function SupplierPortalPage({
   const ratesLoading = Boolean(ratesReqKey && ratesState.key !== ratesReqKey)
   const ratesPage = ratesState.key === ratesReqKey ? ratesState.page : null
   const ratesError = ratesState.key === ratesReqKey ? ratesState.error : null
+
+  useEffect(() => {
+    if (section !== 'contracts') return
+    const controller = new AbortController()
+    listAllOfferings({ scope: 'me', signal: controller.signal })
+      .then(allOff => {
+        if (controller.signal.aborted) return
+        setRateOfferingsLookup(new Map(allOff.map(o => [o.id, o])))
+      })
+      .catch(() => {
+        // Fallback: BE rate DTO may already include offeringName/offeringCode
+      })
+    return () => controller.abort()
+  }, [section, reloadTick])
 
   useEffect(() => {
     if (section !== 'contracts' || !selectedContract || !ratesReqKey) {
@@ -466,19 +581,23 @@ export function SupplierPortalPage({
     }
   }
 
-  async function openProposeTeamModal() {
-    setTeamCode('')
-    setTeamName('')
-    setTeamHeadcount('')
-    setTeamRateVnd('')
-    setTeamContractId('')
+  async function openProposeTeamModal(predecessor?: CrewTeamPackage) {
+    setTeamPredecessor(predecessor ?? null)
+    setTeamCode(predecessor ? `${predecessor.code}-V${predecessor.version + 1}` : '')
+    setTeamName(predecessor ? predecessor.name : '')
+    setTeamType(predecessor ? predecessor.teamType : 'SHIP_CREW')
+    setTeamHeadcount(predecessor ? String(predecessor.headcount) : '')
+    setTeamRateVnd(predecessor?.pricePerDayVnd != null ? String(predecessor.pricePerDayVnd) : '')
+    setTeamContractId(predecessor ? predecessor.contractId : '')
     setModalError(null)
     setModal('team')
     setModalCatalogLoading(true)
     try {
       const allContracts = await listAllSupplierContracts({ supplierId: 'me' })
       setModalContracts(allContracts)
-      setTeamContractId(allContracts.length === 1 ? allContracts[0].id : '')
+      if (!predecessor) {
+        setTeamContractId(allContracts.length === 1 ? allContracts[0].id : '')
+      }
     } catch (err) {
       setModalContracts([])
       setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải danh sách hợp đồng.')
@@ -661,6 +780,237 @@ export function SupplierPortalPage({
       setReloadTick(t => t + 1)
     } catch (err) {
       setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể tạo dịch vụ/hoạt động.')
+    } finally {
+      mutatingRef.current = false
+      setMutating(false)
+    }
+  }
+
+  async function handleEditOffering(e: FormEvent) {
+    e.preventDefault()
+    if (mutatingRef.current || !editOfferingTarget) return
+    if (offKind === 'SERVICE' && offLoc === 'ONSHORE') {
+      setModalError('Dịch vụ không áp dụng trên bờ; chỉ hoạt động mới có thể cấu hình trên bờ.')
+      return
+    }
+    const trimmedName = offName.trim()
+    if (!trimmedName || trimmedName.length > 200) {
+      setModalError('Vui lòng nhập tên dịch vụ/hoạt động (tối đa 200 ký tự).')
+      return
+    }
+    const capTrim = offCap.trim()
+    const durTrim = offDuration.trim()
+    if (capTrim && (!/^[1-9]\d*$/.test(capTrim) || Number(capTrim) > 10000)) {
+      setModalError('Sức chứa phải là số nguyên dương (tối đa 10.000 khách).')
+      return
+    }
+    if (durTrim && (!/^[1-9]\d*$/.test(durTrim) || Number(durTrim) > 1440)) {
+      setModalError('Thời lượng phải là số nguyên dương (tối đa 1.440 phút).')
+      return
+    }
+    mutatingRef.current = true
+    setMutating(true)
+    setModalError(null)
+    try {
+      const updated = await editOffering({
+        offeringId: editOfferingTarget.id,
+        revision: editOfferingTarget.revision,
+        name: trimmedName,
+        kind: offKind,
+        locationType: offLoc,
+        capacity: capTrim ? Number(capTrim) : null,
+        durationMinutes: durTrim ? Number(durTrim) : null,
+        requiresReservation: offRes,
+      })
+      setFeedback(`Đã cập nhật ${updated.name} (${updated.code}).`)
+      setModal(null)
+      setReloadTick(t => t + 1)
+    } catch (err) {
+      setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể cập nhật dịch vụ/hoạt động.')
+    } finally {
+      mutatingRef.current = false
+      setMutating(false)
+    }
+  }
+
+  async function handleConfirmOfferingTransition() {
+    if (mutatingRef.current || !offeringTransitionTarget) return
+    mutatingRef.current = true
+    setMutating(true)
+    setModalError(null)
+    try {
+      const { offering, action } = offeringTransitionTarget
+      await transitionOffering({ offeringId: offering.id, action, revision: offering.revision })
+      setActionError(null)
+      setFeedback(action === 'activate' ? `Đã kích hoạt ${offering.name}.` : `Đã ngừng áp dụng ${offering.name}.`)
+      setModal(null)
+      setOfferingTransitionTarget(null)
+      setReloadTick(t => t + 1)
+    } catch (err) {
+      setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể chuyển trạng thái dịch vụ lúc này.')
+    } finally {
+      mutatingRef.current = false
+      setMutating(false)
+    }
+  }
+
+  async function handleEditProduct(e: FormEvent) {
+    e.preventDefault()
+    if (mutatingRef.current || !editProductTarget) return
+    if (!prodName.trim() || !prodUnit.trim()) {
+      setModalError('Vui lòng nhập đầy đủ tên sản phẩm/món và đơn vị tính.')
+      return
+    }
+    mutatingRef.current = true
+    setMutating(true)
+    setModalError(null)
+    try {
+      const updated = await editProduct({
+        productId: editProductTarget.id,
+        revision: editProductTarget.revision,
+        name: prodName,
+        unit: prodUnit,
+        status: prodStatus,
+      })
+      setFeedback(`Đã cập nhật sản phẩm ${updated.name} (${updated.unit}).`)
+      setModal(null)
+      setReloadTick(t => t + 1)
+    } catch (err) {
+      setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể cập nhật sản phẩm/món.')
+    } finally {
+      mutatingRef.current = false
+      setMutating(false)
+    }
+  }
+
+  async function handleEditMenu(e: FormEvent) {
+    e.preventDefault()
+    if (mutatingRef.current || !editMenuTarget) return
+    if (!menuName.trim() || !menuFrom || !menuTo) {
+      setModalError('Vui lòng nhập đầy đủ tên thực đơn và thời gian hiệu lực.')
+      return
+    }
+    if (menuTo < menuFrom) {
+      setModalError('Ngày kết thúc hiệu lực không được trước ngày bắt đầu.')
+      return
+    }
+    mutatingRef.current = true
+    setMutating(true)
+    setModalError(null)
+    try {
+      const updated = await editMenu({
+        menuId: editMenuTarget.id,
+        revision: editMenuTarget.revision,
+        name: menuName,
+        effectiveFrom: menuFrom,
+        effectiveTo: menuTo,
+      })
+      setFeedback(`Đã cập nhật thực đơn ${updated.name}.`)
+      setModal(null)
+      setReloadTick(t => t + 1)
+    } catch (err) {
+      setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể cập nhật thực đơn.')
+    } finally {
+      mutatingRef.current = false
+      setMutating(false)
+    }
+  }
+
+  async function handleConfirmMenuTransition() {
+    if (mutatingRef.current || !menuTransitionTarget) return
+    mutatingRef.current = true
+    setMutating(true)
+    setModalError(null)
+    try {
+      const { menu, action } = menuTransitionTarget
+      await transitionMenu({ menuId: menu.id, action, revision: menu.revision })
+      setActionError(null)
+      setFeedback(action === 'publish' ? `Đã áp dụng thực đơn ${menu.name}.` : `Đã ngừng áp dụng thực đơn ${menu.name}.`)
+      setModal(null)
+      setMenuTransitionTarget(null)
+      setReloadTick(t => t + 1)
+    } catch (err) {
+      const { menu, action } = menuTransitionTarget
+      const msg =
+        err instanceof CleanCoreApiError && err.code
+          ? err.message
+          : action === 'publish' && err instanceof CleanCoreApiError && err.status === 409
+            ? `Không thể áp dụng thực đơn "${menu.name}": thực đơn cần ở trạng thái Bản nháp và kỳ hiệu lực (${formatVnDateOnly(menu.effectiveFrom)} → ${formatVnDateOnly(menu.effectiveTo)}) phải bao gồm ngày hiện tại của máy chủ, hoặc dữ liệu vừa thay đổi ở phiên khác.`
+            : err instanceof CleanCoreApiError
+              ? err.message
+              : 'Không thể cập nhật trạng thái thực đơn.'
+      setModalError(msg)
+    } finally {
+      mutatingRef.current = false
+      setMutating(false)
+    }
+  }
+
+  async function handleCreateShoreConfirmation(e: FormEvent) {
+    e.preventDefault()
+    if (mutatingRef.current || !shoreConfirmCruise) return
+    if (!shoreConfirmStopId || !shoreConfirmOfferingId) {
+      setModalError('Vui lòng chọn điểm dừng và hoạt động bờ cần xác nhận.')
+      return
+    }
+    const cap = Number(shoreConfirmCap)
+    if (!/^[1-9]\d*$/.test(shoreConfirmCap.trim()) || !Number.isSafeInteger(cap) || cap < 1) {
+      setModalError('Sức chứa xác nhận phải là số nguyên dương.')
+      return
+    }
+    let startsIso: string
+    let endsIso: string
+    try {
+      startsIso = wallTimeToInstant(shoreConfirmStartsAt, SHIP_TIME_ZONE)
+      endsIso = wallTimeToInstant(shoreConfirmEndsAt, SHIP_TIME_ZONE)
+    } catch (err) {
+      setModalError(err instanceof Error ? err.message : 'Thời gian bắt đầu hoặc kết thúc không hợp lệ (dd/MM/yyyy HH:mm).')
+      return
+    }
+    if (Date.parse(endsIso) <= Date.parse(startsIso)) {
+      setModalError('Thời gian kết thúc phải sau thời gian bắt đầu.')
+      return
+    }
+    mutatingRef.current = true
+    setMutating(true)
+    setModalError(null)
+    try {
+      await createSupplierShoreConfirmation({
+        cruiseId: shoreConfirmCruise.cruiseId,
+        cruisePortId: shoreConfirmStopId,
+        offeringId: shoreConfirmOfferingId,
+        confirmedStartsAt: startsIso,
+        confirmedEndsAt: endsIso,
+        confirmedCapacity: cap,
+        sourceReference: shoreConfirmRef.trim() || null,
+      })
+      setFeedback(`Đã ghi nhận xác nhận hoạt động bờ cho chuyến ${shoreConfirmCruise.cruiseCode}.`)
+      setModal(null)
+      setReloadTick(t => t + 1)
+    } catch (err) {
+      setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể tạo xác nhận hoạt động bờ.')
+    } finally {
+      mutatingRef.current = false
+      setMutating(false)
+    }
+  }
+
+  async function handleRevokeShoreConfirmation() {
+    if (mutatingRef.current || !revokeConfirmTarget) return
+    mutatingRef.current = true
+    setMutating(true)
+    setModalError(null)
+    try {
+      await revokeSupplierShoreConfirmation({
+        cruiseId: revokeConfirmTarget.cruiseId,
+        confirmationId: revokeConfirmTarget.confirmation.id,
+      })
+      setFeedback(`Đã thu hồi xác nhận hoạt động bờ của chuyến ${revokeConfirmTarget.cruiseCode}.`)
+      setModal(null)
+      setRevokeConfirmTarget(null)
+      setReloadTick(t => t + 1)
+    } catch (err) {
+      setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể thu hồi xác nhận hoạt động bờ.')
     } finally {
       mutatingRef.current = false
       setMutating(false)
@@ -871,8 +1221,10 @@ export function SupplierPortalPage({
         teamType,
         headcount: hc,
         pricePerDayVnd: vnd,
+        previousTeamId: teamPredecessor?.id ?? null,
       })
-      setFeedback('Đã gửi đề xuất gói đội thuê ngoài.')
+      setFeedback(teamPredecessor ? `Đã gửi đề xuất phiên bản kế nhiệm cho đội ${teamPredecessor.name}.` : 'Đã gửi đề xuất gói đội thuê ngoài.')
+      setTeamPredecessor(null)
       setModal(null)
       setReloadTick(t => t + 1)
     } catch (err) {
@@ -918,19 +1270,49 @@ export function SupplierPortalPage({
         return
       }
     }
+    const capTrim = shoreConfirmedCap.trim()
+    if (capTrim && (!/^[1-9]\d*$/.test(capTrim) || Number(capTrim) > 10000)) {
+      setModalError('Sức chứa xác nhận phải là số nguyên dương (tối đa 10.000 khách).')
+      return
+    }
+    if ((shoreEffFrom && !isStrictLocalDate(shoreEffFrom)) || (shoreEffTo && !isStrictLocalDate(shoreEffTo))) {
+      setModalError('Ngày hiệu lực điều kiện bờ không hợp lệ.')
+      return
+    }
+    if (shoreEffFrom && shoreEffTo && shoreEffTo < shoreEffFrom) {
+      setModalError('Ngày kết thúc hiệu lực điều kiện bờ không được trước ngày bắt đầu.')
+      return
+    }
+    const hhmmRe = /^([01]\d|2[0-3]):[0-5]\d$/
+    for (const w of shoreWindows) {
+      if (!hhmmRe.test(w.start.trim()) || !hhmmRe.test(w.end.trim()) || w.end.trim() <= w.start.trim()) {
+        setModalError('Khung giờ sẵn sàng phải theo định dạng HH:mm (24 giờ) và giờ kết thúc sau giờ bắt đầu.')
+        return
+      }
+    }
     mutatingRef.current = true
     setMutating(true)
     setModalError(null)
     try {
+      const commonExtra = {
+        availabilityWindows: shoreWindows.map(w => ({ start: w.start.trim(), end: w.end.trim() })),
+        tripSpecificConfirmed: shoreTripSpecific,
+        confirmedCapacity: capTrim ? Number(capTrim) : null,
+        effectiveFrom: shoreEffFrom || null,
+        effectiveTo: shoreEffTo || null,
+        confirmedByExternal: shoreConfirmedByExt.trim() || null,
+      }
       const body = buildPreservedShoreTermsUpsert(
         existingShoreTerms,
         durationBasis === 'TOTAL_INCLUSIVE'
           ? {
+              ...commonExtra,
               durationBasis: 'TOTAL_INCLUSIVE',
               totalDurationMinutes: Number(totalDur),
               sourceReference: shoreSourceRef.trim() || null,
             }
           : {
+              ...commonExtra,
               durationBasis: 'COMPONENT_BASED',
               outboundTransferMinutes: outMin.trim() ? Number(outMin) : 0,
               activityDurationMinutes: Number(actMin),
@@ -969,6 +1351,12 @@ export function SupplierPortalPage({
       setRetMin(existing.returnTransferMinutes !== null ? String(existing.returnTransferMinutes) : '')
       setBufMin(String(existing.tourBufferMinutes))
       setShoreSourceRef(existing.sourceReference ?? '')
+      setShoreConfirmedCap(existing.confirmedCapacity !== null ? String(existing.confirmedCapacity) : '')
+      setShoreEffFrom(existing.effectiveFrom ?? '')
+      setShoreEffTo(existing.effectiveTo ?? '')
+      setShoreConfirmedByExt(existing.confirmedByExternal ?? '')
+      setShoreTripSpecific(existing.tripSpecificConfirmed)
+      setShoreWindows(existing.availabilityWindows.map(w => ({ start: w.start, end: w.end })))
     } catch (err) {
       if (err instanceof CleanCoreApiError && err.status === 404) {
         setExistingShoreTerms(null)
@@ -979,6 +1367,12 @@ export function SupplierPortalPage({
         setRetMin('')
         setBufMin('0')
         setShoreSourceRef('')
+        setShoreConfirmedCap('')
+        setShoreEffFrom('')
+        setShoreEffTo('')
+        setShoreConfirmedByExt('')
+        setShoreTripSpecific(false)
+        setShoreWindows([])
       } else {
         setShoreLoadFailed(true)
         setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải điều kiện hoạt động bờ hiện có. Đóng và thử mở lại trước khi lưu để tránh ghi đè dữ liệu.')
@@ -1011,7 +1405,9 @@ export function SupplierPortalPage({
           ? menusPage
           : section === 'contracts'
             ? contractsPage
-            : teamsPage
+            : section === 'shore-confirmations'
+              ? shoreCruisesPage
+              : teamsPage
 
   const supportsServerSearch = section !== 'teams'
   const vnToday = todayVnLocalDate()
@@ -1190,30 +1586,54 @@ export function SupplierPortalPage({
                               </>
                             )}
                             {o.status === 'DRAFT' && (
+                              <>
+                                <Button
+                                  type="button"
+                                  tone="secondary"
+                                  size="compact"
+                                  autoWidth
+                                  onClick={() => {
+                                    setEditOfferingTarget(o)
+                                    setOffName(o.name)
+                                    setOffKind(o.kind)
+                                    setOffLoc(o.locationType)
+                                    setOffCap(o.capacity !== null ? String(o.capacity) : '')
+                                    setOffDuration(o.durationMinutes !== null ? String(o.durationMinutes) : '')
+                                    setOffRes(o.requiresReservation)
+                                    setModalError(null)
+                                    setModal('edit-offering')
+                                  }}
+                                >
+                                  Chỉnh sửa
+                                </Button>
+                                <Button
+                                  type="button"
+                                  tone="primary"
+                                  size="compact"
+                                  autoWidth
+                                  onClick={() => {
+                                    setOfferingTransitionTarget({ offering: o, action: 'activate' })
+                                    setModalError(null)
+                                    setModal('confirm-offering-transition')
+                                  }}
+                                >
+                                  Kích hoạt
+                                </Button>
+                              </>
+                            )}
+                            {o.status === 'ACTIVE' && (
                               <Button
                                 type="button"
-                                tone="secondary"
+                                tone="danger"
                                 size="compact"
                                 autoWidth
-                                onClick={async () => {
-                                  if (mutatingRef.current) return
-                                  mutatingRef.current = true
-                                  try {
-                                    await transitionOffering({ offeringId: o.id, action: 'activate', revision: o.revision })
-                                    setActionError(null)
-                                    setFeedback(`Đã kích hoạt ${o.name}.`)
-                                    setReloadTick(t => t + 1)
-                                  } catch (err) {
-                                    setActionError({
-                                      title: 'Không thể kích hoạt dịch vụ',
-                                      message: err instanceof CleanCoreApiError ? err.message : 'Không thể kích hoạt dịch vụ lúc này.',
-                                    })
-                                  } finally {
-                                    mutatingRef.current = false
-                                  }
+                                onClick={() => {
+                                  setOfferingTransitionTarget({ offering: o, action: 'retire' })
+                                  setModalError(null)
+                                  setModal('confirm-offering-transition')
                                 }}
                               >
-                                Kích hoạt
+                                Ngừng áp dụng
                               </Button>
                             )}
                           </div>
@@ -1235,7 +1655,7 @@ export function SupplierPortalPage({
                         <span>{o.locationType === 'ONBOARD' ? 'Trên tàu' : 'Trên bờ'}</span>
                         {o.durationMinutes !== null && <span>{formatDurationHmVi(o.durationMinutes)}</span>}
                       </div>
-                      {(o.status === 'DRAFT' || (o.locationType === 'ONSHORE' && o.kind === 'ACTIVITY')) && (
+                      {(o.status === 'DRAFT' || o.status === 'ACTIVE' || (o.locationType === 'ONSHORE' && o.kind === 'ACTIVITY')) && (
                         <div className={styles.mobileCardActions}>
                           {o.locationType === 'ONSHORE' && o.kind === 'ACTIVITY' && (
                             <>
@@ -1248,30 +1668,54 @@ export function SupplierPortalPage({
                             </>
                           )}
                           {o.status === 'DRAFT' && (
+                            <>
+                              <Button
+                                type="button"
+                                tone="secondary"
+                                size="compact"
+                                autoWidth
+                                onClick={() => {
+                                  setEditOfferingTarget(o)
+                                  setOffName(o.name)
+                                  setOffKind(o.kind)
+                                  setOffLoc(o.locationType)
+                                  setOffCap(o.capacity !== null ? String(o.capacity) : '')
+                                  setOffDuration(o.durationMinutes !== null ? String(o.durationMinutes) : '')
+                                  setOffRes(o.requiresReservation)
+                                  setModalError(null)
+                                  setModal('edit-offering')
+                                }}
+                              >
+                                Chỉnh sửa
+                              </Button>
+                              <Button
+                                type="button"
+                                tone="primary"
+                                size="compact"
+                                autoWidth
+                                onClick={() => {
+                                  setOfferingTransitionTarget({ offering: o, action: 'activate' })
+                                  setModalError(null)
+                                  setModal('confirm-offering-transition')
+                                }}
+                              >
+                                Kích hoạt
+                              </Button>
+                            </>
+                          )}
+                          {o.status === 'ACTIVE' && (
                             <Button
                               type="button"
-                              tone="secondary"
+                              tone="danger"
                               size="compact"
                               autoWidth
-                              onClick={async () => {
-                                if (mutatingRef.current) return
-                                mutatingRef.current = true
-                                try {
-                                  await transitionOffering({ offeringId: o.id, action: 'activate', revision: o.revision })
-                                  setActionError(null)
-                                  setFeedback(`Đã kích hoạt ${o.name}.`)
-                                  setReloadTick(t => t + 1)
-                                } catch (err) {
-                                  setActionError({
-                                    title: 'Không thể kích hoạt dịch vụ',
-                                    message: err instanceof CleanCoreApiError ? err.message : 'Không thể kích hoạt dịch vụ lúc này.',
-                                  })
-                                } finally {
-                                  mutatingRef.current = false
-                                }
+                              onClick={() => {
+                                setOfferingTransitionTarget({ offering: o, action: 'retire' })
+                                setModalError(null)
+                                setModal('confirm-offering-transition')
                               }}
                             >
-                              Kích hoạt
+                              Ngừng áp dụng
                             </Button>
                           )}
                         </div>
@@ -1292,12 +1736,30 @@ export function SupplierPortalPage({
             productsPage && (
               <>
                 <div className={styles.desktopTable}>
-                  <DataTable label="Sản phẩm và món" headers={['Tên sản phẩm / món', 'Đơn vị tính', 'Trạng thái']}>
+                  <DataTable label="Sản phẩm và món" headers={['Tên sản phẩm / món', 'Đơn vị tính', 'Trạng thái', '']}>
                     {productsPage.items.map(p => (
                       <tr key={p.id}>
                         <td><EntityIdentity name={p.name} code={p.code} /></td>
-                        <td className={styles.nowrap}>{p.unit}</td>
+                        <td className={styles.nowrap}>{formatProductUnitLabelVi(p.unit)}</td>
                         <td className={styles.nowrap}><Badge label={formatCatalogStatusLabel(p.status)} tone={p.status === 'ACTIVE' ? 'success' : 'neutral'} /></td>
+                        <td className={styles.nowrap}>
+                          <Button
+                            type="button"
+                            tone="secondary"
+                            size="compact"
+                            autoWidth
+                            onClick={() => {
+                              setEditProductTarget(p)
+                              setProdName(p.name)
+                              setProdUnit(p.unit)
+                              setProdStatus(p.status)
+                              setModalError(null)
+                              setModal('edit-product')
+                            }}
+                          >
+                            Chỉnh sửa
+                          </Button>
+                        </td>
                       </tr>
                     ))}
                   </DataTable>
@@ -1310,7 +1772,25 @@ export function SupplierPortalPage({
                         <Badge label={formatCatalogStatusLabel(p.status)} tone={p.status === 'ACTIVE' ? 'success' : 'neutral'} />
                       </div>
                       <div className={styles.mobileCardMeta}>
-                        <span>Đơn vị: {p.unit}</span>
+                        <span>Đơn vị: {formatProductUnitLabelVi(p.unit)}</span>
+                      </div>
+                      <div className={styles.mobileCardActions}>
+                        <Button
+                          type="button"
+                          tone="secondary"
+                          size="compact"
+                          autoWidth
+                          onClick={() => {
+                            setEditProductTarget(p)
+                            setProdName(p.name)
+                            setProdUnit(p.unit)
+                            setProdStatus(p.status)
+                            setModalError(null)
+                            setModal('edit-product')
+                          }}
+                        >
+                          Chỉnh sửa
+                        </Button>
                       </div>
                     </article>
                   ))}
@@ -1328,7 +1808,12 @@ export function SupplierPortalPage({
             menusPage && (
               <>
                 <div className={styles.desktopTable}>
-                  <DataTable label="Thực đơn" headers={['Tên thực đơn', 'Phiên bản', 'Số món', 'Hiệu lực', 'Trạng thái', '']}>
+                  <DataTable
+                    label="Thực đơn"
+                    headers={['Tên thực đơn', 'Số món', 'Hiệu lực', 'Trạng thái', '']}
+                    compact
+                    stickyLastColumn
+                  >
                     {menusPage.items.map(m => {
                       const temporal =
                         m.effectiveTo < vnToday
@@ -1339,20 +1824,37 @@ export function SupplierPortalPage({
                       const countSummary = formatMenuItemCountSummary(m)
                       return (
                         <tr key={m.id}>
-                          <td><strong>{m.name}</strong></td>
-                          <td className={styles.nowrap}>{m.version !== null ? `v${m.version}` : '—'}</td>
-                          <td className={styles.nowrap}>
-                            {countSummary ?? <span className={styles.subtleText}>Xem trong chi tiết</span>}
+                          <td style={{ maxWidth: 260 }}>
+                            <EntityIdentity name={m.name} code={m.version !== null ? `Phiên bản v${m.version}` : undefined} />
                           </td>
                           <td className={styles.nowrap}>
-                            <div>{formatVnDateOnly(m.effectiveFrom)} → {formatVnDateOnly(m.effectiveTo)}</div>
-                            <Badge label={temporal.label} tone={temporal.tone} />
+                            {countSummary ?? <span className={styles.subtleText}>Xem chi tiết</span>}
+                          </td>
+                          <td>
+                            <DateRangeCell from={formatVnDateOnly(m.effectiveFrom)} to={formatVnDateOnly(m.effectiveTo)} />
+                            <div style={{ marginTop: 4 }}><Badge label={temporal.label} tone={temporal.tone} /></div>
                           </td>
                           <td className={styles.nowrap}><Badge label={formatCatalogStatusLabel(m.status)} tone={m.status === 'PUBLISHED' || m.status === 'ACTIVE' ? 'success' : 'neutral'} /></td>
-                          <td>
+                          <td className={styles.nowrap}>
                             <div className={styles.actionRow}>
                               {m.status === 'DRAFT' && (
                                 <>
+                                  <Button
+                                    type="button"
+                                    tone="secondary"
+                                    size="compact"
+                                    autoWidth
+                                    onClick={() => {
+                                      setEditMenuTarget(m)
+                                      setMenuName(m.name)
+                                      setMenuFrom(m.effectiveFrom)
+                                      setMenuTo(m.effectiveTo)
+                                      setModalError(null)
+                                      setModal('edit-menu')
+                                    }}
+                                  >
+                                    Sửa thông tin
+                                  </Button>
                                   <Button
                                     type="button"
                                     tone="secondary"
@@ -1367,27 +1869,10 @@ export function SupplierPortalPage({
                                     tone="primary"
                                     size="compact"
                                     autoWidth
-                                    onClick={async () => {
-                                      if (mutatingRef.current) return
-                                      mutatingRef.current = true
-                                      setActionError(null)
-                                      try {
-                                        await transitionMenu({ menuId: m.id, action: 'publish', revision: m.revision })
-                                        setFeedback(`Đã áp dụng thực đơn ${m.name}.`)
-                                        setReloadTick(t => t + 1)
-                                      } catch (err) {
-                                        const msg =
-                                          err instanceof CleanCoreApiError && err.code
-                                            ? err.message
-                                            : err instanceof CleanCoreApiError && err.status === 409
-                                              ? `Không thể áp dụng thực đơn "${m.name}": thực đơn cần ở trạng thái Bản nháp và kỳ hiệu lực (${formatVnDateOnly(m.effectiveFrom)} → ${formatVnDateOnly(m.effectiveTo)}) phải bao gồm ngày hiện tại của máy chủ, hoặc dữ liệu vừa thay đổi ở phiên khác.`
-                                              : err instanceof CleanCoreApiError
-                                                ? err.message
-                                                : 'Không thể áp dụng thực đơn.'
-                                        setActionError({ title: 'Không thể áp dụng thực đơn', message: msg })
-                                      } finally {
-                                        mutatingRef.current = false
-                                      }
+                                    onClick={() => {
+                                      setMenuTransitionTarget({ menu: m, action: 'publish' })
+                                      setModalError(null)
+                                      setModal('confirm-menu-transition')
                                     }}
                                   >
                                     Áp dụng
@@ -1395,31 +1880,46 @@ export function SupplierPortalPage({
                                 </>
                               )}
                               {(m.status === 'ACTIVE' || m.status === 'PUBLISHED') && (
-                                <Button
-                                  type="button"
-                                  tone="secondary"
-                                  size="compact"
-                                  autoWidth
-                                  onClick={async () => {
-                                    if (mutatingRef.current) return
-                                    mutatingRef.current = true
-                                    setActionError(null)
-                                    try {
-                                      const nextVer = await transitionMenu({ menuId: m.id, action: 'versions', revision: m.revision })
-                                      setFeedback(`Đã tạo phiên bản nháp mới (${nextVer.version !== null ? `v${nextVer.version}` : 'mới'}) từ thực đơn ${m.name}.`)
-                                      setReloadTick(t => t + 1)
-                                    } catch (err) {
-                                      setActionError({
-                                        title: 'Không thể tạo phiên bản mới',
-                                        message: err instanceof CleanCoreApiError ? err.message : 'Không thể tạo phiên bản thực đơn mới.',
-                                      })
-                                    } finally {
-                                      mutatingRef.current = false
-                                    }
-                                  }}
-                                >
-                                  Tạo phiên bản mới
-                                </Button>
+                                <>
+                                  <Button
+                                    type="button"
+                                    tone="secondary"
+                                    size="compact"
+                                    autoWidth
+                                    onClick={async () => {
+                                      if (mutatingRef.current) return
+                                      mutatingRef.current = true
+                                      setActionError(null)
+                                      try {
+                                        const nextVer = await transitionMenu({ menuId: m.id, action: 'versions', revision: m.revision })
+                                        setFeedback(`Đã tạo phiên bản nháp mới (${nextVer.version !== null ? `v${nextVer.version}` : 'mới'}) từ thực đơn ${m.name}.`)
+                                        setReloadTick(t => t + 1)
+                                      } catch (err) {
+                                        setActionError({
+                                          title: 'Không thể tạo phiên bản mới',
+                                          message: err instanceof CleanCoreApiError ? err.message : 'Không thể tạo phiên bản thực đơn mới.',
+                                        })
+                                      } finally {
+                                        mutatingRef.current = false
+                                      }
+                                    }}
+                                  >
+                                    Tạo phiên bản mới
+                                  </Button>
+                                  <Button
+                                    type="button"
+                                    tone="danger"
+                                    size="compact"
+                                    autoWidth
+                                    onClick={() => {
+                                      setMenuTransitionTarget({ menu: m, action: 'retire' })
+                                      setModalError(null)
+                                      setModal('confirm-menu-transition')
+                                    }}
+                                  >
+                                    Ngừng áp dụng
+                                  </Button>
+                                </>
                               )}
                             </div>
                           </td>
@@ -1452,6 +1952,22 @@ export function SupplierPortalPage({
                           <div className={styles.mobileCardActions}>
                             {m.status === 'DRAFT' && (
                               <>
+                                <Button
+                                  type="button"
+                                  tone="secondary"
+                                  size="compact"
+                                  autoWidth
+                                  onClick={() => {
+                                    setEditMenuTarget(m)
+                                    setMenuName(m.name)
+                                    setMenuFrom(m.effectiveFrom)
+                                    setMenuTo(m.effectiveTo)
+                                    setModalError(null)
+                                    setModal('edit-menu')
+                                  }}
+                                >
+                                  Sửa thông tin
+                                </Button>
                                 <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => void openMenuItemsModal(m)}>
                                   Chọn món
                                 </Button>
@@ -1460,27 +1976,10 @@ export function SupplierPortalPage({
                                   tone="primary"
                                   size="compact"
                                   autoWidth
-                                  onClick={async () => {
-                                    if (mutatingRef.current) return
-                                    mutatingRef.current = true
-                                    setActionError(null)
-                                    try {
-                                      await transitionMenu({ menuId: m.id, action: 'publish', revision: m.revision })
-                                      setFeedback(`Đã áp dụng thực đơn ${m.name}.`)
-                                      setReloadTick(t => t + 1)
-                                    } catch (err) {
-                                      const msg =
-                                        err instanceof CleanCoreApiError && err.code
-                                          ? err.message
-                                          : err instanceof CleanCoreApiError && err.status === 409
-                                            ? `Không thể áp dụng thực đơn "${m.name}": thực đơn cần ở trạng thái Bản nháp và kỳ hiệu lực (${formatVnDateOnly(m.effectiveFrom)} → ${formatVnDateOnly(m.effectiveTo)}) phải bao gồm ngày hiện tại của máy chủ, hoặc dữ liệu vừa thay đổi ở phiên khác.`
-                                            : err instanceof CleanCoreApiError
-                                              ? err.message
-                                              : 'Không thể áp dụng thực đơn.'
-                                      setActionError({ title: 'Không thể áp dụng thực đơn', message: msg })
-                                    } finally {
-                                      mutatingRef.current = false
-                                    }
+                                  onClick={() => {
+                                    setMenuTransitionTarget({ menu: m, action: 'publish' })
+                                    setModalError(null)
+                                    setModal('confirm-menu-transition')
                                   }}
                                 >
                                   Áp dụng
@@ -1488,31 +1987,46 @@ export function SupplierPortalPage({
                               </>
                             )}
                             {(m.status === 'ACTIVE' || m.status === 'PUBLISHED') && (
-                              <Button
-                                type="button"
-                                tone="secondary"
-                                size="compact"
-                                autoWidth
-                                onClick={async () => {
-                                  if (mutatingRef.current) return
-                                  mutatingRef.current = true
-                                  try {
-                                    const nextVer = await transitionMenu({ menuId: m.id, action: 'versions', revision: m.revision })
-                                    setActionError(null)
-                                    setFeedback(`Đã tạo phiên bản nháp mới (${nextVer.version !== null ? `v${nextVer.version}` : 'mới'}) từ thực đơn ${m.name}.`)
-                                    setReloadTick(t => t + 1)
-                                  } catch (err) {
-                                    setActionError({
-                                      title: 'Không thể tạo phiên bản mới',
-                                      message: err instanceof CleanCoreApiError ? err.message : 'Không thể tạo phiên bản thực đơn mới.',
-                                    })
-                                  } finally {
-                                    mutatingRef.current = false
-                                  }
-                                }}
-                              >
-                                Tạo phiên bản mới
-                              </Button>
+                              <>
+                                <Button
+                                  type="button"
+                                  tone="secondary"
+                                  size="compact"
+                                  autoWidth
+                                  onClick={async () => {
+                                    if (mutatingRef.current) return
+                                    mutatingRef.current = true
+                                    try {
+                                      const nextVer = await transitionMenu({ menuId: m.id, action: 'versions', revision: m.revision })
+                                      setActionError(null)
+                                      setFeedback(`Đã tạo phiên bản nháp mới (${nextVer.version !== null ? `v${nextVer.version}` : 'mới'}) từ thực đơn ${m.name}.`)
+                                      setReloadTick(t => t + 1)
+                                    } catch (err) {
+                                      setActionError({
+                                        title: 'Không thể tạo phiên bản mới',
+                                        message: err instanceof CleanCoreApiError ? err.message : 'Không thể tạo phiên bản thực đơn mới.',
+                                      })
+                                    } finally {
+                                      mutatingRef.current = false
+                                    }
+                                  }}
+                                >
+                                  Tạo phiên bản mới
+                                </Button>
+                                <Button
+                                  type="button"
+                                  tone="danger"
+                                  size="compact"
+                                  autoWidth
+                                  onClick={() => {
+                                    setMenuTransitionTarget({ menu: m, action: 'retire' })
+                                    setModalError(null)
+                                    setModal('confirm-menu-transition')
+                                  }}
+                                >
+                                  Ngừng áp dụng
+                                </Button>
+                              </>
                             )}
                           </div>
                         )}
@@ -1629,15 +2143,26 @@ export function SupplierPortalPage({
                 <Empty title="Chưa có đơn giá nào cho hợp đồng này." />
               ) : (
                 <>
-                  <DataTable label="Đơn giá của tôi" headers={['Đơn giá thỏa thuận', 'Tỷ lệ hoa hồng', 'Hiệu lực', 'Trạng thái']} numericColumns={[0, 1]}>
-                    {ratesPage.items.map(r => (
-                      <tr key={r.id}>
-                        <td className={styles.numericCell}><strong>{formatVnd(r.priceVnd)}</strong></td>
-                        <td className={styles.numericCell}>{Number((r.commissionRate * 100).toFixed(4))}%</td>
-                        <td className={styles.nowrap}>{formatVnDateOnly(r.effectiveFrom)} → {formatVnDateOnly(r.effectiveTo)}</td>
-                        <td className={styles.nowrap}><Badge label={formatCatalogStatusLabel(r.status)} tone={r.status === 'APPROVED' ? 'success' : 'warning'} /></td>
-                      </tr>
-                    ))}
+                  <DataTable
+                    label="Đơn giá của tôi"
+                    headers={['Dịch vụ / Hoạt động', 'Đơn giá thỏa thuận', 'Tỷ lệ hoa hồng', 'Hiệu lực', 'Trạng thái']}
+                    numericColumns={[1, 2]}
+                    compact
+                  >
+                    {ratesPage.items.map(r => {
+                      const matchedOff = rateOfferingsLookup.get(r.offeringId)
+                      const offName = r.offeringName ?? matchedOff?.name ?? 'Dịch vụ theo hợp đồng'
+                      const offCode = r.offeringCode ?? matchedOff?.code ?? null
+                      return (
+                        <tr key={r.id}>
+                          <td style={{ maxWidth: 260 }}><EntityIdentity name={offName} code={offCode} /></td>
+                          <td className={styles.numericCell}><strong>{formatVnd(r.priceVnd)}</strong></td>
+                          <td className={styles.numericCell}>{Number((r.commissionRate * 100).toFixed(4))}%</td>
+                          <td><DateRangeCell from={formatVnDateOnly(r.effectiveFrom)} to={formatVnDateOnly(r.effectiveTo)} /></td>
+                          <td className={styles.nowrap}><Badge label={formatCatalogStatusLabel(r.status)} tone={r.status === 'APPROVED' ? 'success' : 'warning'} /></td>
+                        </tr>
+                      )
+                    })}
                   </DataTable>
                   <HrPagination
                     page={ratesPageIdx + 1}
@@ -1660,14 +2185,27 @@ export function SupplierPortalPage({
             teamsPage && (
               <>
                 <div className={styles.desktopTable}>
-                  <DataTable label="Đội nhân sự của nhà cung cấp" headers={['Gói đội', 'Phân loại', 'Số người', 'Đơn giá / ngày', 'Trạng thái']} numericColumns={[2, 3]}>
+                  <DataTable label="Đội nhân sự của nhà cung cấp" headers={['Gói đội', 'Phân loại', 'Số người', 'Đơn giá / ngày', 'Trạng thái', '']} numericColumns={[2, 3]}>
                     {teamsPage.items.map(t => (
                       <tr key={t.id}>
-                        <td><EntityIdentity name={t.name} code={t.code} /></td>
+                        <td><EntityIdentity name={t.name} code={`${t.code} · v${t.version}`} /></td>
                         <td className={styles.nowrap}>{TEAM_TYPE_LABELS[t.teamType]}</td>
                         <td className={styles.numericCell}>{t.headcount}</td>
                         <td className={styles.numericCell}>{t.pricePerDayVnd === null ? 'Không hiển thị' : formatVnd(t.pricePerDayVnd)}</td>
                         <td className={styles.nowrap}><Badge label={formatCatalogStatusLabel(t.status)} tone={t.status === 'APPROVED' ? 'success' : 'warning'} /></td>
+                        <td className={styles.nowrap}>
+                          {(t.status === 'APPROVED' || t.status === 'RETIRED') && (
+                            <Button
+                              type="button"
+                              tone="secondary"
+                              size="compact"
+                              autoWidth
+                              onClick={() => void openProposeTeamModal(t)}
+                            >
+                              Phiên bản kế nhiệm
+                            </Button>
+                          )}
+                        </td>
                       </tr>
                     ))}
                   </DataTable>
@@ -1677,7 +2215,7 @@ export function SupplierPortalPage({
                   {teamsPage.items.map(t => (
                     <article key={t.id} className={styles.mobileCard}>
                       <div className={styles.mobileCardTop}>
-                        <EntityIdentity name={t.name} code={t.code} />
+                        <EntityIdentity name={t.name} code={`${t.code} · v${t.version}`} />
                         <Badge label={formatCatalogStatusLabel(t.status)} tone={t.status === 'APPROVED' ? 'success' : 'warning'} />
                       </div>
                       <div className={styles.mobileCardMeta}>
@@ -1685,10 +2223,144 @@ export function SupplierPortalPage({
                         <span>{t.headcount} người</span>
                         <span>{t.pricePerDayVnd === null ? 'Đơn giá: Không hiển thị' : `${formatVnd(t.pricePerDayVnd)} / ngày`}</span>
                       </div>
+                      {(t.status === 'APPROVED' || t.status === 'RETIRED') && (
+                        <div className={styles.mobileCardActions}>
+                          <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => void openProposeTeamModal(t)}>
+                            Phiên bản kế nhiệm
+                          </Button>
+                        </div>
+                      )}
                     </article>
                   ))}
                 </div>
               </>
+            ),
+          )}
+        </Panel>
+      )}
+
+      {section === 'shore-confirmations' && (
+        <Panel
+          title={`Chuyến du thuyền cần xác nhận hoạt động bờ${shoreCruisesPage ? ` (${shoreCruisesPage.total})` : ''}`}
+        >
+          {toolbar}
+          <div className={styles.filterSummaryBar}>
+            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+              <input
+                type="checkbox"
+                checked={includePortMatchedDrafts}
+                onChange={e => {
+                  setIncludePortMatchedDrafts(e.target.checked)
+                  if (page !== 0) {
+                    const next = new URLSearchParams(searchParams)
+                    next.delete('page')
+                    setSearchParams(next, { replace: true })
+                  }
+                }}
+              />
+              <span>Hiển thị cả chuyến bản nháp có cảng khớp địa bàn cung ứng</span>
+            </label>
+          </div>
+          {renderSectionState(
+            shoreCruisesPage && (
+              <div className={styles.stack}>
+                {shoreCruisesPage.items.map(cruise => {
+                  const stopById = new Map(cruise.stops.map(s => [s.cruisePortId, s]))
+                  const offById = new Map(cruise.ownOfferings.map(o => [o.offeringId, o]))
+                  const canCreate = cruise.allowedActions.includes('CREATE_SHORE_CONFIRMATION') || cruise.cruiseStatus === 'DRAFT'
+                  return (
+                    <Panel
+                      key={cruise.cruiseId}
+                      title={`${cruise.cruiseCode} — ${cruise.cruiseTitle}`}
+                      actions={
+                        canCreate && cruise.stops.length > 0 && cruise.ownOfferings.length > 0 ? (
+                          <Button
+                            type="button"
+                            tone="secondary"
+                            size="compact"
+                            autoWidth
+                            onClick={() => {
+                              const firstStop = cruise.stops.find(s => s.shoreAccessApplicable) ?? cruise.stops[0]
+                              const firstOff = cruise.ownOfferings.find(o => o.portId === firstStop?.portId) ?? cruise.ownOfferings[0]
+                              setShoreConfirmCruise(cruise)
+                              setShoreConfirmStopId(firstStop?.cruisePortId ?? '')
+                              setShoreConfirmOfferingId(firstOff?.offeringId ?? '')
+                              setShoreConfirmStartsAt('')
+                              setShoreConfirmEndsAt('')
+                              setShoreConfirmCap(firstOff?.capacity ? String(firstOff.capacity) : '')
+                              setShoreConfirmRef('')
+                              setModalError(null)
+                              setModal('shore-confirm-create')
+                            }}
+                          >
+                            Xác nhận lịch bờ
+                          </Button>
+                        ) : undefined
+                      }
+                    >
+                      <div className={styles.stack}>
+                        <div className={styles.actionRow}>
+                          <Badge label={formatCruiseStatusVi(cruise.cruiseStatus)} tone={cruise.cruiseStatus === 'APPROVED' ? 'success' : 'neutral'} />
+                          <span className={styles.subtleText}>
+                            {formatVnDateTime24(cruise.departureAt)} → {formatVnDateTime24(cruise.returnAt)}
+                          </span>
+                          <span className={styles.subtleText}>
+                            · {cruise.stops.length} điểm dừng phù hợp · {cruise.ownOfferings.length} hoạt động bờ của đơn vị
+                          </span>
+                        </div>
+
+                        {cruise.existingConfirmations.length === 0 ? (
+                          <p className={styles.subtleText} style={{ margin: 0 }}>
+                            Chưa có xác nhận hoạt động bờ nào cho chuyến này.
+                          </p>
+                        ) : (
+                          <DataTable
+                            label={`Xác nhận hoạt động bờ của chuyến ${cruise.cruiseCode}`}
+                            headers={['Điểm dừng', 'Hoạt động bờ', 'Khung giờ xác nhận', 'Sức chứa', 'Trạng thái', '']}
+                            compact
+                          >
+                            {cruise.existingConfirmations.map(cf => {
+                              const st = stopById.get(cf.cruisePortId)
+                              const off = offById.get(cf.offeringId)
+                              return (
+                                <tr key={cf.id}>
+                                  <td className={styles.nowrap}>{st ? `${st.portName} (${st.portCode})` : 'Điểm dừng trên hải trình'}</td>
+                                  <td><EntityIdentity name={off?.offeringName ?? 'Hoạt động bờ'} code={off?.offeringCode} /></td>
+                                  <td className={styles.nowrap}>{formatVnDateTime24(cf.confirmedStartsAt)} → {formatVnDateTime24(cf.confirmedEndsAt)}</td>
+                                  <td className={styles.numericCell}>{cf.confirmedCapacity} khách</td>
+                                  <td className={styles.nowrap}>
+                                    <Badge
+                                      label={cf.status === 'CONFIRMED' ? 'Đã xác nhận' : 'Đã thu hồi'}
+                                      tone={cf.status === 'CONFIRMED' ? 'success' : 'neutral'}
+                                    />
+                                  </td>
+                                  <td className={styles.nowrap}>
+                                    {cf.status === 'CONFIRMED' && (
+                                      <Button
+                                        type="button"
+                                        tone="danger"
+                                        size="compact"
+                                        autoWidth
+                                        onClick={() => {
+                                          setRevokeConfirmTarget({ cruiseId: cruise.cruiseId, cruiseCode: cruise.cruiseCode, confirmation: cf })
+                                          setModalError(null)
+                                          setModal('shore-confirm-revoke')
+                                        }}
+                                      >
+                                        Thu hồi
+                                      </Button>
+                                    )}
+                                  </td>
+                                </tr>
+                              )
+                            })}
+                          </DataTable>
+                        )}
+                      </div>
+                    </Panel>
+                  )
+                })}
+              </div>
             ),
           )}
         </Panel>
@@ -1884,8 +2556,8 @@ export function SupplierPortalPage({
             )}
             <Field htmlFor="menu-name" label="Tên thực đơn *"><input id="menu-name" type="text" value={menuName} onChange={e => setMenuName(e.target.value)} disabled={mutating} /></Field>
             <div className={styles.formGrid}>
-              <Field htmlFor="menu-from" label="Hiệu lực từ *"><input id="menu-from" type="date" value={menuFrom} onChange={e => setMenuFrom(e.target.value)} disabled={mutating} /></Field>
-              <Field htmlFor="menu-to" label="Hiệu lực đến *"><input id="menu-to" type="date" value={menuTo} onChange={e => setMenuTo(e.target.value)} disabled={mutating} /></Field>
+              <Field htmlFor="menu-from" label="Hiệu lực từ *"><CleanCoreDateInput id="menu-from" value={menuFrom} onChangeIso={setMenuFrom} disabled={mutating} /></Field>
+              <Field htmlFor="menu-to" label="Hiệu lực đến *"><CleanCoreDateInput id="menu-to" value={menuTo} onChangeIso={setMenuTo} disabled={mutating} /></Field>
             </div>
           </form>
         </Modal>
@@ -1997,7 +2669,7 @@ export function SupplierPortalPage({
                             <div key={p.id} className={styles.menuPickerRow}>
                               <div className={styles.menuPickerRowCopy}>
                                 <div className={styles.menuPickerRowTitle}>{p.name}</div>
-                                <div className={styles.menuPickerRowMeta}>{p.code} · {p.unit}</div>
+                                <div className={styles.menuPickerRowMeta}>{p.code} · {formatProductUnitLabelVi(p.unit)}</div>
                               </div>
                               <Button
                                 type="button"
@@ -2034,7 +2706,7 @@ export function SupplierPortalPage({
                             </div>
                             <Button
                               type="button"
-                              tone="text"
+                              tone="danger"
                               size="compact"
                               autoWidth
                               disabled={mutating}
@@ -2115,7 +2787,7 @@ export function SupplierPortalPage({
                   label="Đơn giá thỏa thuận (VNĐ) *"
                   hint={parsedGross !== null ? `Hiển thị: ${formatVnd(parsedGross)}` : 'Nhập số nguyên VNĐ không âm.'}
                 >
-                  <input id="rate-vnd" type="text" value={rateVnd} onChange={e => setRateVnd(e.target.value)} disabled={mutating} placeholder="Ví dụ: 500000" />
+                  <input id="rate-vnd" type="text" value={rateVnd} onChange={e => setRateVnd(e.target.value)} disabled={mutating} placeholder="Ví dụ: 500.000" />
                 </Field>
                 <Field
                   htmlFor="rate-comm"
@@ -2143,8 +2815,8 @@ export function SupplierPortalPage({
                 </div>
               )}
               <div className={styles.formGrid}>
-                <Field htmlFor="rate-from" label="Hiệu lực từ *"><input id="rate-from" type="date" value={rateFrom} onChange={e => setRateFrom(e.target.value)} disabled={mutating} /></Field>
-                <Field htmlFor="rate-to" label="Hiệu lực đến *"><input id="rate-to" type="date" value={rateTo} onChange={e => setRateTo(e.target.value)} disabled={mutating} /></Field>
+                <Field htmlFor="rate-from" label="Hiệu lực từ *"><CleanCoreDateInput id="rate-from" value={rateFrom} onChangeIso={setRateFrom} disabled={mutating} /></Field>
+                <Field htmlFor="rate-to" label="Hiệu lực đến *"><CleanCoreDateInput id="rate-to" value={rateTo} onChangeIso={setRateTo} disabled={mutating} /></Field>
               </div>
               {outOfContractRange && (
                 <Notice tone="warning" title="Khoảng hiệu lực vượt ngoài kỳ hợp đồng">
@@ -2198,7 +2870,7 @@ export function SupplierPortalPage({
                 label="Đơn giá / ngày (VNĐ) *"
                 hint={parseExactVnd(teamRateVnd) !== null ? `Hiển thị: ${formatVnd(parseExactVnd(teamRateVnd)!)}` : 'Nhập số nguyên VNĐ không âm.'}
               >
-                <input id="s-team-vnd" type="text" value={teamRateVnd} onChange={e => setTeamRateVnd(e.target.value)} disabled={mutating} placeholder="Ví dụ: 12000000" />
+                <input id="s-team-vnd" type="text" value={teamRateVnd} onChange={e => setTeamRateVnd(e.target.value)} disabled={mutating} placeholder="Ví dụ: 12.000.000" />
               </Field>
             </div>
           </form>
@@ -2231,17 +2903,14 @@ export function SupplierPortalPage({
                 Hoạt động này đã ngừng áp dụng nên không thể chỉnh sửa điều kiện hoạt động bờ.
               </Notice>
             ) : (
-              <Notice tone="info" title="Bảo toàn dữ liệu điều kiện hiện có">
-                Cập nhật thời lượng hoặc nguồn xác nhận sẽ giữ nguyên các trường hiệu lực, sức chứa xác nhận, khung giờ sẵn sàng và trạng thái xác nhận theo chuyến đã khai báo trước đó.
+              <Notice tone="info" title="Cấu hình điều kiện tổ chức hoạt động bờ">
+                Bạn có thể cập nhật đầy đủ thời lượng, sức chứa xác nhận, kỳ hiệu lực, khung giờ sẵn sàng và người xác nhận bên ngoài cho hoạt động bờ này.
               </Notice>
             )}
-            {existingShoreTerms && (
-              <div className={styles.confirmBox}>
-                <div><span className={styles.confirmLabel}>Sức chứa xác nhận</span><strong>{existingShoreTerms.confirmedCapacity != null ? `${existingShoreTerms.confirmedCapacity} khách` : 'Chưa khai báo'}</strong></div>
-                <div><span className={styles.confirmLabel}>Kỳ hiệu lực</span><strong>{existingShoreTerms.effectiveFrom || existingShoreTerms.effectiveTo ? `${formatVnDateOnly(existingShoreTerms.effectiveFrom)} → ${formatVnDateOnly(existingShoreTerms.effectiveTo)}` : 'Chưa khai báo'}</strong></div>
-                <div><span className={styles.confirmLabel}>Khung giờ sẵn sàng</span><strong>{existingShoreTerms.availabilityWindows.length > 0 ? existingShoreTerms.availabilityWindows.map(w => `${w.start}–${w.end}`).join(', ') : 'Chưa khai báo'}</strong></div>
-                <div><span className={styles.confirmLabel}>Xác nhận theo chuyến</span><strong>{existingShoreTerms.tripSpecificConfirmed ? 'Yêu cầu xác nhận riêng' : 'Không bắt buộc'}</strong></div>
-              </div>
+            {existingShoreTerms?.confirmedAt && (
+              <p className={styles.metaText} style={{ margin: 0 }}>
+                Xác nhận gần nhất lúc: <strong>{formatVnDateTime24(existingShoreTerms.confirmedAt)}</strong>
+              </p>
             )}
             <Field htmlFor="shore-basis" label="Cách tính thời lượng *">
               <select id="shore-basis" value={durationBasis} onChange={e => setDurationBasis(e.target.value as 'TOTAL_INCLUSIVE' | 'COMPONENT_BASED')} disabled={mutating || !canEditShoreTerms}>
@@ -2276,8 +2945,319 @@ export function SupplierPortalPage({
                 </p>
               </>
             )}
-            <Field htmlFor="shore-ref" label="Nguồn xác nhận tham chiếu"><input id="shore-ref" type="text" value={shoreSourceRef} onChange={e => setShoreSourceRef(e.target.value)} disabled={mutating || !canEditShoreTerms} /></Field>
+            <div className={styles.formGrid}>
+              <Field htmlFor="shore-conf-cap" label="Sức chứa xác nhận (khách)">
+                <input id="shore-conf-cap" type="number" min={1} max={10000} value={shoreConfirmedCap} onChange={e => setShoreConfirmedCap(e.target.value)} disabled={mutating || !canEditShoreTerms} placeholder="VD: 40" />
+              </Field>
+              <Field htmlFor="shore-conf-ext" label="Người xác nhận (đối tác)">
+                <input id="shore-conf-ext" type="text" maxLength={200} value={shoreConfirmedByExt} onChange={e => setShoreConfirmedByExt(e.target.value)} disabled={mutating || !canEditShoreTerms} placeholder="VD: Nguyễn Văn A - Điều hành tour" />
+              </Field>
+            </div>
+            <div className={styles.formGrid}>
+              <Field htmlFor="shore-eff-from" label="Hiệu lực từ">
+                <CleanCoreDateInput id="shore-eff-from" value={shoreEffFrom} onChangeIso={setShoreEffFrom} disabled={mutating || !canEditShoreTerms} />
+              </Field>
+              <Field htmlFor="shore-eff-to" label="Hiệu lực đến">
+                <CleanCoreDateInput id="shore-eff-to" value={shoreEffTo} onChangeIso={setShoreEffTo} disabled={mutating || !canEditShoreTerms} />
+              </Field>
+            </div>
+            <div className={styles.stack} style={{ gap: 8 }}>
+              <div className={styles.actionRow} style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                <strong>Khung giờ sẵn sàng theo ngày (Giờ VN 24h)</strong>
+                {canEditShoreTerms && (
+                  <Button
+                    type="button"
+                    tone="secondary"
+                    size="compact"
+                    autoWidth
+                    disabled={mutating}
+                    onClick={() => setShoreWindows(prev => [...prev, { start: '08:00', end: '17:00' }])}
+                  >
+                    Thêm khung giờ
+                  </Button>
+                )}
+              </div>
+              {shoreWindows.length === 0 ? (
+                <p className={styles.subtleText} style={{ margin: 0 }}>Chưa khai báo khung giờ cố định.</p>
+              ) : (
+                shoreWindows.map((win, idx) => (
+                  <div key={idx} className={styles.actionRow} style={{ alignItems: 'flex-end' }}>
+                    <Field htmlFor={`shore-win-start-${idx}`} label="Từ (HH:mm)">
+                      <input
+                        id={`shore-win-start-${idx}`}
+                        type="text"
+                        placeholder="08:00"
+                        value={win.start}
+                        disabled={mutating || !canEditShoreTerms}
+                        onChange={e => setShoreWindows(prev => prev.map((w, i) => (i === idx ? { ...w, start: e.target.value } : w)))}
+                      />
+                    </Field>
+                    <Field htmlFor={`shore-win-end-${idx}`} label="Đến (HH:mm)">
+                      <input
+                        id={`shore-win-end-${idx}`}
+                        type="text"
+                        placeholder="17:00"
+                        value={win.end}
+                        disabled={mutating || !canEditShoreTerms}
+                        onChange={e => setShoreWindows(prev => prev.map((w, i) => (i === idx ? { ...w, end: e.target.value } : w)))}
+                      />
+                    </Field>
+                    {canEditShoreTerms && (
+                      <Button
+                        type="button"
+                        tone="danger"
+                        size="compact"
+                        autoWidth
+                        disabled={mutating}
+                        onClick={() => setShoreWindows(prev => prev.filter((_, i) => i !== idx))}
+                      >
+                        Xóa
+                      </Button>
+                    )}
+                  </div>
+                ))
+              )}
+            </div>
+            <label className={styles.checkCard}>
+              <input type="checkbox" checked={shoreTripSpecific} onChange={e => setShoreTripSpecific(e.target.checked)} disabled={mutating || !canEditShoreTerms} />
+              <span>Yêu cầu xác nhận riêng theo từng chuyến du thuyền</span>
+            </label>
+            <Field htmlFor="shore-ref" label="Nguồn xác nhận tham chiếu"><input id="shore-ref" type="text" maxLength={500} value={shoreSourceRef} onChange={e => setShoreSourceRef(e.target.value)} disabled={mutating || !canEditShoreTerms} /></Field>
           </form>
+        </Modal>
+      )}
+
+      {/* Edit Offering Modal (S2-11) */}
+      {modal === 'edit-offering' && editOfferingTarget && (
+        <Modal
+          title={`Chỉnh sửa dịch vụ / hoạt động — ${editOfferingTarget.code}`}
+          onClose={closeModal}
+          busy={mutating}
+          footer={
+            <div className={styles.modalFooter}>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Hủy</Button>
+              <Button type="submit" form="cc-sup-edit-offering-form" tone="primary" autoWidth busy={mutating}>Lưu thay đổi</Button>
+            </div>
+          }
+        >
+          <form id="cc-sup-edit-offering-form" className={styles.formStack} onSubmit={handleEditOffering} noValidate>
+            {modalError && <Notice tone="error" title="Không thể cập nhật">{modalError}</Notice>}
+            <Field htmlFor="edit-off-name" label="Tên *">
+              <input id="edit-off-name" type="text" value={offName} onChange={e => setOffName(e.target.value)} disabled={mutating} />
+            </Field>
+            <div className={styles.formGrid}>
+              <Field htmlFor="edit-off-kind" label="Phân loại *">
+                <select id="edit-off-kind" value={offKind} onChange={e => { const k = e.target.value as OfferingKind; setOffKind(k); if (k === 'SERVICE') setOffLoc('ONBOARD') }} disabled={mutating}>
+                  <option value="SERVICE">Dịch vụ</option>
+                  <option value="ACTIVITY">Hoạt động</option>
+                </select>
+              </Field>
+              <Field htmlFor="edit-off-loc" label="Địa điểm *">
+                <select id="edit-off-loc" value={offLoc} onChange={e => setOffLoc(e.target.value as OfferingLocationType)} disabled={mutating}>
+                  <option value="ONBOARD">Trên tàu</option>
+                  {offKind === 'ACTIVITY' && <option value="ONSHORE">Trên bờ</option>}
+                </select>
+              </Field>
+            </div>
+            <div className={styles.formGrid}>
+              <Field htmlFor="edit-off-cap" label="Sức chứa (khách)"><input id="edit-off-cap" type="number" min={1} value={offCap} onChange={e => setOffCap(e.target.value)} disabled={mutating} /></Field>
+              <Field htmlFor="edit-off-dur" label="Thời lượng (phút)"><input id="edit-off-dur" type="number" min={1} value={offDuration} onChange={e => setOffDuration(e.target.value)} disabled={mutating} /></Field>
+            </div>
+            <label className={styles.checkCard}>
+              <input type="checkbox" checked={offRes} onChange={e => setOffRes(e.target.checked)} disabled={mutating} />
+              <span>Yêu cầu đặt chỗ trước</span>
+            </label>
+          </form>
+        </Modal>
+      )}
+
+      {/* Confirm Offering Activate / Retire Modal (S2-12) */}
+      {modal === 'confirm-offering-transition' && offeringTransitionTarget && (
+        <Modal
+          title={offeringTransitionTarget.action === 'activate' ? 'Xác nhận kích hoạt dịch vụ / hoạt động' : 'Xác nhận ngừng áp dụng dịch vụ / hoạt động'}
+          onClose={closeModal}
+          busy={mutating}
+          footer={
+            <div className={styles.modalFooter}>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Hủy</Button>
+              <Button
+                type="button"
+                tone={offeringTransitionTarget.action === 'retire' ? 'danger' : 'primary'}
+                autoWidth
+                busy={mutating}
+                onClick={() => void handleConfirmOfferingTransition()}
+              >
+                {offeringTransitionTarget.action === 'activate' ? 'Xác nhận kích hoạt' : 'Xác nhận ngừng áp dụng'}
+              </Button>
+            </div>
+          }
+        >
+          <div className={styles.stack}>
+            {modalError && <Notice tone="error" title="Không thể cập nhật trạng thái">{modalError}</Notice>}
+            <p style={{ margin: 0 }}>
+              {offeringTransitionTarget.action === 'activate'
+                ? <>Sau khi kích hoạt <strong>{offeringTransitionTarget.offering.name}</strong> ({offeringTransitionTarget.offering.code}), bạn sẽ không thể chỉnh sửa cấu trúc gốc hoặc địa điểm bờ của mục này.</>
+                : <>Ngừng áp dụng <strong>{offeringTransitionTarget.offering.name}</strong> ({offeringTransitionTarget.offering.code}) sẽ khóa không cho gán vào các chuyến mới và không thể khôi phục lại.</>}
+            </p>
+          </div>
+        </Modal>
+      )}
+
+      {/* Edit Product Modal (S2-11) */}
+      {modal === 'edit-product' && editProductTarget && (
+        <Modal
+          title={`Chỉnh sửa sản phẩm / món — ${editProductTarget.code}`}
+          onClose={closeModal}
+          busy={mutating}
+          footer={
+            <div className={styles.modalFooter}>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Hủy</Button>
+              <Button type="submit" form="cc-sup-edit-prod-form" tone="primary" autoWidth busy={mutating}>Lưu thay đổi</Button>
+            </div>
+          }
+        >
+          <form id="cc-sup-edit-prod-form" className={styles.formStack} onSubmit={handleEditProduct} noValidate>
+            {modalError && <Notice tone="error" title="Không thể cập nhật">{modalError}</Notice>}
+            <Field htmlFor="edit-prod-name" label="Tên sản phẩm / món *">
+              <input id="edit-prod-name" type="text" value={prodName} onChange={e => setProdName(e.target.value)} disabled={mutating} />
+            </Field>
+            <Field htmlFor="edit-prod-unit" label="Đơn vị tính *">
+              <input id="edit-prod-unit" list="cc-prod-unit-suggestions" type="text" value={prodUnit} onChange={e => setProdUnit(e.target.value)} disabled={mutating} />
+            </Field>
+            <Field htmlFor="edit-prod-status" label="Trạng thái">
+              <select id="edit-prod-status" value={prodStatus} onChange={e => setProdStatus(e.target.value as ProductStatus)} disabled={mutating}>
+                <option value="ACTIVE">Đang hoạt động</option>
+                <option value="INACTIVE">Tạm ngưng</option>
+              </select>
+            </Field>
+          </form>
+        </Modal>
+      )}
+
+      {/* Edit Menu Modal (S2-11) */}
+      {modal === 'edit-menu' && editMenuTarget && (
+        <Modal
+          title={`Chỉnh sửa thực đơn — ${editMenuTarget.name}`}
+          onClose={closeModal}
+          busy={mutating}
+          footer={
+            <div className={styles.modalFooter}>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Hủy</Button>
+              <Button type="submit" form="cc-sup-edit-menu-form" tone="primary" autoWidth busy={mutating}>Lưu thay đổi</Button>
+            </div>
+          }
+        >
+          <form id="cc-sup-edit-menu-form" className={styles.formStack} onSubmit={handleEditMenu} noValidate>
+            {modalError && <Notice tone="error" title="Không thể cập nhật thực đơn">{modalError}</Notice>}
+            <Field htmlFor="edit-menu-name" label="Tên thực đơn *">
+              <input id="edit-menu-name" type="text" value={menuName} onChange={e => setMenuName(e.target.value)} disabled={mutating} />
+            </Field>
+            <div className={styles.formGrid}>
+              <Field htmlFor="edit-menu-from" label="Hiệu lực từ *"><CleanCoreDateInput id="edit-menu-from" value={menuFrom} onChangeIso={setMenuFrom} disabled={mutating} /></Field>
+              <Field htmlFor="edit-menu-to" label="Hiệu lực đến *"><CleanCoreDateInput id="edit-menu-to" value={menuTo} onChangeIso={setMenuTo} disabled={mutating} /></Field>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {/* Confirm Menu Publish / Retire Modal (S2-12) */}
+      {modal === 'confirm-menu-transition' && menuTransitionTarget && (
+        <Modal
+          title={menuTransitionTarget.action === 'publish' ? 'Xác nhận áp dụng thực đơn' : 'Xác nhận ngừng áp dụng thực đơn'}
+          onClose={closeModal}
+          busy={mutating}
+          footer={
+            <div className={styles.modalFooter}>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Hủy</Button>
+              <Button
+                type="button"
+                tone={menuTransitionTarget.action === 'retire' ? 'danger' : 'primary'}
+                autoWidth
+                busy={mutating}
+                onClick={() => void handleConfirmMenuTransition()}
+              >
+                {menuTransitionTarget.action === 'publish' ? 'Xác nhận áp dụng' : 'Xác nhận ngừng áp dụng'}
+              </Button>
+            </div>
+          }
+        >
+          <div className={styles.stack}>
+            {modalError && <Notice tone="error" title="Không thể thực hiện">{modalError}</Notice>}
+            <p style={{ margin: 0 }}>
+              {menuTransitionTarget.action === 'publish'
+                ? <>Áp dụng thực đơn <strong>{menuTransitionTarget.menu.name}</strong> ({formatVnDateOnly(menuTransitionTarget.menu.effectiveFrom)} → {formatVnDateOnly(menuTransitionTarget.menu.effectiveTo)}) sẽ khóa danh sách món của phiên bản này.</>
+                : <>Ngừng áp dụng thực đơn <strong>{menuTransitionTarget.menu.name}</strong>? Thao tác này không thể hoàn tác.</>}
+            </p>
+          </div>
+        </Modal>
+      )}
+
+      {/* Create Shore Confirmation Modal (S3-07) */}
+      {modal === 'shore-confirm-create' && shoreConfirmCruise && (
+        <Modal
+          title={`Xác nhận lịch hoạt động bờ — ${shoreConfirmCruise.cruiseCode}`}
+          onClose={closeModal}
+          busy={mutating}
+          footer={
+            <div className={styles.modalFooter}>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Hủy</Button>
+              <Button type="submit" form="cc-sup-shore-confirm-form" tone="primary" autoWidth busy={mutating}>Xác nhận lịch bờ</Button>
+            </div>
+          }
+        >
+          <form id="cc-sup-shore-confirm-form" className={styles.formStack} onSubmit={handleCreateShoreConfirmation} noValidate>
+            {modalError && <Notice tone="error" title="Không thể xác nhận lịch bờ">{modalError}</Notice>}
+            <Field htmlFor="sc-stop" label="Điểm dừng trên hải trình *">
+              <select id="sc-stop" value={shoreConfirmStopId} onChange={e => setShoreConfirmStopId(e.target.value)} disabled={mutating}>
+                <option value="">Chọn điểm dừng</option>
+                {shoreConfirmCruise.stops.map(st => (
+                  <option key={st.cruisePortId} value={st.cruisePortId}>
+                    Chặng #{st.seq}: {st.portName} ({st.portCode}) · {formatVnDateTime24(st.arrivalAt)} → {formatVnDateTime24(st.departureAt)}
+                  </option>
+                ))}
+              </select>
+            </Field>
+            <Field htmlFor="sc-offering" label="Hoạt động bờ của đơn vị *">
+              <select id="sc-offering" value={shoreConfirmOfferingId} onChange={e => setShoreConfirmOfferingId(e.target.value)} disabled={mutating}>
+                <option value="">Chọn hoạt động bờ</option>
+                {shoreConfirmCruise.ownOfferings.map(o => (
+                  <option key={o.offeringId} value={o.offeringId}>{o.offeringName} ({o.offeringCode})</option>
+                ))}
+              </select>
+            </Field>
+            <DateTime24Field id="sc-start" label="Bắt đầu xác nhận (Giờ VN) *" value={shoreConfirmStartsAt} onChange={setShoreConfirmStartsAt} disabled={mutating} required />
+            <DateTime24Field id="sc-end" label="Kết thúc xác nhận (Giờ VN) *" value={shoreConfirmEndsAt} onChange={setShoreConfirmEndsAt} disabled={mutating} required />
+            <div className={styles.formGrid}>
+              <Field htmlFor="sc-cap" label="Sức chứa xác nhận (khách) *">
+                <input id="sc-cap" type="number" min={1} value={shoreConfirmCap} onChange={e => setShoreConfirmCap(e.target.value)} disabled={mutating} />
+              </Field>
+              <Field htmlFor="sc-ref" label="Mã / biên bản tham chiếu">
+                <input id="sc-ref" type="text" maxLength={500} value={shoreConfirmRef} onChange={e => setShoreConfirmRef(e.target.value)} disabled={mutating} />
+              </Field>
+            </div>
+          </form>
+        </Modal>
+      )}
+
+      {/* Revoke Shore Confirmation Modal (S3-07) */}
+      {modal === 'shore-confirm-revoke' && revokeConfirmTarget && (
+        <Modal
+          title={`Thu hồi xác nhận hoạt động bờ — ${revokeConfirmTarget.cruiseCode}`}
+          onClose={closeModal}
+          busy={mutating}
+          footer={
+            <div className={styles.modalFooter}>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Giữ lại</Button>
+              <Button type="button" tone="danger" autoWidth busy={mutating} onClick={() => void handleRevokeShoreConfirmation()}>Xác nhận thu hồi</Button>
+            </div>
+          }
+        >
+          <div className={styles.stack}>
+            {modalError && <Notice tone="error" title="Không thể thu hồi xác nhận">{modalError}</Notice>}
+            <p style={{ margin: 0 }}>
+              Thu hồi xác nhận khung giờ <strong>{formatVnDateTime24(revokeConfirmTarget.confirmation.confirmedStartsAt)} → {formatVnDateTime24(revokeConfirmTarget.confirmation.confirmedEndsAt)}</strong> ({revokeConfirmTarget.confirmation.confirmedCapacity} khách)?
+            </p>
+          </div>
         </Modal>
       )}
     </div>

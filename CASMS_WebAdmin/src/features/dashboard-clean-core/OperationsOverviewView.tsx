@@ -46,6 +46,7 @@ import {
   FactList,
   FleetCalendarPanel,
   KpiTileStrip,
+  PaginationControls,
   type KpiTileEntry,
   DashboardFilterFields,
 } from './DashboardPrimitives'
@@ -126,6 +127,9 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
   const [saleControlFilter, setSaleControlFilter] = useState('')
   const [blockerFilter, setBlockerFilter] = useState('')
   const [boardSearch, setBoardSearch] = useState('')
+  const [boardPage, setBoardPage] = useState(0)
+  const [boardPageSize, setBoardPageSize] = useState(8)
+  const [queueExpanded, setQueueExpanded] = useState(false)
   const [phaseTab, setPhaseTab] = useState<OpsPhaseTab>(initialFilter.phaseTab)
   const [queueTab, setQueueTab] = useState<OpsQueueTab>(initialFilter.queueTab)
   const [reloadTick, setReloadTick] = useState(0)
@@ -582,7 +586,7 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
               <CommandLeadCard
                 eyebrow={`${classified.leadItem.cruise.code} · ${classified.leadItem.cruise.shipName}`}
                 title={classified.leadItem.title}
-                description={`${classified.leadItem.summary} Khởi hành: ${formatVnShortDateTime(classified.leadItem.cruise.departureAt)}.`}
+                description={`${classified.leadItem.summary.replace(/[.\s]+$/, '')} · Khởi hành: ${formatVnShortDateTime(classified.leadItem.cruise.departureAt)}.`}
                 tone={classified.leadItem.tone === 'neutral' ? 'info' : classified.leadItem.tone}
                 primaryLabel={classified.leadItem.scope === 'ACTIONABLE' ? 'Kiểm tra & mở hồ sơ' : 'Xem chi tiết theo dõi'}
                 onPrimary={() => setSelectedCruise(classified.leadItem!.cruise)}
@@ -637,7 +641,7 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
                 flush
                 ariaLabel="Phân nhóm công việc vận hành"
                 activeId={queueTab}
-                onChange={setQueueTab}
+                onChange={next => { setQueueTab(next); setQueueExpanded(false) }}
                 items={[
                   { id: 'ACTIONABLE', label: 'Cần xử lý', count: classified.actionable.length },
                   { id: 'COORDINATION', label: 'Theo dõi phối hợp', count: classified.coordination.length },
@@ -652,20 +656,36 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
                   </p>
                 </div>
               ) : (
-                <div className={styles.rowList}>
-                  {activeQueueItems.slice(0, 6).map(item => (
-                    <ActionRow
-                      key={`${item.kind}-${item.cruise.cruiseId}`}
-                      eyebrow={`${item.cruise.code} · ${formatVnShortDateTime(item.cruise.departureAt)}`}
-                      eyebrowTone={item.tone === 'error' ? 'error' : item.tone === 'warning' ? 'warning' : 'info'}
-                      title={item.title}
-                      subtitle={item.summary}
-                      badgeLabel={item.scope === 'ACTIONABLE' ? 'Xử lý' : 'Theo dõi'}
-                      badgeTone={item.tone}
-                      onClick={() => setSelectedCruise(item.cruise)}
-                    />
-                  ))}
-                </div>
+                <>
+                  <div className={styles.rowList}>
+                    {(queueExpanded ? activeQueueItems : activeQueueItems.slice(0, 6)).map(item => (
+                      <ActionRow
+                        key={`${item.kind}-${item.cruise.cruiseId}`}
+                        eyebrow={`${item.cruise.code} · ${formatVnShortDateTime(item.cruise.departureAt)}`}
+                        eyebrowTone={item.tone === 'error' ? 'error' : item.tone === 'warning' ? 'warning' : 'info'}
+                        title={item.title}
+                        subtitle={item.summary}
+                        badgeLabel={item.scope === 'ACTIONABLE' ? 'Xử lý' : 'Theo dõi'}
+                        badgeTone={item.tone}
+                        onClick={() => setSelectedCruise(item.cruise)}
+                      />
+                    ))}
+                  </div>
+                  {activeQueueItems.length > 6 && (
+                    <div className={styles.listExpandFooter}>
+                      <span className={styles.cardSubtitle}>
+                        Đang hiện {queueExpanded ? activeQueueItems.length : 6} / {activeQueueItems.length} mục
+                      </span>
+                      <button
+                        type="button"
+                        className={styles.chartToggleBtn}
+                        onClick={() => setQueueExpanded(v => !v)}
+                      >
+                        {queueExpanded ? 'Thu gọn' : `Xem thêm ${activeQueueItems.length - 6} mục`}
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
             </section>
           </div>
@@ -719,7 +739,7 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
               <DashboardTabs<OpsPhaseTab>
                 ariaLabel="Nhóm trạng thái chuyến"
                 activeId={phaseTab}
-                onChange={setPhaseTab}
+                onChange={next => { setPhaseTab(next); setBoardPage(0) }}
                 items={[
                   { id: 'UPCOMING', label: 'Chuẩn bị & sắp đi', count: phaseBuckets.upcoming.length },
                   { id: 'IN_PROGRESS', label: 'Đang vận hành', count: phaseBuckets.inProgress.length },
@@ -737,11 +757,22 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
                   className={styles.filterControlCompact}
                   placeholder="Mã chuyến, tên hải trình, tên tàu…"
                   value={boardSearch}
-                  onChange={e => setBoardSearch(e.target.value)}
+                  onChange={e => { setBoardSearch(e.target.value); setBoardPage(0) }}
                 />
               </div>
+              <div className={styles.filterFieldCompact} style={{ flex: '0 0 118px' }}>
+                <label htmlFor="ops-board-size" className={styles.filterLabel}>Hiển thị</label>
+                <select
+                  id="ops-board-size"
+                  className={styles.filterControlCompact}
+                  value={boardPageSize}
+                  onChange={e => { setBoardPageSize(Number(e.target.value)); setBoardPage(0) }}
+                >
+                  {[8, 15, 30].map(n => <option key={n} value={n}>{n} dòng/trang</option>)}
+                </select>
+              </div>
               {boardSearch && (
-                <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setBoardSearch('')}>
+                <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => { setBoardSearch(''); setBoardPage(0) }}>
                   Xóa từ khóa
                 </Button>
               )}
@@ -753,12 +784,19 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
                   Thử đổi cửa sổ ngày hoặc bỏ bộ lọc tàu để mở rộng phạm vi tìm kiếm.
                 </Empty>
               </div>
-            ) : (
+            ) : (() => {
+              const totalPages = Math.max(1, Math.ceil(activePhaseList.length / boardPageSize))
+              const safePage = Math.min(boardPage, totalPages - 1)
+              const pagedList = activePhaseList.slice(safePage * boardPageSize, (safePage + 1) * boardPageSize)
+              return (
+              <>
               <DataTable
                 label="Danh sách chuyến vận hành"
+                compact
+                stickyLastColumn
                 headers={['Chuyến & tàu', 'Hải trình', 'Thời gian (VN)', 'Trạng thái kế hoạch', 'Mở bán & nhận đặt chỗ', 'Phụ trách & rà soát', '']}
               >
-                {activePhaseList.map(c => (
+                {pagedList.map(c => (
                   <tr key={c.cruiseId}>
                     <td>
                       <div className={styles.tableCellStack}>
@@ -806,7 +844,16 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
                   </tr>
                 ))}
               </DataTable>
-            )}
+              <PaginationControls
+                page={safePage}
+                size={boardPageSize}
+                totalElements={activePhaseList.length}
+                loading={false}
+                onPageChange={setBoardPage}
+              />
+              </>
+              )
+            })()}
           </section>
         </>
       )}

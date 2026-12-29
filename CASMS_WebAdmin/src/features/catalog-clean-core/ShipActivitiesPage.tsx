@@ -18,6 +18,7 @@ import {
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import {
   createOffering,
+  editOffering,
   formatCatalogStatusLabel,
   getShipIncludedActivityDetail,
   listOfferings,
@@ -69,6 +70,7 @@ export function ShipActivitiesPage() {
   const listSeqRef = useRef(0)
 
   const [openCreate, setOpenCreate] = useState(false)
+  const [editTarget, setEditTarget] = useState<CatalogOffering | null>(null)
   const [code, setCode] = useState('')
   const [name, setName] = useState('')
   const [cap, setCap] = useState('')
@@ -163,12 +165,22 @@ export function ShipActivitiesPage() {
     updateListUrl('', 0, 20)
   }
 
+  function openEditModal(item: CatalogOffering) {
+    setEditTarget(item)
+    setCode(item.code)
+    setName(item.name)
+    setCap(item.capacity !== null ? String(item.capacity) : '')
+    setDur(item.durationMinutes !== null ? String(item.durationMinutes) : '')
+    setFormError(null)
+    setOpenCreate(true)
+  }
+
   async function handleCreate(e: FormEvent) {
     e.preventDefault()
     if (savingRef.current) return
     const trimmedCode = code.trim()
     const trimmedName = name.trim()
-    if (!trimmedCode || trimmedCode.length > 64 || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(trimmedCode)) {
+    if (!editTarget && (!trimmedCode || trimmedCode.length > 64 || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(trimmedCode))) {
       setFormError('Mã hoạt động gồm chữ, số, dấu gạch dưới hoặc gạch ngang (tối đa 64 ký tự).')
       return
     }
@@ -192,25 +204,41 @@ export function ShipActivitiesPage() {
     setSaving(true)
     setFormError(null)
     try {
-      const created = await createOffering({
-        shipIncluded: true,
-        code: trimmedCode,
-        name: trimmedName,
-        kind: 'ACTIVITY',
-        locationType: 'ONBOARD',
-        capacity: capVal,
-        durationMinutes: durVal,
-        requiresReservation: false,
-      })
-      setFeedback(`Đã tạo hoạt động trên tàu ${created.name}.`)
+      if (editTarget) {
+        const updated = await editOffering({
+          shipIncluded: true,
+          offeringId: editTarget.id,
+          revision: editTarget.revision,
+          name: trimmedName,
+          kind: 'ACTIVITY',
+          locationType: 'ONBOARD',
+          capacity: capVal,
+          durationMinutes: durVal,
+          requiresReservation: editTarget.requiresReservation,
+        })
+        setFeedback(`Đã cập nhật hoạt động trên tàu ${updated.name}.`)
+      } else {
+        const created = await createOffering({
+          shipIncluded: true,
+          code: trimmedCode,
+          name: trimmedName,
+          kind: 'ACTIVITY',
+          locationType: 'ONBOARD',
+          capacity: capVal,
+          durationMinutes: durVal,
+          requiresReservation: false,
+        })
+        setFeedback(`Đã tạo hoạt động trên tàu ${created.name}.`)
+      }
       setOpenCreate(false)
+      setEditTarget(null)
       setCode('')
       setName('')
       setCap('')
       setDur('')
       setReloadTick(t => t + 1)
     } catch (err) {
-      setFormError(err instanceof CleanCoreApiError ? err.message : 'Không thể tạo hoạt động trên tàu.')
+      setFormError(err instanceof CleanCoreApiError ? err.message : 'Không thể lưu hoạt động trên tàu.')
     } finally {
       savingRef.current = false
       setSaving(false)
@@ -250,7 +278,7 @@ export function ShipActivitiesPage() {
         title="Hoạt động có sẵn trên tàu"
         description="Quản lý các hoạt động miễn phí đi kèm trên tàu (không tính giá thương mại riêng) để bố trí vào khu vực hoạt động."
         actions={
-          <Button type="button" tone="primary" autoWidth onClick={() => { setCode(''); setName(''); setCap(''); setDur(''); setFormError(null); setOpenCreate(true) }}>
+          <Button type="button" tone="primary" autoWidth onClick={() => { setEditTarget(null); setCode(''); setName(''); setCap(''); setDur(''); setFormError(null); setOpenCreate(true) }}>
             Tạo hoạt động
           </Button>
         }
@@ -344,34 +372,45 @@ export function ShipActivitiesPage() {
                           Chi tiết
                         </Button>
                         {item.status === 'DRAFT' && (
-                          <Button
-                            type="button"
-                            tone="secondary"
-                            size="compact"
-                            autoWidth
-                            onClick={async () => {
-                              if (savingRef.current) return
-                              savingRef.current = true
-                              setActionError(null)
-                              try {
-                                await transitionOffering({ shipIncluded: true, offeringId: item.id, action: 'activate', revision: item.revision })
-                                setFeedback(`Đã kích hoạt ${item.name}.`)
-                                setReloadTick(t => t + 1)
-                              } catch (err) {
-                                setFeedback(null)
-                                setActionError(err instanceof CleanCoreApiError ? err.message : 'Không thể kích hoạt.')
-                              } finally {
-                                savingRef.current = false
-                              }
-                            }}
-                          >
-                            Kích hoạt
-                          </Button>
+                          <>
+                            <Button
+                              type="button"
+                              tone="secondary"
+                              size="compact"
+                              autoWidth
+                              onClick={() => openEditModal(item)}
+                            >
+                              Chỉnh sửa
+                            </Button>
+                            <Button
+                              type="button"
+                              tone="secondary"
+                              size="compact"
+                              autoWidth
+                              onClick={async () => {
+                                if (savingRef.current) return
+                                savingRef.current = true
+                                setActionError(null)
+                                try {
+                                  await transitionOffering({ shipIncluded: true, offeringId: item.id, action: 'activate', revision: item.revision })
+                                  setFeedback(`Đã kích hoạt ${item.name}.`)
+                                  setReloadTick(t => t + 1)
+                                } catch (err) {
+                                  setFeedback(null)
+                                  setActionError(err instanceof CleanCoreApiError ? err.message : 'Không thể kích hoạt.')
+                                } finally {
+                                  savingRef.current = false
+                                }
+                              }}
+                            >
+                              Kích hoạt
+                            </Button>
+                          </>
                         )}
                         {item.status === 'ACTIVE' && (
                           <Button
                             type="button"
-                            tone="text"
+                            tone="danger"
                             size="compact"
                             autoWidth
                             disabled={retireBusy}
@@ -406,34 +445,39 @@ export function ShipActivitiesPage() {
                       Chi tiết
                     </Button>
                     {item.status === 'DRAFT' && (
-                      <Button
-                        type="button"
-                        tone="secondary"
-                        size="compact"
-                        autoWidth
-                        onClick={async () => {
-                          if (savingRef.current) return
-                          savingRef.current = true
-                          setActionError(null)
-                          try {
-                            await transitionOffering({ shipIncluded: true, offeringId: item.id, action: 'activate', revision: item.revision })
-                            setFeedback(`Đã kích hoạt ${item.name}.`)
-                            setReloadTick(t => t + 1)
-                          } catch (err) {
-                            setFeedback(null)
-                            setActionError(err instanceof CleanCoreApiError ? err.message : 'Không thể kích hoạt.')
-                          } finally {
-                            savingRef.current = false
-                          }
-                        }}
-                      >
-                        Kích hoạt
-                      </Button>
+                      <>
+                        <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => openEditModal(item)}>
+                          Chỉnh sửa
+                        </Button>
+                        <Button
+                          type="button"
+                          tone="secondary"
+                          size="compact"
+                          autoWidth
+                          onClick={async () => {
+                            if (savingRef.current) return
+                            savingRef.current = true
+                            setActionError(null)
+                            try {
+                              await transitionOffering({ shipIncluded: true, offeringId: item.id, action: 'activate', revision: item.revision })
+                              setFeedback(`Đã kích hoạt ${item.name}.`)
+                              setReloadTick(t => t + 1)
+                            } catch (err) {
+                              setFeedback(null)
+                              setActionError(err instanceof CleanCoreApiError ? err.message : 'Không thể kích hoạt.')
+                            } finally {
+                              savingRef.current = false
+                            }
+                          }}
+                        >
+                          Kích hoạt
+                        </Button>
+                      </>
                     )}
                     {item.status === 'ACTIVE' && (
                       <Button
                         type="button"
-                        tone="text"
+                        tone="danger"
                         size="compact"
                         autoWidth
                         disabled={retireBusy}
@@ -467,19 +511,23 @@ export function ShipActivitiesPage() {
 
       {openCreate && (
         <Modal
-          title="Tạo hoạt động có sẵn trên tàu"
-          onClose={() => { if (!saving) setOpenCreate(false) }}
+          title={editTarget ? `Chỉnh sửa hoạt động — ${editTarget.code}` : 'Tạo hoạt động có sẵn trên tàu'}
+          onClose={() => { if (!saving) { setOpenCreate(false); setEditTarget(null) } }}
           busy={saving}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={saving} onClick={() => setOpenCreate(false)}>Hủy</Button>
-              <Button type="submit" form="cc-ship-act-form" tone="primary" autoWidth busy={saving}>Lưu hoạt động</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={saving} onClick={() => { setOpenCreate(false); setEditTarget(null) }}>Hủy</Button>
+              <Button type="submit" form="cc-ship-act-form" tone="primary" autoWidth busy={saving}>
+                {editTarget ? 'Lưu thay đổi' : 'Lưu hoạt động'}
+              </Button>
             </div>
           }
         >
           <form id="cc-ship-act-form" className={styles.formStack} onSubmit={handleCreate} noValidate>
-            {formError && <Notice tone="error" title="Không thể tạo">{formError}</Notice>}
-            <Field htmlFor="sa-code" label="Mã hoạt động *"><input id="sa-code" type="text" value={code} onChange={e => setCode(e.target.value)} disabled={saving} /></Field>
+            {formError && <Notice tone="error" title="Không thể lưu">{formError}</Notice>}
+            {!editTarget && (
+              <Field htmlFor="sa-code" label="Mã hoạt động *"><input id="sa-code" type="text" value={code} onChange={e => setCode(e.target.value)} disabled={saving} /></Field>
+            )}
             <Field htmlFor="sa-name" label="Tên hoạt động *"><input id="sa-name" type="text" value={name} onChange={e => setName(e.target.value)} disabled={saving} /></Field>
             <div className={styles.formGrid}>
               <Field htmlFor="sa-cap" label="Sức chứa (khách)"><input id="sa-cap" type="number" min={1} value={cap} onChange={e => setCap(e.target.value)} disabled={saving} placeholder="Ví dụ: 30" /></Field>

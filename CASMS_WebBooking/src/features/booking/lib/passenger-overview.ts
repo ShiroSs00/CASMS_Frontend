@@ -130,7 +130,7 @@ export function resolveJourneyStopPhase(stop: TripStopSchedule, nowMs: number = 
 export function passengerBenefitState(ent: TripEntitlementDetail, nowMs: number) {
   const status = ent.status?.toUpperCase()
   const marker = ent.entitlementState?.toUpperCase()
-  if (status === 'EXPIRED' || status === 'REVOKED') return 'expired'
+  if (status === 'EXPIRED' || status === 'REVOKED' || marker === 'EXPIRED' || marker === 'REVOKED') return 'expired'
   if (status !== 'ACTIVE' && status !== 'AVAILABLE') return 'unknown'
   if (marker && !['HAS_ENTITLEMENT', 'AVAILABLE', 'ACTIVE', 'USED', 'CONSUMED', 'REDEEMED'].includes(marker)) return 'unknown'
   const from = ent.validFrom ? Date.parse(ent.validFrom) : -Infinity

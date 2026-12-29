@@ -373,7 +373,7 @@ export function EmployeeImportModal({
                       Đổi tệp
                     </Button>
                     <Button
-                      tone="text"
+                      tone="danger"
                       size="compact"
                       autoWidth
                       disabled={busy !== null}

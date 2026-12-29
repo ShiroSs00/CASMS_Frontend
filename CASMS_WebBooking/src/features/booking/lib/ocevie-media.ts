@@ -32,7 +32,7 @@ export const FEATURED_VN_DESTINATIONS: readonly FeaturedDestination[] = [
     id: 'ha-long',
     name: 'Vịnh Hạ Long – Tuần Châu',
     subtitle: 'Di sản thiên nhiên · Đảo Ti Tốp & Hang Sáng Tối',
-    searchQuery: 'Tuần Châu',
+    searchQuery: 'Hạ Long',
     image: { src: '/images/ports/ha-long-bay.webp', alt: 'Toàn cảnh di sản vịnh Hạ Long' },
   },
   {
@@ -98,7 +98,7 @@ export function resolveVoyageHeroImage(input: {
     return { src: '/images/ports/da-nang-panorama.webp', alt: 'Toàn cảnh vịnh biển Đà Nẵng' }
   }
 
-  // Nha Trang / Phu Quoc / South Central islands
+  // Nha Trang / Phu Quoc / South Central & Southern islands
   if (
     portCode.startsWith('VNNHA')
     || portCode.startsWith('VNPQC')
@@ -106,10 +106,15 @@ export function resolveVoyageHeroImage(input: {
     || combined.includes('NHA TRANG')
     || combined.includes('CAM RANH')
     || combined.includes('PHU QUOC')
+    || combined.includes('AN THOI')
+    || combined.includes('HON THOM')
+    || combined.includes('HON MAY RUT')
+    || combined.includes('KIEN GIANG')
+    || combined.includes('BAI SAO')
     || combined.includes('HON TAM')
     || combined.includes('HON MUN')
   ) {
-    return { src: '/images/ports/coastal-excursion.jpg', alt: 'Hải trình vịnh đảo Nam Trung Bộ' }
+    return { src: '/images/ports/coastal-excursion.jpg', alt: 'Hải trình vịnh đảo Nam Trung Bộ và Phú Quốc' }
   }
 
   // Con Dao / Open ocean coastal boutique yacht voyages
@@ -141,8 +146,11 @@ export function resolveVoyageHeroImage(input: {
       combined.includes('CAT BA')
       || combined.includes('LAN HA')
       || shipName.includes('THIEN LAM')
+      || shipName.includes('HAI AU')
+      || shipName.includes('DUYEN HAI')
       || title.includes('3N2D')
       || title.includes('4N3D')
+      || title.includes('3 NGAY')
     ) {
       return { src: '/images/ports/ha-long-editorial.jpg', alt: 'Du thuyền nghỉ dưỡng trên vịnh Hạ Long – Lan Hạ' }
     }
@@ -184,6 +192,9 @@ export function resolveCabinTypeImage(input: {
 
   if (
     (combined.includes('PREMIUM') && combined.includes('SUITE'))
+    || combined.includes('LEGACY')
+    || combined.includes('OWNER')
+    || combined.includes('GRAND')
     || combined.includes('ROYAL')
     || combined.includes('PRESIDENTIAL')
     || combined.includes('VIP')
@@ -193,7 +204,22 @@ export function resolveCabinTypeImage(input: {
   }
 
   if (
-    combined.includes('SUITE')
+    combined.includes('SIGNATURE')
+    || combined.includes('BALCONY')
+    || combined.includes('BAN CONG')
+    || combined.includes('TERRACE')
+    || combined.includes('VERANDA')
+  ) {
+    return { src: '/images/cabins/balcony.jpg', alt: 'Phòng có ban công riêng ngắm biển' }
+  }
+
+  if (combined.includes('HORIZON')) {
+    return { src: '/images/cabins/oceanview.jpg', alt: 'Phòng Suite hướng chân trời biển thoáng sáng' }
+  }
+
+  if (
+    combined.includes('SYMPHONY')
+    || combined.includes('SUITE')
     || combined.includes('EXECUTIVE')
     || combined.includes('HANG SANG')
   ) {
@@ -206,15 +232,6 @@ export function resolveCabinTypeImage(input: {
     || combined.includes('2 GIUONG')
   ) {
     return { src: '/images/cabins/family-twin.jpg', alt: 'Phòng gia đình 2 giường đơn tiện nghi hướng biển' }
-  }
-
-  if (
-    combined.includes('BALCONY')
-    || combined.includes('BAN CONG')
-    || combined.includes('TERRACE')
-    || combined.includes('VERANDA')
-  ) {
-    return { src: '/images/cabins/balcony.jpg', alt: 'Phòng có ban công riêng ngắm biển' }
   }
 
   if (
@@ -255,8 +272,23 @@ export function resolveCabinTypeVietnameseDescription(input: {
     return null
   }
   const combined = `${normalizeMediaKey(input.code)} ${normalizeMediaKey(input.name)}`
-  if ((combined.includes('PREMIUM') && combined.includes('SUITE')) || combined.includes('ROYAL') || combined.includes('PRESIDENTIAL')) {
+  if (
+    (combined.includes('PREMIUM') && combined.includes('SUITE'))
+    || combined.includes('LEGACY')
+    || combined.includes('OWNER')
+    || combined.includes('ROYAL')
+    || combined.includes('PRESIDENTIAL')
+  ) {
     return 'Phòng Suite thượng hạng toàn cảnh vịnh'
+  }
+  if (combined.includes('SIGNATURE')) {
+    return 'Phòng Suite đặc trưng ban công riêng'
+  }
+  if (combined.includes('HORIZON')) {
+    return 'Phòng Suite tầm nhìn chân trời biển'
+  }
+  if (combined.includes('SYMPHONY')) {
+    return 'Phòng Suite cao cấp không gian rộng'
   }
   if (combined.includes('SUITE') || combined.includes('EXECUTIVE')) {
     return 'Phòng Suite rộng rãi hướng vịnh'

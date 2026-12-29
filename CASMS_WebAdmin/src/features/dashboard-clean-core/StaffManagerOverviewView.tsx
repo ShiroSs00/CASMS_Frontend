@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router'
-import { Badge, Button, DataTable, Empty, Icon, Loading, Modal, Notice } from '@/shared/ui'
+import { Badge, Button, DataTable, Empty, Field, Icon, Loading, Modal, Notice, Panel } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import type { DashboardPorts, DashboardTimelinePort } from './dashboard-ports'
 import {
   getStaffManagerDashboard,
   listCruiseOfflineReviews,
+  resolveDashboardOfflineReview,
   type OfflineReviewItemView,
   type StaffManagerCruiseItem,
   type StaffManagerDashboardView,
@@ -26,7 +27,6 @@ import {
 import {
   ActionRow,
   DashboardFreshnessBar,
-  DashboardTabs,
   FactList,
   KpiTileStrip,
   type KpiTileEntry,
@@ -65,6 +65,12 @@ export function StaffManagerOverviewView({ actorId, ports }: { actorId: string; 
   const [reviewsOpen, setReviewsOpen] = useState(false)
   const [reviewsReloadTick, setReviewsReloadTick] = useState(0)
   const [reviewsSnap, setReviewsSnap] = useState<ReviewsSnap | null>(null)
+  const [resolveTarget, setResolveTarget] = useState<OfflineReviewItemView | null>(null)
+  const [resolveAction, setResolveAction] = useState<'APPROVE_REPROCESS' | 'REJECT_CLOSE'>('APPROVE_REPROCESS')
+  const [resolveNote, setResolveNote] = useState('')
+  const [resolveBusy, setResolveBusy] = useState(false)
+  const [resolveError, setResolveError] = useState<string | null>(null)
+  const [resolveSuccess, setResolveSuccess] = useState<string | null>(null)
 
   const dashSeqRef = useRef(0)
   const timelineSeqRef = useRef(0)
@@ -219,6 +225,38 @@ export function StaffManagerOverviewView({ actorId, ports }: { actorId: string; 
     navigate('/staff', { state: { selectedCruiseId: cruiseId } })
   }
 
+  async function handleResolveOfflineReview(e: FormEvent) {
+    e.preventDefault()
+    if (!selectedCruise || !resolveTarget || resolveBusy) return
+    if (!resolveNote.trim()) {
+      setResolveError('Vui lòng nhập ghi chú lý do xử lý bản ghi ngoại tuyến.')
+      return
+    }
+    setResolveBusy(true)
+    setResolveError(null)
+    try {
+      await resolveDashboardOfflineReview({
+        cruiseId: selectedCruise.cruiseId,
+        reviewId: resolveTarget.reviewId,
+        action: resolveAction,
+        note: resolveNote,
+      })
+      setResolveSuccess(
+        resolveAction === 'APPROVE_REPROCESS'
+          ? 'Đã chấp nhận xử lý lại bản ghi ngoại tuyến.'
+          : 'Đã từ chối và đóng bản ghi ngoại tuyến.',
+      )
+      setResolveTarget(null)
+      setResolveNote('')
+      setReviewsReloadTick(t => t + 1)
+      setReloadTick(t => t + 1)
+    } catch (err) {
+      setResolveError(err instanceof CleanCoreApiError ? err.message : 'Không thể xử lý bản ghi ngoại tuyến.')
+    } finally {
+      setResolveBusy(false)
+    }
+  }
+
   return (
     <div className={styles.dashboardRoot}>
       <div className={styles.pageTop}>
@@ -265,19 +303,43 @@ export function StaffManagerOverviewView({ actorId, ports }: { actorId: string; 
           </Empty>
         ) : (
           <>
-            <DashboardTabs
-              ariaLabel="Chọn chuyến được phân công"
-              activeId={selectedCruiseId}
-              onChange={id => {
-                setSelectedCruiseId(id)
-                setReviewsOpen(false)
-              }}
-              items={data.cruises.map(c => ({
-                id: c.cruiseId,
-                label: `${c.code} · ${formatCruiseStatusLabel(c.status)}`,
-                count: c.openOfflineReviews > 0 ? c.openOfflineReviews : undefined,
-              }))}
-            />
+            <Panel title="Chọn chuyến du thuyền đang phụ trách">
+              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: 12 }}>
+                <div style={{ flex: '1 1 440px', minWidth: 'min(300px, 100%)' }}>
+                  <Field htmlFor="staff-cruise-select" label="Chuyến du thuyền">
+                    <select
+                      id="staff-cruise-select"
+                      value={selectedCruiseId}
+                      onChange={e => {
+                        setSelectedCruiseId(e.target.value)
+                        setReviewsOpen(false)
+                      }}
+                    >
+                      {data.cruises.map(c => (
+                        <option key={c.cruiseId} value={c.cruiseId}>
+                          {c.code} — {c.title} ({formatCruiseStatusLabel(c.status)}
+                          {c.openOfflineReviews > 0 ? ` · ${c.openOfflineReviews} cần rà soát` : ''})
+                        </option>
+                      ))}
+                    </select>
+                  </Field>
+                </div>
+                {selectedCruise && (
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingBottom: 8, flexWrap: 'wrap' }}>
+                    <Badge
+                      label={formatCruiseStatusLabel(selectedCruise.status)}
+                      tone={cruiseStatusTone(selectedCruise.status)}
+                    />
+                    {selectedCruise.openOfflineReviews > 0 && (
+                      <Badge
+                        label={`${selectedCruise.openOfflineReviews} cần rà soát`}
+                        tone="warning"
+                      />
+                    )}
+                  </div>
+                )}
+              </div>
+            </Panel>
 
             {selectedCruise && (
               <>
@@ -305,11 +367,19 @@ export function StaffManagerOverviewView({ actorId, ports }: { actorId: string; 
                       </div>
                       <div className={styles.cardBody}>
                         <Notice
-                          tone={selectedCruise.notCheckedInPassengers > 0 ? 'warning' : 'success'}
+                          tone={
+                            selectedCruise.confirmedPassengers === 0
+                              ? 'info'
+                              : selectedCruise.notCheckedInPassengers > 0
+                                ? 'warning'
+                                : 'success'
+                          }
                           title={
-                            selectedCruise.notCheckedInPassengers > 0
-                              ? `Còn ${selectedCruise.notCheckedInPassengers} hành khách chưa làm thủ tục đầu chuyến`
-                              : 'Tất cả hành khách xác nhận đã hoàn tất thủ tục'
+                            selectedCruise.confirmedPassengers === 0
+                              ? 'Chưa có hành khách xác nhận trên chuyến này'
+                              : selectedCruise.notCheckedInPassengers > 0
+                                ? `Còn ${selectedCruise.notCheckedInPassengers} hành khách chưa làm thủ tục đầu chuyến`
+                                : 'Tất cả hành khách xác nhận đã hoàn tất thủ tục'
                           }
                         >
                           Mở không gian vận hành chuyến để theo dõi hải trình, chuẩn bị lịch dừng tại cảng và sẵn sàng cập nhật mốc thực tế khi chuyến khởi hành.
@@ -502,15 +572,16 @@ export function StaffManagerOverviewView({ actorId, ports }: { actorId: string; 
           large
           protectChanges={false}
           title={`Bản ghi ngoại tuyến cần rà soát · ${selectedCruise.code}`}
-          description="Danh sách các sự kiện đang ở trạng thái chờ đối chiếu"
-          onClose={() => setReviewsOpen(false)}
+          description="Danh sách các sự kiện đang ở trạng thái chờ đối chiếu — có thể chấp nhận xử lý lại hoặc từ chối & đóng"
+          onClose={() => { if (!resolveBusy) { setReviewsOpen(false); setResolveTarget(null); setResolveSuccess(null) } }}
           footer={
-            <Button type="button" tone="secondary" autoWidth onClick={() => setReviewsOpen(false)}>
+            <Button type="button" tone="secondary" autoWidth disabled={resolveBusy} onClick={() => { setReviewsOpen(false); setResolveTarget(null); setResolveSuccess(null) }}>
               Đóng
             </Button>
           }
         >
           <div className={styles.drawerBody}>
+            {resolveSuccess && <Notice tone="success" title="Đã xử lý">{resolveSuccess}</Notice>}
             {reviewsLoading && <Loading label="Đang tải bản ghi ngoại tuyến cần rà soát…" />}
             {reviewsError && (
               <Notice tone="error" title="Chưa thể tải danh sách bản ghi ngoại tuyến">
@@ -520,6 +591,58 @@ export function StaffManagerOverviewView({ actorId, ports }: { actorId: string; 
                 </Button>
               </Notice>
             )}
+            {resolveTarget && (
+              <form
+                onSubmit={handleResolveOfflineReview}
+                noValidate
+                style={{
+                  display: 'grid',
+                  gap: 10,
+                  padding: 14,
+                  borderRadius: 10,
+                  border: '1px solid var(--border-soft, #d5e0e4)',
+                  background: 'var(--surface-warm, #f3ebdd)',
+                }}
+              >
+                <strong>Xử lý bản ghi: {formatOfflineEventTypeLabel(resolveTarget.eventType)} ({formatVnDateTime(resolveTarget.occurredAt)})</strong>
+                {resolveError && <Notice tone="error" title="Chưa thể lưu xử lý">{resolveError}</Notice>}
+                {resolveTarget.legacyV34 && (
+                  <Notice tone="warning" title="Bản ghi cũ không đủ dữ liệu xử lý lại">
+                    Bản ghi này thiếu dữ liệu đối chiếu phiên bản mới nên chỉ cho phép từ chối và đóng.
+                  </Notice>
+                )}
+                <Field htmlFor="resolve-offline-action" label="Quyết định xử lý *">
+                  <select
+                    id="resolve-offline-action"
+                    value={resolveTarget.legacyV34 ? 'REJECT_CLOSE' : resolveAction}
+                    onChange={e => setResolveAction(e.target.value as 'APPROVE_REPROCESS' | 'REJECT_CLOSE')}
+                    disabled={resolveBusy || resolveTarget.legacyV34}
+                  >
+                    {!resolveTarget.legacyV34 && <option value="APPROVE_REPROCESS">Chấp nhận và xử lý lại</option>}
+                    <option value="REJECT_CLOSE">Từ chối và đóng bản ghi</option>
+                  </select>
+                </Field>
+                <Field htmlFor="resolve-offline-note" label="Ghi chú lý do xử lý (bắt buộc) *">
+                  <input
+                    id="resolve-offline-note"
+                    type="text"
+                    maxLength={500}
+                    value={resolveNote}
+                    onChange={e => { setResolveNote(e.target.value); if (resolveError) setResolveError(null) }}
+                    placeholder="Ghi rõ căn cứ đối chiếu tại quầy / trên tàu…"
+                    disabled={resolveBusy}
+                  />
+                </Field>
+                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+                  <Button type="submit" tone="primary" size="compact" autoWidth busy={resolveBusy}>
+                    Lưu quyết định
+                  </Button>
+                  <Button type="button" tone="secondary" size="compact" autoWidth disabled={resolveBusy} onClick={() => { setResolveTarget(null); setResolveError(null) }}>
+                    Hủy
+                  </Button>
+                </div>
+              </form>
+            )}
             {!reviewsLoading && reviews && (
               reviews.length === 0 ? (
                 <Empty title="Không còn bản ghi ngoại tuyến cần rà soát">
@@ -528,7 +651,7 @@ export function StaffManagerOverviewView({ actorId, ports }: { actorId: string; 
               ) : (
                 <DataTable
                   label="Danh sách bản ghi ngoại tuyến chờ rà soát"
-                  headers={['Loại sự kiện', 'Thời điểm ghi nhận (VN)', 'Lý do cần đối chiếu', 'Ghi chú']}
+                  headers={['Loại sự kiện', 'Thời điểm ghi nhận (VN)', 'Lý do cần đối chiếu', 'Ghi chú', 'Thao tác']}
                 >
                   {reviews.map(item => (
                     <tr key={item.reviewId}>
@@ -543,6 +666,28 @@ export function StaffManagerOverviewView({ actorId, ports }: { actorId: string; 
                       </td>
                       <td>{formatOfflineReviewReasonLabel(item.reasonCode)}</td>
                       <td>{item.note || 'Không có ghi chú thêm'}</td>
+                      <td>
+                        {item.eventType === 'SERVICE_USAGE' ? (
+                          <span className={styles.tableCellSub}>Do Quản lý vận hành / dịch vụ xử lý</span>
+                        ) : (
+                          <Button
+                            type="button"
+                            tone="secondary"
+                            size="compact"
+                            autoWidth
+                            disabled={resolveBusy}
+                            onClick={() => {
+                              setResolveTarget(item)
+                              setResolveAction(item.legacyV34 ? 'REJECT_CLOSE' : 'APPROVE_REPROCESS')
+                              setResolveNote('')
+                              setResolveError(null)
+                              setResolveSuccess(null)
+                            }}
+                          >
+                            Xử lý
+                          </Button>
+                        )}
+                      </td>
                     </tr>
                   ))}
                 </DataTable>

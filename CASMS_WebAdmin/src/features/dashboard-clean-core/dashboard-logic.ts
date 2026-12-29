@@ -389,7 +389,8 @@ export function describeReconciliationScope(page: FinanceReconciliationsPage): {
   scopeLabel: string
   ignoredNote: string | null
 } {
-  const scopeLabel = page.appliedScope === 'CRUISE_SCOPED_BY_RECONCILIATION_CREATED_AT'
+  const isCruiseScoped = page.appliedScope === 'CRUISE_SCOPED_BY_RECONCILIATION_CREATED_AT'
+  const scopeLabel = isCruiseScoped
     ? 'Theo ngày tạo hồ sơ đối soát · Chỉ trong chuyến đã chọn'
     : 'Theo ngày tạo hồ sơ đối soát · Phạm vi toàn hệ thống'
 
@@ -399,9 +400,13 @@ export function describeReconciliationScope(page: FinanceReconciliationsPage): {
     if (f === 'dateBasis') return 'mốc ngày doanh thu'
     return f
   })
-  const ignoredNote = ignoredLabels.length > 0
-    ? `Các bộ lọc ${ignoredLabels.join(', ')} không áp dụng cho số liệu đối soát tiền về (không gán khoản chưa xác định cho tàu đang lọc).`
-    : 'Số liệu đối soát luôn tính theo ngày tạo hồ sơ đối soát, không áp dụng lọc tàu, trạng thái chuyến hay mốc ngày doanh thu.'
+  const ignoredNote = isCruiseScoped
+    ? ignoredLabels.length > 0
+      ? `Đang lọc riêng các hồ sơ đối soát gắn với chuyến đã chọn theo ngày phát sinh đối soát (bộ lọc cấp tổng quan: ${ignoredLabels.join(', ')} không áp dụng lại).`
+      : 'Đang lọc riêng các hồ sơ đối soát gắn với chuyến đã chọn theo ngày phát sinh đối soát.'
+    : ignoredLabels.length > 0
+      ? `Các bộ lọc ${ignoredLabels.join(', ')} không áp dụng cho số liệu đối soát tiền về (không gán khoản chưa xác định cho tàu đang lọc).`
+      : 'Số liệu đối soát luôn tính theo ngày tạo hồ sơ đối soát, không áp dụng lọc tàu, trạng thái chuyến hay mốc ngày doanh thu.'
 
   return { scopeLabel, ignoredNote }
 }

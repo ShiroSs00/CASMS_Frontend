@@ -94,7 +94,7 @@ export function CruisePackageCabinSelection({ catalog, cabins, shipId }: { catal
     </Panel>}
     <div className={styles.operationButtons}>
       <Button tone="secondary" onClick={() => setDraft(d => ({ ...d, passengers: [...d.passengers, blankBookingPerson()] }))}>Thêm hành khách</Button>
-      {draft.passengers.length > 1 && <Button tone="text" onClick={() => setDraft(d => ({ ...d, passengers: invalidateIncompatibleGroupCabins(d.passengers.slice(0, -1), cabins, catalog) }))}>Bỏ hành khách cuối</Button>}
+      {draft.passengers.length > 1 && <Button tone="danger" autoWidth onClick={() => setDraft(d => ({ ...d, passengers: invalidateIncompatibleGroupCabins(d.passengers.slice(0, -1), cabins, catalog) }))}>Bỏ khách cuối</Button>}
     </div>
     <p className={styles.helper}>Giá gói đã gồm hành trình và cabin. Hoạt động, dịch vụ cần đăng ký riêng theo số chỗ còn lại.</p>
   </section>

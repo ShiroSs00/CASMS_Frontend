@@ -4,6 +4,7 @@ import {
   Badge,
   Button,
   DataTable,
+  DateRangeCell,
   Empty,
   EntityIdentity,
   Field,
@@ -87,6 +88,7 @@ export function CruisesListPage({
   const [settledKey, setSettledKey] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [reloadTick, setReloadTick] = useState(0)
+  const [renderNowMs] = useState(() => Date.now())
   const [params, setParams] = useSearchParams()
   const requestSeqRef = useRef(0)
   const requestKey = `${actorMode}|${reloadTick}`
@@ -292,9 +294,11 @@ export function CruisesListPage({
                 onChange={e => changeFilters({ sale: e.target.value })}
               >
                 <option value="ALL">Tất cả</option>
-                {Object.entries(SALE_STATE_LABELS).map(([code, name]) => (
-                  <option key={code} value={code}>{name}</option>
-                ))}
+                {Object.entries(SALE_STATE_LABELS)
+                  .filter(([code]) => code !== 'SOLD_OUT')
+                  .map(([code, name]) => (
+                    <option key={code} value={code}>{name}</option>
+                  ))}
               </select>
             </Field>
           </ListFilters>
@@ -322,32 +326,42 @@ export function CruisesListPage({
               <div className={styles.desktopTableOnly}>
                 <DataTable
                   label="Danh sách chuyến du thuyền"
-                  headers={['Chuyến du thuyền', 'Khởi hành → Trở về', 'Sức chứa khai thác', 'Trạng thái kế hoạch', 'Trạng thái bán', 'Ghi chú rà soát', 'Thao tác']}
+                  headers={['Chuyến du thuyền', 'Khởi hành / Trở về', 'Sức chứa', 'Trạng thái kế hoạch', 'Trạng thái bán', 'Ghi chú rà soát', 'Thao tác']}
                   numericColumns={[2]}
+                  compact
+                  stickyLastColumn
                 >
                   {pageRows.map(c => {
                     const returnedEv = getActiveReturnedPlanEvent(c)
                     const noteText = formatReviewNote(c)
+                    const saleOverdue =
+                      c.status === 'APPROVED'
+                      && c.saleState === 'NOT_YET_OPEN'
+                      && Boolean(c.saleOpenAt)
+                      && Date.parse(c.saleOpenAt) <= renderNowMs
                     return (
                     <tr key={c.id}>
-                      <td>
+                      <td style={{ maxWidth: 220 }}>
                         <EntityIdentity name={c.title} code={c.code} />
                       </td>
-                      <td className={styles.nowrap}>
-                        {formatVnDateTime(c.departureAt)} → {formatVnDateTime(c.returnAt)}
+                      <td>
+                        <DateRangeCell from={formatVnDateTime(c.departureAt)} to={formatVnDateTime(c.returnAt)} />
                       </td>
                       <td className={styles.numericCell}>{formatCapacityCell(c)}</td>
-                      <td className={styles.nowrap}>
+                      <td>
                         <div className={styles.actionRow} style={{ gap: 4 }}>
                           <Badge label={CRUISE_STATUS_LABELS[c.status]} tone={statusTone(c.status)} />
                           {returnedEv && <Badge label="Cần chỉnh sửa" tone="warning" />}
                         </div>
                       </td>
-                      <td className={styles.nowrap}>
-                        <Badge label={SALE_STATE_LABELS[c.saleState]} tone={c.saleState === 'OPEN' ? 'success' : 'neutral'} />
+                      <td>
+                        <div className={styles.actionRow} style={{ gap: 4 }}>
+                          <Badge label={SALE_STATE_LABELS[c.saleState]} tone={c.saleState === 'OPEN' ? 'success' : 'neutral'} />
+                          {saleOverdue && <Badge label="Quá giờ mở bán" tone="warning" />}
+                        </div>
                       </td>
-                      <td title={noteText !== '—' ? noteText : undefined} style={{ maxWidth: 260 }}>
-                        {noteText.length > 72 ? `${noteText.slice(0, 72)}…` : noteText}
+                      <td title={noteText !== '—' ? noteText : undefined} style={{ maxWidth: 190 }}>
+                        {noteText.length > 64 ? `${noteText.slice(0, 64)}…` : noteText}
                       </td>
                       <td className={styles.nowrap}>
                         <Button
@@ -395,7 +409,7 @@ export function CruisesListPage({
                       </div>
                       <Button
                         type="button"
-                        tone="primary"
+                        tone="secondary"
                         size="compact"
                         autoWidth
                         data-cruise-open-id={c.id}

@@ -18,11 +18,14 @@ import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import {
   createPort,
   createPortDestination,
+  getPortDetail,
   listPortDestinations,
   listPorts,
+  patchPort,
   type FleetDestination,
   type FleetPage,
   type FleetPort,
+  type FleetPortDetail,
 } from './fleet-api'
 import styles from './FleetWorkspace.module.css'
 
@@ -41,10 +44,29 @@ function parseSizeParam(raw: string | null): number {
   return (PAGE_SIZE_OPTIONS as readonly number[]).includes(n) ? n : 20
 }
 
+const PORT_COUNTRIES: readonly { code: string; label: string }[] = [
+  { code: 'VN', label: 'Việt Nam' },
+  { code: 'SG', label: 'Singapore' },
+  { code: 'TH', label: 'Thái Lan' },
+  { code: 'MY', label: 'Malaysia' },
+  { code: 'ID', label: 'Indonesia' },
+  { code: 'KH', label: 'Campuchia' },
+  { code: 'PH', label: 'Philippines' },
+  { code: 'CN', label: 'Trung Quốc' },
+  { code: 'HK', label: 'Hồng Kông' },
+  { code: 'TW', label: 'Đài Loan' },
+  { code: 'JP', label: 'Nhật Bản' },
+  { code: 'KR', label: 'Hàn Quốc' },
+  { code: 'AU', label: 'Úc' },
+  { code: 'US', label: 'Hoa Kỳ' },
+  { code: 'FR', label: 'Pháp' },
+  { code: 'GB', label: 'Vương quốc Anh' },
+]
+
 function formatPortCountry(code: string): string {
   const normalized = code.trim().toUpperCase()
-  if (normalized === 'VN') return 'Việt Nam'
-  return code || '—'
+  const found = PORT_COUNTRIES.find(c => c.code === normalized)
+  return found ? found.label : (code || '—')
 }
 
 export function PortsPage({ canManage = false }: { canManage?: boolean }) {
@@ -123,7 +145,15 @@ export function PortsPage({ canManage = false }: { canManage?: boolean }) {
   const destPortId = destState.key === destReqKey ? destState.portId : null
   const destError = destState.key === destReqKey ? destState.error : null
 
-  const [modal, setModal] = useState<'port' | 'destination' | null>(null)
+  const [modal, setModal] = useState<'port' | 'destination' | 'edit-port' | null>(null)
+  const [editPortTarget, setEditPortTarget] = useState<FleetPortDetail | null>(null)
+  const [editPortLoading, setEditPortLoading] = useState(false)
+  const [editPointKind, setEditPointKind] = useState<'PORT' | 'ANCHORAGE' | 'WAYPOINT'>('PORT')
+  const [editShoreAccess, setEditShoreAccess] = useState(true)
+  const [editLatitude, setEditLatitude] = useState('')
+  const [editLongitude, setEditLongitude] = useState('')
+  const [editPortStatus, setEditPortStatus] = useState<'ACTIVE' | 'RETIRED'>('ACTIVE')
+  const [editSourceRef, setEditSourceRef] = useState('')
   const [code, setCode] = useState('')
   const [name, setName] = useState('')
   const [countryOrDetails, setCountryOrDetails] = useState('VN')
@@ -227,9 +257,71 @@ export function PortsPage({ canManage = false }: { canManage?: boolean }) {
     setDestPageIdx(0)
   }
 
+  async function openEditPortModal(port: FleetPort) {
+    setFormError(null)
+    setEditPortTarget(null)
+    setEditPortLoading(true)
+    setModal('edit-port')
+    try {
+      const detail = await getPortDetail({ portId: port.id })
+      setEditPortTarget(detail)
+      setName(detail.name)
+      setEditPointKind(detail.pointKind === 'ANCHORAGE' || detail.pointKind === 'WAYPOINT' ? detail.pointKind : 'PORT')
+      setEditShoreAccess(detail.shoreAccessConfirmed)
+      setEditLatitude(detail.latitude !== null ? String(detail.latitude) : '')
+      setEditLongitude(detail.longitude !== null ? String(detail.longitude) : '')
+      setEditPortStatus(detail.status === 'RETIRED' ? 'RETIRED' : 'ACTIVE')
+      setEditSourceRef(detail.sourceReference ?? '')
+    } catch (err) {
+      setFormError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải thông tin chi tiết cảng.')
+    } finally {
+      setEditPortLoading(false)
+    }
+  }
+
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
     if (savingRef.current) return
+    if (modal === 'edit-port') {
+      if (!editPortTarget) return
+      if (!name.trim()) {
+        setFormError('Tên cảng là bắt buộc.')
+        return
+      }
+      const latNum = editLatitude.trim() ? Number(editLatitude.trim()) : null
+      const lngNum = editLongitude.trim() ? Number(editLongitude.trim()) : null
+      if ((latNum !== null && (!Number.isFinite(latNum) || latNum < -90 || latNum > 90))
+        || (lngNum !== null && (!Number.isFinite(lngNum) || lngNum < -180 || lngNum > 180))) {
+        setFormError('Tọa độ vĩ độ (-90..90) hoặc kinh độ (-180..180) chưa hợp lệ.')
+        return
+      }
+      savingRef.current = true
+      setSaving(true)
+      setFormError(null)
+      try {
+        const updated = await patchPort({
+          portId: editPortTarget.id,
+          name: name.trim(),
+          pointKind: editPointKind,
+          shoreAccessConfirmed: editShoreAccess,
+          latitude: latNum,
+          longitude: lngNum,
+          status: editPortStatus,
+          sourceReference: editSourceRef.trim() || null,
+          revision: editPortTarget.revision,
+        })
+        setFeedback(`Đã cập nhật thông tin cảng ${updated.name} (${updated.code}).`)
+        setModal(null)
+        setEditPortTarget(null)
+        setReloadTick(t => t + 1)
+      } catch (err) {
+        setFormError(err instanceof CleanCoreApiError ? err.message : 'Không thể cập nhật thông tin cảng.')
+      } finally {
+        savingRef.current = false
+        setSaving(false)
+      }
+      return
+    }
     if (!code.trim() || !name.trim()) {
       setFormError('Vui lòng nhập đầy đủ mã và tên.')
       return
@@ -374,6 +466,17 @@ export function PortsPage({ canManage = false }: { canManage?: boolean }) {
                           >
                             {selectedPort?.id === port.id ? 'Đang xem' : 'Điểm đến'}
                           </Button>
+                          {canManage && (
+                            <Button
+                              type="button"
+                              tone="secondary"
+                              size="compact"
+                              autoWidth
+                              onClick={() => void openEditPortModal(port)}
+                            >
+                              Chỉnh sửa
+                            </Button>
+                          )}
                         </div>
                       </td>
                     </tr>
@@ -405,6 +508,11 @@ export function PortsPage({ canManage = false }: { canManage?: boolean }) {
                       >
                         {selectedPort?.id === port.id ? 'Đang xem' : 'Điểm đến'}
                       </Button>
+                      {canManage && (
+                        <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => void openEditPortModal(port)}>
+                          Chỉnh sửa
+                        </Button>
+                      )}
                     </div>
                   </article>
                 ))}
@@ -542,15 +650,21 @@ export function PortsPage({ canManage = false }: { canManage?: boolean }) {
 
       {modal && (
         <Modal
-          title={modal === 'port' ? 'Thêm cảng mới' : `Thêm điểm đến cho ${selectedPort?.name ?? ''}`}
-          onClose={() => { if (!saving) setModal(null) }}
+          title={
+            modal === 'edit-port'
+              ? `Cập nhật thông số cảng${editPortTarget ? ` — ${editPortTarget.code}` : ''}`
+              : modal === 'port'
+                ? 'Thêm cảng mới'
+                : `Thêm điểm đến cho ${selectedPort?.name ?? ''}`
+          }
+          onClose={() => { if (!saving) { setModal(null); setEditPortTarget(null) } }}
           busy={saving}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={saving} onClick={() => setModal(null)}>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={saving} onClick={() => { setModal(null); setEditPortTarget(null) }}>
                 Hủy
               </Button>
-              <Button type="submit" form="cc-port-form" tone="primary" autoWidth busy={saving}>
+              <Button type="submit" form="cc-port-form" tone="primary" autoWidth busy={saving} disabled={modal === 'edit-port' && (editPortLoading || !editPortTarget)}>
                 {saving ? 'Đang lưu…' : 'Lưu'}
               </Button>
             </div>
@@ -558,22 +672,68 @@ export function PortsPage({ canManage = false }: { canManage?: boolean }) {
         >
           <form id="cc-port-form" className={styles.formStack} onSubmit={handleSubmit} noValidate>
             {formError && <Notice tone="error" title="Không thể lưu">{formError}</Notice>}
-            <Field htmlFor="port-code" label="Mã *">
-              <input id="port-code" type="text" value={code} onChange={e => setCode(e.target.value)} disabled={saving} />
-            </Field>
-            <Field htmlFor="port-name" label="Tên *">
-              <input id="port-name" type="text" value={name} onChange={e => setName(e.target.value)} disabled={saving} />
-            </Field>
-            {modal === 'port' ? (
-              <Field htmlFor="port-country" label="Quốc gia *">
-                <select id="port-country" value={countryOrDetails} onChange={e => setCountryOrDetails(e.target.value)} disabled={saving}>
-                  <option value="VN">Việt Nam</option>
-                </select>
-              </Field>
+            {modal === 'edit-port' ? (
+              editPortLoading ? (
+                <Loading label="Đang tải thông tin cảng…" />
+              ) : editPortTarget ? (
+                <>
+                  <Field htmlFor="edit-port-name" label="Tên cảng *">
+                    <input id="edit-port-name" type="text" maxLength={200} value={name} onChange={e => setName(e.target.value)} disabled={saving} />
+                  </Field>
+                  <div className={styles.formGrid}>
+                    <Field htmlFor="edit-port-kind" label="Phân loại điểm dừng">
+                      <select id="edit-port-kind" value={editPointKind} onChange={e => setEditPointKind(e.target.value as 'PORT' | 'ANCHORAGE' | 'WAYPOINT')} disabled={saving}>
+                        <option value="PORT">Cảng biển / Bến cảng</option>
+                        <option value="ANCHORAGE">Điểm neo đậu</option>
+                        <option value="WAYPOINT">Điểm trung chuyển hành trình</option>
+                      </select>
+                    </Field>
+                    <Field htmlFor="edit-port-status" label="Trạng thái">
+                      <select id="edit-port-status" value={editPortStatus} onChange={e => setEditPortStatus(e.target.value as 'ACTIVE' | 'RETIRED')} disabled={saving}>
+                        <option value="ACTIVE">Đang hoạt động</option>
+                        <option value="RETIRED">Ngừng sử dụng</option>
+                      </select>
+                    </Field>
+                  </div>
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+                    <input type="checkbox" checked={editShoreAccess} onChange={e => setEditShoreAccess(e.target.checked)} disabled={saving} />
+                    <span>Đã xác nhận điều kiện tiếp cận bờ (cho phép tổ chức tour bờ)</span>
+                  </label>
+                  <div className={styles.formGrid}>
+                    <Field htmlFor="edit-port-lat" label="Vĩ độ (Latitude)" hint="Dùng để tra cứu thời tiết cảng (vd: 20.9101)">
+                      <input id="edit-port-lat" type="number" step="0.0001" min={-90} max={90} value={editLatitude} onChange={e => setEditLatitude(e.target.value)} disabled={saving} />
+                    </Field>
+                    <Field htmlFor="edit-port-lng" label="Kinh độ (Longitude)" hint="Ví dụ: 107.0448">
+                      <input id="edit-port-lng" type="number" step="0.0001" min={-180} max={180} value={editLongitude} onChange={e => setEditLongitude(e.target.value)} disabled={saving} />
+                    </Field>
+                  </div>
+                  <Field htmlFor="edit-port-source" label="Nguồn tham chiếu xác minh (tùy chọn)">
+                    <input id="edit-port-source" type="text" maxLength={500} value={editSourceRef} onChange={e => setEditSourceRef(e.target.value)} disabled={saving} />
+                  </Field>
+                </>
+              ) : null
             ) : (
-              <Field htmlFor="dest-details" label="Mô tả chi tiết">
-                <input id="dest-details" type="text" value={countryOrDetails} onChange={e => setCountryOrDetails(e.target.value)} disabled={saving} />
-              </Field>
+              <>
+                <Field htmlFor="port-code" label="Mã *">
+                  <input id="port-code" type="text" value={code} onChange={e => setCode(e.target.value)} disabled={saving} />
+                </Field>
+                <Field htmlFor="port-name" label="Tên *">
+                  <input id="port-name" type="text" value={name} onChange={e => setName(e.target.value)} disabled={saving} />
+                </Field>
+                {modal === 'port' ? (
+                  <Field htmlFor="port-country" label="Quốc gia *">
+                    <select id="port-country" value={countryOrDetails} onChange={e => setCountryOrDetails(e.target.value)} disabled={saving}>
+                      {PORT_COUNTRIES.map(c => (
+                        <option key={c.code} value={c.code}>{c.label} ({c.code})</option>
+                      ))}
+                    </select>
+                  </Field>
+                ) : (
+                  <Field htmlFor="dest-details" label="Mô tả chi tiết">
+                    <input id="dest-details" type="text" value={countryOrDetails} onChange={e => setCountryOrDetails(e.target.value)} disabled={saving} />
+                  </Field>
+                )}
+              </>
             )}
           </form>
         </Modal>

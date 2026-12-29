@@ -15,7 +15,14 @@ import {
   Panel,
 } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
-import { matchesVietnameseSearch, sanitizeInternalReturnPath } from './planning-integrity'
+import { isCleanCoreUuid } from '@/shared/lib/clean-core-date-input'
+import {
+  findMatchingConfirmedRouteLegs,
+  matchesVietnameseSearch,
+  resolveDefaultTemplateVersionStops,
+  sanitizeInternalReturnPath,
+  validateTemplateVersionDraft,
+} from './planning-integrity'
 import {
   dayHourMinToOffsetMinutes,
   formatDurationHmVi,
@@ -25,6 +32,7 @@ import {
 import {
   createCruiseTemplate,
   createTemplateVersion,
+  formatPlanningSourceVi,
   formatRelativeOffsetVi,
   listCruiseTemplates,
   listRegulations,
@@ -64,6 +72,7 @@ function makeDraftStopFromOffsets(params: {
 }): DraftStopRow {
   const arr = offsetMinutesToDayHourMin(params.arrivalOffsetMinutes)
   const dep = offsetMinutesToDayHourMin(params.departureOffsetMinutes)
+  const stayMin = Math.max(0, params.departureOffsetMinutes - params.arrivalOffsetMinutes)
   const pad = (n: number) => String(n).padStart(2, '0')
   return {
     portId: params.portId,
@@ -71,8 +80,18 @@ function makeDraftStopFromOffsets(params: {
     arrivalTime: `${pad(arr.hours)}:${pad(arr.minutes)}`,
     departureDay: dep.day,
     departureTime: `${pad(dep.hours)}:${pad(dep.minutes)}`,
-    disembarkPrepMinutes: params.disembarkPrepMinutes != null ? String(params.disembarkPrepMinutes) : '15',
-    allAboardBufferMinutes: params.allAboardBufferMinutes != null ? String(params.allAboardBufferMinutes) : '30',
+    disembarkPrepMinutes:
+      params.disembarkPrepMinutes != null
+        ? String(params.disembarkPrepMinutes)
+        : stayMin >= 45
+          ? '15'
+          : '',
+    allAboardBufferMinutes:
+      params.allAboardBufferMinutes != null
+        ? String(params.allAboardBufferMinutes)
+        : stayMin >= 45
+          ? '30'
+          : '',
     shipPortFeeVnd: params.shipPortFeeVnd != null ? String(params.shipPortFeeVnd) : '2000000',
   }
 }
@@ -96,7 +115,9 @@ export function TemplatesPage({
 }) {
   const navigate = useNavigate()
   const location = useLocation()
-  const { templateId: routeTemplateId } = useParams<{ templateId?: string }>()
+  const { templateId: rawRouteTemplateId } = useParams<{ templateId?: string }>()
+  const invalidRouteTemplateId = Boolean(rawRouteTemplateId && !isCleanCoreUuid(rawRouteTemplateId))
+  const routeTemplateId = invalidRouteTemplateId ? undefined : rawRouteTemplateId
   const [searchParams, setSearchParams] = useSearchParams()
   const [reloadTick, setReloadTick] = useState(0)
   const [templates, setTemplates] = useState<readonly CruiseTemplateSummary[]>([])
@@ -128,6 +149,10 @@ export function TemplatesPage({
   const [saving, setSaving] = useState(false)
   const saveLockRef = useRef(false)
   const [formError, setFormError] = useState<string | null>(null)
+  // FE-PLAN-04: Confirmation modals for irreversible retire transitions
+  const [retireTemplateConfirmOpen, setRetireTemplateConfirmOpen] = useState(false)
+  const [retireVersionTarget, setRetireVersionTarget] = useState<TemplateVersionView | null>(null)
+  const [retireError, setRetireError] = useState<string | null>(null)
 
   function updateTemplateFilters(values: Record<string, string>) {
     const next = new URLSearchParams(searchParams)
@@ -254,34 +279,43 @@ export function TemplatesPage({
       setVerDays(String(cloneFrom.durationDays))
       setVerNights(String(cloneFrom.durationNights))
       setVerSourceRef(cloneFrom.sourceReference ?? '')
-      setStopRows(
-        cloneFrom.stops.map(s =>
-          makeDraftStopFromOffsets({
-            portId: s.portId,
-            arrivalOffsetMinutes: s.arrivalOffsetMinutes,
-            departureOffsetMinutes: s.departureOffsetMinutes,
-            disembarkPrepMinutes: s.disembarkPrepMinutes,
-            allAboardBufferMinutes: s.allAboardBufferMinutes,
-            shipPortFeeVnd: s.shipPortFeeVnd,
-          }),
-        ),
+      const clonedStops = cloneFrom.stops.map(s =>
+        makeDraftStopFromOffsets({
+          portId: s.portId,
+          arrivalOffsetMinutes: s.arrivalOffsetMinutes,
+          departureOffsetMinutes: s.departureOffsetMinutes,
+          disembarkPrepMinutes: s.disembarkPrepMinutes,
+          allAboardBufferMinutes: s.allAboardBufferMinutes,
+          shipPortFeeVnd: s.shipPortFeeVnd,
+        }),
       )
-      setLegRouteIds(cloneFrom.legs.map(l => l.routeLegVersionId ?? ''))
+      setStopRows(clonedStops)
+      setLegRouteIds(
+        clonedStops.slice(0, -1).map((fromRow, idx) => {
+          const toRow = clonedStops[idx + 1]
+          const clonedLegId = cloneFrom.legs[idx]?.routeLegVersionId ?? ''
+          const matching = findMatchingConfirmedRouteLegs(routeLegs, fromRow.portId, toRow.portId)
+          if (clonedLegId && matching.some(rl => rl.id === clonedLegId)) return clonedLegId
+          return matching[0]?.id ?? ''
+        }),
+      )
       const cloneRegIds = cloneFrom.standardRegulationIds ?? []
       setSelectedRegulationIds(cloneRegIds.length > 0 ? [...cloneRegIds] : regulations.map(r => r.regulationId))
     } else {
-      const p1 = ports[0]?.id ?? ''
-      const p2 = ports[1]?.id ?? p1
-      const days = Math.max(1, selectedTemplate.durationDays)
+      const days = Math.max(1, Math.min(30, selectedTemplate.durationDays))
       setVerDays(String(days))
       setVerNights(String(Math.max(0, days - 1)))
       setVerSourceRef('')
-      setStopRows([
-        makeDraftStopFromOffsets({ portId: p1, arrivalOffsetMinutes: 0, departureOffsetMinutes: 0, shipPortFeeVnd: 2000000 }),
-        makeDraftStopFromOffsets({ portId: p2, arrivalOffsetMinutes: 240, departureOffsetMinutes: 720, shipPortFeeVnd: 2500000 }),
-        makeDraftStopFromOffsets({ portId: p1, arrivalOffsetMinutes: Math.max(1, days - 1) * 1440, departureOffsetMinutes: Math.max(1, days - 1) * 1440, shipPortFeeVnd: 2000000 }),
-      ])
-      setLegRouteIds([routeLegs[0]?.id ?? '', routeLegs[1]?.id ?? routeLegs[0]?.id ?? ''])
+      const defaultStopSpecs = resolveDefaultTemplateVersionStops(ports, days)
+      const draftStops = defaultStopSpecs.map(s => makeDraftStopFromOffsets(s))
+      setStopRows(draftStops)
+      // FE-PLAN-04: Pre-select ONLY confirmed route legs matching each adjacent port pair (never arbitrary routeLegs[0]/[1])
+      setLegRouteIds(
+        draftStops.slice(0, -1).map((fromRow, idx) => {
+          const toRow = draftStops[idx + 1]
+          return findMatchingConfirmedRouteLegs(routeLegs, fromRow.portId, toRow.portId)[0]?.id ?? ''
+        }),
+      )
       setSelectedRegulationIds(regulations.map(r => r.regulationId))
     }
     setFormError(null)
@@ -290,43 +324,30 @@ export function TemplatesPage({
 
   async function handleCreateVersion(e: FormEvent) {
     e.preventDefault()
-    if (saving || !selectedTemplate) return
-    if (stopRows.length < 2) {
-      setFormError('Phiên bản khung chuyến cần tối thiểu 2 điểm dừng.')
+    if (saveLockRef.current || saving || !selectedTemplate) return
+    const validation = validateTemplateVersionDraft({
+      durationDaysRaw: verDays,
+      durationNightsRaw: verNights,
+      stops: stopRows.map(row => ({
+        portId: row.portId,
+        arrivalOffsetMinutes: parseStrictClockToOffset(row.arrivalDay, row.arrivalTime),
+        departureOffsetMinutes: parseStrictClockToOffset(row.departureDay, row.departureTime),
+        disembarkPrepRaw: row.disembarkPrepMinutes,
+        allAboardBufferRaw: row.allAboardBufferMinutes,
+        shipPortFeeRaw: row.shipPortFeeVnd,
+      })),
+      legRouteIds,
+      routeLegs,
+    })
+    if (!validation.valid) {
+      setFormError(validation.error)
       return
     }
-    const parsedStops = []
-    for (let idx = 0; idx < stopRows.length; idx += 1) {
-      const row = stopRows[idx]
-      if (!row.portId) {
-        setFormError(`Điểm dừng #${idx + 1} chưa chọn cảng dừng.`)
-        return
-      }
-      const arrOffset = parseStrictClockToOffset(row.arrivalDay, row.arrivalTime)
-      const depOffset = parseStrictClockToOffset(row.departureDay, row.departureTime)
-      if (arrOffset === null || depOffset === null) {
-        setFormError(`Điểm dừng #${idx + 1} có giờ không đúng định dạng 24h HH:mm (00:00–23:59).`)
-        return
-      }
-      if (depOffset < arrOffset) {
-        setFormError(`Điểm dừng #${idx + 1} có mốc rời trước mốc đến.`)
-        return
-      }
-      parsedStops.push({
-        seq: idx + 1,
-        portId: row.portId,
-        arrivalOffsetMinutes: arrOffset,
-        departureOffsetMinutes: depOffset,
-        disembarkPrepMinutes: row.disembarkPrepMinutes.trim() ? Number(row.disembarkPrepMinutes) : null,
-        allAboardBufferMinutes: row.allAboardBufferMinutes.trim() ? Number(row.allAboardBufferMinutes) : null,
-        shipPortFeeVnd: row.shipPortFeeVnd.trim() ? Number(row.shipPortFeeVnd) : 0,
-      })
-    }
+    saveLockRef.current = true
     setSaving(true)
     setFormError(null)
     try {
-      const stops = parsedStops
-      const legs = stopRows.slice(0, -1).map((_, idx) => ({
+      const legs = validation.stops.slice(0, -1).map((_, idx) => ({
         seq: idx + 1,
         fromStopSeq: idx + 1,
         toStopSeq: idx + 2,
@@ -334,9 +355,9 @@ export function TemplatesPage({
       }))
       const created = await createTemplateVersion({
         templateId: selectedTemplate.id,
-        durationDays: Number(verDays),
-        durationNights: Number(verNights),
-        stops,
+        durationDays: validation.durationDays,
+        durationNights: validation.durationNights,
+        stops: [...validation.stops],
         legs,
         standardRegulationIds: selectedRegulationIds,
         sourceReference: verSourceRef || null,
@@ -347,8 +368,65 @@ export function TemplatesPage({
     } catch (err) {
       setFormError(err instanceof CleanCoreApiError ? err.message : 'Không thể tạo phiên bản khung chuyến.')
     } finally {
+      saveLockRef.current = false
       setSaving(false)
     }
+  }
+
+  async function confirmRetireTemplate() {
+    if (!selectedTemplate || saveLockRef.current || saving) return
+    saveLockRef.current = true
+    setSaving(true)
+    setRetireError(null)
+    try {
+      await retireCruiseTemplate({ templateId: selectedTemplate.id })
+      setRetireTemplateConfirmOpen(false)
+      setFeedback(`Đã ngừng sử dụng khung "${selectedTemplate.name}". Các chuyến đã lập trước đó vẫn giữ nguyên bản chụp lịch trình.`)
+      setReloadTick(t => t + 1)
+    } catch (err) {
+      setRetireError(err instanceof CleanCoreApiError ? err.message : 'Không thể ngừng sử dụng khung chuyến.')
+    } finally {
+      saveLockRef.current = false
+      setSaving(false)
+    }
+  }
+
+  async function confirmRetireTemplateVersion() {
+    if (!selectedTemplate || !retireVersionTarget || saveLockRef.current || saving) return
+    saveLockRef.current = true
+    setSaving(true)
+    setRetireError(null)
+    try {
+      await retireCruiseTemplateVersion({ templateId: selectedTemplate.id, versionId: retireVersionTarget.id })
+      const verNum = retireVersionTarget.version
+      setRetireVersionTarget(null)
+      setFeedback(`Đã ngừng áp dụng phiên bản v${verNum}. Các chuyến đã tạo từ phiên bản này không bị ảnh hưởng.`)
+      setReloadTick(t => t + 1)
+    } catch (err) {
+      setRetireError(err instanceof CleanCoreApiError ? err.message : 'Không thể ngừng áp dụng phiên bản.')
+    } finally {
+      saveLockRef.current = false
+      setSaving(false)
+    }
+  }
+
+  if (invalidRouteTemplateId) {
+    return (
+      <div className={styles.stack}>
+        <PageHeader
+          title="Mã khung chuyến không hợp lệ"
+          breadcrumbItems={[{ label: 'Thư viện khung chuyến', to: '/cm/templates' }]}
+        />
+        <Panel>
+          <Empty title="Đường dẫn khung chuyến không hợp lệ">
+            <p style={{ margin: '0 0 12px' }}>Mã khung chuyến trên đường dẫn không đúng định dạng. Vui lòng chọn một khung chuyến từ thư viện.</p>
+            <Button type="button" tone="secondary" autoWidth onClick={() => navigate('/cm/templates')}>
+              Quay lại thư viện khung chuyến
+            </Button>
+          </Empty>
+        </Panel>
+      </div>
+    )
   }
 
   return (
@@ -416,7 +494,7 @@ export function TemplatesPage({
             </div>
             {loading && templates.length === 0 ? (
               <Loading label="Đang tải thư viện khung chuyến…" />
-            ) : filteredTemplates.length === 0 ? (
+            ) : error && templates.length === 0 ? null : filteredTemplates.length === 0 ? (
               <Empty title={templates.length > 0 ? 'Không có khung chuyến phù hợp bộ lọc' : 'Chưa có khung chuyến nào'}>
                 <p style={{ margin: '8px 0 0' }}>
                   {templates.length > 0
@@ -446,7 +524,7 @@ export function TemplatesPage({
                             <div className={styles.actionRow}>
                               <Button
                                 type="button"
-                                tone="primary"
+                                tone="secondary"
                                 size="compact"
                                 autoWidth
                                 onClick={() => navigate(`/cm/templates/${t.id}`, { state: { returnTo: `/cm/templates${location.search}` } })}
@@ -473,7 +551,7 @@ export function TemplatesPage({
                           </span>
                           <Button
                             type="button"
-                            tone="primary"
+                            tone="secondary"
                             size="compact"
                             autoWidth
                             onClick={() => navigate(`/cm/templates/${t.id}`, { state: { returnTo: `/cm/templates${location.search}` } })}
@@ -524,22 +602,12 @@ export function TemplatesPage({
                         </Button>
                         <Button
                           type="button"
-                          tone="secondary"
+                          tone="danger"
                           autoWidth
                           disabled={saving}
-                          onClick={async () => {
-                            if (saving) return
-                            setSaving(true)
-                            setError(null)
-                            try {
-                              await retireCruiseTemplate({ templateId: selectedTemplate.id })
-                              setFeedback(`Đã ngừng sử dụng khung "${selectedTemplate.name}". Các chuyến đã lập trước đó vẫn giữ nguyên bản chụp lịch trình.`)
-                              setReloadTick(t => t + 1)
-                            } catch (err) {
-                              setError(err instanceof CleanCoreApiError ? err.message : 'Không thể ngừng sử dụng khung chuyến.')
-                            } finally {
-                              setSaving(false)
-                            }
+                          onClick={() => {
+                            setRetireError(null)
+                            setRetireTemplateConfirmOpen(true)
                           }}
                         >
                           Ngừng sử dụng khung
@@ -560,7 +628,7 @@ export function TemplatesPage({
 
           {loading && !selectedTemplate ? (
             <Panel><Loading label="Đang tải chi tiết khung chuyến…" /></Panel>
-          ) : !selectedTemplate ? (
+          ) : error && !selectedTemplate ? null : !selectedTemplate ? (
             <Panel><Empty title="Không tìm thấy khung chuyến yêu cầu" /></Panel>
           ) : (
             <Panel title={`Phiên bản lịch trình (${versions.length})`}>
@@ -583,7 +651,7 @@ export function TemplatesPage({
                     <div key={ver.id} className={styles.readinessCard}>
                       <div className={styles.cardHeaderRow}>
                         <strong>
-                          Phiên bản v{ver.version} · {ver.durationDays} ngày {ver.durationNights} đêm
+                          Phiên bản {ver.version} · {ver.durationDays} ngày {ver.durationNights} đêm
                         </strong>
                         <div className={styles.actionRow}>
                           <Badge
@@ -594,23 +662,13 @@ export function TemplatesPage({
                             <>
                               <Button
                                 type="button"
-                                tone="secondary"
+                                tone="danger"
                                 size="compact"
                                 autoWidth
                                 disabled={saving}
-                                onClick={async () => {
-                                  if (saving) return
-                                  setSaving(true)
-                                  setError(null)
-                                  try {
-                                    await retireCruiseTemplateVersion({ templateId: selectedTemplate.id, versionId: ver.id })
-                                    setFeedback(`Đã ngừng áp dụng phiên bản v${ver.version}. Các chuyến đã tạo từ phiên bản này không bị ảnh hưởng.`)
-                                    setReloadTick(t => t + 1)
-                                  } catch (err) {
-                                    setError(err instanceof CleanCoreApiError ? err.message : 'Không thể ngừng áp dụng phiên bản.')
-                                  } finally {
-                                    setSaving(false)
-                                  }
+                                onClick={() => {
+                                  setRetireError(null)
+                                  setRetireVersionTarget(ver)
                                 }}
                               >
                                 Ngừng phiên bản
@@ -635,7 +693,9 @@ export function TemplatesPage({
                       <div className={styles.metaText} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
                         <span>
                           {ver.stops.length} điểm dừng · {ver.legs.length} chặng kết nối
-                          {ver.sourceReference ? ` · Nguồn xác nhận: ${ver.sourceReference}` : ''}
+                          {ver.sourceReference
+                            ? ` · Nguồn xác nhận: ${/f1\s*demo|do not use to dispatch|synthetic|simulation/i.test(ver.sourceReference) ? formatPlanningSourceVi(ver.sourceReference).label : ver.sourceReference}`
+                            : ''}
                         </span>
                         <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
                           <input type="checkbox" checked={showRawOffsets} onChange={e => setShowRawOffsets(e.target.checked)} />
@@ -682,7 +742,7 @@ export function TemplatesPage({
                             }
                             const oName = portById.get(refLeg.originPortId)?.name ?? refLeg.originPortCode
                             const dName = portById.get(refLeg.destinationPortId)?.name ?? refLeg.destinationPortCode
-                            const stLabel = ROUTE_LEG_STATUS_LABELS[refLeg.status] ?? refLeg.status
+                            const stLabel = ROUTE_LEG_STATUS_LABELS[refLeg.status] ?? 'Đang cập nhật'
                             return (
                               <div key={legSpec.seq}>
                                 Chặng #{legSpec.seq}: <strong>{oName} → {dName}</strong> (Phiên bản {refLeg.version} · {stLabel})
@@ -844,7 +904,11 @@ export function TemplatesPage({
               const arrMin = parseClockToOffset(row.arrivalDay, row.arrivalTime)
               const depMin = parseClockToOffset(row.departureDay, row.departureTime)
               const stayMin = Math.max(0, depMin - arrMin)
-              const matchedLeg = routeLegs.find(rl => rl.id === legRouteIds[idx])
+              const nextStopRow = stopRows[idx + 1]
+              const compatibleLegs = nextStopRow
+                ? findMatchingConfirmedRouteLegs(routeLegs, row.portId, nextStopRow.portId)
+                : []
+              const matchedLeg = compatibleLegs.find(rl => rl.id === legRouteIds[idx])
               return (
                 <div key={idx} className={styles.readinessCard}>
                   <div className={styles.cardHeaderRow}>
@@ -854,12 +918,13 @@ export function TemplatesPage({
                     {stopRows.length > 2 && (
                       <Button
                         type="button"
-                        tone="text"
+                        tone="danger"
                         size="compact"
                         autoWidth
                         disabled={saving}
                         onClick={() => {
-                          setStopRows(prev => prev.filter((_, i) => i !== idx))
+                          const nextStops = stopRows.filter((_, i) => i !== idx)
+                          setStopRows(nextStops)
                           setLegRouteIds(prev => {
                             const next = [...prev]
                             if (idx === 0) {
@@ -867,8 +932,12 @@ export function TemplatesPage({
                             } else if (idx >= prev.length) {
                               next.pop()
                             } else {
-                              // Removing a middle stop invalidates the two adjacent legs -> replace with one blank leg
-                              next.splice(idx - 1, 2, '')
+                              const bridged = findMatchingConfirmedRouteLegs(
+                                routeLegs,
+                                nextStops[idx - 1]?.portId ?? '',
+                                nextStops[idx]?.portId ?? '',
+                              )
+                              next.splice(idx - 1, 2, bridged[0]?.id ?? '')
                             }
                             return next
                           })
@@ -883,7 +952,22 @@ export function TemplatesPage({
                       <select
                         id={`stop-port-${idx}`}
                         value={row.portId}
-                        onChange={e => setStopRows(prev => prev.map((r, i) => (i === idx ? { ...r, portId: e.target.value } : r)))}
+                        onChange={e => {
+                          const nextPortId = e.target.value
+                          const updatedStops = stopRows.map((r, i) => (i === idx ? { ...r, portId: nextPortId } : r))
+                          setStopRows(updatedStops)
+                          // FE-PLAN-04: Re-match or clear adjacent legs when stop port changes so mismatched legs are never kept
+                          setLegRouteIds(prev =>
+                            prev.map((legId, legIdx) => {
+                              if (legIdx !== idx - 1 && legIdx !== idx) return legId
+                              const fromPort = updatedStops[legIdx]?.portId ?? ''
+                              const toPort = updatedStops[legIdx + 1]?.portId ?? ''
+                              const validLegs = findMatchingConfirmedRouteLegs(routeLegs, fromPort, toPort)
+                              if (legId && validLegs.some(rl => rl.id === legId)) return legId
+                              return validLegs[0]?.id ?? ''
+                            }),
+                          )
+                        }}
                       >
                         {ports.map(p => <option key={p.id} value={p.id}>{p.name} ({p.code})</option>)}
                       </select>
@@ -949,6 +1033,30 @@ export function TemplatesPage({
                         onChange={e => setStopRows(prev => prev.map((r, i) => (i === idx ? { ...r, shipPortFeeVnd: e.target.value } : r)))}
                       />
                     </Field>
+                    {stayMin > 0 && (
+                      <>
+                        <Field htmlFor={`stop-disembark-${idx}`} label="Chuẩn bị xuống bờ (phút)">
+                          <input
+                            id={`stop-disembark-${idx}`}
+                            type="number"
+                            min={0}
+                            placeholder="VD: 15"
+                            value={row.disembarkPrepMinutes}
+                            onChange={e => setStopRows(prev => prev.map((r, i) => (i === idx ? { ...r, disembarkPrepMinutes: e.target.value } : r)))}
+                          />
+                        </Field>
+                        <Field htmlFor={`stop-allaboard-${idx}`} label="Đệm trở lại tàu (phút)">
+                          <input
+                            id={`stop-allaboard-${idx}`}
+                            type="number"
+                            min={0}
+                            placeholder="VD: 30"
+                            value={row.allAboardBufferMinutes}
+                            onChange={e => setStopRows(prev => prev.map((r, i) => (i === idx ? { ...r, allAboardBufferMinutes: e.target.value } : r)))}
+                          />
+                        </Field>
+                      </>
+                    )}
                   </div>
                   {idx < stopRows.length - 1 && (
                     <Field
@@ -961,23 +1069,23 @@ export function TemplatesPage({
                                 ? ` Cần ngày khởi hành để kiểm tra hiệu lực (${matchedLeg.effectiveFrom ?? 'không giới hạn'} → ${matchedLeg.effectiveTo ?? 'không giới hạn'}).`
                                 : ''
                             }`
-                          : 'Khung chuyến chưa có ngày khởi hành; hiệu lực chặng sẽ được kiểm tra theo ngày khai thác thực tế khi lập chuyến.'
+                          : compatibleLegs.length === 0
+                            ? 'Chưa có chặng di chuyển đã xác nhận khớp cặp cảng này — hệ thống sẽ tự khớp hoặc báo điểm chặn khi lập chuyến.'
+                            : 'Chưa ghim chặng cụ thể; hệ thống sẽ tự chọn chặng xác nhận còn hiệu lực theo ngày khởi hành thực tế.'
                       }
                     >
                       <select
                         id={`leg-ref-${idx}`}
-                        value={legRouteIds[idx] ?? ''}
+                        value={matchedLeg ? matchedLeg.id : ''}
                         onChange={e => setLegRouteIds(prev => prev.map((id, i) => (i === idx ? e.target.value : id)))}
                       >
-                        <option value="">— Chưa gán chặng xác nhận —</option>
-                        {routeLegs
-                          .filter(rl => rl.status === 'CONFIRMED')
-                          .map(rl => (
-                            <option key={rl.id} value={rl.id}>
-                              {portById.get(rl.originPortId)?.name ?? rl.originPortCode} ({rl.originPortCode}) → {portById.get(rl.destinationPortId)?.name ?? rl.destinationPortCode} ({rl.destinationPortCode}) — Phiên bản {rl.version}, {formatDurationHmVi(rl.requiredSailingMinutes)}
-                              {rl.effectiveFrom || rl.effectiveTo ? ` (${rl.effectiveFrom ?? '…'} → ${rl.effectiveTo ?? '…'})` : ''}
-                            </option>
-                          ))}
+                        <option value="">— Tự khớp chặng đã xác nhận khi lập chuyến —</option>
+                        {compatibleLegs.map(rl => (
+                          <option key={rl.id} value={rl.id}>
+                            {portById.get(rl.originPortId)?.name ?? rl.originPortCode} ({rl.originPortCode}) → {portById.get(rl.destinationPortId)?.name ?? rl.destinationPortCode} ({rl.destinationPortCode}) — Phiên bản {rl.version}, {formatDurationHmVi(rl.requiredSailingMinutes)}
+                            {rl.effectiveFrom || rl.effectiveTo ? ` (${rl.effectiveFrom ?? '…'} → ${rl.effectiveTo ?? '…'})` : ''}
+                          </option>
+                        ))}
                       </select>
                     </Field>
                   )}
@@ -995,16 +1103,20 @@ export function TemplatesPage({
                 onClick={() => {
                   const last = stopRows[stopRows.length - 1]
                   const nextDay = last ? last.departureDay + 1 : 1
+                  const nextPortId = ports[0]?.id ?? ''
+                  const autoLeg = last
+                    ? findMatchingConfirmedRouteLegs(routeLegs, last.portId, nextPortId)[0]?.id ?? ''
+                    : ''
                   setStopRows(prev => [
                     ...prev,
                     makeDraftStopFromOffsets({
-                      portId: ports[0]?.id ?? '',
+                      portId: nextPortId,
                       arrivalOffsetMinutes: dayHourMinToOffsetMinutes(nextDay, 8, 0),
                       departureOffsetMinutes: dayHourMinToOffsetMinutes(nextDay, 12, 0),
                       shipPortFeeVnd: 2000000,
                     }),
                   ])
-                  setLegRouteIds(prev => [...prev, ''])
+                  setLegRouteIds(prev => [...prev, autoLeg])
                 }}
               >
                 + Thêm điểm dừng
@@ -1031,7 +1143,7 @@ export function TemplatesPage({
                           }}
                         />
                         <span>
-                          <strong>{reg.title}</strong> <span className={styles.metaText}>({reg.code} · v{reg.version})</span>
+                          <strong>{reg.title}</strong> <span className={styles.metaText}>({reg.code} · Phiên bản {reg.version})</span>
                         </span>
                       </label>
                     )
@@ -1060,6 +1172,62 @@ export function TemplatesPage({
               )
             })()}
           </form>
+        </Modal>
+      )}
+
+      {/* FE-PLAN-04: Confirmation modal for irreversible template retirement */}
+      {retireTemplateConfirmOpen && selectedTemplate && (
+        <Modal
+          title="Xác nhận ngừng sử dụng khung chuyến"
+          description="Thao tác này không thể hoàn tác. Các chuyến du thuyền đã tạo trước đó vẫn giữ nguyên bản chụp lịch trình."
+          onClose={() => { if (!saving) { setRetireError(null); setRetireTemplateConfirmOpen(false) } }}
+          busy={saving}
+          protectChanges={false}
+          footer={
+            <div className={styles.modalFooter}>
+              <Button type="button" tone="secondary" autoWidth disabled={saving} onClick={() => { setRetireError(null); setRetireTemplateConfirmOpen(false) }}>
+                Hủy
+              </Button>
+              <Button type="button" tone="danger" autoWidth busy={saving} onClick={() => void confirmRetireTemplate()}>
+                Xác nhận ngừng sử dụng
+              </Button>
+            </div>
+          }
+        >
+          <div className={styles.stack} style={{ gap: 8 }}>
+            {retireError && <Notice tone="error" title="Không thể ngừng sử dụng khung">{retireError}</Notice>}
+            <p style={{ margin: 0 }}>
+              Ngừng sử dụng khung chuyến <strong>{selectedTemplate.name}</strong> ({selectedTemplate.code})? Sau khi ngừng, khung này sẽ không còn hiển thị để khởi tạo chuyến mới.
+            </p>
+          </div>
+        </Modal>
+      )}
+
+      {/* FE-PLAN-04: Confirmation modal for irreversible template version retirement */}
+      {retireVersionTarget && selectedTemplate && (
+        <Modal
+          title={`Xác nhận ngừng áp dụng phiên bản v${retireVersionTarget.version}`}
+          description="Thao tác này không thể hoàn tác. Các chuyến đã khởi tạo từ phiên bản này vẫn giữ nguyên lịch trình."
+          onClose={() => { if (!saving) { setRetireError(null); setRetireVersionTarget(null) } }}
+          busy={saving}
+          protectChanges={false}
+          footer={
+            <div className={styles.modalFooter}>
+              <Button type="button" tone="secondary" autoWidth disabled={saving} onClick={() => { setRetireError(null); setRetireVersionTarget(null) }}>
+                Hủy
+              </Button>
+              <Button type="button" tone="danger" autoWidth busy={saving} onClick={() => void confirmRetireTemplateVersion()}>
+                Xác nhận ngừng phiên bản
+              </Button>
+            </div>
+          }
+        >
+          <div className={styles.stack} style={{ gap: 8 }}>
+            {retireError && <Notice tone="error" title="Không thể ngừng phiên bản">{retireError}</Notice>}
+            <p style={{ margin: 0 }}>
+              Ngừng áp dụng <strong>phiên bản {retireVersionTarget.version}</strong> ({retireVersionTarget.durationDays} ngày {retireVersionTarget.durationNights} đêm) của khung <strong>{selectedTemplate.name}</strong>?
+            </p>
+          </div>
         </Modal>
       )}
     </div>

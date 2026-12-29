@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { Badge, Button, DataTable, Empty, Icon, Loading, Notice } from '@/shared/ui'
+import { Badge, Button, CleanCoreDateInput, DataTable, Empty, Icon, Loading, Modal, Notice } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
+import { isValidIsoDateString } from '@/shared/lib/clean-core-date-input'
 import {
   getSupplierOwnAnalytics,
   type SupplierAnalyticsDashboard,
+  type SupplierCruiseSummary,
 } from './dashboard-api'
 import {
   reportStartYmd,
@@ -20,20 +22,24 @@ import {
 } from './dashboard-format'
 import { prioritizeSupplierCruises } from './dashboard-logic'
 import {
-  CommandLeadCard,
+  DashboardFilterFields,
   DashboardFreshnessBar,
   DashboardTabs,
   FactList,
   KpiTileStrip,
+  PaginationControls,
   ProgressRow,
+  StackedSplitBar,
   type KpiTileEntry,
-  DashboardFilterFields,
 } from './DashboardPrimitives'
-import { DonutChart, GroupedHorizontalBarChart } from './DashboardCharts'
+import { DonutChart } from './DashboardCharts'
 import styles from './Dashboard.module.css'
 
-type SupplierTab = 'SCHEDULE' | 'CATALOG' | 'SETTLEMENT'
+type SupplierTab = 'SETTLEMENT' | 'SCHEDULE' | 'CATALOG'
 type SupplierDateBasis = 'PLANNED_DEPARTURE' | 'USAGE_OCCURRED'
+type SettlementSortKey = 'PRIORITY' | 'PAYABLE_DESC' | 'GROSS_DESC'
+
+const PAGE_SIZE_OPTIONS = [8, 15, 30] as const
 
 type SupplierSnap = {
   reqKey: string
@@ -42,18 +48,62 @@ type SupplierSnap = {
   staleNotice: string | null
 }
 
+function paginateItems<T>(items: readonly T[], page: number, size: number) {
+  const safeSize = Math.max(1, size)
+  const totalPages = Math.max(1, Math.ceil(items.length / safeSize))
+  const safePage = Math.min(Math.max(0, page), totalPages - 1)
+  const start = safePage * safeSize
+  return {
+    safePage,
+    totalPages,
+    slice: items.slice(start, start + safeSize),
+  }
+}
+
 export function SupplierOverviewView({ actorId }: { actorId: string }) {
   const navigate = useNavigate()
   const [todayYmd] = useState(() => todayVnYmd())
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
+  const [fromInput, setFromInput] = useState('')
+  const [toInput, setToInput] = useState('')
+  const [fromBlurredIncomplete, setFromBlurredIncomplete] = useState(false)
+  const [toBlurredIncomplete, setToBlurredIncomplete] = useState(false)
   const [dateBasis, setDateBasis] = useState<SupplierDateBasis>('PLANNED_DEPARTURE')
   const [reloadTick, setReloadTick] = useState(0)
   const [snap, setSnap] = useState<SupplierSnap | null>(null)
-  const [activeTab, setActiveTab] = useState<SupplierTab>('SCHEDULE')
+  const [activeTab, setActiveTab] = useState<SupplierTab>('SETTLEMENT')
+
+  // Settlement list filters & pagination
+  const [settlementQuery, setSettlementQuery] = useState('')
+  const [settlementStatus, setSettlementStatus] = useState('')
+  const [settlementSort, setSettlementSort] = useState<SettlementSortKey>('PRIORITY')
+  const [settlementPage, setSettlementPage] = useState(0)
+  const [settlementPageSize, setSettlementPageSize] = useState<number>(8)
+
+  // Schedule list filters & pagination
+  const [scheduleQuery, setScheduleQuery] = useState('')
+  const [includeInactiveCruises, setIncludeInactiveCruises] = useState(false)
+  const [schedulePage, setSchedulePage] = useState(0)
+  const [schedulePageSize, setSchedulePageSize] = useState<number>(8)
+
+  // Catalog product breakdown filters & pagination
+  const [productQuery, setProductQuery] = useState('')
+  const [productPage, setProductPage] = useState(0)
+  const [productPageSize, setProductPageSize] = useState<number>(8)
+
+  // Slide-over detail drawer for a selected cruise
+  const [selectedCruise, setSelectedCruise] = useState<SupplierCruiseSummary | null>(null)
+
   const reqSeqRef = useRef(0)
 
-  const rangeError = from && to && from > to ? 'Ngày bắt đầu không thể lớn hơn ngày kết thúc.' : null
+  const rangeError = fromInput.startsWith('INVALID:') || toInput.startsWith('INVALID:')
+    ? 'Ngày lọc không hợp lệ (định dạng dd/MM/yyyy).'
+    : (fromBlurredIncomplete || toBlurredIncomplete)
+      ? 'Vui lòng nhập đầy đủ ngày lọc theo định dạng dd/MM/yyyy hoặc xóa trống.'
+      : from && to && from > to
+        ? 'Ngày bắt đầu không thể lớn hơn ngày kết thúc.'
+        : null
   const reqKey = `${actorId}|${from}|${to}|${dateBasis}|${reloadTick}`
   const loading = !rangeError && snap?.reqKey !== reqKey
   const data = !rangeError && snap?.reqKey === reqKey ? snap.data : null
@@ -90,9 +140,79 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
     [data],
   )
 
+  const filteredSettlements = useMemo(() => {
+    const q = settlementQuery.trim().toLowerCase()
+    const list = prioritized.settlementItems.filter(row => {
+      if (settlementStatus && row.cruiseStatus !== settlementStatus) return false
+      if (q && !row.cruiseCode.toLowerCase().includes(q)) return false
+      return true
+    })
+    if (settlementSort === 'PAYABLE_DESC') {
+      return [...list].sort((a, b) => b.payableVnd - a.payableVnd || a.cruiseCode.localeCompare(b.cruiseCode))
+    }
+    if (settlementSort === 'GROSS_DESC') {
+      return [...list].sort((a, b) => b.grossVnd - a.grossVnd || a.cruiseCode.localeCompare(b.cruiseCode))
+    }
+    return list
+  }, [prioritized.settlementItems, settlementQuery, settlementSort, settlementStatus])
+
+  const pagedSettlements = useMemo(
+    () => paginateItems(filteredSettlements, settlementPage, settlementPageSize),
+    [filteredSettlements, settlementPage, settlementPageSize],
+  )
+
+  const inactiveScheduleCount = useMemo(
+    () => prioritized.servingSchedule.filter(
+      r => r.cruiseStatus === 'DRAFT' || r.cruiseStatus === 'PENDING_APPROVAL' || r.cruiseStatus === 'CANCELLED',
+    ).length,
+    [prioritized.servingSchedule],
+  )
+
+  const filteredSchedule = useMemo(() => {
+    const q = scheduleQuery.trim().toLowerCase()
+    return prioritized.servingSchedule.filter(row => {
+      if (
+        !includeInactiveCruises
+        && (row.cruiseStatus === 'DRAFT' || row.cruiseStatus === 'PENDING_APPROVAL' || row.cruiseStatus === 'CANCELLED')
+      ) {
+        return false
+      }
+      if (q && !row.cruiseCode.toLowerCase().includes(q)) return false
+      return true
+    })
+  }, [includeInactiveCruises, prioritized.servingSchedule, scheduleQuery])
+
+  const pagedSchedule = useMemo(
+    () => paginateItems(filteredSchedule, schedulePage, schedulePageSize),
+    [filteredSchedule, schedulePage, schedulePageSize],
+  )
+
+  const filteredProducts = useMemo(() => {
+    const items = data?.productBreakdown ?? []
+    const q = productQuery.trim().toLowerCase()
+    if (!q) return items
+    return items.filter(
+      p => p.productCode.toLowerCase().includes(q) || p.productName.toLowerCase().includes(q),
+    )
+  }, [data?.productBreakdown, productQuery])
+
+  const pagedProducts = useMemo(
+    () => paginateItems(filteredProducts, productPage, productPageSize),
+    [filteredProducts, productPage, productPageSize],
+  )
+
   const kpiEntries: readonly KpiTileEntry[] = useMemo(() => {
     if (!data) return []
     return [
+      {
+        id: 'outstanding',
+        icon: 'wallet',
+        label: 'Công nợ còn phải nhận',
+        value: formatCompactVnd(data.outstandingPayableVnd),
+        caption: `Phát sinh ${formatCompactVnd(data.totalPayableVnd)} · Đã trả ${formatCompactVnd(data.settledPaidVnd)}`,
+        tone: data.outstandingPayableVnd > 0 ? 'warning' : 'success',
+        onClick: () => setActiveTab('SETTLEMENT'),
+      },
       {
         id: 'serving',
         icon: 'ship',
@@ -100,6 +220,7 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
         value: `${data.inProgressCruises} / ${data.upcomingCruises}`,
         caption: `${data.inProgressCruises} đang vận hành · ${data.upcomingCruises} sắp tới · ${data.completedCruises} hoàn thành`,
         tone: data.inProgressCruises > 0 ? 'info' : 'neutral',
+        onClick: () => setActiveTab('SCHEDULE'),
       },
       {
         id: 'passengers',
@@ -108,6 +229,7 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
         value: `${data.distinctServedPassengers} / ${data.distinctEligiblePassengers}`,
         caption: `Tỷ lệ sử dụng: ${formatPercent(data.utilizationPercent)} · ${data.validUsageEvents} lượt`,
         tone: 'info',
+        onClick: () => setActiveTab('SCHEDULE'),
       },
       {
         id: 'expiring',
@@ -118,17 +240,10 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
         tone: data.expiringContracts > 0 ? 'warning' : 'success',
         onClick: () => navigate('/supplier/contracts'),
       },
-      {
-        id: 'outstanding',
-        icon: 'wallet',
-        label: 'Công nợ còn phải nhận',
-        value: formatCompactVnd(data.outstandingPayableVnd),
-        caption: `Phát sinh ${formatCompactVnd(data.totalPayableVnd)} · Đã trả ${formatCompactVnd(data.settledPaidVnd)}`,
-        tone: data.outstandingPayableVnd > 0 ? 'warning' : 'success',
-        onClick: () => setActiveTab('SETTLEMENT'),
-      },
     ]
   }, [data, navigate])
+
+  const isCrewSupplier = data?.supplierKind === 'CREW'
 
   return (
     <div className={styles.dashboardRoot}>
@@ -138,7 +253,7 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
           <p className={styles.pageSubtitle}>
             {data
               ? `${formatSupplierKindLabel(data.supplierKind)} · ${formatSupplierDateBasisLabel(data.meta.dateBasis ?? dateBasis)}`
-              : 'Theo dõi lịch phục vụ, danh mục và đối soát thanh toán'}
+              : 'Theo dõi công nợ, lịch phục vụ và danh mục cung ứng'}
           </p>
         </div>
 
@@ -150,9 +265,9 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
             type="button"
             tone="primary"
             autoWidth
-            onClick={() => navigate(data?.supplierKind === 'CREW' ? '/supplier/teams' : '/supplier/offerings')}
+            onClick={() => navigate(isCrewSupplier ? '/supplier/teams' : '/supplier/offerings')}
           >
-            <span>{data?.supplierKind === 'CREW' ? 'Đội nhân sự vận hành' : 'Dịch vụ và hoạt động'}</span>
+            <span>{isCrewSupplier ? 'Đội nhân sự vận hành' : 'Dịch vụ và hoạt động'}</span>
             <Icon name="chevronRight" size={16} />
           </Button>
         </div>
@@ -175,7 +290,17 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
                   type="button"
                   className={`${styles.presetBtn} ${active ? styles.presetBtnActive : ''}`.trim()}
                   aria-pressed={active}
-                  onClick={() => { setFrom(p.f); setTo(p.t) }}
+                  onClick={() => {
+                    setFrom(p.f)
+                    setTo(p.t)
+                    setFromInput(p.f)
+                    setToInput(p.t)
+                    setFromBlurredIncomplete(false)
+                    setToBlurredIncomplete(false)
+                    setSettlementPage(0)
+                    setSchedulePage(0)
+                    setProductPage(0)
+                  }}
                 >
                   {p.label}
                 </button>
@@ -192,11 +317,45 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
         <DashboardFilterFields label="Chọn khoảng ngày và mốc thống kê" grid={styles.filterGrid3}>
           <div className={styles.filterField}>
             <label htmlFor="sup-from" className={styles.filterLabel}>Từ ngày (VN)</label>
-            <input id="sup-from" type="date" className={styles.filterControl} value={from} onChange={e => setFrom(e.target.value)} />
+            <CleanCoreDateInput
+              id="sup-from"
+              emitSentinels
+              className={styles.filterControl}
+              value={fromInput}
+              onChangeIso={next => {
+                setFromInput(next)
+                setFromBlurredIncomplete(false)
+                if (next === '' || isValidIsoDateString(next)) {
+                  setFrom(next)
+                  setSettlementPage(0)
+                  setSchedulePage(0)
+                }
+              }}
+              onBlur={() => {
+                if (fromInput.startsWith('PARTIAL:')) setFromBlurredIncomplete(true)
+              }}
+            />
           </div>
           <div className={styles.filterField}>
             <label htmlFor="sup-to" className={styles.filterLabel}>Đến ngày (VN)</label>
-            <input id="sup-to" type="date" className={styles.filterControl} value={to} onChange={e => setTo(e.target.value)} />
+            <CleanCoreDateInput
+              id="sup-to"
+              emitSentinels
+              className={styles.filterControl}
+              value={toInput}
+              onChangeIso={next => {
+                setToInput(next)
+                setToBlurredIncomplete(false)
+                if (next === '' || isValidIsoDateString(next)) {
+                  setTo(next)
+                  setSettlementPage(0)
+                  setSchedulePage(0)
+                }
+              }}
+              onBlur={() => {
+                if (toInput.startsWith('PARTIAL:')) setToBlurredIncomplete(true)
+              }}
+            />
           </div>
           <div className={styles.filterField}>
             <label htmlFor="sup-basis" className={styles.filterLabel}>Mốc ngày thống kê</label>
@@ -204,7 +363,11 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
               id="sup-basis"
               className={styles.filterControl}
               value={dateBasis}
-              onChange={e => setDateBasis(e.target.value as SupplierDateBasis)}
+              onChange={e => {
+                setDateBasis(e.target.value as SupplierDateBasis)
+                setSettlementPage(0)
+                setSchedulePage(0)
+              }}
             >
               <option value="PLANNED_DEPARTURE">Ngày khởi hành chuyến</option>
               <option value="USAGE_OCCURRED">Ngày phát sinh sử dụng</option>
@@ -216,19 +379,56 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
           <div className={styles.filterActiveRow}>
             <div className={styles.filterChipList}>
               {(from || to) && (
-                <button type="button" className={styles.filterChip} onClick={() => { setFrom(''); setTo('') }}>
+                <button
+                  type="button"
+                  className={styles.filterChip}
+                  onClick={() => {
+                    setFrom('')
+                    setTo('')
+                    setFromInput('')
+                    setToInput('')
+                    setFromBlurredIncomplete(false)
+                    setToBlurredIncomplete(false)
+                    setSettlementPage(0)
+                    setSchedulePage(0)
+                  }}
+                >
                   <span>Khoảng ngày: {from ? formatYmdDisplay(from) : 'Từ đầu'} – {to ? formatYmdDisplay(to) : 'Hiện tại'}</span>
                   <span aria-hidden="true">×</span>
                 </button>
               )}
               {dateBasis !== 'PLANNED_DEPARTURE' && (
-                <button type="button" className={styles.filterChip} onClick={() => setDateBasis('PLANNED_DEPARTURE')}>
+                <button
+                  type="button"
+                  className={styles.filterChip}
+                  onClick={() => {
+                    setDateBasis('PLANNED_DEPARTURE')
+                    setSettlementPage(0)
+                    setSchedulePage(0)
+                  }}
+                >
                   <span>{formatSupplierDateBasisLabel(dateBasis)}</span>
                   <span aria-hidden="true">×</span>
                 </button>
               )}
             </div>
-            <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => { setFrom(''); setTo(''); setDateBasis('PLANNED_DEPARTURE') }}>
+            <Button
+              type="button"
+              tone="secondary"
+              size="compact"
+              autoWidth
+              onClick={() => {
+                setFrom('')
+                setTo('')
+                setFromInput('')
+                setToInput('')
+                setFromBlurredIncomplete(false)
+                setToBlurredIncomplete(false)
+                setDateBasis('PLANNED_DEPARTURE')
+                setSettlementPage(0)
+                setSchedulePage(0)
+              }}
+            >
               Đặt lại bộ lọc
             </Button>
           </div>
@@ -264,184 +464,27 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
             activeId={activeTab}
             onChange={setActiveTab}
             items={[
-              { id: 'SCHEDULE', label: 'Lịch phục vụ', count: prioritized.servingSchedule.length },
-              { id: 'CATALOG', label: 'Danh mục & hợp đồng' },
               { id: 'SETTLEMENT', label: 'Đối soát công nợ', count: prioritized.settlementItems.length },
+              { id: 'SCHEDULE', label: 'Lịch phục vụ', count: prioritized.servingSchedule.length },
+              { id: 'CATALOG', label: 'Danh mục & sản lượng', count: data.productBreakdown.length },
             ]}
           />
 
-          {activeTab === 'SCHEDULE' && (
-            <>
-              {prioritized.servingSchedule.length > 0 && (
-                <section className={styles.card} aria-label="Biểu đồ mức sử dụng dịch vụ theo chuyến">
-                  <div className={styles.cardBody}>
-                    <GroupedHorizontalBarChart
-                      title="Mức sử dụng dịch vụ và điểm danh theo chuyến"
-                      subtitle="So sánh trên từng chuyến: bao nhiêu khách có quyền và bao nhiêu khách thực tế đã dùng / điểm danh"
-                      unit="Đơn vị: hành khách"
-                      ariaLabel="Biểu đồ cột nhóm mức sử dụng dịch vụ theo chuyến của đối tác"
-                      formatScaleTick={v => `${v} khách`}
-                      summaryInsight={`Tổng toàn kỳ: ${data.distinctServedPassengers}/${data.distinctEligiblePassengers} khách đã dùng dịch vụ (${formatPercent(data.utilizationPercent)}) · ${data.distinctAttendedPassengers} khách điểm danh hoạt động.`}
-                      series={[
-                        { id: 'eligible', label: 'Khách có quyền', tone: 'navy' },
-                        { id: 'served', label: 'Khách đã dùng', tone: 'teal' },
-                        { id: 'attended', label: 'Khách điểm danh', tone: 'gold' },
-                      ]}
-                      groups={prioritized.servingSchedule.map(row => ({
-                        id: row.cruiseId,
-                        label: row.cruiseCode,
-                        sublabel: formatCruiseStatusLabel(row.cruiseStatus),
-                        ratioLabel: row.eligiblePassengers > 0
-                          ? (row.servedPassengers > 0
-                              ? `Đã dùng ${formatPercent((row.servedPassengers / row.eligiblePassengers) * 100)}`
-                              : 'Chưa phát sinh dùng')
-                          : undefined,
-                        values: [
-                          { seriesId: 'eligible', value: row.eligiblePassengers, formattedValue: `${row.eligiblePassengers} khách` },
-                          { seriesId: 'served', value: row.servedPassengers, formattedValue: `${row.servedPassengers} khách` },
-                          { seriesId: 'attended', value: row.attendedPassengers, formattedValue: `${row.attendedPassengers} khách` },
-                        ],
-                        detail: `Sản lượng món / sản phẩm: ${row.productQuantity}`,
-                      }))}
-                    />
-                  </div>
-                </section>
-              )}
-
-              <section className={styles.card} aria-label="Phục vụ theo chuyến">
-              <div className={styles.cardHeader}>
-                <div className={styles.cardTitleGroup}>
-                  <h2 className={styles.cardTitle}>Phân bổ phục vụ theo chuyến</h2>
-                  <p className={styles.cardSubtitle}>
-                    Hiển thị các chuyến có phát sinh quyền lợi hoặc phục vụ của đơn vị (ưu tiên chuyến đang chạy và sắp tới)
-                  </p>
-                </div>
-              </div>
-
-              {prioritized.servingSchedule.length === 0 ? (
-                <div className={styles.cardBody}>
-                  <Empty title="Chưa có chuyến nào ghi nhận nhu cầu phục vụ">
-                    Kiểm tra dịch vụ, thực đơn và hợp đồng đang hiệu lực để sẵn sàng tham gia các chuyến mới.
-                  </Empty>
-                </div>
-              ) : (
-                <DataTable
-                  label="Bảng phục vụ theo chuyến của đối tác"
-                  numericColumns={[2, 4, 5]}
-                  headers={['Chuyến', 'Trạng thái chuyến', 'Khách có quyền', 'Khách đã dùng', 'Khách điểm danh', 'Số lượng món / sản phẩm']}
-                >
-                  {prioritized.servingSchedule.map(row => (
-                    <tr key={row.cruiseId}>
-                      <td><strong>{row.cruiseCode}</strong></td>
-                      <td>
-                        <Badge label={formatCruiseStatusLabel(row.cruiseStatus)} tone={cruiseStatusTone(row.cruiseStatus)} />
-                      </td>
-                      <td className={styles.numericCell}>{row.eligiblePassengers} khách</td>
-                      <td>
-                        <div style={{ minWidth: 120 }}>
-                          <ProgressRow
-                            label="Đã dùng"
-                            valueText={`${row.servedPassengers} / ${row.eligiblePassengers}`}
-                            current={row.servedPassengers}
-                            total={Math.max(row.eligiblePassengers, 1)}
-                          />
-                        </div>
-                      </td>
-                      <td className={styles.numericCell}>{row.attendedPassengers} khách</td>
-                      <td className={styles.numericCell}>{row.productQuantity}</td>
-                    </tr>
-                  ))}
-                </DataTable>
-              )}
-            </section>
-            </>
-          )}
-
-          {activeTab === 'CATALOG' && (
-            <div className={styles.pairGrid}>
-              <section className={styles.card} aria-label="Tài nguyên cung ứng hiện hành">
-                <div className={styles.cardHeader}>
-                  <div className={styles.cardTitleGroup}>
-                    <h2 className={styles.cardTitle}>Danh mục & hợp đồng của đơn vị</h2>
-                    <p className={styles.cardSubtitle}>Chuyển nhanh sang từng mục quản lý</p>
-                  </div>
-                </div>
-                <div className={styles.cardBody}>
-                  <FactList
-                    items={[
-                      { term: 'Dịch vụ / hoạt động đang mở', value: `${data.activeOfferings} mục` },
-                      { term: 'Sản phẩm / món đang mở', value: `${data.activeProducts} mục` },
-                      { term: 'Thực đơn đang áp dụng', value: `${data.activeMenus} thực đơn` },
-                      { term: 'Hợp đồng đang hiệu lực', value: `${data.activeContracts} hợp đồng` },
-                      { term: 'Hợp đồng sắp hết hạn', value: `${data.expiringContracts} hợp đồng` },
-                    ]}
-                  />
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                    <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/supplier/offerings')}>Dịch vụ</Button>
-                    <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/supplier/products')}>Sản phẩm</Button>
-                    <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/supplier/menus')}>Thực đơn</Button>
-                    <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/supplier/contracts')}>Hợp đồng</Button>
-                    <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/supplier/teams')}>Đội nhân sự</Button>
-                  </div>
-                </div>
-              </section>
-
-              <section className={styles.card} aria-label="Sản lượng sản phẩm đã phục vụ">
-                <div className={styles.cardHeader}>
-                  <div className={styles.cardTitleGroup}>
-                    <h2 className={styles.cardTitle}>Sản lượng theo sản phẩm / món</h2>
-                    <p className={styles.cardSubtitle}>Tổng số lượng đã ghi nhận hợp lệ: {data.totalProductQuantity}</p>
-                  </div>
-                </div>
-                {data.productBreakdown.length === 0 ? (
-                  <div className={styles.cardBody}>
-                    <Empty title="Chưa có số liệu sử dụng sản phẩm">
-                      Sản lượng theo từng sản phẩm sẽ cập nhật khi phát sinh lượt phục vụ trên chuyến.
-                    </Empty>
-                  </div>
-                ) : (
-                  <DataTable
-                    label="Bảng sản lượng sản phẩm"
-                    numericColumns={[2]}
-                    headers={['Mã', 'Tên sản phẩm / món', 'Tổng số lượng']}
-                  >
-                    {data.productBreakdown.map(p => (
-                      <tr key={p.productId}>
-                        <td>{p.productCode}</td>
-                        <td>{p.productName}</td>
-                        <td className={styles.numericCell}><strong>{p.totalQuantity}{p.unit ? ` ${p.unit}` : ''}</strong></td>
-                      </tr>
-                    ))}
-                  </DataTable>
-                )}
-              </section>
-            </div>
-          )}
-
           {activeTab === 'SETTLEMENT' && (
             <>
-              <CommandLeadCard
-                eyebrow="Đối soát công nợ của đơn vị"
-                title={`Còn phải nhận: ${formatVnd(data.outstandingPayableVnd)}`}
-                description={`Tổng phát sinh được hưởng: ${formatVnd(data.totalPayableVnd)} (dịch vụ thương mại ${formatVnd(data.commercialPayableVnd)}, thuê đội ${formatVnd(data.crewRentalPayableVnd)}) · Đã thanh toán: ${formatVnd(data.settledPaidVnd)}.`}
-                tone={data.outstandingPayableVnd > 0 ? 'warning' : 'info'}
-                primaryLabel="Xem hợp đồng và đơn giá"
-                onPrimary={() => navigate('/supplier/contracts')}
-              />
-
-              <div className={styles.pairGrid}>
-                <section className={styles.card} aria-label="Biểu đồ tỷ trọng công nợ đã trả và còn phải nhận">
-                  <div className={styles.cardBody}>
+              <section className={styles.card} aria-label="Tóm tắt công nợ đối tác">
+                <div className={styles.cardBody}>
+                  <div className={styles.supplierDebtLayout}>
                     <DonutChart
-                      title="Tình trạng thanh toán công nợ"
-                      subtitle="So sánh phần đã nhận tiền và phần còn phải thu trên tổng phát sinh được hưởng"
+                      title="Tiến độ thanh toán công nợ"
+                      subtitle="Tỷ lệ đã nhận trên tổng phần đơn vị được hưởng"
                       unit="Đơn vị: VNĐ"
                       centerValue={formatCompactVnd(data.totalPayableVnd)}
                       centerLabel="tổng được hưởng"
-                      ariaLabel="Biểu đồ tròn tình trạng thanh toán công nợ đối tác"
+                      ariaLabel="Biểu đồ tròn tiến độ thanh toán công nợ đối tác"
                       summaryInsight={
                         data.totalPayableVnd > 0
-                          ? `Đã thanh toán ${formatPercent((data.settledPaidVnd / data.totalPayableVnd) * 100)} (${formatCompactVnd(data.settledPaidVnd)}) · Còn phải nhận ${formatPercent((data.outstandingPayableVnd / data.totalPayableVnd) * 100)} (${formatCompactVnd(data.outstandingPayableVnd)}).`
+                          ? `Đã nhận ${formatPercent((data.settledPaidVnd / data.totalPayableVnd) * 100)} · Còn phải nhận ${formatPercent((data.outstandingPayableVnd / data.totalPayableVnd) * 100)}.`
                           : 'Chưa có phát sinh công nợ trong kỳ thống kê.'
                       }
                       slices={[
@@ -460,88 +503,570 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
                           tone: 'warn',
                         },
                       ]}
-                      footerNote={`Cơ cấu nguồn phát sinh: Dịch vụ thương mại ${formatVnd(data.commercialPayableVnd)} · Thuê đội nhân sự ${formatVnd(data.crewRentalPayableVnd)}.`}
                     />
-                  </div>
-                </section>
 
-                <section className={styles.card} aria-label="Biểu đồ giá trị dịch vụ và phần được hưởng theo chuyến">
-                  <div className={styles.cardBody}>
-                    <GroupedHorizontalBarChart
-                      title="Giá trị dịch vụ và phần đơn vị được hưởng theo chuyến"
-                      subtitle="Thanh trên là tổng giá trị dịch vụ; thanh dưới là số tiền thực nhận sau khi trừ hoa hồng công ty"
-                      unit="Đơn vị: VNĐ"
-                      ariaLabel="Biểu đồ so sánh giá trị dịch vụ và phần được hưởng theo chuyến"
-                      formatScaleTick={v => formatCompactVnd(v)}
-                      summaryInsight={
-                        prioritized.settlementItems.length === 0 && data.crewRentalPayableVnd > 0
-                          ? `Phát sinh chủ yếu từ hợp đồng thuê đội nhân sự (${formatCompactVnd(data.crewRentalPayableVnd)}) — bảng theo chuyến chỉ liệt kê dịch vụ thương mại.`
-                          : `Tổng ${prioritized.settlementItems.length} chuyến có phát sinh dịch vụ thương mại · Tổng đơn vị được hưởng: ${formatCompactVnd(data.totalPayableVnd)}.`
-                      }
-                      series={[
-                        { id: 'gross', label: 'Giá trị dịch vụ', tone: 'navy' },
-                        { id: 'payable', label: 'Đơn vị được hưởng', tone: 'teal' },
-                      ]}
-                      groups={prioritized.settlementItems.map(row => ({
-                        id: row.cruiseId,
-                        label: row.cruiseCode,
-                        sublabel: formatCruiseStatusLabel(row.cruiseStatus),
-                        ratioLabel: row.grossVnd > 0
-                          ? `Hưởng ${formatPercent((row.payableVnd / row.grossVnd) * 100)}`
-                          : undefined,
-                        values: [
-                          { seriesId: 'gross', value: row.grossVnd, formattedValue: formatCompactVnd(row.grossVnd) },
-                          { seriesId: 'payable', value: row.payableVnd, formattedValue: formatCompactVnd(row.payableVnd) },
-                        ],
-                        detail: `Hoa hồng công ty: ${formatVnd(row.commissionVnd)}`,
-                      }))}
-                    />
-                  </div>
-                </section>
-              </div>
+                    <div className={styles.supplierDebtBreakdown}>
+                      <div
+                        className={`${styles.supplierDebtHero} ${data.outstandingPayableVnd <= 0 ? styles.supplierDebtHeroSettled : ''}`.trim()}
+                      >
+                        <div>
+                          <span className={styles.supplierDebtHeroLabel}>Công nợ còn phải nhận</span>
+                          <strong className={styles.supplierDebtHeroValue}>
+                            {formatVnd(data.outstandingPayableVnd)}
+                          </strong>
+                        </div>
+                        <Badge
+                          label={data.outstandingPayableVnd > 0 ? 'Chờ thanh toán' : 'Đã tất toán'}
+                          tone={data.outstandingPayableVnd > 0 ? 'warning' : 'success'}
+                        />
+                      </div>
 
-              <section className={styles.card} aria-label="Đối soát phát sinh theo chuyến">
-                <div className={styles.cardHeader}>
-                  <div className={styles.cardTitleGroup}>
-                    <h2 className={styles.cardTitle}>Phát sinh theo từng chuyến</h2>
-                    <p className={styles.cardSubtitle}>Tách rõ giá trị dịch vụ, hoa hồng và phần đơn vị được hưởng</p>
+                      <FactList
+                        items={[
+                          {
+                            term: 'Đã thanh toán',
+                            value: <strong style={{ color: 'var(--success, #167347)' }}>{formatVnd(data.settledPaidVnd)}</strong>,
+                          },
+                          {
+                            term: 'Tổng phát sinh được hưởng',
+                            value: <strong>{formatVnd(data.totalPayableVnd)}</strong>,
+                          },
+                          {
+                            term: 'Dịch vụ thương mại (sau hoa hồng)',
+                            value: (
+                              <span>
+                                <strong>{formatVnd(data.commercialPayableVnd)}</strong>
+                                <span className={styles.supplierSubCaption}>
+                                  Giá trị {formatCompactVnd(data.commercialGrossVnd)} · Hoa hồng {formatCompactVnd(data.commercialCommissionVnd)}
+                                </span>
+                              </span>
+                            ),
+                          },
+                          {
+                            term: 'Thuê đội nhân sự vận hành',
+                            value: <strong>{formatVnd(data.crewRentalPayableVnd)}</strong>,
+                          },
+                        ]}
+                      />
+
+                      <div className={styles.headerControls}>
+                        <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/supplier/contracts')}>
+                          Xem hợp đồng & đơn giá
+                        </Button>
+                        {!isCrewSupplier && (
+                          <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/supplier/shore-confirmations')}>
+                            Xác nhận tour bờ
+                          </Button>
+                        )}
+                      </div>
+                    </div>
                   </div>
                 </div>
-                {prioritized.settlementItems.length === 0 ? (
+              </section>
+
+              <section className={styles.card} aria-label="Danh sách công nợ theo chuyến">
+                <div className={styles.cardHeader}>
+                  <div className={styles.cardTitleGroup}>
+                    <h2 className={styles.cardTitle}>Danh sách công nợ theo chuyến</h2>
+                    <p className={styles.cardSubtitle}>
+                      Chọn <strong>Xem chi tiết</strong> trên từng chuyến để xem đầy đủ giá trị dịch vụ, hoa hồng và mức sử dụng
+                    </p>
+                  </div>
+                  <span className={styles.chartUnit}>
+                    {filteredSettlements.length} / {prioritized.settlementItems.length} chuyến
+                  </span>
+                </div>
+
+                {prioritized.settlementItems.length > 0 && (
+                  <div className={styles.supplierListToolbar}>
+                    <div className={styles.filterField}>
+                      <label htmlFor="sup-settle-q" className={styles.filterLabel}>Tìm mã chuyến</label>
+                      <input
+                        id="sup-settle-q"
+                        type="search"
+                        className={styles.filterControlCompact}
+                        placeholder="Ví dụ: F2-CR-0233"
+                        value={settlementQuery}
+                        onChange={e => {
+                          setSettlementQuery(e.target.value)
+                          setSettlementPage(0)
+                        }}
+                      />
+                    </div>
+                    <div className={styles.filterFieldCompact}>
+                      <label htmlFor="sup-settle-status" className={styles.filterLabel}>Trạng thái chuyến</label>
+                      <select
+                        id="sup-settle-status"
+                        className={styles.filterControlCompact}
+                        value={settlementStatus}
+                        onChange={e => {
+                          setSettlementStatus(e.target.value)
+                          setSettlementPage(0)
+                        }}
+                      >
+                        <option value="">Tất cả trạng thái</option>
+                        <option value="IN_PROGRESS">Đang vận hành</option>
+                        <option value="APPROVED">Đã phê duyệt</option>
+                        <option value="COMPLETED">Hoàn thành</option>
+                        <option value="PENDING_APPROVAL">Chờ phê duyệt</option>
+                        <option value="DRAFT">Bản nháp</option>
+                        <option value="CANCELLED">Đã hủy</option>
+                      </select>
+                    </div>
+                    <div className={styles.filterFieldCompact}>
+                      <label htmlFor="sup-settle-sort" className={styles.filterLabel}>Sắp xếp</label>
+                      <select
+                        id="sup-settle-sort"
+                        className={styles.filterControlCompact}
+                        value={settlementSort}
+                        onChange={e => {
+                          setSettlementSort(e.target.value as SettlementSortKey)
+                          setSettlementPage(0)
+                        }}
+                      >
+                        <option value="PRIORITY">Mặc định (ưu tiên)</option>
+                        <option value="PAYABLE_DESC">Được hưởng cao nhất</option>
+                        <option value="GROSS_DESC">Giá trị dịch vụ cao nhất</option>
+                      </select>
+                    </div>
+                    <div className={styles.filterFieldCompact} style={{ flex: '0 0 118px' }}>
+                      <label htmlFor="sup-settle-size" className={styles.filterLabel}>Hiển thị</label>
+                      <select
+                        id="sup-settle-size"
+                        className={styles.filterControlCompact}
+                        value={settlementPageSize}
+                        onChange={e => {
+                          setSettlementPageSize(Number(e.target.value))
+                          setSettlementPage(0)
+                        }}
+                      >
+                        {PAGE_SIZE_OPTIONS.map(n => <option key={n} value={n}>{n} dòng/trang</option>)}
+                      </select>
+                    </div>
+                  </div>
+                )}
+
+                {filteredSettlements.length === 0 ? (
                   <div className={styles.cardBody}>
                     <Empty
                       title={
-                        data.crewRentalPayableVnd > 0
-                          ? 'Chưa có phát sinh dịch vụ thương mại theo chuyến'
-                          : 'Chưa có phát sinh công nợ theo chuyến'
+                        prioritized.settlementItems.length > 0
+                          ? 'Không có chuyến phù hợp bộ lọc'
+                          : data.crewRentalPayableVnd > 0
+                            ? 'Chưa có phát sinh dịch vụ thương mại theo chuyến'
+                            : 'Chưa có phát sinh công nợ theo chuyến'
                       }
                     >
-                      {data.crewRentalPayableVnd > 0
-                        ? `Đơn vị đang có ${formatVnd(data.crewRentalPayableVnd)} công nợ thuê đội nhân sự (xem tổng hợp ở thẻ phía trên và mục Hợp đồng & đội nhân sự).`
-                        : 'Số liệu sẽ hiển thị khi có đơn đặt chỗ xác nhận sử dụng dịch vụ của đơn vị.'}
+                      {prioritized.settlementItems.length > 0
+                        ? 'Thử xóa từ khóa tìm kiếm hoặc chọn lại trạng thái chuyến.'
+                        : data.crewRentalPayableVnd > 0
+                          ? `Đơn vị đang có ${formatVnd(data.crewRentalPayableVnd)} công nợ thuê đội nhân sự (xem ở thẻ tóm tắt phía trên).`
+                          : 'Số liệu sẽ hiển thị khi có đơn đặt chỗ xác nhận sử dụng dịch vụ của đơn vị.'}
                     </Empty>
                   </div>
                 ) : (
+                  <>
+                    <DataTable
+                      label="Bảng danh sách công nợ theo chuyến"
+                      numericColumns={[2, 3]}
+                      headers={['Chuyến', 'Trạng thái', 'Giá trị dịch vụ', 'Đơn vị được hưởng', 'Thao tác']}
+                      compact
+                    >
+                      {pagedSettlements.slice.map(row => (
+                        <tr key={row.cruiseId}>
+                          <td><strong>{row.cruiseCode}</strong></td>
+                          <td>
+                            <Badge label={formatCruiseStatusLabel(row.cruiseStatus)} tone={cruiseStatusTone(row.cruiseStatus)} />
+                          </td>
+                          <td className={styles.numericCell}>{formatVnd(row.grossVnd)}</td>
+                          <td className={styles.numericCell}>
+                            <strong>{formatVnd(row.payableVnd)}</strong>
+                            {row.grossVnd > 0 && (
+                              <span className={styles.supplierSubCaption}>
+                                Hưởng {formatPercent((row.payableVnd / row.grossVnd) * 100)}
+                              </span>
+                            )}
+                          </td>
+                          <td>
+                            <Button
+                              type="button"
+                              tone="secondary"
+                              size="compact"
+                              autoWidth
+                              onClick={() => setSelectedCruise(row)}
+                            >
+                              <Icon name="eye" size={14} />
+                              <span>Xem chi tiết</span>
+                            </Button>
+                          </td>
+                        </tr>
+                      ))}
+                    </DataTable>
+
+                    <PaginationControls
+                      page={pagedSettlements.safePage}
+                      size={settlementPageSize}
+                      totalElements={filteredSettlements.length}
+                      loading={false}
+                      onPageChange={setSettlementPage}
+                    />
+                  </>
+                )}
+              </section>
+            </>
+          )}
+
+          {activeTab === 'SCHEDULE' && (
+            <section className={styles.card} aria-label="Danh sách lịch phục vụ theo chuyến">
+              <div className={styles.cardHeader}>
+                <div className={styles.cardTitleGroup}>
+                  <h2 className={styles.cardTitle}>Danh sách chuyến phục vụ</h2>
+                  <p className={styles.cardSubtitle}>
+                    Ưu tiên chuyến đang vận hành và sắp tới · Bấm <strong>Xem chi tiết</strong> để đối chiếu sản lượng và công nợ
+                  </p>
+                </div>
+                {inactiveScheduleCount > 0 && (
+                  <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, fontSize: '0.8125rem', cursor: 'pointer', whiteSpace: 'nowrap' }}>
+                    <input
+                      type="checkbox"
+                      checked={includeInactiveCruises}
+                      onChange={e => {
+                        setIncludeInactiveCruises(e.target.checked)
+                        setSchedulePage(0)
+                      }}
+                    />
+                    Hiện nháp / chờ duyệt / đã hủy ({inactiveScheduleCount})
+                  </label>
+                )}
+              </div>
+
+              <div className={styles.supplierMiniStats} aria-label="Tóm tắt sử dụng dịch vụ toàn kỳ">
+                <div className={styles.supplierMiniStatItem}>
+                  <span className={styles.supplierMiniStatLabel}>Khách có quyền</span>
+                  <strong className={styles.supplierMiniStatValue}>{data.distinctEligiblePassengers} khách</strong>
+                </div>
+                <div className={styles.supplierMiniStatItem}>
+                  <span className={styles.supplierMiniStatLabel}>Khách đã sử dụng</span>
+                  <strong className={styles.supplierMiniStatValue}>
+                    {data.distinctServedPassengers} ({formatPercent(data.utilizationPercent)})
+                  </strong>
+                </div>
+                <div className={styles.supplierMiniStatItem}>
+                  <span className={styles.supplierMiniStatLabel}>Điểm danh hoạt động</span>
+                  <strong className={styles.supplierMiniStatValue}>{data.distinctAttendedPassengers} khách</strong>
+                </div>
+                <div className={styles.supplierMiniStatItem}>
+                  <span className={styles.supplierMiniStatLabel}>Sản lượng món / SP</span>
+                  <strong className={styles.supplierMiniStatValue}>{data.totalProductQuantity}</strong>
+                </div>
+              </div>
+
+              {prioritized.servingSchedule.length > 0 && (
+                <div className={styles.supplierListToolbar}>
+                  <div className={styles.filterField}>
+                    <label htmlFor="sup-sched-q" className={styles.filterLabel}>Tìm mã chuyến</label>
+                    <input
+                      id="sup-sched-q"
+                      type="search"
+                      className={styles.filterControlCompact}
+                      placeholder="Nhập mã chuyến cần kiểm tra…"
+                      value={scheduleQuery}
+                      onChange={e => {
+                        setScheduleQuery(e.target.value)
+                        setSchedulePage(0)
+                      }}
+                    />
+                  </div>
+                  <div className={styles.filterFieldCompact} style={{ flex: '0 0 118px' }}>
+                    <label htmlFor="sup-sched-size" className={styles.filterLabel}>Hiển thị</label>
+                    <select
+                      id="sup-sched-size"
+                      className={styles.filterControlCompact}
+                      value={schedulePageSize}
+                      onChange={e => {
+                        setSchedulePageSize(Number(e.target.value))
+                        setSchedulePage(0)
+                      }}
+                    >
+                      {PAGE_SIZE_OPTIONS.map(n => <option key={n} value={n}>{n} dòng/trang</option>)}
+                    </select>
+                  </div>
+                </div>
+              )}
+
+              {filteredSchedule.length === 0 ? (
+                <div className={styles.cardBody}>
+                  <Empty title="Chưa có chuyến phù hợp trong danh sách phục vụ">
+                    {prioritized.servingSchedule.length > 0
+                      ? 'Thử xóa từ khóa tìm kiếm hoặc bật tùy chọn hiển thị chuyến nháp / chờ duyệt / đã hủy.'
+                      : 'Kiểm tra dịch vụ, thực đơn và hợp đồng đang hiệu lực để sẵn sàng tham gia các chuyến mới.'}
+                  </Empty>
+                </div>
+              ) : (
+                <>
                   <DataTable
-                    label="Bảng đối soát phát sinh theo chuyến"
-                    numericColumns={[2, 3, 4]}
-                    headers={['Chuyến', 'Trạng thái', 'Giá trị dịch vụ', 'Hoa hồng', 'Đơn vị được hưởng']}
+                    label="Bảng phục vụ theo chuyến của đối tác"
+                    numericColumns={[3, 4]}
+                    headers={['Chuyến', 'Trạng thái', 'Mức sử dụng dịch vụ', 'Điểm danh', 'Món / SP', 'Thao tác']}
+                    compact
                   >
-                    {prioritized.settlementItems.map(row => (
+                    {pagedSchedule.slice.map(row => (
                       <tr key={row.cruiseId}>
                         <td><strong>{row.cruiseCode}</strong></td>
                         <td>
                           <Badge label={formatCruiseStatusLabel(row.cruiseStatus)} tone={cruiseStatusTone(row.cruiseStatus)} />
                         </td>
-                        <td className={styles.numericCell}>{formatVnd(row.grossVnd)}</td>
-                        <td className={styles.numericCell}>{formatVnd(row.commissionVnd)}</td>
-                        <td className={styles.numericCell}><strong>{formatVnd(row.payableVnd)}</strong></td>
+                        <td>
+                          <div style={{ minWidth: 130 }}>
+                            <ProgressRow
+                              label="Đã dùng"
+                              valueText={`${row.servedPassengers} / ${row.eligiblePassengers}`}
+                              current={row.servedPassengers}
+                              total={Math.max(row.eligiblePassengers, 1)}
+                            />
+                          </div>
+                        </td>
+                        <td className={styles.numericCell}>{row.attendedPassengers} khách</td>
+                        <td className={styles.numericCell}>{row.productQuantity}</td>
+                        <td>
+                          <Button
+                            type="button"
+                            tone="secondary"
+                            size="compact"
+                            autoWidth
+                            onClick={() => setSelectedCruise(row)}
+                          >
+                            <Icon name="eye" size={14} />
+                            <span>Xem chi tiết</span>
+                          </Button>
+                        </td>
                       </tr>
                     ))}
                   </DataTable>
+
+                  <PaginationControls
+                    page={pagedSchedule.safePage}
+                    size={schedulePageSize}
+                    totalElements={filteredSchedule.length}
+                    loading={false}
+                    onPageChange={setSchedulePage}
+                  />
+                </>
+              )}
+            </section>
+          )}
+
+          {activeTab === 'CATALOG' && (
+            <div className={styles.pairGrid}>
+              <section className={styles.card} aria-label="Tài nguyên cung ứng hiện hành">
+                <div className={styles.cardHeader}>
+                  <div className={styles.cardTitleGroup}>
+                    <h2 className={styles.cardTitle}>Danh mục & hợp đồng của đơn vị</h2>
+                    <p className={styles.cardSubtitle}>Chuyển nhanh sang từng mục quản lý</p>
+                  </div>
+                </div>
+                <div className={styles.cardBody}>
+                  <FactList
+                    items={[
+                      ...(!isCrewSupplier
+                        ? [
+                            { term: 'Dịch vụ / hoạt động đang mở', value: `${data.activeOfferings} mục` },
+                            { term: 'Sản phẩm / món đang mở', value: `${data.activeProducts} mục` },
+                            { term: 'Thực đơn đang áp dụng', value: `${data.activeMenus} thực đơn` },
+                          ]
+                        : []),
+                      { term: 'Hợp đồng đang hiệu lực', value: `${data.activeContracts} hợp đồng` },
+                      { term: 'Hợp đồng sắp hết hạn', value: `${data.expiringContracts} hợp đồng` },
+                    ]}
+                  />
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                    {!isCrewSupplier && (
+                      <>
+                        <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/supplier/offerings')}>Dịch vụ</Button>
+                        <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/supplier/products')}>Sản phẩm</Button>
+                        <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/supplier/menus')}>Thực đơn</Button>
+                        <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/supplier/shore-confirmations')}>Xác nhận tour bờ</Button>
+                      </>
+                    )}
+                    <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/supplier/contracts')}>Hợp đồng</Button>
+                    {isCrewSupplier && (
+                      <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/supplier/teams')}>Đội nhân sự</Button>
+                    )}
+                  </div>
+                </div>
+              </section>
+
+              <section className={styles.card} aria-label="Sản lượng sản phẩm đã phục vụ">
+                <div className={styles.cardHeader}>
+                  <div className={styles.cardTitleGroup}>
+                    <h2 className={styles.cardTitle}>Sản lượng theo sản phẩm / món</h2>
+                    <p className={styles.cardSubtitle}>Tổng số lượng hợp lệ: {data.totalProductQuantity}</p>
+                  </div>
+                </div>
+
+                {data.productBreakdown.length > 0 && (
+                  <div className={styles.supplierListToolbar}>
+                    <div className={styles.filterField}>
+                      <label htmlFor="sup-prod-q" className={styles.filterLabel}>Tìm mã hoặc tên sản phẩm</label>
+                      <input
+                        id="sup-prod-q"
+                        type="search"
+                        className={styles.filterControlCompact}
+                        placeholder="Nhập mã hoặc tên món…"
+                        value={productQuery}
+                        onChange={e => {
+                          setProductQuery(e.target.value)
+                          setProductPage(0)
+                        }}
+                      />
+                    </div>
+                    <div className={styles.filterFieldCompact} style={{ flex: '0 0 118px' }}>
+                      <label htmlFor="sup-prod-size" className={styles.filterLabel}>Hiển thị</label>
+                      <select
+                        id="sup-prod-size"
+                        className={styles.filterControlCompact}
+                        value={productPageSize}
+                        onChange={e => {
+                          setProductPageSize(Number(e.target.value))
+                          setProductPage(0)
+                        }}
+                      >
+                        {PAGE_SIZE_OPTIONS.map(n => <option key={n} value={n}>{n} dòng/trang</option>)}
+                      </select>
+                    </div>
+                  </div>
+                )}
+
+                {filteredProducts.length === 0 ? (
+                  <div className={styles.cardBody}>
+                    <Empty title={data.productBreakdown.length > 0 ? 'Không tìm thấy sản phẩm phù hợp' : 'Chưa có số liệu sử dụng sản phẩm'}>
+                      {data.productBreakdown.length > 0
+                        ? 'Thử nhập từ khóa khác để lọc lại.'
+                        : 'Sản lượng theo từng sản phẩm sẽ cập nhật khi phát sinh lượt phục vụ trên chuyến.'}
+                    </Empty>
+                  </div>
+                ) : (
+                  <>
+                    <DataTable
+                      label="Bảng sản lượng sản phẩm"
+                      numericColumns={[2]}
+                      headers={['Mã', 'Tên sản phẩm / món', 'Tổng số lượng']}
+                      compact
+                    >
+                      {pagedProducts.slice.map(p => (
+                        <tr key={p.productId}>
+                          <td>{p.productCode}</td>
+                          <td>{p.productName}</td>
+                          <td className={styles.numericCell}><strong>{p.totalQuantity}{p.unit ? ` ${p.unit}` : ''}</strong></td>
+                        </tr>
+                      ))}
+                    </DataTable>
+
+                    <PaginationControls
+                      page={pagedProducts.safePage}
+                      size={productPageSize}
+                      totalElements={filteredProducts.length}
+                      loading={false}
+                      onPageChange={setProductPage}
+                    />
+                  </>
                 )}
               </section>
-            </>
+            </div>
+          )}
+
+          {selectedCruise && (
+            <Modal
+              variant="drawer"
+              protectChanges={false}
+              title={`Chi tiết chuyến ${selectedCruise.cruiseCode}`}
+              description="Đối soát công nợ và tình hình phục vụ chi tiết của đơn vị trên chuyến"
+              onClose={() => setSelectedCruise(null)}
+              footer={
+                <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, width: '100%', flexWrap: 'wrap' }}>
+                  <Button
+                    type="button"
+                    tone="secondary"
+                    size="compact"
+                    autoWidth
+                    onClick={() => {
+                      setSelectedCruise(null)
+                      navigate('/supplier/contracts')
+                    }}
+                  >
+                    Xem hợp đồng & đơn giá
+                  </Button>
+                  <Button type="button" tone="primary" size="compact" autoWidth onClick={() => setSelectedCruise(null)}>
+                    Đóng
+                  </Button>
+                </div>
+              }
+            >
+              <div className={styles.drawerBody}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+                  <span style={{ fontSize: 13, color: 'var(--muted)' }}>Trạng thái chuyến</span>
+                  <Badge
+                    label={formatCruiseStatusLabel(selectedCruise.cruiseStatus)}
+                    tone={cruiseStatusTone(selectedCruise.cruiseStatus)}
+                  />
+                </div>
+
+                <h3 className={styles.drawerSectionTitle}>1. Phân bổ tài chính & công nợ chuyến</h3>
+                <div className={styles.supplierDrawerMetrics}>
+                  <div className={styles.supplierDrawerMetricBox}>
+                    <span className={styles.supplierDrawerMetricLabel}>Giá trị dịch vụ</span>
+                    <strong className={styles.supplierDrawerMetricValue}>{formatVnd(selectedCruise.grossVnd)}</strong>
+                  </div>
+                  <div className={styles.supplierDrawerMetricBox}>
+                    <span className={styles.supplierDrawerMetricLabel}>Hoa hồng công ty</span>
+                    <strong className={styles.supplierDrawerMetricValue}>{formatVnd(selectedCruise.commissionVnd)}</strong>
+                  </div>
+                  <div className={`${styles.supplierDrawerMetricBox} ${styles.supplierDrawerMetricHighlight}`}>
+                    <span className={styles.supplierDrawerMetricLabel}>Đơn vị được hưởng</span>
+                    <strong className={styles.supplierDrawerMetricValue}>{formatVnd(selectedCruise.payableVnd)}</strong>
+                  </div>
+                </div>
+
+                {selectedCruise.grossVnd > 0 && (
+                  <StackedSplitBar
+                    ariaLabel="Tỷ lệ phân chia giá trị dịch vụ giữa đơn vị và hoa hồng công ty"
+                    segments={[
+                      {
+                        id: 'payable',
+                        label: `Đơn vị được hưởng (${formatPercent((selectedCruise.payableVnd / selectedCruise.grossVnd) * 100)})`,
+                        amount: selectedCruise.payableVnd,
+                        formattedValue: formatVnd(selectedCruise.payableVnd),
+                        tone: 'primary',
+                      },
+                      {
+                        id: 'commission',
+                        label: `Hoa hồng công ty (${formatPercent((selectedCruise.commissionVnd / selectedCruise.grossVnd) * 100)})`,
+                        amount: selectedCruise.commissionVnd,
+                        formattedValue: formatVnd(selectedCruise.commissionVnd),
+                        tone: 'gold',
+                      },
+                    ]}
+                  />
+                )}
+
+                <h3 className={styles.drawerSectionTitle}>2. Tình hình phục vụ & sử dụng</h3>
+                <ProgressRow
+                  label="Tỷ lệ khách đã dùng dịch vụ"
+                  valueText={`${selectedCruise.servedPassengers} / ${selectedCruise.eligiblePassengers} khách (${formatPercent(selectedCruise.utilizationPercent)})`}
+                  current={selectedCruise.servedPassengers}
+                  total={Math.max(selectedCruise.eligiblePassengers, 1)}
+                />
+
+                <FactList
+                  items={[
+                    { term: 'Khách có quyền sử dụng', value: `${selectedCruise.eligiblePassengers} khách` },
+                    { term: 'Khách đã sử dụng dịch vụ', value: `${selectedCruise.servedPassengers} khách` },
+                    { term: 'Khách điểm danh hoạt động', value: `${selectedCruise.attendedPassengers} khách` },
+                    { term: 'Sản lượng món / sản phẩm', value: `${selectedCruise.productQuantity}` },
+                  ]}
+                />
+              </div>
+            </Modal>
           )}
         </>
       )}

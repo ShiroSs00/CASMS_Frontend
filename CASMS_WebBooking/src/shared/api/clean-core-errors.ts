@@ -113,6 +113,10 @@ export function mapCleanCoreHttpMessage(status: number, context: CleanCoreErrorC
       return 'Thông tin phiên bản đồng bộ không hợp lệ. Vui lòng tải lại trang.'
     case 'INVALID_STATE_TRANSITION':
       return 'Trạng thái hiện tại không cho phép thực hiện thao tác này. Vui lòng tải lại để xem trạng thái mới nhất.'
+    case 'ALREADY_LINKED':
+      return 'Hành khách này đã được liên kết với tài khoản của bạn. Hệ thống đang cập nhật danh sách chuyến đi.'
+    case 'OTP_RESEND_COOLDOWN':
+      return 'Bạn vừa yêu cầu mã xác minh. Vui lòng chờ hết thời gian giãn cách trước khi gửi lại.'
     default:
       break
   }
@@ -120,11 +124,14 @@ export function mapCleanCoreHttpMessage(status: number, context: CleanCoreErrorC
   if (context === 'login' && status === 401) {
     return 'Tên đăng nhập hoặc mật khẩu không đúng, hoặc tài khoản chưa được kích hoạt.'
   }
+  if (context === 'login' && status === 429) {
+    return 'Bạn đã đăng nhập sai quá nhiều lần. Tài khoản tạm khóa đăng nhập trong ít phút, vui lòng thử lại sau.'
+  }
   if (context === 'register' && status === 409) {
     return 'Tên đăng nhập đã tồn tại. Vui lòng chọn tên đăng nhập khác.'
   }
   if (context === 'register' && status === 400) {
-    return 'Thông tin đăng ký chưa hợp lệ. Kiểm tra tên đăng nhập và mật khẩu tối thiểu 12 ký tự.'
+    return 'Thông tin đăng ký chưa hợp lệ. Kiểm tra số điện thoại/tên đăng nhập và mật khẩu tối thiểu 12 ký tự.'
   }
   if (context === 'activate' && status === 400) {
     return 'Liên kết hoặc mã kích hoạt không hợp lệ, đã hết hạn hoặc đã được sử dụng.'

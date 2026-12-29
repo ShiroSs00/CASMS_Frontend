@@ -728,10 +728,20 @@ export function decodePublicCruiseQuote(
 }
 
 export type PublicCruiseFilterErrors = {
+  departureFrom?: string
+  departureTo?: string
   departureRange?: string
   daysRange?: string
   priceRange?: string
   passengers?: string
+}
+
+function isSentinelOrInvalidFilterDate(raw: string | undefined): boolean {
+  if (!raw) return false
+  const trimmed = raw.trim()
+  if (!trimmed) return false
+  if (trimmed.startsWith('INVALID:') || trimmed.startsWith('PARTIAL:')) return true
+  return !ISO_DATE.test(trimmed)
 }
 
 export function validatePublicCruiseFilters(params: {
@@ -744,15 +754,31 @@ export function validatePublicCruiseFilters(params: {
   passengers?: number
 }): PublicCruiseFilterErrors {
   const errors: PublicCruiseFilterErrors = {}
+  if (isSentinelOrInvalidFilterDate(params.departureFrom)) {
+    errors.departureFrom = 'Ngày khởi hành từ chưa hợp lệ (định dạng dd/MM/yyyy).'
+  }
+  if (isSentinelOrInvalidFilterDate(params.departureTo)) {
+    errors.departureTo = 'Ngày khởi hành đến chưa hợp lệ (định dạng dd/MM/yyyy).'
+  }
   if (params.departureFrom && params.departureTo && ISO_DATE.test(params.departureFrom) && ISO_DATE.test(params.departureTo)) {
     if (params.departureFrom > params.departureTo) {
       errors.departureRange = 'Ngày bắt đầu phải trước hoặc bằng ngày kết thúc.'
     }
   }
-  if (params.minDays !== undefined && params.maxDays !== undefined && params.minDays > params.maxDays) {
+  if (
+    (params.minDays !== undefined && (!Number.isInteger(params.minDays) || params.minDays < 1))
+    || (params.maxDays !== undefined && (!Number.isInteger(params.maxDays) || params.maxDays < 1))
+  ) {
+    errors.daysRange = 'Số ngày phải là số nguyên dương (từ 1 trở lên).'
+  } else if (params.minDays !== undefined && params.maxDays !== undefined && params.minDays > params.maxDays) {
     errors.daysRange = 'Số ngày tối thiểu không được lớn hơn số ngày tối đa.'
   }
-  if (params.minPriceVnd !== undefined && params.maxPriceVnd !== undefined && params.minPriceVnd > params.maxPriceVnd) {
+  if (
+    (params.minPriceVnd !== undefined && (!Number.isFinite(params.minPriceVnd) || params.minPriceVnd < 0))
+    || (params.maxPriceVnd !== undefined && (!Number.isFinite(params.maxPriceVnd) || params.maxPriceVnd < 0))
+  ) {
+    errors.priceRange = 'Giá phòng phải lớn hơn hoặc bằng 0.'
+  } else if (params.minPriceVnd !== undefined && params.maxPriceVnd !== undefined && params.minPriceVnd > params.maxPriceVnd) {
     errors.priceRange = 'Giá phòng tối thiểu không được lớn hơn giá tối đa.'
   }
   if (params.passengers !== undefined && (!Number.isInteger(params.passengers) || params.passengers < 1)) {

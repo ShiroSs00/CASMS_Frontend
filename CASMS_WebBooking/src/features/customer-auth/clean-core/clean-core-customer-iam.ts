@@ -373,11 +373,18 @@ export type GenericRecoveryResponse = {
 export function validatePhoneInput(phone: string): string | undefined {
   const trimmed = phone.trim()
   if (!trimmed) return 'Vui lòng nhập số điện thoại.'
-  const digits = trimmed.replace(/\D/g, '')
-  if (trimmed.length < 8 || trimmed.length > 40 || !/^[0-9+\s().-]+$/.test(trimmed) || digits.length < 9 || digits.length > 15) {
-    return 'Số điện thoại chưa đúng định dạng (cần từ 9 đến 15 chữ số hợp lệ).'
+  if (trimmed.length < 8 || trimmed.length > 40 || !/^[0-9+\s().-]+$/.test(trimmed)) {
+    return 'Số điện thoại chứa ký tự không hợp lệ.'
   }
-  return undefined
+  const compact = trimmed.replace(/[\s().-]/g, '')
+  // Align with BE PhoneNormalizer.tryNormalize: VN mobile 0[35789]xxxxxxxx / 84[35789]xxxxxxxx or E.164 +[1-9]xxxxxxx..15
+  if (/^0[35789]\d{8}$/.test(compact) || /^84[35789]\d{8}$/.test(compact)) {
+    return undefined
+  }
+  if (/^\+[1-9]\d{7,14}$/.test(compact) || /^00[1-9]\d{7,14}$/.test(compact)) {
+    return undefined
+  }
+  return 'Số điện thoại chưa đúng định dạng (di động VN 10 số bắt đầu 03/05/07/08/09 hoặc mã quốc tế +...).'
 }
 
 export function validatePasswordStrength(password: string, label = 'Mật khẩu'): string | undefined {
@@ -411,7 +418,7 @@ export async function registerCleanCorePassengerByPhone(params: {
     method: 'POST',
     path: '/auth/register-phone',
     auth: 'public',
-    context: 'phone-auth',
+    context: 'register',
     body,
     signal: params.signal,
     decode: (raw, status): PhoneRegistrationResponse => {

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { Badge, Button, CleanCoreDateInput, Empty, Field, Loading, Notice } from '@/shared/ui'
+import { CLEAN_CORE_COUNTRIES, getCleanCoreCountryLabel } from '@/shared/lib/clean-core-countries'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import {
   listPublicCruises,
@@ -12,10 +13,11 @@ import {
   type PublicCruiseSort,
   type PublicCruiseSummary,
 } from '../api/clean-core-public-booking-api'
-import { formatDateTimeIct, formatDurationLabel, formatVnd } from '../lib/clean-core-format'
+import { formatDateTimeIct, formatDurationLabel, formatSaleOpenScheduleLabel, formatVnd } from '../lib/clean-core-format'
 import {
   COMMON_VN_DESTINATION_PORTS,
   FEATURED_VN_DESTINATIONS,
+  normalizeMediaKey,
   resolveVoyageHeroImage,
 } from '../lib/ocevie-media'
 import styles from './CleanCoreBooking.module.css'
@@ -38,11 +40,15 @@ type FilterState = {
   sort: PublicCruiseSort
 }
 
+const ALLOWED_PUBLIC_SALE_STATE_FILTERS = new Set(['OPEN', 'NOT_YET_OPEN', 'SOLD_OUT'])
+
 function readFiltersFromParams(sp: URLSearchParams): FilterState {
   const sortRaw = sp.get('sort') ?? 'DEPARTURE_ASC'
   const validSort = PUBLIC_CRUISE_SORT_OPTIONS.some(o => o.value === sortRaw)
     ? (sortRaw as PublicCruiseSort)
     : 'DEPARTURE_ASC'
+  const rawSaleState = (sp.get('saleState') ?? '').trim().toUpperCase()
+  const saleState = ALLOWED_PUBLIC_SALE_STATE_FILTERS.has(rawSaleState) ? rawSaleState : ''
   return {
     q: sp.get('q') ?? '',
     originPortCode: sp.get('originPortCode') ?? '',
@@ -55,7 +61,7 @@ function readFiltersFromParams(sp: URLSearchParams): FilterState {
     minPriceVnd: sp.get('minPriceVnd') ?? '',
     maxPriceVnd: sp.get('maxPriceVnd') ?? '',
     country: sp.get('country') ?? '',
-    saleState: sp.get('saleState') ?? '',
+    saleState,
     sort: validSort,
   }
 }
@@ -81,12 +87,23 @@ export function CleanCorePublicCruisesPage({
   const [syncedSearchKey, setSyncedSearchKey] = useState(searchKey)
   const [draft, setDraft] = useState<FilterState>(() => readFiltersFromParams(searchParams))
   const [debouncedQ, setDebouncedQ] = useState(() => readFiltersFromParams(searchParams).q)
+  const [debouncedDest, setDebouncedDest] = useState(() => readFiltersFromParams(searchParams).destinationPortCode)
 
   if (syncedSearchKey !== searchKey) {
     setSyncedSearchKey(searchKey)
     const next = readFiltersFromParams(searchParams)
-    setDraft(next)
+    setDraft(prev => ({
+      ...next,
+      // Preserve in-progress partial/invalid date input when unrelated URL params sync
+      departureFrom: !next.departureFrom && (prev.departureFrom.startsWith('PARTIAL:') || prev.departureFrom.startsWith('INVALID:'))
+        ? prev.departureFrom
+        : next.departureFrom,
+      departureTo: !next.departureTo && (prev.departureTo.startsWith('PARTIAL:') || prev.departureTo.startsWith('INVALID:'))
+        ? prev.departureTo
+        : next.departureTo,
+    }))
     setDebouncedQ(next.q)
+    setDebouncedDest(next.destinationPortCode)
   }
 
   const [showAdvanced, setShowAdvanced] = useState(
@@ -111,15 +128,18 @@ export function CleanCorePublicCruisesPage({
   const [error, setError] = useState<string | null>(null)
   const [reloadTick, setReloadTick] = useState(0)
   const [filterResetTick, setFilterResetTick] = useState(0)
+  const [fromBlurredIncomplete, setFromBlurredIncomplete] = useState(false)
+  const [toBlurredIncomplete, setToBlurredIncomplete] = useState(false)
   const requestSeqRef = useRef(0)
 
-  // Debounce text search input
+  // Debounce text search & destination port code inputs
   useEffect(() => {
     const timer = window.setTimeout(() => {
       setDebouncedQ(draft.q)
+      setDebouncedDest(draft.destinationPortCode)
     }, 300)
     return () => window.clearTimeout(timer)
-  }, [draft.q])
+  }, [draft.q, draft.destinationPortCode])
 
   const parsedPassengers = parseOptionalInt(draft.passengers)
   const parsedMinDays = parseOptionalInt(draft.minDays)
@@ -127,30 +147,45 @@ export function CleanCorePublicCruisesPage({
   const parsedMinPrice = parseOptionalInt(draft.minPriceVnd)
   const parsedMaxPrice = parseOptionalInt(draft.maxPriceVnd)
 
+  const effectiveDepartureFrom = draft.departureFrom.startsWith('PARTIAL:')
+    ? (fromBlurredIncomplete ? draft.departureFrom : '')
+    : draft.departureFrom
+  const effectiveDepartureTo = draft.departureTo.startsWith('PARTIAL:')
+    ? (toBlurredIncomplete ? draft.departureTo : '')
+    : draft.departureTo
+
   const filterErrors = useMemo(
     () =>
       validatePublicCruiseFilters({
-        departureFrom: draft.departureFrom || undefined,
-        departureTo: draft.departureTo || undefined,
+        departureFrom: effectiveDepartureFrom || undefined,
+        departureTo: effectiveDepartureTo || undefined,
         minDays: parsedMinDays,
         maxDays: parsedMaxDays,
         minPriceVnd: parsedMinPrice,
         maxPriceVnd: parsedMaxPrice,
         passengers: parsedPassengers,
       }),
-    [draft.departureFrom, draft.departureTo, parsedMaxDays, parsedMaxPrice, parsedMinDays, parsedMinPrice, parsedPassengers],
+    [effectiveDepartureFrom, effectiveDepartureTo, parsedMaxDays, parsedMaxPrice, parsedMinDays, parsedMinPrice, parsedPassengers],
   )
 
   const hasFilterValidationError = Boolean(
-    filterErrors.departureRange || filterErrors.daysRange || filterErrors.priceRange || filterErrors.passengers,
+    filterErrors.departureFrom
+    || filterErrors.departureTo
+    || filterErrors.departureRange
+    || filterErrors.daysRange
+    || filterErrors.priceRange
+    || filterErrors.passengers,
   )
+
+  const apiDepartureFrom = /^\d{4}-\d{2}-\d{2}$/.test(draft.departureFrom) ? draft.departureFrom : ''
+  const apiDepartureTo = /^\d{4}-\d{2}-\d{2}$/.test(draft.departureTo) ? draft.departureTo : ''
 
   const activeQueryKey = JSON.stringify({
     q: debouncedQ.trim(),
     originPortCode: draft.originPortCode,
-    destinationPortCode: draft.destinationPortCode.trim(),
-    departureFrom: draft.departureFrom,
-    departureTo: draft.departureTo,
+    destinationPortCode: debouncedDest.trim(),
+    departureFrom: apiDepartureFrom,
+    departureTo: apiDepartureTo,
     passengers: parsedPassengers,
     minDays: parsedMinDays,
     maxDays: parsedMaxDays,
@@ -167,9 +202,9 @@ export function CleanCorePublicCruisesPage({
     const nextParams = new URLSearchParams()
     if (debouncedQ.trim()) nextParams.set('q', debouncedQ.trim())
     if (draft.originPortCode) nextParams.set('originPortCode', draft.originPortCode)
-    if (draft.destinationPortCode.trim()) nextParams.set('destinationPortCode', draft.destinationPortCode.trim())
-    if (draft.departureFrom) nextParams.set('departureFrom', draft.departureFrom)
-    if (draft.departureTo) nextParams.set('departureTo', draft.departureTo)
+    if (debouncedDest.trim()) nextParams.set('destinationPortCode', debouncedDest.trim())
+    if (apiDepartureFrom) nextParams.set('departureFrom', apiDepartureFrom)
+    if (apiDepartureTo) nextParams.set('departureTo', apiDepartureTo)
     if (draft.passengers.trim()) nextParams.set('passengers', draft.passengers.trim())
     if (draft.minDays.trim()) nextParams.set('minDays', draft.minDays.trim())
     if (draft.maxDays.trim()) nextParams.set('maxDays', draft.maxDays.trim())
@@ -184,11 +219,11 @@ export function CleanCorePublicCruisesPage({
     }
   }, [
     activeQueryKey,
+    apiDepartureFrom,
+    apiDepartureTo,
+    debouncedDest,
     debouncedQ,
     draft.country,
-    draft.departureFrom,
-    draft.departureTo,
-    draft.destinationPortCode,
     draft.maxDays,
     draft.maxPriceVnd,
     draft.minDays,
@@ -215,9 +250,9 @@ export function CleanCorePublicCruisesPage({
     listPublicCruises({
       q: debouncedQ.trim() || undefined,
       originPortCode: draft.originPortCode || undefined,
-      destinationPortCode: draft.destinationPortCode.trim() || undefined,
-      departureFrom: draft.departureFrom || undefined,
-      departureTo: draft.departureTo || undefined,
+      destinationPortCode: debouncedDest.trim() || undefined,
+      departureFrom: apiDepartureFrom || undefined,
+      departureTo: apiDepartureTo || undefined,
       passengers: parsedPassengers,
       minDays: parsedMinDays,
       maxDays: parsedMaxDays,
@@ -259,11 +294,11 @@ export function CleanCorePublicCruisesPage({
 
     return () => controller.abort()
   }, [
+    apiDepartureFrom,
+    apiDepartureTo,
+    debouncedDest,
     debouncedQ,
     draft.country,
-    draft.departureFrom,
-    draft.departureTo,
-    draft.destinationPortCode,
     draft.originPortCode,
     draft.saleState,
     draft.sort,
@@ -287,8 +322,8 @@ export function CleanCorePublicCruisesPage({
         q: debouncedQ.trim() || undefined,
         originPortCode: draft.originPortCode || undefined,
         destinationPortCode: draft.destinationPortCode.trim() || undefined,
-        departureFrom: draft.departureFrom || undefined,
-        departureTo: draft.departureTo || undefined,
+        departureFrom: apiDepartureFrom || undefined,
+        departureTo: apiDepartureTo || undefined,
         passengers: parsedPassengers,
         minDays: parsedMinDays,
         maxDays: parsedMaxDays,
@@ -325,6 +360,8 @@ export function CleanCorePublicCruisesPage({
 
   function clearAllFilters() {
     setFilterResetTick(t => t + 1)
+    setFromBlurredIncomplete(false)
+    setToBlurredIncomplete(false)
     const empty: FilterState = {
       q: '',
       originPortCode: '',
@@ -347,11 +384,15 @@ export function CleanCorePublicCruisesPage({
 
   function handleHomeSearchSubmit(e: FormEvent) {
     e.preventDefault()
+    if (draft.departureFrom.startsWith('PARTIAL:')) {
+      setFromBlurredIncomplete(true)
+      return
+    }
     if (hasFilterValidationError) return
     const nextParams = new URLSearchParams()
     if (draft.q.trim()) nextParams.set('q', draft.q.trim())
     if (draft.originPortCode) nextParams.set('originPortCode', draft.originPortCode)
-    if (draft.departureFrom) nextParams.set('departureFrom', draft.departureFrom)
+    if (apiDepartureFrom) nextParams.set('departureFrom', apiDepartureFrom)
     if (draft.passengers.trim()) nextParams.set('passengers', draft.passengers.trim())
     const qs = nextParams.toString()
     navigate(qs ? `/cruises?${qs}` : '/cruises')
@@ -368,31 +409,31 @@ export function CleanCorePublicCruisesPage({
     activeChips.push({ key: 'destination', label: `Điểm đến: ${destLabel}`, onClear: () => setDraft(d => ({ ...d, destinationPortCode: '' })) })
   }
   if (draft.country.trim()) {
-    activeChips.push({ key: 'country', label: `Quốc gia: ${draft.country.trim().toUpperCase()}`, onClear: () => setDraft(d => ({ ...d, country: '' })) })
+    activeChips.push({ key: 'country', label: `Quốc gia: ${getCleanCoreCountryLabel(draft.country.trim().toUpperCase())}`, onClear: () => setDraft(d => ({ ...d, country: '' })) })
   }
-  if (draft.departureFrom) {
-    const fmt = /^(\d{4})-(\d{2})-(\d{2})$/.exec(draft.departureFrom)
-    const labelDate = fmt ? `${fmt[3]}/${fmt[2]}/${fmt[1]}` : draft.departureFrom
-    activeChips.push({ key: 'from', label: `Từ ngày: ${labelDate}`, onClear: () => setDraft(d => ({ ...d, departureFrom: '' })) })
+  if (apiDepartureFrom) {
+    const fmt = /^(\d{4})-(\d{2})-(\d{2})$/.exec(apiDepartureFrom)
+    const labelDate = fmt ? `${fmt[3]}/${fmt[2]}/${fmt[1]}` : apiDepartureFrom
+    activeChips.push({ key: 'from', label: `Từ ngày: ${labelDate}`, onClear: () => { setFromBlurredIncomplete(false); setDraft(d => ({ ...d, departureFrom: '' })) } })
   }
-  if (draft.departureTo) {
-    const fmt = /^(\d{4})-(\d{2})-(\d{2})$/.exec(draft.departureTo)
-    const labelDate = fmt ? `${fmt[3]}/${fmt[2]}/${fmt[1]}` : draft.departureTo
-    activeChips.push({ key: 'to', label: `Đến ngày: ${labelDate}`, onClear: () => setDraft(d => ({ ...d, departureTo: '' })) })
+  if (apiDepartureTo) {
+    const fmt = /^(\d{4})-(\d{2})-(\d{2})$/.exec(apiDepartureTo)
+    const labelDate = fmt ? `${fmt[3]}/${fmt[2]}/${fmt[1]}` : apiDepartureTo
+    activeChips.push({ key: 'to', label: `Đến ngày: ${labelDate}`, onClear: () => { setToBlurredIncomplete(false); setDraft(d => ({ ...d, departureTo: '' })) } })
   }
-  if (draft.passengers.trim()) activeChips.push({ key: 'pax', label: `${draft.passengers.trim()} khách`, onClear: () => setDraft(d => ({ ...d, passengers: '' })) })
+  if (draft.passengers.trim() && !filterErrors.passengers) activeChips.push({ key: 'pax', label: `${draft.passengers.trim()} khách`, onClear: () => setDraft(d => ({ ...d, passengers: '' })) })
   if (draft.saleState) {
     const st = PUBLIC_SALE_STATE_LABELS[draft.saleState as PublicCruiseSaleState] ?? draft.saleState
     activeChips.push({ key: 'state', label: `Trạng thái: ${st}`, onClear: () => setDraft(d => ({ ...d, saleState: '' })) })
   }
-  if (draft.minPriceVnd || draft.maxPriceVnd) {
+  if ((draft.minPriceVnd || draft.maxPriceVnd) && !filterErrors.priceRange) {
     activeChips.push({
       key: 'price',
       label: `Giá phòng: ${draft.minPriceVnd ? formatVnd(Number(draft.minPriceVnd)) : '0 ₫'} – ${draft.maxPriceVnd ? formatVnd(Number(draft.maxPriceVnd)) : 'không giới hạn'}`,
       onClear: () => setDraft(d => ({ ...d, minPriceVnd: '', maxPriceVnd: '' })),
     })
   }
-  if (draft.minDays || draft.maxDays) {
+  if ((draft.minDays || draft.maxDays) && !filterErrors.daysRange) {
     activeChips.push({
       key: 'days',
       label: `Thời lượng: ${draft.minDays || '1'}–${draft.maxDays || '∞'} ngày`,
@@ -430,8 +471,8 @@ export function CleanCorePublicCruisesPage({
                   </Button>
                 </>
               ) : (
-                <Link to="/login" style={{ color: '#ffffff', fontWeight: 600, textDecoration: 'underline' }}>
-                  Đăng nhập tài khoản hành khách
+                <Link to="/login" className={styles.heroSecondaryLink}>
+                  Đăng nhập hành khách
                 </Link>
               )}
             </div>
@@ -453,12 +494,12 @@ export function CleanCorePublicCruisesPage({
         noValidate
         aria-label="Bộ lọc tìm kiếm chuyến du thuyền"
       >
-        <div className={styles.filterPrimaryRow}>
-          <Field htmlFor="cc-filter-q" label="Tìm chuyến, tàu hoặc điểm đến">
+        <div className={isHome ? styles.filterPrimaryRowHome : styles.filterPrimaryRow}>
+          <Field htmlFor="cc-filter-q" label="Tìm chuyến hoặc điểm đến">
             <input
               id="cc-filter-q"
               type="search"
-              placeholder="Tên tàu, cảng hoặc điểm đến (hỗ trợ gõ không dấu)"
+              placeholder="Tên tàu, cảng, điểm đến"
               value={draft.q}
               onChange={e => setDraft(d => ({ ...d, q: e.target.value }))}
             />
@@ -470,46 +511,57 @@ export function CleanCorePublicCruisesPage({
               value={draft.originPortCode}
               onChange={e => setDraft(d => ({ ...d, originPortCode: e.target.value }))}
             >
-              <option value="">Tất cả cảng khởi hành</option>
+              <option value="">Tất cả cảng</option>
               {knownPorts.map(port => (
                 <option key={port.code} value={port.code}>
                   {port.name}
                 </option>
               ))}
+              {draft.originPortCode && !knownPorts.some(port => port.code === draft.originPortCode) && (
+                <option value={draft.originPortCode}>{draft.originPortCode}</option>
+              )}
             </select>
           </Field>
 
-          <Field htmlFor="cc-filter-from" label="Khởi hành từ ngày (dd/MM/yyyy)" error={filterErrors.departureRange}>
+          <Field htmlFor="cc-filter-from" label="Khởi hành từ (dd/MM/yyyy)" error={filterErrors.departureFrom ?? filterErrors.departureRange}>
             <CleanCoreDateInput
               key={`cc-from-${filterResetTick}`}
               id="cc-filter-from"
               value={draft.departureFrom}
-              onChangeIso={nextIso => setDraft(d => ({ ...d, departureFrom: nextIso.startsWith('PARTIAL:') || nextIso.startsWith('INVALID:') ? '' : nextIso }))}
+              onChangeIso={nextIso => {
+                setFromBlurredIncomplete(false)
+                setDraft(d => ({ ...d, departureFrom: nextIso }))
+              }}
+              onBlur={() => {
+                if (draft.departureFrom.startsWith('PARTIAL:')) setFromBlurredIncomplete(true)
+              }}
             />
           </Field>
 
-          <Field htmlFor="cc-filter-pax" label="Số hành khách" error={filterErrors.passengers}>
+          <Field htmlFor="cc-filter-pax" label="Số khách" error={filterErrors.passengers}>
             <input
               id="cc-filter-pax"
               type="number"
               min={1}
               step={1}
-              placeholder="Ví dụ: 2"
+              placeholder="VD: 2"
               value={draft.passengers}
               onChange={e => setDraft(d => ({ ...d, passengers: e.target.value }))}
             />
           </Field>
 
           {isHome && (
-            <Button type="submit" tone="primary" autoWidth disabled={hasFilterValidationError}>
-              Tìm chuyến
-            </Button>
+            <div className={styles.filterSubmitCell}>
+              <Button type="submit" tone="primary" autoWidth disabled={hasFilterValidationError}>
+                Tìm chuyến
+              </Button>
+            </div>
           )}
         </div>
 
         {!isHome && (
           <>
-            <div className={styles.filterToolbar}>
+            <div className={styles.filterToolbarAligned}>
               <div className={styles.actionRow}>
                 <Button
                   type="button"
@@ -522,13 +574,13 @@ export function CleanCorePublicCruisesPage({
                   {showAdvanced ? 'Ẩn bộ lọc nâng cao' : 'Bộ lọc nâng cao'}
                 </Button>
                 {activeChips.length > 0 && (
-                  <Button type="button" tone="text" size="compact" autoWidth onClick={clearAllFilters}>
-                    Xóa tất cả bộ lọc
+                  <Button type="button" tone="secondary" size="compact" autoWidth onClick={clearAllFilters}>
+                    Xóa bộ lọc
                   </Button>
                 )}
               </div>
 
-              <div style={{ minWidth: 220 }}>
+              <div className={styles.filterSortWrap}>
                 <Field htmlFor="cc-filter-sort" label="Sắp xếp theo">
                   <select
                     id="cc-filter-sort"
@@ -545,26 +597,41 @@ export function CleanCorePublicCruisesPage({
 
             {showAdvanced && (
               <div className={styles.filterAdvancedRow}>
-                <Field htmlFor="cc-filter-to" label="Khởi hành đến ngày (dd/MM/yyyy)">
+                <Field htmlFor="cc-filter-to" label="Khởi hành đến (dd/MM/yyyy)" error={filterErrors.departureTo}>
                   <CleanCoreDateInput
                     key={`cc-to-${filterResetTick}`}
                     id="cc-filter-to"
                     value={draft.departureTo}
-                    onChangeIso={nextIso => setDraft(d => ({ ...d, departureTo: nextIso.startsWith('PARTIAL:') || nextIso.startsWith('INVALID:') ? '' : nextIso }))}
+                    onChangeIso={nextIso => {
+                      setToBlurredIncomplete(false)
+                      setDraft(d => ({ ...d, departureTo: nextIso }))
+                    }}
+                    onBlur={() => {
+                      if (draft.departureTo.startsWith('PARTIAL:')) setToBlurredIncomplete(true)
+                    }}
                   />
                 </Field>
 
-                <Field htmlFor="cc-filter-dest" label="Điểm đến / mã cảng (tùy chọn)">
+                <Field
+                  htmlFor="cc-filter-dest"
+                  label="Cảng điểm đến (tùy chọn)"
+                  hint="Chọn từ danh sách gợi ý hoặc tìm tên địa danh ở ô trên."
+                >
                   <input
                     id="cc-filter-dest"
                     type="text"
                     list="cc-dest-port-options"
-                    placeholder="Ví dụ: VNHLG"
+                    placeholder="Chọn cảng gợi ý..."
                     value={draft.destinationPortCode}
                     onChange={e => setDraft(d => ({ ...d, destinationPortCode: e.target.value }))}
                   />
                   <datalist id="cc-dest-port-options">
-                    {COMMON_VN_DESTINATION_PORTS.map(port => (
+                    {knownPorts.map(port => (
+                      <option key={`known-${port.code}`} value={port.code}>
+                        {port.name} ({port.code})
+                      </option>
+                    ))}
+                    {COMMON_VN_DESTINATION_PORTS.filter(p => !knownPorts.some(k => k.code === p.code)).map(port => (
                       <option key={port.code} value={port.code}>
                         {port.label}
                       </option>
@@ -577,6 +644,7 @@ export function CleanCorePublicCruisesPage({
                     id="cc-filter-min-days"
                     type="number"
                     min={1}
+                    placeholder="VD: 2"
                     value={draft.minDays}
                     onChange={e => setDraft(d => ({ ...d, minDays: e.target.value }))}
                   />
@@ -587,6 +655,7 @@ export function CleanCorePublicCruisesPage({
                     id="cc-filter-max-days"
                     type="number"
                     min={1}
+                    placeholder="VD: 4"
                     value={draft.maxDays}
                     onChange={e => setDraft(d => ({ ...d, maxDays: e.target.value }))}
                   />
@@ -598,7 +667,7 @@ export function CleanCorePublicCruisesPage({
                     type="number"
                     min={0}
                     step={100000}
-                    placeholder="Ví dụ: 2000000"
+                    placeholder="VD: 2.000.000"
                     value={draft.minPriceVnd}
                     onChange={e => setDraft(d => ({ ...d, minPriceVnd: e.target.value }))}
                   />
@@ -610,21 +679,26 @@ export function CleanCorePublicCruisesPage({
                     type="number"
                     min={0}
                     step={100000}
-                    placeholder="Ví dụ: 6000000"
+                    placeholder="VD: 6.000.000"
                     value={draft.maxPriceVnd}
                     onChange={e => setDraft(d => ({ ...d, maxPriceVnd: e.target.value }))}
                   />
                 </Field>
 
                 <Field htmlFor="cc-filter-country" label="Quốc gia">
-                  <input
+                  <select
                     id="cc-filter-country"
-                    type="text"
-                    maxLength={2}
-                    placeholder="VN"
-                    value={draft.country}
+                    value={draft.country.trim().toUpperCase()}
                     onChange={e => setDraft(d => ({ ...d, country: e.target.value }))}
-                  />
+                  >
+                    <option value="">Tất cả quốc gia</option>
+                    {CLEAN_CORE_COUNTRIES.map(c => (
+                      <option key={c.code} value={c.code}>{c.label}</option>
+                    ))}
+                    {draft.country.trim() && !CLEAN_CORE_COUNTRIES.some(c => c.code === draft.country.trim().toUpperCase()) && (
+                      <option value={draft.country.trim().toUpperCase()}>{getCleanCoreCountryLabel(draft.country.trim().toUpperCase())}</option>
+                    )}
+                  </select>
                 </Field>
 
                 <Field htmlFor="cc-filter-state" label="Trạng thái mở bán">
@@ -637,8 +711,6 @@ export function CleanCorePublicCruisesPage({
                     <option value="OPEN">Đang mở bán</option>
                     <option value="NOT_YET_OPEN">Sắp mở bán</option>
                     <option value="SOLD_OUT">Đã hết chỗ</option>
-                    <option value="SUSPENDED">Tạm dừng bán</option>
-                    <option value="CLOSED">Đã đóng bán</option>
                   </select>
                 </Field>
               </div>
@@ -676,7 +748,7 @@ export function CleanCorePublicCruisesPage({
 
       {loading ? (
         <Loading label="Đang tải danh sách chuyến du thuyền…" />
-      ) : items.length === 0 ? (
+      ) : error && items.length === 0 ? null : items.length === 0 ? (
         <Empty title={activeChips.length > 0 ? 'Không có chuyến phù hợp với bộ lọc hiện tại' : 'Hiện chưa có chuyến du thuyền nào được công bố'}>
           {activeChips.length > 0 ? (
             <div style={{ marginTop: 12 }}>
@@ -693,8 +765,8 @@ export function CleanCorePublicCruisesPage({
           <div className={styles.filterToolbar}>
             <p className={styles.mutedText} role="status">
               {isHome && items.length > 6
-                ? `Hiển thị 6 trên ${items.length} chuyến đã tải`
-                : `Hiển thị ${items.length} chuyến${hasMore ? '+' : ''}${activeChips.length > 0 ? ' theo bộ lọc hiện tại' : ''}`}
+                ? `Hiển thị 6 trên ${items.length} chuyến đã tải · Giá hiển thị là mức tham khảo tối thiểu cho 1 phòng`
+                : `Đang hiển thị ${items.length} chuyến${hasMore ? ' (còn thêm)' : ''}${activeChips.length > 0 ? ' theo bộ lọc hiện tại' : ''} · Giá hiển thị là mức tham khảo tối thiểu cho 1 phòng`}
             </p>
             {isHome && items.length > 6 && (
               <Button
@@ -706,7 +778,7 @@ export function CleanCorePublicCruisesPage({
                   const nextParams = new URLSearchParams()
                   if (draft.q.trim()) nextParams.set('q', draft.q.trim())
                   if (draft.originPortCode) nextParams.set('originPortCode', draft.originPortCode)
-                  if (draft.departureFrom) nextParams.set('departureFrom', draft.departureFrom)
+                  if (apiDepartureFrom) nextParams.set('departureFrom', apiDepartureFrom)
                   if (draft.passengers.trim()) nextParams.set('passengers', draft.passengers.trim())
                   const qs = nextParams.toString()
                   navigate(qs ? `/cruises?${qs}` : '/cruises')
@@ -765,11 +837,18 @@ export function CleanCorePublicCruisesPage({
                     <div className={styles.tabular}>
                       Giờ khởi hành: <strong>{formatDateTimeIct(cruise.departureAt)}</strong>
                     </div>
-                    {cruise.saleState === 'NOT_YET_OPEN' && cruise.saleOpenAt && (
-                      <div className={`${styles.saleScheduleLine} ${styles.tabular}`}>
-                        Mở bán từ: <strong>{formatDateTimeIct(cruise.saleOpenAt)}</strong>
-                      </div>
-                    )}
+                    {cruise.saleState === 'NOT_YET_OPEN' && cruise.saleOpenAt && (() => {
+                      const openInfo = formatSaleOpenScheduleLabel(cruise.saleOpenAt)
+                      return (
+                        <div className={`${styles.saleScheduleLine} ${styles.tabular}`}>
+                          {openInfo.isPast ? (
+                            <strong>{openInfo.text}</strong>
+                          ) : (
+                            <>Mở bán từ: <strong>{openInfo.text}</strong></>
+                          )}
+                        </div>
+                      )
+                    })()}
                     <div className={styles.metaRow}>
                       <span className={styles.tabular}>Phòng còn: <strong>{cruise.availableCabins}</strong></span>
                       <span className={styles.tabular}>Sức chứa còn: <strong>{cruise.remainingPassengerCapacity} khách</strong></span>
@@ -791,9 +870,6 @@ export function CleanCorePublicCruisesPage({
                         {cruise.startingPackagePriceVnd !== null ? `${formatVnd(cruise.startingPackagePriceVnd)}/khách` : 'Chưa công bố'}
                       </span>
                     </div>
-                    <p className={styles.priceNote}>
-                      Giá tham khảo tối thiểu cho 1 phòng; tổng thực tế phụ thuộc số khách và phòng bạn chọn.
-                    </p>
                   </div>
 
                   <Button
@@ -834,26 +910,42 @@ export function CleanCorePublicCruisesPage({
             </div>
 
             <div className={styles.destinationGrid}>
-              {FEATURED_VN_DESTINATIONS.map(dest => (
-                <Link
-                  key={dest.id}
-                  to={`/cruises?q=${encodeURIComponent(dest.searchQuery)}`}
-                  className={styles.destinationCard}
-                >
-                  <img
-                    src={dest.image.src}
-                    alt=""
-                    aria-hidden="true"
-                    loading="lazy"
-                    className={styles.destinationCardImg}
-                  />
-                  <div className={styles.destinationCardScrim} aria-hidden="true" />
-                  <div className={styles.destinationCardContent}>
-                    <strong className={styles.destinationCardTitle}>{dest.name}</strong>
-                    <span className={styles.destinationCardSub}>{dest.subtitle}</span>
-                  </div>
-                </Link>
-              ))}
+              {FEATURED_VN_DESTINATIONS.map(dest => {
+                const key = normalizeMediaKey(dest.searchQuery)
+                const matchedCount = items.filter(c => {
+                  const haystack = normalizeMediaKey(`${c.title} ${c.originPortName ?? ''} ${c.originPortCode ?? ''} ${c.shipName}`)
+                  return haystack.includes(key) || (dest.id === 'ha-long' && (haystack.includes('TUAN CHAU') || haystack.includes('TI TOP') || haystack.includes('HA LONG')))
+                }).length
+                const hasVoyages = matchedCount > 0
+                return (
+                  <Link
+                    key={dest.id}
+                    to={hasVoyages ? `/cruises?q=${encodeURIComponent(dest.searchQuery)}` : '/cruises'}
+                    className={styles.destinationCard}
+                  >
+                    <img
+                      src={dest.image.src}
+                      alt=""
+                      aria-hidden="true"
+                      loading="lazy"
+                      className={styles.destinationCardImg}
+                    />
+                    <div className={styles.destinationCardScrim} aria-hidden="true" />
+                    <div className={styles.destinationCardContent}>
+                      <div style={{ marginBottom: 4 }}>
+                        <Badge
+                          label={hasVoyages ? `${matchedCount} chuyến đang công bố` : 'Sắp có lịch trình'}
+                          tone={hasVoyages ? 'success' : 'neutral'}
+                        />
+                      </div>
+                      <strong className={styles.destinationCardTitle}>{dest.name}</strong>
+                      <span className={styles.destinationCardSub}>
+                        {hasVoyages ? dest.subtitle : `${dest.subtitle} · Xem các hành trình khác`}
+                      </span>
+                    </div>
+                  </Link>
+                )
+              })}
             </div>
           </section>
 

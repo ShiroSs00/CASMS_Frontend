@@ -3,6 +3,7 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router'
 import {
   Badge,
   Button,
+  CleanCoreDateTimeInput,
   DataTable,
   Empty,
   Field,
@@ -13,10 +14,12 @@ import {
   useUnsavedFormGuard,
 } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
+import { isIncompleteOrInvalidDateSentinel } from '@/shared/lib/clean-core-date-input'
 import {
   createCruise,
   formatCountryLabel,
   formatDurationVi,
+  formatFeasibilityIssueVi,
   formatUnavailabilityReason,
   formatVnDateTime,
   formatVndAmount,
@@ -463,6 +466,17 @@ export function CreateCruisePage({
       else if (!saleCloseIso) document.getElementById('cr-sale-close')?.focus()
       return
     }
+    const invalidDraftStop = draftStops.find(
+      s => isIncompleteOrInvalidDateSentinel(s.arrivalLocal) || isIncompleteOrInvalidDateSentinel(s.departureLocal),
+    )
+    if (invalidDraftStop) {
+      const badArr = isIncompleteOrInvalidDateSentinel(invalidDraftStop.arrivalLocal)
+      setCreateError(
+        `${badArr ? 'Giờ đến' : 'Giờ rời'} tại điểm dừng #${invalidDraftStop.seq} chưa hợp lệ (định dạng dd/MM/yyyy HH:mm). Vui lòng nhập đủ hoặc xóa trống trước khi tạo chuyến.`,
+      )
+      document.getElementById(`draft-stop-${invalidDraftStop.seq}-${badArr ? 'arr' : 'dep'}`)?.focus()
+      return
+    }
     const maxPax = Number(maxPassengers.trim())
     createLockRef.current = true
     setCreating(true)
@@ -692,11 +706,23 @@ export function CreateCruisePage({
                     onChange={e => { setShipId(e.target.value); invalidatePreview() }}
                   >
                     {ships.length === 0 && <option value="">— Chưa có tàu khả dụng trong phạm vi —</option>}
-                    {filteredShips.map(s => (
-                      <option key={s.id} value={s.id}>
-                        {s.name} ({s.code} · sức chứa {s.operatingCapacity}{s.status !== 'ACTIVE' ? ` · ${s.status}` : ''})
-                      </option>
-                    ))}
+                    {filteredShips.map(s => {
+                      const statusNote =
+                        s.status === 'ACTIVE'
+                          ? ''
+                          : s.status === 'MAINTENANCE'
+                            ? ' · Đang bảo trì'
+                            : s.status === 'INACTIVE'
+                              ? ' · Tạm ngưng'
+                              : s.status === 'DECOMMISSIONED'
+                                ? ' · Ngừng khai thác'
+                                : ' · Không sẵn sàng'
+                      return (
+                        <option key={s.id} value={s.id}>
+                          {s.name} ({s.code} · sức chứa {s.operatingCapacity}{statusNote})
+                        </option>
+                      )
+                    })}
                   </select>
                 </Field>
                 <Field
@@ -704,11 +730,10 @@ export function CreateCruisePage({
                   label="Thời điểm khởi hành *"
                   hint={formatVietnamDateTimeConfirmation(departureLocal) ?? 'Định dạng ngày/tháng/năm · giờ 24h (Giờ Việt Nam).'}
                 >
-                  <input
+                  <CleanCoreDateTimeInput
                     id="cc-dep"
-                    type="datetime-local"
                     value={departureLocal}
-                    onChange={e => { setDepartureLocal(e.target.value); invalidatePreview() }}
+                    onChangeLocal={next => { setDepartureLocal(next); invalidatePreview() }}
                   />
                 </Field>
                 <Field htmlFor="cc-country" label="Quốc gia khai thác *" hint={`Đang chọn: ${formatCountryLabel(scopeCountry)}`}>
@@ -760,7 +785,7 @@ export function CreateCruisePage({
                   <Notice tone={legPreview.preview.overallStatus === 'BLOCKED' ? 'error' : 'warning'} title="Lưu ý cấp hải trình">
                     <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
                       {legPreview.preview.issues.map((iss, idx) => (
-                        <li key={`${iss.code}-${idx}`}>{iss.message}</li>
+                        <li key={`${iss.code}-${idx}`}>{formatFeasibilityIssueVi(iss)}</li>
                       ))}
                     </ul>
                   </Notice>
@@ -785,7 +810,7 @@ export function CreateCruisePage({
                           <div className={styles.cardHeaderRow}>
                             <strong>Điểm dừng #{stop.seq}</strong>
                             {draftStops.length > 2 && (
-                              <Button type="button" tone="text" size="compact" autoWidth onClick={() => removeDraftStop(stop.seq)}>
+                              <Button type="button" tone="danger" size="compact" autoWidth onClick={() => removeDraftStop(stop.seq)}>
                                 Xóa điểm dừng
                               </Button>
                             )}
@@ -806,19 +831,19 @@ export function CreateCruisePage({
                               </select>
                             </Field>
                             <Field htmlFor={`draft-stop-${stop.seq}-arr`} label={idx === 0 ? 'Giờ đến (tùy chọn)' : 'Giờ đến dự kiến (giờ VN)'}>
-                              <input
+                              <CleanCoreDateTimeInput
                                 id={`draft-stop-${stop.seq}-arr`}
-                                type="datetime-local"
+                                emitSentinels
                                 value={stop.arrivalLocal}
-                                onChange={e => updateDraftStop(stop.seq, { arrivalLocal: e.target.value })}
+                                onChangeLocal={next => updateDraftStop(stop.seq, { arrivalLocal: next })}
                               />
                             </Field>
                             <Field htmlFor={`draft-stop-${stop.seq}-dep`} label={isLast ? 'Giờ rời (tùy chọn)' : 'Giờ rời cảng (giờ VN) *'}>
-                              <input
+                              <CleanCoreDateTimeInput
                                 id={`draft-stop-${stop.seq}-dep`}
-                                type="datetime-local"
+                                emitSentinels
                                 value={stop.departureLocal}
-                                onChange={e => updateDraftStop(stop.seq, { departureLocal: e.target.value })}
+                                onChangeLocal={next => updateDraftStop(stop.seq, { departureLocal: next })}
                               />
                             </Field>
                           </div>
@@ -1040,14 +1065,14 @@ export function CreateCruisePage({
                       label="Thời điểm mở bán dự kiến *"
                       hint={formatVietnamDateTimeConfirmation(saleOpenLocal) ?? 'Giờ Việt Nam (24h).'}
                     >
-                      <input id="cr-sale-open" type="datetime-local" value={saleOpenLocal} onChange={e => setSaleOpenLocal(e.target.value)} disabled={creating} />
+                      <CleanCoreDateTimeInput id="cr-sale-open" value={saleOpenLocal} onChangeLocal={setSaleOpenLocal} disabled={creating} />
                     </Field>
                     <Field
                       htmlFor="cr-sale-close"
                       label="Thời điểm đóng bán dự kiến *"
                       hint={formatVietnamDateTimeConfirmation(saleCloseLocal) ? `${formatVietnamDateTimeConfirmation(saleCloseLocal)} · Phải trước hoặc bằng khởi hành.` : 'Phải trước hoặc bằng thời điểm khởi hành.'}
                     >
-                      <input id="cr-sale-close" type="datetime-local" value={saleCloseLocal} onChange={e => setSaleCloseLocal(e.target.value)} disabled={creating} />
+                      <CleanCoreDateTimeInput id="cr-sale-close" value={saleCloseLocal} onChangeLocal={setSaleCloseLocal} disabled={creating} />
                     </Field>
                   </div>
                   {!createEligibility.canSubmit && !creating && (

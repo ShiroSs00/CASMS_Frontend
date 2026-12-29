@@ -55,11 +55,16 @@ export type FleetManifestSummary = {
   cabins: readonly FleetModelCabinManifest[]
 }
 
-export type FleetStandardEligibility = 'STANDARD_APPROVED' | 'STANDARD_DRAFT' | 'LEGACY_RESTRICTED'
+export type FleetStandardEligibility =
+  | 'STANDARD_APPROVED'
+  | 'STANDARD_DRAFT'
+  | 'LEGACY_ALLOWED'
+  | 'LEGACY_RESTRICTED'
 
 export const FLEET_STANDARD_ELIGIBILITY_LABELS: Readonly<Record<FleetStandardEligibility, string>> = {
   STANDARD_APPROVED: 'Mẫu chuẩn đã duyệt',
   STANDARD_DRAFT: 'Bản nháp mẫu chuẩn',
+  LEGACY_ALLOWED: 'Cho phép tạo tàu (tiêu chuẩn cũ)',
   LEGACY_RESTRICTED: 'Phiên bản cũ hạn chế',
 }
 
@@ -364,6 +369,10 @@ export type FleetOfferingLocation = {
   operatingConditions: string | null
   status: FleetPlacementStatus | null
   operationallyEligible: boolean
+  availabilityMode?: FleetAvailabilityMode | null
+  availabilityTimezone?: string | null
+  availabilityWindows?: readonly FleetDailyAvailabilityWindow[]
+  availabilityNotes?: string | null
 }
 
 export const FLEET_OFFERING_SOURCE_LABELS: Readonly<Record<FleetOfferingSourceType, string>> = {
@@ -503,7 +512,12 @@ export function decodeManifestSummary(raw: unknown): FleetManifestSummary {
   }
 }
 
-const VALID_STANDARD_ELIGIBILITIES = new Set<string>(['STANDARD_APPROVED', 'STANDARD_DRAFT', 'LEGACY_RESTRICTED'])
+const VALID_STANDARD_ELIGIBILITIES = new Set<string>([
+  'STANDARD_APPROVED',
+  'STANDARD_DRAFT',
+  'LEGACY_ALLOWED',
+  'LEGACY_RESTRICTED',
+])
 
 export function decodeModelVersion(raw: unknown): FleetModelVersion {
   if (!isRecord(raw)) malformed('INVALID_MODEL_VERSION', 'Dữ liệu phiên bản mô hình không hợp lệ.')
@@ -887,6 +901,16 @@ export function decodeOfferingLocation(raw: unknown): FleetOfferingLocation {
   if (typeof raw.operationallyEligible !== 'boolean') {
     malformed('INVALID_PLACEMENT_ELIGIBILITY', 'Trạng thái khả dụng vận hành của vị trí bố trí không hợp lệ.')
   }
+  const rawAvailMode = optStr(raw, 'availabilityMode')
+  const availabilityMode: FleetAvailabilityMode | null =
+    rawAvailMode === 'UNCONFIGURED' || rawAvailMode === 'FULL_VOYAGE' || rawAvailMode === 'FIXED_DAILY_WINDOWS'
+      ? rawAvailMode
+      : null
+  const rawAvailWindows = Array.isArray(raw.availabilityWindows)
+    ? raw.availabilityWindows
+        .filter((w): w is Record<string, unknown> => isRecord(w) && typeof w.startTime === 'string' && typeof w.endTime === 'string')
+        .map(w => ({ startTime: String(w.startTime), endTime: String(w.endTime) }))
+    : undefined
   return {
     id: reqUuid(raw, 'id', 'INVALID_LOCATION_ID'),
     offeringId: reqUuid(raw, 'offeringId', 'INVALID_LOCATION_OFFERING_ID'),
@@ -900,6 +924,10 @@ export function decodeOfferingLocation(raw: unknown): FleetOfferingLocation {
     operatingConditions: optStr(raw, 'operatingConditions'),
     status: decodeOptionalPlacementStatus(raw),
     operationallyEligible: raw.operationallyEligible,
+    ...(availabilityMode !== null ? { availabilityMode } : {}),
+    ...(optStr(raw, 'availabilityTimezone') !== null ? { availabilityTimezone: optStr(raw, 'availabilityTimezone') } : {}),
+    ...(rawAvailWindows !== undefined ? { availabilityWindows: rawAvailWindows } : {}),
+    ...(optStr(raw, 'availabilityNotes') !== null ? { availabilityNotes: optStr(raw, 'availabilityNotes') } : {}),
   }
 }
 
@@ -1481,13 +1509,17 @@ const SIMULATED_SPEED_SOURCES: Record<string, string> = {
 
 export function formatShipSpeedSourceLabel(source: string | null | undefined): string {
   if (!source || !source.trim()) return 'Chưa cấu hình'
-  const normalized = source.trim().toUpperCase().replace(/[\s-]+/g, '_')
-  if (/^DEMO_ESTIMATE\b/i.test(source.trim())) {
-    return /standard conditions/i.test(source)
+  const trimmed = source.trim()
+  const normalized = trimmed.toUpperCase().replace(/[\s-]+/g, '_')
+  if (/^DEMO_ESTIMATE\b/i.test(trimmed)) {
+    return /standard conditions/i.test(trimmed)
       ? 'Ước tính trong điều kiện tiêu chuẩn (chưa chứng nhận)'
       : SIMULATED_SPEED_SOURCES.DEMO_ESTIMATE
   }
-  return SIMULATED_SPEED_SOURCES[normalized] ?? source.trim()
+  if (/giả định phòng lab|phòng lab|không phải số liệu chứng nhận|synthetic/i.test(trimmed)) {
+    return 'Thông số tham chiếu vận hành (chưa gắn hồ sơ đăng kiểm)'
+  }
+  return SIMULATED_SPEED_SOURCES[normalized] ?? trimmed
 }
 
 // --- V26/V28 Model Binding, Maintenance Blocks & Ship Availability ---
@@ -2124,11 +2156,22 @@ export function getShipOfferingPlacementDetail(params: {
   })
 }
 
+export type FleetAvailabilityMode = 'UNCONFIGURED' | 'FULL_VOYAGE' | 'FIXED_DAILY_WINDOWS'
+
+export type FleetDailyAvailabilityWindow = {
+  startTime: string
+  endTime: string
+}
+
 export function patchShipOfferingPlacement(params: {
   shipId: string
   placementId: string
   operatingConditions: string | null
   revision: number
+  availabilityMode?: FleetAvailabilityMode
+  availabilityTimezone?: string
+  availabilityWindows?: readonly FleetDailyAvailabilityWindow[]
+  availabilityNotes?: string | null
   signal?: AbortSignal
   fetchImpl?: typeof fetch
 }) {
@@ -2140,6 +2183,10 @@ export function patchShipOfferingPlacement(params: {
       // BE FleetLocations treats null as "preserve existing value"; send "" to explicitly clear.
       operatingConditions: params.operatingConditions === null ? '' : params.operatingConditions.trim(),
       revision: params.revision,
+      ...(params.availabilityMode ? { availabilityMode: params.availabilityMode } : {}),
+      ...(params.availabilityTimezone ? { availabilityTimezone: params.availabilityTimezone } : {}),
+      ...(params.availabilityWindows ? { availabilityWindows: params.availabilityWindows } : {}),
+      ...(params.availabilityNotes !== undefined ? { availabilityNotes: params.availabilityNotes ?? '' } : {}),
     },
     signal: params.signal,
     decode: decodeOfferingPlacementDetail,
@@ -2305,6 +2352,10 @@ export function placeOfferingOnboard(params: {
   modelVersionId: string
   shipAreaId: string
   operatingConditions?: string
+  availabilityMode?: FleetAvailabilityMode
+  availabilityTimezone?: string
+  availabilityWindows?: readonly FleetDailyAvailabilityWindow[]
+  availabilityNotes?: string
   signal?: AbortSignal
   fetchImpl?: typeof fetch
 }) {
@@ -2317,9 +2368,492 @@ export function placeOfferingOnboard(params: {
       modelVersionId: params.modelVersionId,
       shipAreaId: params.shipAreaId,
       ...(params.operatingConditions?.trim() ? { operatingConditions: params.operatingConditions.trim() } : {}),
+      ...(params.availabilityMode ? { availabilityMode: params.availabilityMode } : {}),
+      ...(params.availabilityTimezone ? { availabilityTimezone: params.availabilityTimezone } : {}),
+      ...(params.availabilityWindows && params.availabilityWindows.length > 0 ? { availabilityWindows: params.availabilityWindows } : {}),
+      ...(params.availabilityNotes?.trim() ? { availabilityNotes: params.availabilityNotes.trim() } : {}),
     },
     signal: params.signal,
     decode: raw => decodeOfferingLocation(raw),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export type PosDeviceCredentialView = {
+  credentialId: string
+  deviceId: string
+  shipId: string
+  deviceToken: string
+  expiresAt: string
+  status: string
+}
+
+export function provisionPosDeviceCredential(params: {
+  shipId: string
+  deviceId: string
+  ttlHours?: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  const ttl = params.ttlHours ?? 24
+  if (!Number.isInteger(ttl) || ttl < 1 || ttl > 720) {
+    malformed('INVALID_POS_TTL_HOURS', 'Thời hạn hiệu lực khóa POS phải là số nguyên từ 1 đến 720 giờ.')
+  }
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/ships/${params.shipId}/pos-devices/${params.deviceId}/credentials`,
+    auth: 'required',
+    body: { ttlHours: ttl },
+    signal: params.signal,
+    decode: (raw): PosDeviceCredentialView => {
+      if (!isRecord(raw) || typeof raw.deviceToken !== 'string' || !raw.deviceToken.trim()) {
+        malformed('INVALID_POS_CREDENTIAL', 'Phản hồi cấp khóa thiết bị POS không hợp lệ.')
+      }
+      return {
+        credentialId: reqUuid(raw, 'credentialId', 'INVALID_POS_CREDENTIAL'),
+        deviceId: reqUuid(raw, 'deviceId', 'INVALID_POS_CREDENTIAL'),
+        shipId: reqUuid(raw, 'shipId', 'INVALID_POS_CREDENTIAL'),
+        deviceToken: raw.deviceToken.trim(),
+        expiresAt: reqStr(raw, 'expiresAt', 'INVALID_POS_CREDENTIAL'),
+        status: reqStr(raw, 'status', 'INVALID_POS_CREDENTIAL'),
+      }
+    },
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function revokePosDeviceCredential(params: {
+  shipId: string
+  deviceId: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/ships/${params.shipId}/pos-devices/${params.deviceId}/credentials/revoke`,
+    auth: 'required',
+    signal: params.signal,
+    decode: (_raw, status) => {
+      if (status !== 204) {
+        malformed('INVALID_POS_REVOKE_STATUS', 'Phản hồi thu hồi khóa thiết bị POS không hợp lệ.')
+      }
+    },
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export type PosDeviceOfferingScopeView = {
+  deviceId: string
+  shipId: string
+  offeringIds: readonly string[]
+}
+
+function decodePosDeviceOfferingScope(raw: unknown): PosDeviceOfferingScopeView {
+  if (!isRecord(raw) || !Array.isArray(raw.offeringIds)) {
+    malformed('INVALID_POS_SCOPE', 'Phản hồi phạm vi dịch vụ thiết bị POS không hợp lệ.')
+  }
+  return {
+    deviceId: reqUuid(raw, 'deviceId', 'INVALID_POS_SCOPE'),
+    shipId: reqUuid(raw, 'shipId', 'INVALID_POS_SCOPE'),
+    offeringIds: raw.offeringIds.filter((id): id is string => typeof id === 'string'),
+  }
+}
+
+export function getPosDeviceOfferingScope(params: {
+  shipId: string
+  deviceId: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: `/ships/${params.shipId}/pos-devices/${params.deviceId}/offering-scope`,
+    auth: 'required',
+    signal: params.signal,
+    decode: decodePosDeviceOfferingScope,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function setPosDeviceOfferingScope(params: {
+  shipId: string
+  deviceId: string
+  offeringIds: readonly string[]
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'PUT',
+    path: `/ships/${params.shipId}/pos-devices/${params.deviceId}/offering-scope`,
+    auth: 'required',
+    body: { offeringIds: [...new Set(params.offeringIds)] },
+    signal: params.signal,
+    decode: decodePosDeviceOfferingScope,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export type FleetPortDetail = {
+  id: string
+  code: string
+  name: string
+  countryCode: string
+  pointKind: 'PORT' | 'ANCHORAGE' | 'WAYPOINT' | string
+  shoreAccessConfirmed: boolean
+  latitude: number | null
+  longitude: number | null
+  status: 'ACTIVE' | 'RETIRED' | string
+  sourceReference: string | null
+  confirmedByExternal: string | null
+  confirmedAt: string | null
+  revision: number
+}
+
+function decodePortDetail(raw: unknown): FleetPortDetail {
+  if (!isRecord(raw)) malformed('INVALID_PORT_DETAIL', 'Thông tin chi tiết cảng không hợp lệ.')
+  const lat = typeof raw.latitude === 'number' && Number.isFinite(raw.latitude) ? raw.latitude : null
+  const lng = typeof raw.longitude === 'number' && Number.isFinite(raw.longitude) ? raw.longitude : null
+  return {
+    id: reqUuid(raw, 'id', 'INVALID_PORT_DETAIL'),
+    code: reqStr(raw, 'code', 'INVALID_PORT_DETAIL'),
+    name: reqStr(raw, 'name', 'INVALID_PORT_DETAIL'),
+    countryCode: reqStr(raw, 'countryCode', 'INVALID_PORT_DETAIL'),
+    pointKind: optStr(raw, 'pointKind') ?? 'PORT',
+    shoreAccessConfirmed: Boolean(raw.shoreAccessConfirmed),
+    latitude: lat,
+    longitude: lng,
+    status: optStr(raw, 'status') ?? 'ACTIVE',
+    sourceReference: optStr(raw, 'sourceReference'),
+    confirmedByExternal: optStr(raw, 'confirmedByExternal'),
+    confirmedAt: optStr(raw, 'confirmedAt'),
+    revision: typeof raw.revision === 'number' && Number.isSafeInteger(raw.revision) ? raw.revision : 0,
+  }
+}
+
+export function getPortDetail(params: { portId: string; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: `/ports/${params.portId}`,
+    auth: 'required',
+    signal: params.signal,
+    decode: decodePortDetail,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function patchPort(params: {
+  portId: string
+  name?: string
+  pointKind?: 'PORT' | 'ANCHORAGE' | 'WAYPOINT'
+  shoreAccessConfirmed?: boolean
+  latitude?: number | null
+  longitude?: number | null
+  status?: 'ACTIVE' | 'RETIRED'
+  sourceReference?: string | null
+  revision?: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'PATCH',
+    path: `/ports/${params.portId}`,
+    auth: 'required',
+    body: {
+      ...(params.name !== undefined ? { name: params.name.trim() } : {}),
+      ...(params.pointKind !== undefined ? { pointKind: params.pointKind } : {}),
+      ...(params.shoreAccessConfirmed !== undefined ? { shoreAccessConfirmed: params.shoreAccessConfirmed } : {}),
+      ...(params.latitude !== undefined ? { latitude: params.latitude } : {}),
+      ...(params.longitude !== undefined ? { longitude: params.longitude } : {}),
+      ...(params.status !== undefined ? { status: params.status } : {}),
+      ...(params.sourceReference !== undefined ? { sourceReference: params.sourceReference?.trim() || null } : {}),
+      ...(params.revision !== undefined ? { revision: params.revision } : {}),
+    },
+    signal: params.signal,
+    decode: decodePortDetail,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function retireShipModel(params: { modelId: string; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/ship-models/${params.modelId}/retire`,
+    auth: 'required',
+    signal: params.signal,
+    decode: decodeModel,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export type ModelCabinProfileView = {
+  id: string
+  modelVersionId: string
+  deckCode: string
+  modelCabinCode: string
+  defaultCabinTypeId: string
+  defaultCabinTypeCode: string
+  defaultCabinTypeName: string
+  displayRoomLabel: string
+  marketedAreaM2: number | null
+  physicalBays: number
+  approvedMinOccupancy: number | null
+  approvedMaxOccupancy: number | null
+  approvalStatus: 'PENDING_APPROVAL' | 'APPROVED' | 'RETIRED' | string
+  provenance: string | null
+  revision: number
+  allowedCabinTypeIds: readonly string[]
+}
+
+function decodeModelCabinProfile(raw: unknown): ModelCabinProfileView {
+  if (!isRecord(raw)) malformed('INVALID_CABIN_PROFILE', 'Hồ sơ phòng trên mô hình không hợp lệ.')
+  return {
+    id: reqUuid(raw, 'id', 'INVALID_CABIN_PROFILE'),
+    modelVersionId: reqUuid(raw, 'modelVersionId', 'INVALID_CABIN_PROFILE'),
+    deckCode: reqStr(raw, 'deckCode', 'INVALID_CABIN_PROFILE'),
+    modelCabinCode: reqStr(raw, 'modelCabinCode', 'INVALID_CABIN_PROFILE'),
+    defaultCabinTypeId: reqUuid(raw, 'defaultCabinTypeId', 'INVALID_CABIN_PROFILE'),
+    defaultCabinTypeCode: optStr(raw, 'defaultCabinTypeCode') ?? '',
+    defaultCabinTypeName: optStr(raw, 'defaultCabinTypeName') ?? '',
+    displayRoomLabel: reqStr(raw, 'displayRoomLabel', 'INVALID_CABIN_PROFILE'),
+    marketedAreaM2: typeof raw.marketedAreaM2 === 'number' ? raw.marketedAreaM2 : null,
+    physicalBays: typeof raw.physicalBays === 'number' ? raw.physicalBays : 1,
+    approvedMinOccupancy: typeof raw.approvedMinOccupancy === 'number' ? raw.approvedMinOccupancy : null,
+    approvedMaxOccupancy: typeof raw.approvedMaxOccupancy === 'number' ? raw.approvedMaxOccupancy : null,
+    approvalStatus: optStr(raw, 'approvalStatus') ?? 'PENDING_APPROVAL',
+    provenance: optStr(raw, 'provenance'),
+    revision: typeof raw.revision === 'number' ? raw.revision : 0,
+    allowedCabinTypeIds: Array.isArray(raw.allowedCabinTypeIds)
+      ? raw.allowedCabinTypeIds.filter((x): x is string => typeof x === 'string')
+      : [],
+  }
+}
+
+export function listModelVersionCabinProfiles(params: {
+  modelId: string
+  versionId: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: `/ship-models/${params.modelId}/versions/${params.versionId}/cabin-profiles`,
+    auth: 'required',
+    signal: params.signal,
+    decode: raw => {
+      if (!Array.isArray(raw)) malformed('INVALID_CABIN_PROFILE_LIST', 'Danh sách hồ sơ phòng mô hình không hợp lệ.')
+      return raw.map(decodeModelCabinProfile)
+    },
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function upsertModelVersionCabinProfiles(params: {
+  modelId: string
+  versionId: string
+  profiles: readonly {
+    deckCode: string
+    modelCabinCode: string
+    defaultCabinTypeId: string
+    displayRoomLabel: string
+    marketedAreaM2?: number | null
+    physicalBays?: number
+    approvedMinOccupancy?: number | null
+    approvedMaxOccupancy?: number | null
+    approvalStatus?: 'PENDING_APPROVAL' | 'APPROVED' | 'RETIRED'
+    provenance?: string | null
+    allowedCabinTypeIds?: readonly string[]
+  }[]
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'PUT',
+    path: `/ship-models/${params.modelId}/versions/${params.versionId}/cabin-profiles`,
+    auth: 'required',
+    body: { profiles: params.profiles },
+    signal: params.signal,
+    decode: raw => {
+      if (!Array.isArray(raw)) malformed('INVALID_CABIN_PROFILE_LIST', 'Phản hồi lưu hồ sơ phòng mô hình không hợp lệ.')
+      return raw.map(decodeModelCabinProfile)
+    },
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export type StandardEligibilityView = {
+  modelId: string
+  modelVersionId: string
+  standardEligibility: 'STANDARD_APPROVED' | 'STANDARD_DRAFT' | 'LEGACY_RESTRICTED' | string
+  deckCount: number
+  areaCount: number
+  cabinCount: number
+  approvedProfileCount: number
+}
+
+export function updateModelVersionStandardEligibility(params: {
+  modelId: string
+  versionId: string
+  standardEligibility: 'STANDARD_APPROVED' | 'STANDARD_DRAFT' | 'LEGACY_RESTRICTED'
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/ship-models/${params.modelId}/versions/${params.versionId}/standard-eligibility`,
+    auth: 'required',
+    body: { standardEligibility: params.standardEligibility },
+    signal: params.signal,
+    decode: (raw): StandardEligibilityView => {
+      if (!isRecord(raw)) malformed('INVALID_ELIGIBILITY', 'Phản hồi trạng thái chuẩn hóa mô hình không hợp lệ.')
+      return {
+        modelId: reqUuid(raw, 'modelId', 'INVALID_ELIGIBILITY'),
+        modelVersionId: reqUuid(raw, 'modelVersionId', 'INVALID_ELIGIBILITY'),
+        standardEligibility: reqStr(raw, 'standardEligibility', 'INVALID_ELIGIBILITY'),
+        deckCount: typeof raw.deckCount === 'number' ? raw.deckCount : 0,
+        areaCount: typeof raw.areaCount === 'number' ? raw.areaCount : 0,
+        cabinCount: typeof raw.cabinCount === 'number' ? raw.cabinCount : 0,
+        approvedProfileCount: typeof raw.approvedProfileCount === 'number' ? raw.approvedProfileCount : 0,
+      }
+    },
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export type ShipModelBindingHistoryEntry = {
+  id: string
+  shipId: string
+  modelVersionId: string
+  modelCode: string
+  modelVersion: number
+  bindingState: string
+  effectiveFrom: string
+  effectiveTo: string | null
+  cutoverReason: string | null
+  revision: number
+}
+
+export function listShipModelBindings(params: { shipId: string; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: `/ships/${params.shipId}/model-bindings`,
+    auth: 'required',
+    signal: params.signal,
+    decode: (raw): readonly ShipModelBindingHistoryEntry[] => {
+      if (!Array.isArray(raw)) malformed('INVALID_BINDING_HISTORY', 'Lịch sử gắn phiên bản mô hình không hợp lệ.')
+      return raw.map(item => {
+        if (!isRecord(item)) malformed('INVALID_BINDING_HISTORY', 'Mục lịch sử gắn phiên bản mô hình không hợp lệ.')
+        return {
+          id: reqUuid(item, 'id', 'INVALID_BINDING_HISTORY'),
+          shipId: reqUuid(item, 'shipId', 'INVALID_BINDING_HISTORY'),
+          modelVersionId: reqUuid(item, 'modelVersionId', 'INVALID_BINDING_HISTORY'),
+          modelCode: reqStr(item, 'modelCode', 'INVALID_BINDING_HISTORY'),
+          modelVersion: typeof item.modelVersion === 'number' ? item.modelVersion : 0,
+          bindingState: reqStr(item, 'bindingState', 'INVALID_BINDING_HISTORY'),
+          effectiveFrom: reqStr(item, 'effectiveFrom', 'INVALID_BINDING_HISTORY'),
+          effectiveTo: optStr(item, 'effectiveTo'),
+          cutoverReason: optStr(item, 'cutoverReason'),
+          revision: typeof item.revision === 'number' ? item.revision : 0,
+        }
+      })
+    },
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export type ShipModelCutoverDryRun = {
+  shipId: string
+  shipCode: string
+  shipRevision: number
+  currentModelVersionId: string
+  targetModelVersionId: string
+  currentOperatingCapacity: number
+  targetOperatingCapacity: number
+  targetModelCabins: number
+  targetModelAreas: number
+  eligible: boolean
+  blockers: readonly { code: string; entityType: string; entityId: string | null; entityCode: string | null; detail: string }[]
+  planHash: string
+}
+
+export function dryRunShipModelCutover(params: {
+  shipId: string
+  targetModelVersionId: string
+  targetOperatingCapacity?: number | null
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/ships/${params.shipId}/model-cutover/dry-run`,
+    auth: 'required',
+    body: {
+      targetModelVersionId: params.targetModelVersionId,
+      ...(params.targetOperatingCapacity != null ? { targetOperatingCapacity: params.targetOperatingCapacity } : {}),
+    },
+    signal: params.signal,
+    decode: (raw): ShipModelCutoverDryRun => {
+      if (!isRecord(raw)) malformed('INVALID_CUTOVER_DRY_RUN', 'Kết quả chạy thử chuyển đổi mô hình không hợp lệ.')
+      const blockers = Array.isArray(raw.blockers)
+        ? raw.blockers.filter(isRecord).map(b => ({
+            code: optStr(b, 'code') ?? 'BLOCKER',
+            entityType: optStr(b, 'entityType') ?? '',
+            entityId: optStr(b, 'entityId'),
+            entityCode: optStr(b, 'entityCode'),
+            detail: optStr(b, 'detail') ?? '',
+          }))
+        : []
+      return {
+        shipId: reqUuid(raw, 'shipId', 'INVALID_CUTOVER_DRY_RUN'),
+        shipCode: reqStr(raw, 'shipCode', 'INVALID_CUTOVER_DRY_RUN'),
+        shipRevision: typeof raw.shipRevision === 'number' ? raw.shipRevision : 0,
+        currentModelVersionId: reqUuid(raw, 'currentModelVersionId', 'INVALID_CUTOVER_DRY_RUN'),
+        targetModelVersionId: reqUuid(raw, 'targetModelVersionId', 'INVALID_CUTOVER_DRY_RUN'),
+        currentOperatingCapacity: typeof raw.currentOperatingCapacity === 'number' ? raw.currentOperatingCapacity : 0,
+        targetOperatingCapacity: typeof raw.targetOperatingCapacity === 'number' ? raw.targetOperatingCapacity : 0,
+        targetModelCabins: typeof raw.targetModelCabins === 'number' ? raw.targetModelCabins : 0,
+        targetModelAreas: typeof raw.targetModelAreas === 'number' ? raw.targetModelAreas : 0,
+        eligible: Boolean(raw.eligible),
+        blockers,
+        planHash: reqStr(raw, 'planHash', 'INVALID_CUTOVER_DRY_RUN'),
+      }
+    },
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function applyShipModelCutover(params: {
+  shipId: string
+  targetModelVersionId: string
+  targetOperatingCapacity?: number | null
+  revision: number
+  planHash: string
+  reason: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/ships/${params.shipId}/model-cutover/apply`,
+    auth: 'required',
+    body: {
+      targetModelVersionId: params.targetModelVersionId,
+      ...(params.targetOperatingCapacity != null ? { targetOperatingCapacity: params.targetOperatingCapacity } : {}),
+      revision: params.revision,
+      planHash: params.planHash,
+      confirmation: 'APPLY_SHIP_MODEL_CUTOVER',
+      reason: params.reason.trim(),
+    },
+    signal: params.signal,
+    decode: raw => {
+      if (!isRecord(raw)) malformed('INVALID_CUTOVER_RESULT', 'Kết quả chuyển đổi mô hình không hợp lệ.')
+      return {
+        shipId: reqUuid(raw, 'shipId', 'INVALID_CUTOVER_RESULT'),
+        shipCode: reqStr(raw, 'shipCode', 'INVALID_CUTOVER_RESULT'),
+        newRevision: typeof raw.newRevision === 'number' ? raw.newRevision : 0,
+        materializedCabins: typeof raw.materializedCabins === 'number' ? raw.materializedCabins : 0,
+        materializedAreas: typeof raw.materializedAreas === 'number' ? raw.materializedAreas : 0,
+      }
+    },
     fetchImpl: params.fetchImpl,
   })
 }

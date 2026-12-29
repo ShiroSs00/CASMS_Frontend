@@ -5,7 +5,7 @@ import { assetPath } from './model'
 import { createModelScene, type ModelScene, type CameraView } from './scene'
 import styles from './Viewer.module.css'
 import type {Point,SceneMarker} from './scene-markers'
-export function ModelCanvas({ship,model,file,selected,onPick,markers,focusedMarker,placing=false,onPlace,onMarker,publicModel=false,autoFocusSelection=false,selectionLabel,selectionContext}:{autoFocusSelection?:boolean;selectionLabel?:string;selectionContext?:string;publicModel?:boolean;ship:string;model:string;file:string;selected:string;onPick:(name:string)=>void;markers?:SceneMarker[];focusedMarker?:string;placing?:boolean;onPlace?:(point:Point,node:string)=>void;onMarker?:(id:string)=>void}) {
+export function ModelCanvas({ship,model,file,selected,onPick,markers,focusedMarker,placing=false,onPlace,onMarker,publicModel=false,autoFocusSelection=false,selectionLabel,selectionContext}:{autoFocusSelection?:boolean;selectionLabel?:string;selectionContext?:string;publicModel?:boolean;ship:string;model:string;file:string;selected:string;onPick:(name:string)=>boolean|void;markers?:SceneMarker[];focusedMarker?:string;placing?:boolean;onPlace?:(point:Point,node:string)=>void;onMarker?:(id:string)=>void}) {
   const host=useRef<HTMLDivElement>(null), scene=useRef<ModelScene|null>(null), pick=useRef(onPick)
   const [state,setState]=useState<{loading:boolean;loaded:number;total:number;error:string;emptyGeometry:boolean}>({loading:true,loaded:0,total:0,error:'',emptyGeometry:false})
   const [attempt,setAttempt]=useState(0),[wire,setWire]=useState(false),[focused,setFocused]=useState(false)

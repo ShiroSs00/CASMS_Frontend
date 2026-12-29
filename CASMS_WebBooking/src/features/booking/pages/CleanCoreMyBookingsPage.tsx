@@ -2,9 +2,12 @@ import { useEffect, useState } from 'react'
 import { Navigate, useNavigate } from 'react-router'
 import { Badge, Button, Empty, Field, Loading, Notice } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
+import { getCleanCoreServerNowMs } from '@/shared/api/clean-core-session'
 import {
   BOOKING_STATUS_LABELS,
+  computeEarliestHoldDeadlineMs,
   evaluatePaymentActionGuard,
+  getBookingHoldDeadlineMs,
   listMyCleanCoreBookings,
   PAYMENT_STATUS_LABELS,
   type BookingCruisePhase,
@@ -46,6 +49,7 @@ export function CleanCoreMyBookingsPage({ isAuthenticated }: { isAuthenticated: 
   const [loadingMore, setLoadingMore] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [reloadTick, setReloadTick] = useState(0)
+  const [nowMs, setNowMs] = useState(() => getCleanCoreServerNowMs())
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedQ(q), 300)
@@ -74,6 +78,7 @@ export function CleanCoreMyBookingsPage({ isAuthenticated }: { isAuthenticated: 
         setPage(0)
         setHasMore(list.length >= PAGE_SIZE)
         setError(null)
+        setNowMs(getCleanCoreServerNowMs())
         setSettledKey(requestKey)
       })
       .catch(err => {
@@ -91,12 +96,20 @@ export function CleanCoreMyBookingsPage({ isAuthenticated }: { isAuthenticated: 
     if (!isAuthenticated) return
     const onVisibilityChange = () => {
       if (!document.hidden) {
+        setNowMs(getCleanCoreServerNowMs())
         setReloadTick(t => t + 1)
       }
     }
     document.addEventListener('visibilitychange', onVisibilityChange)
     return () => document.removeEventListener('visibilitychange', onVisibilityChange)
   }, [isAuthenticated])
+
+  const hasPendingBooking = bookings.some(b => b.bookingStatus === 'PENDING_PAYMENT')
+  useEffect(() => {
+    if (!isAuthenticated || !hasPendingBooking) return
+    const timer = window.setInterval(() => setNowMs(getCleanCoreServerNowMs()), 15_000)
+    return () => window.clearInterval(timer)
+  }, [hasPendingBooking, isAuthenticated])
 
   if (!isAuthenticated) {
     return <Navigate to="/login?next=%2Fmy-bookings" replace />
@@ -128,6 +141,7 @@ export function CleanCoreMyBookingsPage({ isAuthenticated }: { isAuthenticated: 
       })
       setPage(nextPage)
       setHasMore(list.length >= PAGE_SIZE)
+      setNowMs(getCleanCoreServerNowMs())
     } catch (err) {
       if (err instanceof CleanCoreApiError && err.kind !== 'abort') {
         setError(err.message)
@@ -204,7 +218,7 @@ export function CleanCoreMyBookingsPage({ isAuthenticated }: { isAuthenticated: 
 
       {loading && bookings.length === 0 ? (
         <Loading label="Đang tải danh sách đơn đặt chỗ…" />
-      ) : bookings.length === 0 ? (
+      ) : error && bookings.length === 0 ? null : bookings.length === 0 ? (
         <Empty title={(q.trim() || bookingStatus || paymentStatus || cruisePhase) ? 'Không có đơn đặt chỗ khớp bộ lọc hiện tại' : 'Bạn chưa có đơn đặt chỗ nào phù hợp'}>
           <div className={styles.actionRow} style={{ marginTop: 12, justifyContent: 'center' }}>
             {(q.trim() || bookingStatus || paymentStatus || cruisePhase) && (
@@ -231,8 +245,18 @@ export function CleanCoreMyBookingsPage({ isAuthenticated }: { isAuthenticated: 
         <>
           <div className={bookings.length === 1 ? undefined : styles.cardGrid}>
             {bookings.map(b => {
-              const canShowPaymentCta = evaluatePaymentActionGuard(b).canPay
+              const canShowPaymentCta = evaluatePaymentActionGuard(b, nowMs).canPay
               const showSeparatePaymentBadge = !(b.bookingStatus === 'PENDING_PAYMENT' && b.paymentStatus === 'UNPAID')
+              const earliestDeadlineMs = computeEarliestHoldDeadlineMs(b)
+              const holdDeadlineMs = getBookingHoldDeadlineMs(b)
+              const paymentExpiresEarlier =
+                earliestDeadlineMs !== null
+                && holdDeadlineMs !== null
+                && earliestDeadlineMs < holdDeadlineMs
+              const effectiveDeadlineIso = paymentExpiresEarlier
+                ? b.paymentInstruction?.expiresAt ?? b.holdExpiresAt
+                : b.holdExpiresAt
+              const deadlineLabel = paymentExpiresEarlier ? 'Hạn thanh toán' : 'Hạn giữ chỗ'
               if (bookings.length === 1) {
                 return (
                   <article key={b.id} className={styles.bookingSingleRow}>
@@ -258,9 +282,9 @@ export function CleanCoreMyBookingsPage({ isAuthenticated }: { isAuthenticated: 
                         <span className={styles.mutedText}>Tổng đơn</span>
                         <span className={styles.priceHighlight}>{formatVnd(b.totalAmountVnd)}</span>
                       </div>
-                      {b.bookingStatus === 'PENDING_PAYMENT' && b.holdExpiresAt && (
+                      {b.bookingStatus === 'PENDING_PAYMENT' && effectiveDeadlineIso && (
                         <div className={styles.mutedText}>
-                          Hạn giữ chỗ: <strong className={styles.tabular}>{formatDateTimeIct(b.holdExpiresAt)}</strong>
+                          {deadlineLabel}: <strong className={styles.tabular}>{formatDateTimeIct(effectiveDeadlineIso)}</strong>
                         </div>
                       )}
                       <Button
@@ -294,9 +318,9 @@ export function CleanCoreMyBookingsPage({ isAuthenticated }: { isAuthenticated: 
                       <span>{b.rooms.length} phòng · {b.passengerCount} hành khách</span>
                       <span className={styles.priceHighlight}>{formatVnd(b.totalAmountVnd)}</span>
                     </div>
-                    {b.bookingStatus === 'PENDING_PAYMENT' && b.holdExpiresAt && (
+                    {b.bookingStatus === 'PENDING_PAYMENT' && effectiveDeadlineIso && (
                       <div className={styles.mutedText}>
-                        Hạn giữ chỗ: <strong className={styles.tabular}>{formatDateTimeIct(b.holdExpiresAt)}</strong>
+                        {deadlineLabel}: <strong className={styles.tabular}>{formatDateTimeIct(effectiveDeadlineIso)}</strong>
                       </div>
                     )}
                   </div>

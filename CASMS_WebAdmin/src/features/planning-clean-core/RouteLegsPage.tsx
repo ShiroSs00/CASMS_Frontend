@@ -2,6 +2,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } fro
 import {
   Badge,
   Button,
+  CleanCoreDateInput,
+  CleanCoreDateTimeInput,
   DataTable,
   Empty,
   Field,
@@ -143,9 +145,11 @@ const FIELD_INPUT_IDS: Record<keyof FieldErrors, string> = {
 export function RouteLegsPage({
   canManage,
   loadPorts,
+  loadShips,
 }: {
   canManage: boolean
   loadPorts: (signal?: AbortSignal) => Promise<readonly PlanningPortOption[]>
+  loadShips?: (signal?: AbortSignal) => Promise<readonly { id: string; code: string; name: string }[]>
 }) {
   const [reloadTick, setReloadTick] = useState(0)
   const [portsReloadTick, setPortsReloadTick] = useState(0)
@@ -170,6 +174,8 @@ export function RouteLegsPage({
   const [openCreate, setOpenCreate] = useState(false)
   const [originPortId, setOriginPortId] = useState('')
   const [destinationPortId, setDestinationPortId] = useState('')
+  const [scopeShipId, setScopeShipId] = useState('')
+  const [ships, setShips] = useState<readonly { id: string; code: string; name: string }[]>([])
   const [targetStatus, setTargetStatus] = useState<'CONFIRMED' | 'DRAFT'>('CONFIRMED')
   const [travelMinutes, setTravelMinutes] = useState('')
   const [bufferClassification, setBufferClassification] = useState<RouteLegBufferClassification>('OPTIONAL')
@@ -241,6 +247,19 @@ export function RouteLegsPage({
       })
     return () => controller.abort()
   }, [requestKey, statusFilter])
+
+  useEffect(() => {
+    if (!canManage || !loadShips) return
+    const controller = new AbortController()
+    loadShips(controller.signal)
+      .then(list => {
+        if (!controller.signal.aborted) setShips(list)
+      })
+      .catch(() => {
+        // Optional scope list — non-blocking
+      })
+    return () => controller.abort()
+  }, [canManage, loadShips])
 
   const portById = useMemo(() => new Map(ports.map(p => [p.id, p])), [ports])
 
@@ -367,6 +386,7 @@ export function RouteLegsPage({
       const created = await createRouteLeg({
         originPortId,
         destinationPortId,
+        shipId: scopeShipId || null,
         confirmedTravelMinutes: travel!,
         planningBufferMinutes: buffer!,
         bufferClassification,
@@ -379,7 +399,7 @@ export function RouteLegsPage({
         confirmedByExternal: trimmedConfirmedBy,
         confirmedAt: confirmedAtIso!,
       })
-      const statusLabel = ROUTE_LEG_STATUS_LABELS[created.status] ?? created.status
+      const statusLabel = ROUTE_LEG_STATUS_LABELS[created.status] ?? 'Đang cập nhật'
       setFeedback(`Đã lưu chặng ${created.originPortCode} → ${created.destinationPortCode} (${statusLabel}, phiên bản ${created.version}).`)
       setPostCreateReloadPending(created)
       setRecentIds(ids => [created.id, ...ids.filter(id => id !== created.id)])
@@ -468,7 +488,11 @@ export function RouteLegsPage({
     <div className={styles.stack}>
       <PageHeader
         title="Chặng di chuyển"
-        description="Quản lý các chặng hải trình một chiều giữa các cảng gồm khoảng cách (hải lý), thời gian di chuyển đã xác nhận, dự phòng và thời hạn hiệu lực."
+        description={
+          canManage
+            ? 'Quản lý các chặng hải trình một chiều giữa các cảng gồm khoảng cách (hải lý), thời gian di chuyển đã xác nhận, dự phòng và thời hạn hiệu lực.'
+            : 'Tra cứu các chặng hải trình một chiều giữa các cảng gồm khoảng cách (hải lý), thời gian di chuyển đã xác nhận, dự phòng và thời hạn hiệu lực.'
+        }
         actions={
           canManage ? (
             <Button
@@ -479,6 +503,7 @@ export function RouteLegsPage({
               onClick={() => {
                 setOriginPortId('')
                 setDestinationPortId('')
+                setScopeShipId('')
                 setTargetStatus('CONFIRMED')
                 setTravelMinutes('')
                 setBufferClassification('OPTIONAL')
@@ -565,11 +590,11 @@ export function RouteLegsPage({
             </select>
           </Field>
           <Field htmlFor="rl-date-filter" label="Ngày áp dụng" error={!onDateValid ? 'Ngày áp dụng không hợp lệ.' : undefined}>
-            <input
+            <CleanCoreDateInput
               id="rl-date-filter"
-              type="date"
+              emitSentinels
               value={onDateFilter}
-              onChange={e => { setOnDateFilter(e.target.value); setPageIndex(0) }}
+              onChangeIso={next => { setOnDateFilter(next); setPageIndex(0) }}
             />
           </Field>
           {recentIds.length > 0 && (
@@ -625,7 +650,7 @@ export function RouteLegsPage({
             >
               {results.slice(start, start + 20).map(leg => {
                 const effTag = getEffectivenessTag(leg, todayIct)
-                const statusLabel = ROUTE_LEG_STATUS_LABELS[leg.status] ?? leg.status
+                const statusLabel = ROUTE_LEG_STATUS_LABELS[leg.status] ?? 'Đang cập nhật'
                 const originName = portDisplayName(leg.originPortId, leg.originPortCode)
                 const destName = portDisplayName(leg.destinationPortId, leg.destinationPortCode)
                 const expectedMin = expectedMinimumMinutes(
@@ -681,7 +706,7 @@ export function RouteLegsPage({
                       <div className={styles.actionRow}>
                         <Button
                           type="button"
-                          tone="text"
+                          tone="secondary"
                           size="compact"
                           autoWidth
                           onClick={e => {
@@ -689,12 +714,12 @@ export function RouteLegsPage({
                             setDetailId(leg.id)
                           }}
                         >
-                          Xem chi tiết
+                          Chi tiết
                         </Button>
                         {canManage && leg.status !== 'RETIRED' ? (
                           <Button
                             type="button"
-                            tone="secondary"
+                            tone="danger"
                             size="compact"
                             autoWidth
                             disabled={saving}
@@ -768,7 +793,9 @@ export function RouteLegsPage({
                 Dự phòng bổ sung: <strong>{detail.optionalReserveMinutes === null ? 'Chưa khai báo' : `${detail.optionalReserveMinutes} phút`}</strong> · Tổng dự phòng bổ sung: <strong>{extraOptional} phút</strong>
               </p>
               <p style={{ margin: 0 }}>
-                Thời gian tối thiểu: <strong>{formatDurationVi(detail.requiredSailingMinutes)}</strong> ({detail.requiredSailingMinutes} phút)
+                Thời gian tối thiểu:{' '}
+                <strong>{formatDurationVi(detail.requiredSailingMinutes)}</strong>
+                {detail.requiredSailingMinutes >= 60 ? ` (${detail.requiredSailingMinutes} phút)` : ''}
               </p>
               <p style={{ margin: 0 }}>
                 Hiệu lực: <strong>{formatLocalDateVi(detail.effectiveFrom)} – {formatLocalDateVi(detail.effectiveTo)}</strong>
@@ -776,11 +803,15 @@ export function RouteLegsPage({
               <p style={{ margin: 0 }}>
                 Nguồn xác nhận: <strong>{formatPlanningSourceVi(detail.sourceReference || detail.confirmedByExternal).label}</strong>
               </p>
-              {detail.confirmedByExternal && (
-                <p style={{ margin: 0 }}>
-                  Đơn vị / người xác nhận: <strong>{detail.confirmedByExternal}</strong>
-                </p>
-              )}
+              {detail.confirmedByExternal && (() => {
+                const parsedExternal = formatPlanningSourceVi(detail.confirmedByExternal)
+                const isSyntheticExternal = /synthetic|simulation|not actual|demo|seed/i.test(detail.confirmedByExternal)
+                return (
+                  <p style={{ margin: 0 }}>
+                    Đơn vị / người xác nhận: <strong>{isSyntheticExternal ? parsedExternal.label : detail.confirmedByExternal}</strong>
+                  </p>
+                )
+              })()}
               <p style={{ margin: 0 }}>
                 Xác nhận lúc: <strong>{formatInstantVi24h(detail.confirmedAt)}</strong>
               </p>
@@ -859,17 +890,34 @@ export function RouteLegsPage({
                 )}
               </Notice>
             )}
-            <Field htmlFor="rl-status" label="Trạng thái lưu *">
-              <select
-                id="rl-status"
-                value={targetStatus}
-                onChange={e => setTargetStatus(e.target.value as 'CONFIRMED' | 'DRAFT')}
-                disabled={saving}
-              >
-                <option value="CONFIRMED">Đã xác nhận</option>
-                <option value="DRAFT">Bản nháp</option>
-              </select>
-            </Field>
+            <div className={styles.formGrid}>
+              <Field htmlFor="rl-status" label="Trạng thái lưu *">
+                <select
+                  id="rl-status"
+                  value={targetStatus}
+                  onChange={e => setTargetStatus(e.target.value as 'CONFIRMED' | 'DRAFT')}
+                  disabled={saving}
+                >
+                  <option value="CONFIRMED">Đã xác nhận</option>
+                  <option value="DRAFT">Bản nháp</option>
+                </select>
+              </Field>
+              {ships.length > 0 && (
+                <Field htmlFor="rl-scope-ship" label="Phạm vi áp dụng tàu (tùy chọn)">
+                  <select
+                    id="rl-scope-ship"
+                    value={scopeShipId}
+                    onChange={e => setScopeShipId(e.target.value)}
+                    disabled={saving}
+                  >
+                    <option value="">Dùng chung toàn đội tàu</option>
+                    {ships.map(s => (
+                      <option key={s.id} value={s.id}>{s.name} ({s.code})</option>
+                    ))}
+                  </select>
+                </Field>
+              )}
+            </div>
             <div className={styles.formGrid}>
               <Field htmlFor="rl-origin" label="Cảng đi *" error={fieldErrors.originPortId}>
                 <select id="rl-origin" value={originPortId} onChange={e => setOriginPortId(e.target.value)} disabled={saving}>
@@ -978,10 +1026,10 @@ export function RouteLegsPage({
 
             <div className={styles.formGrid}>
               <Field htmlFor="rl-from" label="Hiệu lực từ ngày *" error={fieldErrors.effectiveFrom}>
-                <input id="rl-from" type="date" value={effectiveFrom} onChange={e => setEffectiveFrom(e.target.value)} disabled={saving} />
+                <CleanCoreDateInput id="rl-from" emitSentinels value={effectiveFrom} onChangeIso={setEffectiveFrom} disabled={saving} />
               </Field>
               <Field htmlFor="rl-to" label="Hiệu lực đến ngày *" error={fieldErrors.effectiveTo}>
-                <input id="rl-to" type="date" value={effectiveTo} onChange={e => setEffectiveTo(e.target.value)} disabled={saving} />
+                <CleanCoreDateInput id="rl-to" emitSentinels value={effectiveTo} onChangeIso={setEffectiveTo} disabled={saving} />
               </Field>
             </div>
             <div className={styles.formGrid}>
@@ -992,7 +1040,7 @@ export function RouteLegsPage({
                 <input id="rl-by" type="text" maxLength={200} placeholder="VD: Cảng vụ Hàng hải" value={confirmedBy} onChange={e => setConfirmedBy(e.target.value)} disabled={saving} />
               </Field>
               <Field htmlFor="rl-confirmed-at" label="Xác nhận lúc (giờ Việt Nam) *" hint="Nhập thời điểm xác nhận thực tế" error={fieldErrors.confirmedAtLocal}>
-                <input id="rl-confirmed-at" type="datetime-local" value={confirmedAtLocal} onChange={e => setConfirmedAtLocal(e.target.value)} disabled={saving} />
+                <CleanCoreDateTimeInput id="rl-confirmed-at" emitSentinels value={confirmedAtLocal} onChangeLocal={setConfirmedAtLocal} disabled={saving} />
               </Field>
             </div>
           </form>

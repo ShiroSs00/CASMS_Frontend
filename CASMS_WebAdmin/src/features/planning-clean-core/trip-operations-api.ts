@@ -44,11 +44,16 @@ export type OperationalStopTimelineView = {
   plannedDepartureAt: string | null
   estimatedArrivalAt: string | null
   estimatedDepartureAt: string | null
+  effectiveArrivalAt: string | null
+  effectiveDepartureAt: string | null
   estimateRevision: number | null
+  overdueNeedsReport: boolean
   actualArrivalAt: string | null
   actualDepartureAt: string | null
   actualDisembarkAt: string | null
   actualReturnToShipAt: string | null
+  arrivalExceedsMaxSpeed: boolean
+  arrivalDiscrepancyNote: string | null
   timingStatus: string | null
   estimatedDelayMinutes: number | null
   actualDelayMinutes: number | null
@@ -66,6 +71,7 @@ export type TimingIncidentView = {
   publicSafeSummary: string | null
   occurredAt: string | null
   reportedBy: string | null
+  revision: number
 }
 
 export type ActualStopEventView = {
@@ -92,6 +98,13 @@ export type AffectedOperationalActivityView = {
   impactReason: string
 }
 
+export type DownstreamConflictView = {
+  code: string
+  severity: string
+  entityId: string | null
+  message: string
+}
+
 export type OperationalTimelineView = {
   cruiseId: string
   cruiseStatus: string
@@ -100,6 +113,7 @@ export type OperationalTimelineView = {
   incidents: readonly TimingIncidentView[]
   actualEvents: readonly ActualStopEventView[]
   affectedActivities: readonly AffectedOperationalActivityView[]
+  downstreamConflicts: readonly DownstreamConflictView[]
 }
 
 export type OperationalEstimatePreviewResponse = {
@@ -221,7 +235,14 @@ function decodeOperationalStop(raw: unknown): OperationalStopTimelineView {
     : isRecord(raw.currentEstimate) ? raw.currentEstimate.estimateRevision : null
   const actual = isRecord(raw.actual) ? raw.actual : raw
   const plannedArrivalAt = optStr(raw, 'plannedArrivalAt')
-  const estimatedArrivalAt = optStr(estimate, 'estimatedArrivalAt')
+  const plannedDepartureAt = optStr(raw, 'plannedDepartureAt')
+  const effectiveArrivalAt = optStr(raw, 'effectiveArrivalAt')
+  const effectiveDepartureAt = optStr(raw, 'effectiveDepartureAt')
+  const rawEstArrival = optStr(estimate, 'estimatedArrivalAt')
+  const rawEstDeparture = optStr(estimate, 'estimatedDepartureAt')
+  // Preview responses from BE populate effectiveArrivalAt/effectiveDepartureAt even when currentEstimate is null
+  const estimatedArrivalAt = rawEstArrival ?? (effectiveArrivalAt && effectiveArrivalAt !== plannedArrivalAt ? effectiveArrivalAt : null)
+  const estimatedDepartureAt = rawEstDeparture ?? (effectiveDepartureAt && effectiveDepartureAt !== plannedDepartureAt ? effectiveDepartureAt : null)
   const actualArrivalAt = optStr(actual, 'actualArrivalAt')
   const beDelay = optNum(raw, 'delayMinutes')
   const explicitActualDelay = optNum(raw, 'actualDelayMinutes')
@@ -247,14 +268,19 @@ function decodeOperationalStop(raw: unknown): OperationalStopTimelineView {
     portCode: str(raw, 'portCode'),
     portName: optStr(raw, 'portName'),
     plannedArrivalAt,
-    plannedDepartureAt: optStr(raw, 'plannedDepartureAt'),
+    plannedDepartureAt,
     estimatedArrivalAt,
-    estimatedDepartureAt: optStr(estimate, 'estimatedDepartureAt'),
+    estimatedDepartureAt,
+    effectiveArrivalAt: effectiveArrivalAt ?? actualArrivalAt ?? estimatedArrivalAt ?? plannedArrivalAt,
+    effectiveDepartureAt: effectiveDepartureAt ?? optStr(actual, 'actualDepartureAt') ?? estimatedDepartureAt ?? plannedDepartureAt,
     estimateRevision: typeof revision === 'number' && Number.isSafeInteger(revision) && revision >= 0 ? revision : null,
+    overdueNeedsReport: estimate.overdueNeedsReport === true,
     actualArrivalAt,
     actualDepartureAt: optStr(actual, 'actualDepartureAt'),
     actualDisembarkAt: optStr(actual, 'actualDisembarkAt'),
     actualReturnToShipAt: optStr(actual, 'actualReturnToShipAt'),
+    arrivalExceedsMaxSpeed: actual.arrivalExceedsMaxSpeed === true,
+    arrivalDiscrepancyNote: optStr(actual, 'arrivalDiscrepancyNote'),
     timingStatus: optStr(raw, 'timingStatus'),
     estimatedDelayMinutes: computedEstDelay,
     actualDelayMinutes: computedActualDelay,
@@ -327,12 +353,24 @@ export function decodeOperationalTimeline(raw: unknown): OperationalTimelineView
           publicSafeSummary: optStr(i, 'publicSafeSummary') ?? optStr(i, 'publicNotice'),
           occurredAt: optStr(i, 'occurredAt') ?? optStr(i, 'reportedAt') ?? optStr(i, 'createdAt'),
           reportedBy: optStr(i, 'reportedBy'),
+          revision: num(i, 'revision', 0),
         }))
       : [],
     actualEvents: Array.isArray(raw.actualEvents)
       ? raw.actualEvents.map(decodeActualStopEvent).filter((x): x is ActualStopEventView => x !== null)
       : [],
     affectedActivities: warnings.map(decodeAffectedActivity).filter((x): x is AffectedOperationalActivityView => x !== null),
+    downstreamConflicts: Array.isArray(raw.downstreamConflicts)
+      ? raw.downstreamConflicts
+          .filter(isRecord)
+          .map(c => ({
+            code: str(c, 'code', 'CONFLICT'),
+            severity: str(c, 'severity', 'WARNING'),
+            entityId: optStr(c, 'entityId'),
+            message: str(c, 'message'),
+          }))
+          .filter(c => Boolean(c.message))
+      : [],
   }
 }
 
@@ -431,7 +469,8 @@ export function buildOperationalEstimatePayload(
       code: 'STOP_REQUIRED',
     })
   }
-  const publicSafeReason = input.publicNotice?.trim() || input.reason?.trim() || null
+  // FE-OPS-01: Never promote internal reason into customer-facing publicSafeReason.
+  const publicSafeReason = input.publicNotice?.trim() || null
   const base: Record<string, unknown> = {
     baseRevision: input.baseRevision,
     targetStopId: input.stopId.trim(),
@@ -532,6 +571,7 @@ export function reportTimingIncident(params: {
 export function patchTimingIncident(params: {
   cruiseId: string
   incidentId: string
+  revision?: number
   delayKnown: boolean
   reportedDelayMinutes?: number | null
   publicSafeSummary?: string | null
@@ -559,6 +599,7 @@ export function patchTimingIncident(params: {
     path: `/cruises/${params.cruiseId}/timing-incidents/${params.incidentId}`,
     auth: 'required',
     body: {
+      ...(params.revision !== undefined ? { revision: params.revision } : {}),
       delayKnown: params.delayKnown,
       reportedDelayMinutes: params.delayKnown ? params.reportedDelayMinutes : null,
       ...(params.publicSafeSummary !== undefined ? { publicSafeSummary: params.publicSafeSummary?.trim() || null } : {}),
@@ -675,7 +716,7 @@ export function recordActualStopEvent(params: {
       code: 'CORRECTION_REASON_REQUIRED',
     })
   }
-  const operationalNote = params.internalNote?.trim() || params.publicNotice?.trim() || null
+  const operationalNote = params.internalNote?.trim() || null
   return cleanCoreRequest({
     method: 'POST',
     path: `/cruises/${params.cruiseId}/stops/${params.stopId}/actual-events`,
@@ -692,6 +733,516 @@ export function recordActualStopEvent(params: {
     },
     signal: params.signal,
     decode: raw => (isRecord(raw) ? raw : {}),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+/**
+ * FE-OPS-03: True only when an error guarantees the backend did NOT persist the mutation.
+ * Timeout, network, and 5xx errors MUST retain the same Idempotency-Key across retries.
+ */
+export function isDefinitiveNonCreatedError(err: unknown): boolean {
+  return (
+    err instanceof CleanCoreApiError
+    && err.kind === 'http'
+    && (err.status === 400 || err.status === 403 || err.status === 404 || err.status === 409 || err.status === 422)
+  )
+}
+
+// --- Post-Approval Voyage Execution, T-3 Ship Inspection, Actual Cost & Offline Sync Closure ---
+
+export type CruiseLifecycleTransitionView = {
+  cruiseId: string
+  status: string
+  saleControl: string
+  actualDepartureAt: string | null
+  actualReturnAt: string | null
+  revision: number
+}
+
+function decodeLifecycleTransition(raw: unknown, fallbackCruiseId: string): CruiseLifecycleTransitionView {
+  if (!isRecord(raw)) {
+    throw new CleanCoreApiError({
+      message: 'Phản hồi chuyển trạng thái vận hành chuyến không hợp lệ.',
+      status: 502,
+      kind: 'malformed',
+      code: 'INVALID_LIFECYCLE_RESPONSE',
+    })
+  }
+  return {
+    cruiseId: str(raw, 'cruiseId', fallbackCruiseId),
+    status: str(raw, 'status'),
+    saleControl: str(raw, 'saleControl'),
+    actualDepartureAt: optStr(raw, 'actualDepartureAt'),
+    actualReturnAt: optStr(raw, 'actualReturnAt'),
+    revision: num(raw, 'revision', 0),
+  }
+}
+
+export function startCruiseVoyage(params: {
+  cruiseId: string
+  revision: number
+  note?: string | null
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/cruises/${params.cruiseId}/start`,
+    auth: 'required',
+    body: {
+      revision: params.revision,
+      ...(params.note?.trim() ? { note: params.note.trim() } : {}),
+    },
+    signal: params.signal,
+    decode: raw => decodeLifecycleTransition(raw, params.cruiseId),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function completeCruiseVoyage(params: {
+  cruiseId: string
+  revision: number
+  note?: string | null
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/cruises/${params.cruiseId}/complete`,
+    auth: 'required',
+    body: {
+      revision: params.revision,
+      ...(params.note?.trim() ? { note: params.note.trim() } : {}),
+    },
+    signal: params.signal,
+    decode: raw => decodeLifecycleTransition(raw, params.cruiseId),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export type ShipInspectionItemView = {
+  id: string
+  itemCode: string
+  label: string
+  mandatory: boolean
+  passed: boolean
+  evidenceNote: string | null
+  checkedBy: string | null
+  checkedAt: string | null
+}
+
+export type ShipInspectionView = {
+  id: string
+  cruiseId: string
+  shipId: string
+  status: string
+  departureReady: boolean
+  checklistTemplateId: string | null
+  t3Policy: string | null
+  dueStatus: string | null
+  items: readonly ShipInspectionItemView[]
+}
+
+function decodeShipInspection(raw: unknown): ShipInspectionView {
+  if (!isRecord(raw) || !Array.isArray(raw.items)) {
+    throw new CleanCoreApiError({
+      message: 'Dữ liệu hồ sơ kiểm tra tàu trước khởi hành không hợp lệ.',
+      status: 502,
+      kind: 'malformed',
+      code: 'INVALID_SHIP_INSPECTION',
+    })
+  }
+  return {
+    id: str(raw, 'id'),
+    cruiseId: str(raw, 'cruiseId'),
+    shipId: str(raw, 'shipId'),
+    status: str(raw, 'status', 'PENDING'),
+    departureReady: raw.departureReady === true,
+    checklistTemplateId: optStr(raw, 'checklistTemplateId'),
+    t3Policy: optStr(raw, 't3Policy'),
+    dueStatus: optStr(raw, 'dueStatus'),
+    items: raw.items.filter(isRecord).map(it => ({
+      id: str(it, 'id'),
+      itemCode: str(it, 'itemCode'),
+      label: str(it, 'label'),
+      mandatory: it.mandatory === true,
+      passed: it.passed === true,
+      evidenceNote: optStr(it, 'evidenceNote'),
+      checkedBy: optStr(it, 'checkedBy'),
+      checkedAt: optStr(it, 'checkedAt'),
+    })),
+  }
+}
+
+export function getCruiseShipInspection(params: {
+  cruiseId: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: `/cruises/${params.cruiseId}/inspection`,
+    auth: 'required',
+    signal: params.signal,
+    decode: decodeShipInspection,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function upsertCruiseInspectionItem(params: {
+  cruiseId: string
+  itemCode: string
+  label: string
+  mandatory: boolean
+  passed: boolean
+  evidenceNote?: string | null
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'PUT',
+    path: `/cruises/${params.cruiseId}/inspection/items`,
+    auth: 'required',
+    body: {
+      itemCode: params.itemCode.trim(),
+      label: params.label.trim(),
+      mandatory: params.mandatory,
+      passed: params.passed,
+      evidenceNote: params.evidenceNote?.trim() || null,
+    },
+    signal: params.signal,
+    decode: decodeShipInspection,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function updateCruiseActualCost(params: {
+  cruiseId: string
+  costId: string
+  actualVnd: number
+  expectedRevision?: number | null
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  if (!Number.isSafeInteger(params.actualVnd) || params.actualVnd < 0) {
+    throw new CleanCoreApiError({
+      message: 'Chi phí thực tế phải là số nguyên không âm (VND).',
+      status: 400,
+      kind: 'config',
+      code: 'INVALID_ACTUAL_COST_VND',
+    })
+  }
+  return cleanCoreRequest({
+    method: 'PUT',
+    path: `/cruises/${params.cruiseId}/costs/${params.costId}/actual`,
+    auth: 'required',
+    body: {
+      actualVnd: params.actualVnd,
+      ...(params.expectedRevision !== undefined && params.expectedRevision !== null
+        ? { expectedRevision: params.expectedRevision }
+        : {}),
+    },
+    signal: params.signal,
+    decode: raw => (isRecord(raw) ? raw : {}),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export type SyncSourceSummaryView = {
+  sourceId: string
+  sourceType: string
+  originKind: string
+  deviceId: string | null
+  actorUserId: string | null
+  sourceStatus: string
+  declaredEventCount: number | null
+  acknowledgedAt: string | null
+  diagnosticNote: string | null
+}
+
+export type CruiseSyncStatusView = {
+  cruiseId: string
+  cruiseCode: string
+  cruiseStatus: string
+  syncStatus: string
+  sourceInventoryStatus: string
+  expectedSourceCount: number
+  reconciledSourceCount: number
+  missingSourceCount: number
+  openReviewCount: number
+  acceptedOfflineCount: number
+  rejectedOfflineCount: number
+  eligibleToClose: boolean
+  closureBlockers: readonly string[]
+  closedAt: string | null
+  closureNote: string | null
+  reopenedAt: string | null
+  reopenReason: string | null
+  sources: readonly SyncSourceSummaryView[]
+}
+
+export type OfflineReviewResolutionAction = 'APPROVE_REPROCESS' | 'REJECT_CLOSE'
+
+function decodeCruiseSyncStatus(raw: unknown): CruiseSyncStatusView {
+  if (!isRecord(raw)) {
+    throw new CleanCoreApiError({
+      message: 'Dữ liệu trạng thái đồng bộ chuyến không hợp lệ.',
+      status: 502,
+      kind: 'malformed',
+      code: 'INVALID_SYNC_STATUS',
+    })
+  }
+  return {
+    cruiseId: str(raw, 'cruiseId'),
+    cruiseCode: str(raw, 'cruiseCode'),
+    cruiseStatus: str(raw, 'cruiseStatus'),
+    syncStatus: str(raw, 'syncStatus', 'NOT_STARTED'),
+    sourceInventoryStatus: str(raw, 'sourceInventoryStatus', 'UNPREPARED'),
+    expectedSourceCount: num(raw, 'expectedSourceCount', 0),
+    reconciledSourceCount: num(raw, 'reconciledSourceCount', 0),
+    missingSourceCount: num(raw, 'missingSourceCount', 0),
+    openReviewCount: num(raw, 'openReviewCount', 0),
+    acceptedOfflineCount: num(raw, 'acceptedOfflineCount', 0),
+    rejectedOfflineCount: num(raw, 'rejectedOfflineCount', 0),
+    eligibleToClose: raw.eligibleToClose === true,
+    closureBlockers: Array.isArray(raw.closureBlockers)
+      ? raw.closureBlockers.filter((b): b is string => typeof b === 'string' && b.trim().length > 0)
+      : [],
+    closedAt: optStr(raw, 'closedAt'),
+    closureNote: optStr(raw, 'closureNote'),
+    reopenedAt: optStr(raw, 'reopenedAt'),
+    reopenReason: optStr(raw, 'reopenReason'),
+    sources: Array.isArray(raw.sources)
+      ? raw.sources.filter(isRecord).map(s => ({
+          sourceId: str(s, 'sourceId'),
+          sourceType: str(s, 'sourceType'),
+          originKind: str(s, 'originKind'),
+          deviceId: optStr(s, 'deviceId'),
+          actorUserId: optStr(s, 'actorUserId'),
+          sourceStatus: str(s, 'sourceStatus'),
+          declaredEventCount: optNum(s, 'declaredEventCount'),
+          acknowledgedAt: optStr(s, 'acknowledgedAt'),
+          diagnosticNote: optStr(s, 'diagnosticNote'),
+        }))
+      : [],
+  }
+}
+
+export function getCruiseSyncStatus(params: {
+  cruiseId: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: `/cruises/${params.cruiseId}/sync-status`,
+    auth: 'required',
+    signal: params.signal,
+    decode: decodeCruiseSyncStatus,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function confirmCruiseZeroSyncSources(params: {
+  cruiseId: string
+  note: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  const trimmed = params.note.trim()
+  if (!trimmed) {
+    throw new CleanCoreApiError({
+      message: 'Vui lòng nhập ghi chú xác nhận không có nguồn ngoại tuyến.',
+      status: 400,
+      kind: 'config',
+      code: 'ZERO_SOURCE_NOTE_REQUIRED',
+    })
+  }
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/cruises/${params.cruiseId}/sync/confirm-zero-sources`,
+    auth: 'required',
+    body: { note: trimmed },
+    signal: params.signal,
+    decode: decodeCruiseSyncStatus,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function closeCruiseSync(params: {
+  cruiseId: string
+  note?: string | null
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/cruises/${params.cruiseId}/sync/close`,
+    auth: 'required',
+    body: params.note?.trim() ? { note: params.note.trim() } : {},
+    signal: params.signal,
+    decode: decodeCruiseSyncStatus,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function reopenCruiseSync(params: {
+  cruiseId: string
+  reason: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  const trimmed = params.reason.trim()
+  if (!trimmed) {
+    throw new CleanCoreApiError({
+      message: 'Vui lòng nhập lý do mở lại đồng bộ chuyến.',
+      status: 400,
+      kind: 'config',
+      code: 'REOPEN_REASON_REQUIRED',
+    })
+  }
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/cruises/${params.cruiseId}/sync/reopen`,
+    auth: 'required',
+    body: { reason: trimmed },
+    signal: params.signal,
+    decode: decodeCruiseSyncStatus,
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function resolveCruiseOfflineReview(params: {
+  cruiseId: string
+  reviewId: string
+  action: OfflineReviewResolutionAction
+  note: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  const trimmed = params.note.trim()
+  if (!trimmed) {
+    throw new CleanCoreApiError({
+      message: 'Vui lòng nhập ghi chú lý do xử lý bản ghi ngoại tuyến.',
+      status: 400,
+      kind: 'config',
+      code: 'OFFLINE_REVIEW_NOTE_REQUIRED',
+    })
+  }
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/cruises/${params.cruiseId}/offline-reviews/${params.reviewId}/resolve`,
+    auth: 'required',
+    body: {
+      action: params.action,
+      note: trimmed,
+    },
+    signal: params.signal,
+    decode: raw => (isRecord(raw) ? raw : {}),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export type CruiseOfflineReviewItem = {
+  reviewId: string
+  clientEventId: string
+  cruiseId: string
+  eventType: string
+  actorType: string | null
+  deviceId: string | null
+  occurredAt: string
+  receivedAt: string | null
+  status: string
+  reasonCode: string | null
+  note: string | null
+  legacyV34: boolean
+  resolutionStatus: string | null
+  resolvedAt: string | null
+  resolutionNote: string | null
+}
+
+export function listCruiseOfflineReviewsForStudio(params: {
+  cruiseId: string
+  status?: 'NEEDS_REVIEW' | 'ALL'
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  const query: Record<string, string | undefined> = {}
+  if (params.status) query.status = params.status
+  return cleanCoreRequest({
+    method: 'GET',
+    path: `/cruises/${params.cruiseId}/offline-reviews`,
+    auth: 'required',
+    query,
+    signal: params.signal,
+    decode: (raw): readonly CruiseOfflineReviewItem[] => {
+      if (!Array.isArray(raw)) return []
+      return raw.filter(isRecord).map(r => ({
+        reviewId: str(r, 'reviewId'),
+        clientEventId: str(r, 'clientEventId'),
+        cruiseId: str(r, 'cruiseId', params.cruiseId),
+        eventType: str(r, 'eventType'),
+        actorType: optStr(r, 'actorType'),
+        deviceId: optStr(r, 'deviceId'),
+        occurredAt: str(r, 'occurredAt'),
+        receivedAt: optStr(r, 'receivedAt'),
+        status: str(r, 'status'),
+        reasonCode: optStr(r, 'reasonCode'),
+        note: optStr(r, 'note'),
+        legacyV34: r.legacyV34 === true,
+        resolutionStatus: optStr(r, 'resolutionStatus'),
+        resolvedAt: optStr(r, 'resolvedAt'),
+        resolutionNote: optStr(r, 'resolutionNote'),
+      }))
+    },
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function markSyncSourceDiagnostic(params: {
+  cruiseId: string
+  sourceId: string
+  note: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  const trimmed = params.note.trim()
+  if (!trimmed) {
+    throw new CleanCoreApiError({
+      message: 'Vui lòng nhập ghi chú sự cố nguồn thiết bị ngoại tuyến.',
+      status: 400,
+      kind: 'config',
+      code: 'SOURCE_DIAGNOSTIC_NOTE_REQUIRED',
+    })
+  }
+  return cleanCoreRequest({
+    method: 'POST',
+    path: `/cruises/${params.cruiseId}/sync/sources/${params.sourceId}/diagnostic`,
+    auth: 'required',
+    body: { note: trimmed },
+    signal: params.signal,
+    decode: (raw): SyncSourceSummaryView => {
+      if (!isRecord(raw)) {
+        throw new CleanCoreApiError({
+          message: 'Phản hồi đánh dấu sự cố nguồn không hợp lệ.',
+          status: 502,
+          kind: 'malformed',
+          code: 'INVALID_SOURCE_DIAGNOSTIC',
+        })
+      }
+      return {
+        sourceId: str(raw, 'sourceId', params.sourceId),
+        sourceType: str(raw, 'sourceType'),
+        originKind: str(raw, 'originKind'),
+        deviceId: optStr(raw, 'deviceId'),
+        actorUserId: optStr(raw, 'actorUserId'),
+        sourceStatus: str(raw, 'sourceStatus'),
+        declaredEventCount: optNum(raw, 'declaredEventCount'),
+        acknowledgedAt: optStr(raw, 'acknowledgedAt'),
+        diagnosticNote: optStr(raw, 'diagnosticNote'),
+      }
+    },
     fetchImpl: params.fetchImpl,
   })
 }

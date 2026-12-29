@@ -292,6 +292,7 @@ export type ShipMapCabinMarker = {
   bookingPassengerId: string
   label: string
   cabinCode: string
+  modelCabinCode?: string | null
   cabinTypeName: string
   deckCode: string
   managedCompanion: boolean
@@ -977,6 +978,7 @@ export function getPersonalTripShipMap(params: {
             bookingPassengerId: str(m, 'bookingPassengerId'),
             label: str(m, 'label'),
             cabinCode: str(m, 'cabinCode'),
+            modelCabinCode: optStr(m, 'modelCabinCode'),
             cabinTypeName: str(m, 'cabinTypeName'),
             deckCode: str(m, 'deckCode'),
             managedCompanion: m.managedCompanion === true,

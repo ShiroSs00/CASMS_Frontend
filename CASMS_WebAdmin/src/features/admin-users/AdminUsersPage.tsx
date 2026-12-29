@@ -34,10 +34,12 @@ import {
   enableAdminUser,
   inviteAdminUser,
   listAdminUsers,
+  lookupAdminSuppliers,
   resetAdminUserActivation,
   validateChangeRoleInput,
   validateInviteAccountInput,
   validateOptionalAdminEmail,
+  type AdminSupplierLookupItem,
   type AdminUserInvitation,
   type AdminUserPage,
   type AdminUserSort,
@@ -109,9 +111,14 @@ function blockerStatusLabel(status: string): string {
   }
 }
 
-function blockerHandoffHint(entityType: string): string {
+function blockerHandoffHint(entityType: string, assignmentType?: string): string {
   if (entityType === 'SHIP') return 'Cần Quản lý vận hành bàn giao phụ trách tàu trước.'
-  if (entityType === 'CRUISE') return 'Cần Quản lý vận hành bàn giao phụ trách chuyến đi trước.'
+  if (entityType === 'CRUISE') {
+    if (assignmentType === 'ACTIVITY_SERVICE_MANAGER') {
+      return 'Cần Quản lý chuyến đi bàn giao phân công Quản lý dịch vụ & hoạt động trước.'
+    }
+    return 'Cần Quản lý vận hành bàn giao phụ trách chuyến đi trước.'
+  }
   return 'Cần bàn giao phân công vận hành còn hiệu lực trước khi thử lại.'
 }
 
@@ -138,7 +145,7 @@ function OperationalBlockersTable({ blockers }: { blockers: readonly CleanCoreOp
               <td><code>{item.entityCode}</code></td>
               <td>{blockerAssignmentLabel(item.assignmentType)}</td>
               <td>{blockerStatusLabel(item.entityStatus)}</td>
-              <td>{blockerHandoffHint(item.entityType)}</td>
+              <td>{blockerHandoffHint(item.entityType, item.assignmentType)}</td>
             </tr>
           ))}
         </tbody>
@@ -273,6 +280,51 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
   const [targetRole, setTargetRole] = useState<CleanCoreHumanRole | ''>('')
   const [targetSupplierId, setTargetSupplierId] = useState('')
   const [roleFieldErrors, setRoleFieldErrors] = useState<{ role?: string; supplierId?: string }>({})
+  const [supplierOptions, setSupplierOptions] = useState<readonly AdminSupplierLookupItem[]>([])
+  const [supplierNameById, setSupplierNameById] = useState<Readonly<Record<string, string>>>({})
+  const [supplierSettledKey, setSupplierSettledKey] = useState('')
+  const hasSupplierRows = Boolean(data?.items.some(u => Boolean(u.supplierId)))
+  const needsSuppliers =
+    (modal?.kind === 'invite' && inviteRole === 'SUPPLIER')
+    || (modal?.kind === 'change-role' && targetRole === 'SUPPLIER')
+  const supplierReqKey = needsSuppliers ? 'ACTIVE:100' : ''
+  const supplierOptionsLoading = Boolean(supplierReqKey) && supplierSettledKey !== supplierReqKey
+
+  useEffect(() => {
+    if (!hasSupplierRows) return
+    const controller = new AbortController()
+    lookupAdminSuppliers({ page: 0, size: 100, signal: controller.signal })
+      .then(res => {
+        if (controller.signal.aborted) return
+        setSupplierNameById(prev => {
+          const next = { ...prev }
+          for (const item of res.items) next[item.id] = item.name
+          return next
+        })
+      })
+      .catch(() => {
+        // Keep clean generic fallback label without leaking UUIDs
+      })
+    return () => controller.abort()
+  }, [hasSupplierRows])
+
+  useEffect(() => {
+    if (!supplierReqKey) return
+    const controller = new AbortController()
+    lookupAdminSuppliers({ status: 'ACTIVE', page: 0, size: 100, signal: controller.signal })
+      .then(res => {
+        if (!controller.signal.aborted) {
+          setSupplierOptions(res.items)
+          setSupplierSettledKey(supplierReqKey)
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) {
+          setSupplierSettledKey(supplierReqKey)
+        }
+      })
+    return () => controller.abort()
+  }, [supplierReqKey])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -330,7 +382,7 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
   }
 
   function openResetModal(user: AdminUserSummary) {
-    if (user.status === 'DISABLED') return
+    if (user.status === 'DISABLED' || user.role === 'PASSENGER') return
     setResetEmail(user.email ?? '')
     setResetEmailError(undefined)
     setResetInvitation(null)
@@ -566,8 +618,8 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
     const items: OverflowMenuItem[] = [
       {
         id: 'reset',
-        label: 'Cấp lại mã kích hoạt',
-        disabled: user.status === 'DISABLED',
+        label: user.role === 'PASSENGER' ? 'Cấp lại mã kích hoạt (tự phục vụ với Hành khách)' : 'Cấp lại mã kích hoạt',
+        disabled: user.role === 'PASSENGER',
         onSelect: () => openResetModal(user),
       },
       {
@@ -757,8 +809,9 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
             >
               {data.items.map(user => {
                 const isSelf = currentUserId === user.id
+                const resolvedSupplierName = user.supplierId ? supplierNameById[user.supplierId] : null
                 const supplierMeta = user.supplierId
-                  ? `Đơn vị cung ứng: ${user.supplierId.slice(0, 8)}…${user.supplierStatus ? ` (${blockerStatusLabel(user.supplierStatus)})` : ''}`
+                  ? `${resolvedSupplierName ? `Đối tác: ${resolvedSupplierName}` : 'Đơn vị cung ứng liên kết'}${user.supplierStatus ? ` (${blockerStatusLabel(user.supplierStatus)})` : ''}`
                   : null
                 const accountMeta = [user.email, supplierMeta].filter(Boolean).join(' · ') || null
                 return (
@@ -951,18 +1004,34 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
               {inviteRole === 'SUPPLIER' && (
                 <Field
                   htmlFor="invite-supplier-id"
-                  label="Mã định danh đơn vị cung ứng *"
-                  hint="Tạm thời nhập mã định danh đơn vị cung ứng đang hoạt động (tính năng chọn theo tên nhà cung cấp đang chờ bổ sung quyền tra cứu danh mục cho Quản trị viên)."
+                  label="Đơn vị cung ứng *"
+                  hint={supplierOptionsLoading ? 'Đang tải danh sách đối tác cung ứng đang hoạt động…' : 'Chọn đơn vị cung ứng đang hoạt động cần liên kết với tài khoản này.'}
                   error={inviteFieldErrors.supplierId}
                 >
-                  <input
-                    id="invite-supplier-id"
-                    type="text"
-                    placeholder="Nhập mã định danh đơn vị cung ứng"
-                    value={inviteSupplierId}
-                    onChange={e => setInviteSupplierId(e.target.value)}
-                    disabled={mutating}
-                  />
+                  {supplierOptions.length > 0 ? (
+                    <select
+                      id="invite-supplier-id"
+                      value={inviteSupplierId}
+                      onChange={e => setInviteSupplierId(e.target.value)}
+                      disabled={mutating}
+                    >
+                      <option value="">Chọn đơn vị cung ứng…</option>
+                      {supplierOptions.map(s => (
+                        <option key={s.id} value={s.id}>
+                          {s.name} ({s.code})
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      id="invite-supplier-id"
+                      type="text"
+                      placeholder="Nhập mã định danh đơn vị cung ứng"
+                      value={inviteSupplierId}
+                      onChange={e => setInviteSupplierId(e.target.value)}
+                      disabled={mutating}
+                    />
+                  )}
                 </Field>
               )}
             </form>
@@ -1025,6 +1094,9 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
                 Hệ thống sẽ tạo mã kích hoạt mới có thời hạn sử dụng giới hạn cho tài khoản{' '}
                 <strong>{modal.user.username}</strong> ({ADMIN_USER_STATUS_LABELS[modal.user.status]}) và
                 vô hiệu hóa mã kích hoạt cũ (nếu có).
+                {modal.user.status === 'DISABLED' && (
+                  <> Nếu tài khoản này chưa từng đặt mật khẩu, hệ thống sẽ khôi phục về trạng thái Chờ kích hoạt kèm mã mời mới; nếu đã từng kích hoạt, vui lòng dùng thao tác Kích hoạt lại tài khoản trước.</>
+                )}
               </Notice>
               {currentUserId === modal.user.id && (
                 <Notice tone="warning" title="Thao tác trên tài khoản của chính bạn">
@@ -1138,6 +1210,7 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
                 onChange={e => {
                   const nextRole = e.target.value as CleanCoreHumanRole | ''
                   setTargetRole(nextRole)
+                  setModalError(null)
                   if (nextRole !== 'SUPPLIER') setTargetSupplierId('')
                 }}
                 disabled={mutating}
@@ -1153,18 +1226,37 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
             {targetRole === 'SUPPLIER' && (
               <Field
                 htmlFor="change-role-supplier-id"
-                label="Mã đơn vị cung ứng *"
-                hint="Nhập mã định danh của đơn vị cung ứng đang hoạt động."
+                label="Đơn vị cung ứng *"
+                hint={supplierOptionsLoading ? 'Đang tải danh sách đối tác cung ứng…' : 'Chọn đơn vị cung ứng đang hoạt động.'}
                 error={roleFieldErrors.supplierId}
               >
-                <input
-                  id="change-role-supplier-id"
-                  type="text"
-                  placeholder="Nhập mã định danh đơn vị cung ứng"
-                  value={targetSupplierId}
-                  onChange={e => setTargetSupplierId(e.target.value)}
-                  disabled={mutating}
-                />
+                {supplierOptions.length > 0 ? (
+                  <select
+                    id="change-role-supplier-id"
+                    value={targetSupplierId}
+                    onChange={e => setTargetSupplierId(e.target.value)}
+                    disabled={mutating}
+                  >
+                    <option value="">Chọn đơn vị cung ứng…</option>
+                    {supplierOptions.map(s => (
+                      <option key={s.id} value={s.id}>
+                        {s.name} ({s.code})
+                      </option>
+                    ))}
+                    {targetSupplierId && !supplierOptions.some(s => s.id === targetSupplierId) && (
+                      <option value={targetSupplierId}>{targetSupplierId}</option>
+                    )}
+                  </select>
+                ) : (
+                  <input
+                    id="change-role-supplier-id"
+                    type="text"
+                    placeholder="Nhập mã định danh đơn vị cung ứng"
+                    value={targetSupplierId}
+                    onChange={e => setTargetSupplierId(e.target.value)}
+                    disabled={mutating}
+                  />
+                )}
               </Field>
             )}
           </form>

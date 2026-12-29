@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router'
-import { Badge, Icon, BrandLogo, Button, Field, Notice, PageHeader, Panel } from '@/shared/ui'
+import { Badge, BrandLogo, Button, Field, Notice, PageHeader, Panel, PasswordInput } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import { useCleanCoreAuth } from './clean-core-auth-context'
 import {
@@ -23,7 +23,6 @@ export function CleanCoreLoginPage() {
   const [searchParams] = useSearchParams()
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
-  const [showPassword, setShowPassword] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<{ username?: string; password?: string }>({})
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -105,27 +104,13 @@ export function CleanCoreLoginPage() {
           </Field>
 
           <Field htmlFor="cc-login-password" label="Mật khẩu *" error={fieldErrors.password}>
-            <div className={styles.passwordRow}>
-              <input
-                id="cc-login-password"
-                type={showPassword ? 'text' : 'password'}
-                autoComplete="current-password"
-                value={password}
-                onChange={e => setPassword(e.target.value)}
-                disabled={submitting}
-              />
-              <Button
-                type="button"
-                tone="text"
-                autoWidth
-                disabled={submitting}
-                aria-pressed={showPassword}
-                onClick={() => setShowPassword(v => !v)}
-                aria-label={showPassword ? 'Ẩn mật khẩu' : 'Hiện mật khẩu'}
-              >
-                <Icon name={showPassword ? 'eyeOff' : 'eye'} size={20} />
-              </Button>
-            </div>
+            <PasswordInput
+              id="cc-login-password"
+              autoComplete="current-password"
+              value={password}
+              onChange={e => setPassword(e.target.value)}
+              disabled={submitting}
+            />
           </Field>
 
           <Button type="submit" disabled={submitting} busy={submitting}>
@@ -135,7 +120,7 @@ export function CleanCoreLoginPage() {
 
         <div style={{ marginTop: '16px', display: 'grid', gap: '8px', fontSize: '0.875rem' }}>
           <div>
-            Có mã kích hoạt tài khoản? <Link to="/activate">Kích hoạt tài khoản</Link>
+            Có mã kích hoạt tài khoản? <Link to="/activate" style={{ whiteSpace: 'nowrap' }}>Kích hoạt tài khoản</Link>
           </div>
           <p style={{ margin: 0, color: 'var(--text-muted, #4a6173)' }}>
             Quên mật khẩu? Liên hệ <strong>Quản trị hệ thống</strong> để được cấp mã đặt lại mật khẩu và nhập tại mục Kích hoạt tài khoản.
@@ -151,8 +136,6 @@ export function CleanCoreActivatePage() {
   const [token, setToken] = useState(() => peekCleanCoreActivationToken(window) ?? '')
   const [password, setPassword] = useState('')
   const [confirmation, setConfirmation] = useState('')
-  const [showPassword, setShowPassword] = useState(false)
-  const [showConfirmPassword, setShowConfirmPassword] = useState(false)
   const [fieldErrors, setFieldErrors] = useState<{ token?: string; password?: string; confirmation?: string }>({})
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
@@ -215,51 +198,27 @@ export function CleanCoreActivatePage() {
           </Field>
 
           <Field htmlFor="cc-activate-password" label="Mật khẩu mới (tối thiểu 12 ký tự) *" error={fieldErrors.password}>
-            <div className={styles.passwordRow}>
-              <input
-                id="cc-activate-password"
-                type={showPassword ? 'text' : 'password'}
-                autoComplete="new-password"
-                value={password}
-                onChange={e => setPassword(e.target.value)}
-                disabled={submitting}
-              />
-              <Button
-                type="button"
-                tone="text"
-                autoWidth
-                disabled={submitting}
-                aria-pressed={showPassword}
-                onClick={() => setShowPassword(v => !v)}
-                aria-label={showPassword ? 'Ẩn mật khẩu mới' : 'Hiện mật khẩu mới'}
-              >
-                <Icon name={showPassword ? 'eyeOff' : 'eye'} size={20} />
-              </Button>
-            </div>
+            <PasswordInput
+              id="cc-activate-password"
+              autoComplete="new-password"
+              value={password}
+              onChange={e => setPassword(e.target.value)}
+              disabled={submitting}
+              showLabel="Hiện mật khẩu mới"
+              hideLabel="Ẩn mật khẩu mới"
+            />
           </Field>
 
           <Field htmlFor="cc-activate-confirm" label="Xác nhận mật khẩu mới *" error={fieldErrors.confirmation}>
-            <div className={styles.passwordRow}>
-              <input
-                id="cc-activate-confirm"
-                type={showConfirmPassword ? 'text' : 'password'}
-                autoComplete="new-password"
-                value={confirmation}
-                onChange={e => setConfirmation(e.target.value)}
-                disabled={submitting}
-              />
-              <Button
-                type="button"
-                tone="text"
-                autoWidth
-                disabled={submitting}
-                aria-pressed={showConfirmPassword}
-                onClick={() => setShowConfirmPassword(v => !v)}
-                aria-label={showConfirmPassword ? 'Ẩn mật khẩu xác nhận' : 'Hiện mật khẩu xác nhận'}
-              >
-                <Icon name={showConfirmPassword ? 'eyeOff' : 'eye'} size={20} />
-              </Button>
-            </div>
+            <PasswordInput
+              id="cc-activate-confirm"
+              autoComplete="new-password"
+              value={confirmation}
+              onChange={e => setConfirmation(e.target.value)}
+              disabled={submitting}
+              showLabel="Hiện mật khẩu xác nhận"
+              hideLabel="Ẩn mật khẩu xác nhận"
+            />
           </Field>
 
           <Button type="submit" disabled={submitting} busy={submitting}>

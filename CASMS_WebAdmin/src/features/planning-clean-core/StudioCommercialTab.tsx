@@ -25,10 +25,12 @@ import {
   deleteCruisePackage,
   evaluateCruiseEconomics,
   formatBreakEvenStatusLabel,
+  formatVnDateTime,
   formatVndAmount,
   patchCruiseCost,
   patchCruisePackage,
   putCruiseCabinPrices,
+  submitCruiseActualCost,
   type CostGroup,
   type CostType,
   type CruiseCostView,
@@ -37,6 +39,7 @@ import {
   type CruiseOfferingView,
   type ServicePackageView,
 } from './planning-api'
+import { updateCruiseActualCost } from './trip-operations-api'
 import styles from './PlanningWorkspace.module.css'
 
 function quantityError(value: string, max = Number.MAX_SAFE_INTEGER) {
@@ -76,6 +79,25 @@ function scenarioReason(reason: string | null, offeringById?: Map<string, Cruise
   return 'Kiểm tra lại cơ cấu phòng và số khách từng gói trước khi tính lại.'
 }
 
+function formatCruiseCostDescriptionVi(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return '—'
+  const crewMatch = /^Derived\s+(SHIP_CREW|HOUSEKEEPING_CREW)\s+rental(?:\s*\((\d+)\s*days?\))?/i.exec(trimmed)
+  if (crewMatch) {
+    const roleLabel = crewMatch[1].toUpperCase() === 'SHIP_CREW' ? 'đội thuyền viên' : 'đội buồng phòng'
+    return crewMatch[2] ? `Thuê ${roleLabel} theo lịch (${crewMatch[2]} ngày)` : `Thuê ${roleLabel} theo lịch chuyến`
+  }
+  const fuelMatch = /^Estimated\s+fuel\s+allocation(?:\s+for\s+(.+))?$/i.exec(trimmed)
+  if (fuelMatch) {
+    return fuelMatch[1] ? `Dự toán nhiên liệu cho hải trình ${fuelMatch[1]}` : 'Dự toán nhiên liệu cho hải trình'
+  }
+  const portFeeMatch = /^Derived\s+(?:ship\s+)?port(?:[-\s]call)?\s+fee(?:s)?(?:\s+for\s+(.+))?$/i.exec(trimmed)
+  if (portFeeMatch) {
+    return portFeeMatch[1] ? `Phí cảng theo lịch dừng ${portFeeMatch[1]}` : 'Tổng phí cảng theo lịch trình'
+  }
+  return trimmed
+}
+
 export function StudioCommercialTab({
   mode,
   cruise,
@@ -86,6 +108,7 @@ export function StudioCommercialTab({
   costsError,
   canEditPackages,
   canEditPricingAndCosts,
+  canEditActualCosts = false,
   onReloadDetail,
   onReloadSection,
   onMutated,
@@ -99,6 +122,7 @@ export function StudioCommercialTab({
   costsError?: string | null
   canEditPackages: boolean
   canEditPricingAndCosts: boolean
+  canEditActualCosts?: boolean
   onReloadDetail?: () => Promise<CruiseDetail | null>
   onReloadSection?: () => void
   onMutated: (feedback: string) => Promise<void>
@@ -144,6 +168,61 @@ export function StudioCommercialTab({
   // Cost modal (MANUAL only)
   const [costModal, setCostModal] = useState<'create' | CruiseCostView | null>(null)
   const [costGroup, setCostGroup] = useState<CostGroup>('OPERATION')
+  // Actual cost modal (OPS during IN_PROGRESS / COMPLETED)
+  const [actualCostTarget, setActualCostTarget] = useState<CruiseCostView | null>(null)
+  const [actualCostMode, setActualCostMode] = useState<'draft' | 'submit'>('draft')
+  const [actualCostInput, setActualCostInput] = useState('')
+  const [actualCostEvidenceRef, setActualCostEvidenceRef] = useState('')
+  const [actualCostNote, setActualCostNote] = useState('')
+  const [actualCostError, setActualCostError] = useState<string | null>(null)
+
+  async function handleSaveActualCost(e: FormEvent) {
+    e.preventDefault()
+    if (!actualCostTarget || busy) return
+    const trimmed = actualCostInput.trim()
+    if (!/^\d+$/.test(trimmed)) {
+      setActualCostError('Chi phí thực tế phải là số nguyên không âm (VND), không chứa dấu phân cách.')
+      return
+    }
+    const parsed = Number(trimmed)
+    if (!Number.isSafeInteger(parsed) || parsed < 0) {
+      setActualCostError('Giá trị chi phí thực tế không hợp lệ.')
+      return
+    }
+    setBusy(true)
+    setActualCostError(null)
+    try {
+      if (actualCostMode === 'submit') {
+        await submitCruiseActualCost({
+          cruiseId: cruise.id,
+          costId: actualCostTarget.id,
+          actualVnd: parsed,
+          evidenceRef: actualCostEvidenceRef.trim() || null,
+          note: actualCostNote.trim() || null,
+          revision: actualCostTarget.revision,
+        })
+        setActualCostTarget(null)
+        setActualCostInput('')
+        setActualCostEvidenceRef('')
+        setActualCostNote('')
+        await onMutated('Đã nộp chi phí thực tế chờ Bộ phận tài chính phê duyệt.')
+      } else {
+        await updateCruiseActualCost({
+          cruiseId: cruise.id,
+          costId: actualCostTarget.id,
+          actualVnd: parsed,
+          expectedRevision: actualCostTarget.revision,
+        })
+        setActualCostTarget(null)
+        setActualCostInput('')
+        await onMutated('Đã cập nhật chi phí thực tế cho khoản mục.')
+      }
+    } catch (err) {
+      setActualCostError(err instanceof CleanCoreApiError ? err.message : 'Không thể cập nhật chi phí thực tế.')
+    } finally {
+      setBusy(false)
+    }
+  }
   const [costType, setCostType] = useState<CostType>('FUEL')
   const [costDesc, setCostDesc] = useState('')
   const [costEst, setCostEst] = useState('')
@@ -620,13 +699,15 @@ export function StudioCommercialTab({
           ) : (
             <DataTable
               label="Danh sách gói dịch vụ"
-              headers={['Gói dịch vụ', 'Thành phần bao gồm', 'Giá gói / khách', 'Hoa hồng', 'Trả đối tác', 'Trạng thái', '']}
+              headers={canEditPackages ? ['Gói dịch vụ', 'Thành phần bao gồm', 'Giá gói / khách', 'Hoa hồng', 'Trả đối tác', 'Trạng thái', ''] : ['Gói dịch vụ', 'Thành phần bao gồm', 'Giá gói / khách', 'Hoa hồng', 'Trả đối tác', 'Trạng thái']}
               numericColumns={[2, 3, 4]}
+              compact
+              stickyLastColumn={canEditPackages}
             >
               {packages.map(pkg => (
                 <tr key={pkg.id}>
-                  <td className={styles.nowrap}><EntityIdentity name={pkg.name} code={pkg.code} /></td>
-                  <td>
+                  <td style={{ maxWidth: 200 }}><EntityIdentity name={pkg.name} code={pkg.code} /></td>
+                  <td style={{ maxWidth: 240 }}>
                     {pkg.cruiseOfferingIds.map(id => offeringById.get(id)?.offeringName ?? 'Dịch vụ thương mại').join(', ')}
                   </td>
                   <td className={styles.numericCell}><strong>{formatVndAmount(pkg.unitPriceVnd)}</strong></td>
@@ -638,29 +719,31 @@ export function StudioCommercialTab({
                       tone={pkg.frozen || pkg.status !== 'ACTIVE' ? 'neutral' : 'success'}
                     />
                   </td>
-                  <td>
-                    {canEditPackages && !pkg.frozen && (
-                      <div className={styles.actionRow}>
-                        <Button
-                          type="button"
-                          tone="secondary"
-                          size="compact"
-                          autoWidth
-                          onClick={() => {
-                            setPkgCode(pkg.code)
-                            setPkgName(pkg.name)
-                            setPkgOfferingIds([...pkg.cruiseOfferingIds])
-                            setPkgModal(pkg)
-                          }}
-                        >
-                          Sửa
-                        </Button>
-                        <Button type="button" tone="text" size="compact" autoWidth disabled={busy} onClick={() => void handleDeletePackage(pkg)}>
-                          Xóa
-                        </Button>
-                      </div>
-                    )}
-                  </td>
+                  {canEditPackages && (
+                    <td className={styles.nowrap}>
+                      {!pkg.frozen && (
+                        <div className={styles.actionRow}>
+                          <Button
+                            type="button"
+                            tone="secondary"
+                            size="compact"
+                            autoWidth
+                            onClick={() => {
+                              setPkgCode(pkg.code)
+                              setPkgName(pkg.name)
+                              setPkgOfferingIds([...pkg.cruiseOfferingIds])
+                              setPkgModal(pkg)
+                            }}
+                          >
+                            Sửa
+                          </Button>
+                          <Button type="button" tone="danger" size="compact" autoWidth disabled={busy} onClick={() => void handleDeletePackage(pkg)}>
+                            Xóa
+                          </Button>
+                        </div>
+                      )}
+                    </td>
+                  )}
                 </tr>
               ))}
             </DataTable>
@@ -779,7 +862,7 @@ export function StudioCommercialTab({
                         {canEditPricingAndCosts && !ct.frozen && ct.priceConfigured && (
                           <Button
                             type="button"
-                            tone="text"
+                            tone="danger"
                             size="compact"
                             autoWidth
                             disabled={busy || savingPricesState || priceWritesLocked}
@@ -848,7 +931,7 @@ export function StudioCommercialTab({
                           <div className={styles.actionRow}>
                             <Button
                               type="button"
-                              tone="text"
+                              tone="danger"
                               size="compact"
                               autoWidth
                               disabled={busy || savingPricesState || priceWritesLocked}
@@ -934,6 +1017,8 @@ export function StudioCommercialTab({
             label="Bảng dự toán chi phí chuyến"
             headers={['Nhóm chi phí', 'Loại chi phí', 'Mô tả', 'Nguồn tạo', 'Dự toán (VND)', 'Thực tế (VND)', '']}
             numericColumns={[4, 5]}
+            compact
+            stickyLastColumn
           >
             {costs.map(c => {
               const isManual = c.derivedSource === 'MANUAL'
@@ -950,7 +1035,15 @@ export function StudioCommercialTab({
                 <tr key={c.id}>
                   <td className={styles.nowrap}>{COST_GROUP_LABELS[c.costGroup]}</td>
                   <td className={styles.nowrap}>{COST_TYPE_LABELS[c.costType]}</td>
-                  <td>{c.description}</td>
+                  <td>
+                    <div>{formatCruiseCostDescriptionVi(c.description)}</div>
+                    {c.verificationStatus === 'RETURNED' && c.returnReason && (
+                      <div className={styles.metaText} style={{ color: 'var(--warn, #995700)', marginTop: 4 }}>
+                        Lý do tài chính trả lại: {c.returnReason}
+                        {c.returnedAt ? ` (${formatVnDateTime(c.returnedAt)})` : ''}
+                      </div>
+                    )}
+                  </td>
                   <td className={styles.nowrap}>
                     <Badge label={isManual ? 'Nhập thủ công' : 'Tự động từ kế hoạch'} tone={isManual ? 'neutral' : 'success'} />
                   </td>
@@ -964,28 +1057,68 @@ export function StudioCommercialTab({
                     )}
                   </td>
                   <td>
-                    {canEditPricingAndCosts && isManual && !isLockedByFinance && (
-                      <div className={styles.actionRow}>
-                        <Button
-                          type="button"
-                          tone="secondary"
-                          size="compact"
-                          autoWidth
-                          onClick={() => {
-                            setCostGroup(c.costGroup)
-                            setCostType(c.costType)
-                            setCostDesc(c.description)
-                            setCostEst(String(c.estimatedVnd))
-                            setCostModal(c)
-                          }}
-                        >
-                          Sửa
-                        </Button>
-                        <Button type="button" tone="text" size="compact" autoWidth disabled={busy} onClick={() => void handleDeleteCost(c)}>
-                          Xóa
-                        </Button>
-                      </div>
-                    )}
+                    <div className={styles.actionRow}>
+                      {canEditPricingAndCosts && isManual && !isLockedByFinance && (
+                        <>
+                          <Button
+                            type="button"
+                            tone="secondary"
+                            size="compact"
+                            autoWidth
+                            onClick={() => {
+                              setCostGroup(c.costGroup)
+                              setCostType(c.costType)
+                              setCostDesc(c.description)
+                              setCostEst(String(c.estimatedVnd))
+                              setCostModal(c)
+                            }}
+                          >
+                            Sửa
+                          </Button>
+                          <Button type="button" tone="danger" size="compact" autoWidth disabled={busy} onClick={() => void handleDeleteCost(c)}>
+                            Xóa
+                          </Button>
+                        </>
+                      )}
+                      {canEditActualCosts && !isLockedByFinance && (
+                        <>
+                          <Button
+                            type="button"
+                            tone="secondary"
+                            size="compact"
+                            autoWidth
+                            disabled={busy}
+                            onClick={() => {
+                              setActualCostTarget(c)
+                              setActualCostMode('draft')
+                              setActualCostInput(c.actualVnd !== null ? String(c.actualVnd) : String(c.estimatedVnd))
+                              setActualCostEvidenceRef('')
+                              setActualCostNote('')
+                              setActualCostError(null)
+                            }}
+                          >
+                            {c.actualVnd !== null ? 'Sửa thực tế' : 'Nhập thực tế'}
+                          </Button>
+                          <Button
+                            type="button"
+                            tone="primary"
+                            size="compact"
+                            autoWidth
+                            disabled={busy}
+                            onClick={() => {
+                              setActualCostTarget(c)
+                              setActualCostMode('submit')
+                              setActualCostInput(c.actualVnd !== null ? String(c.actualVnd) : String(c.estimatedVnd))
+                              setActualCostEvidenceRef('')
+                              setActualCostNote('')
+                              setActualCostError(null)
+                            }}
+                          >
+                            Nộp duyệt
+                          </Button>
+                        </>
+                      )}
+                    </div>
                   </td>
                 </tr>
               )
@@ -1183,32 +1316,36 @@ export function StudioCommercialTab({
                 </Notice>
               )}
 
-              {/* Explanatory cashflow & theoretical break-even details (no duplicated KPIs) */}
-              {econReport.statedScenario?.feasible && (() => {
-                const sc = econReport.statedScenario
-                const roomRev = sc.projectedRoomRevenueVnd ?? 0
-                const pkgGross = sc.projectedGrossPackageVnd ?? 0
-                const companyRev = sc.projectedCompanyRevenueVnd ?? 0
-                const supplierPayable = sc.projectedSupplierPayableVnd ?? 0
-                const totalCostVal = sc.totalCostVnd ?? 0
+              {/* Explanatory cashflow, cost breakdown & theoretical break-even details */}
+              {(econReport.statedScenario?.feasible || econReport.optimisticBreakEven || econReport.managementCostVnd !== null || econReport.operationCostVnd !== null) && (() => {
+                const sc = econReport.statedScenario?.feasible ? econReport.statedScenario : null
+                const roomRev = sc?.projectedRoomRevenueVnd ?? 0
+                const pkgGross = sc?.projectedGrossPackageVnd ?? 0
+                const companyRev = sc?.projectedCompanyRevenueVnd ?? 0
+                const supplierPayable = sc?.projectedSupplierPayableVnd ?? 0
+                const totalCostVal = sc?.totalCostVnd ?? econReport.totalCostVnd ?? 0
                 const grossTotal = roomRev + pkgGross
                 const maxVal = Math.max(grossTotal, companyRev, supplierPayable, totalCostVal, 1)
                 const pct = (v: number) => `${Math.max(2, Math.min(100, Math.round((Math.max(0, v) / maxVal) * 100)))}%`
                 return (
                   <details className={styles.readinessCard}>
                     <summary style={{ cursor: 'pointer', fontWeight: 600, fontSize: '0.875rem' }}>
-                      Chi tiết dòng tiền & hòa vốn tối ưu lý thuyết
+                      Chi tiết chi phí, dòng tiền & hòa vốn tối ưu lý thuyết
                     </summary>
                     <div className={styles.stack} style={{ marginTop: 10 }}>
                       <div className={styles.barChartList}>
-                        <div className={styles.barRow}>
-                          <div className={styles.barRowHeader}><span>Tổng thu gộp (Phòng + Gói)</span><strong>{formatVndAmount(grossTotal)}</strong></div>
-                          <div className={styles.barTrack}><div className={styles.barFill} style={{ width: pct(grossTotal) }} /></div>
-                        </div>
-                        <div className={styles.barRow}>
-                          <div className={styles.barRowHeader}><span>Khoản phải trả đối tác</span><strong>{formatVndAmount(supplierPayable)}</strong></div>
-                          <div className={styles.barTrack}><div className={`${styles.barFill} ${styles.barFillMuted}`} style={{ width: pct(supplierPayable) }} /></div>
-                        </div>
+                        {sc && (
+                          <>
+                            <div className={styles.barRow}>
+                              <div className={styles.barRowHeader}><span>Tổng thu gộp (Phòng + Gói)</span><strong>{formatVndAmount(grossTotal)}</strong></div>
+                              <div className={styles.barTrack}><div className={styles.barFill} style={{ width: pct(grossTotal) }} /></div>
+                            </div>
+                            <div className={styles.barRow}>
+                              <div className={styles.barRowHeader}><span>Khoản phải trả đối tác</span><strong>{formatVndAmount(supplierPayable)}</strong></div>
+                              <div className={styles.barTrack}><div className={`${styles.barFill} ${styles.barFillMuted}`} style={{ width: pct(supplierPayable) }} /></div>
+                            </div>
+                          </>
+                        )}
                         <div className={styles.barRow}>
                           <div className={styles.barRowHeader}><span>Tổng chi phí (Quản lý {formatVndAmount(econReport.managementCostVnd)} + Vận hành {formatVndAmount(econReport.operationCostVnd)})</span><strong>{formatVndAmount(totalCostVal)}</strong></div>
                           <div className={styles.barTrack}><div className={`${styles.barFill} ${styles.barFillWarning}`} style={{ width: pct(totalCostVal) }} /></div>
@@ -1258,7 +1395,7 @@ export function StudioCommercialTab({
                       <Badge label={sc.feasible ? 'Khả thi' : 'Chưa khả thi'} tone={sc.feasible ? 'success' : 'error'} />
                       <details>
                         <summary>{sc.feasible ? 'Xem dự toán' : 'Xem lý do'}</summary>
-                        {!sc.feasible && <p>{scenarioReason(sc.infeasibilityReason)}</p>}
+                        {!sc.feasible && <p>{scenarioReason(sc.infeasibilityReason, offeringById)}</p>}
                         {sc.feasible && <>
                         <p>Doanh thu công ty = doanh thu phòng + hoa hồng gói. Lợi nhuận = doanh thu công ty − tổng chi phí.</p>
                         <p>Doanh thu phòng {formatVndAmount(sc.projectedRoomRevenueVnd)}</p>
@@ -1398,6 +1535,64 @@ export function StudioCommercialTab({
           <p style={{ margin: 0 }}>
             Gỡ giá phòng của hạng <strong>{deletePriceTarget.cabinTypeName}</strong> khỏi chuyến <strong>{cruise.code}</strong>? Dự toán và trạng thái rà soát sẽ cần được cập nhật lại sau khi gỡ.
           </p>
+        </Modal>
+      )}
+      {actualCostTarget && (
+        <Modal
+          title={actualCostMode === 'submit' ? 'Nộp chi phí thực tế chờ Tài chính phê duyệt' : 'Cập nhật chi phí thực tế'}
+          description={`${COST_TYPE_LABELS[actualCostTarget.costType]} · Dự toán: ${formatVndAmount(actualCostTarget.estimatedVnd)}`}
+          onClose={() => { if (!busy) setActualCostTarget(null) }}
+          busy={busy}
+          footer={
+            <div className={styles.modalFooter}>
+              <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => setActualCostTarget(null)}>Hủy</Button>
+              <Button type="submit" form="cc-actual-cost-form" tone="primary" autoWidth busy={busy}>
+                {actualCostMode === 'submit' ? 'Nộp duyệt tài chính' : 'Lưu chi phí thực tế'}
+              </Button>
+            </div>
+          }
+        >
+          <form id="cc-actual-cost-form" className={styles.formStack} onSubmit={handleSaveActualCost} noValidate>
+            {actualCostError && <Notice tone="error" title="Không thể lưu chi phí thực tế">{actualCostError}</Notice>}
+            <p className={styles.metaText} style={{ margin: 0 }}>
+              Khoản mục: <strong>{formatCruiseCostDescriptionVi(actualCostTarget.description)}</strong>
+            </p>
+            <Field htmlFor="actual-cost-vnd" label="Số tiền thực tế (VND) *" hint="Nhập số nguyên không âm, không dấu phân cách.">
+              <input
+                id="actual-cost-vnd"
+                type="text"
+                inputMode="numeric"
+                value={actualCostInput}
+                onChange={e => { setActualCostInput(e.target.value); if (actualCostError) setActualCostError(null) }}
+                disabled={busy}
+              />
+            </Field>
+            {actualCostMode === 'submit' && (
+              <>
+                <Field htmlFor="actual-cost-evidence" label="Mã chứng từ / hóa đơn tham chiếu (tùy chọn)">
+                  <input
+                    id="actual-cost-evidence"
+                    type="text"
+                    maxLength={255}
+                    placeholder="VD: HD-2026-0098 hoặc Biên bản giao nhiên liệu"
+                    value={actualCostEvidenceRef}
+                    onChange={e => setActualCostEvidenceRef(e.target.value)}
+                    disabled={busy}
+                  />
+                </Field>
+                <Field htmlFor="actual-cost-note" label="Ghi chú giải trình (tùy chọn)">
+                  <textarea
+                    id="actual-cost-note"
+                    rows={3}
+                    maxLength={1000}
+                    value={actualCostNote}
+                    onChange={e => setActualCostNote(e.target.value)}
+                    disabled={busy}
+                  />
+                </Field>
+              </>
+            )}
+          </form>
         </Modal>
       )}
     </div>

@@ -21,12 +21,19 @@ import {
   getShipModelDetail,
   importModelVersionBundle,
   importShipModelBundle,
+  listCabinTypes,
+  listModelVersionCabinProfiles,
   listModelVersions,
   listShipModels,
+  retireShipModel,
+  updateModelVersionStandardEligibility,
+  upsertModelVersionCabinProfiles,
+  type FleetCabinType,
   type FleetModel,
   type FleetModelDetail,
   type FleetModelVersion,
   type FleetPage,
+  type ModelCabinProfileView,
 } from './fleet-api'
 import styles from './FleetWorkspace.module.css'
 
@@ -163,6 +170,19 @@ export function ShipModelsPage({
   const [importAmbiguousTimeout, setImportAmbiguousTimeout] = useState(false)
   const [importing, setImporting] = useState(false)
   const importLockRef = useRef(false)
+
+  // Model retire & standard cabin profiles / eligibility governance (S2-01)
+  const [retireModalOpen, setRetireModalOpen] = useState(false)
+  const [retireBusy, setRetireBusy] = useState(false)
+  const [retireError, setRetireError] = useState<string | null>(null)
+  const [govModalOpen, setGovModalOpen] = useState(false)
+  const [govLoading, setGovLoading] = useState(false)
+  const [govBusy, setGovBusy] = useState(false)
+  const [govError, setGovError] = useState<string | null>(null)
+  const [govProfiles, setGovProfiles] = useState<readonly ModelCabinProfileView[]>([])
+  const [govCabinTypes, setGovCabinTypes] = useState<readonly FleetCabinType[]>([])
+  const [govEligibilityTarget, setGovEligibilityTarget] = useState<'STANDARD_APPROVED' | 'STANDARD_DRAFT' | 'LEGACY_RESTRICTED'>('STANDARD_DRAFT')
+  const [govProfileDrafts, setGovProfileDrafts] = useState<Record<string, { defaultCabinTypeId: string; displayRoomLabel: string; approvalStatus: 'PENDING_APPROVAL' | 'APPROVED' | 'RETIRED' }>>({})
 
   const loadingList = settledKey !== listKey
 
@@ -608,7 +628,128 @@ export function ShipModelsPage({
         ? cachedSelected.detail.latestVersion
         : (selectedModel?.version ?? null)
 
-  const visibleVersions = versionsSlice.modelId === activeModelId ? versionsSlice.items : []
+  async function handleRetireModel() {
+    if (!selectedModel || retireBusy) return
+    setRetireBusy(true)
+    setRetireError(null)
+    try {
+      await retireShipModel({ modelId: selectedModel.id })
+      setRetireModalOpen(false)
+      setFeedback({
+        title: 'Đã ngừng sử dụng mô hình tàu',
+        message: `Mô hình ${selectedModel.name} (${selectedModel.code}) đã chuyển sang trạng thái Ngừng sử dụng.`,
+      })
+      setDetailReloadTick(t => t + 1)
+      setReloadTick(t => t + 1)
+    } catch (err) {
+      setRetireError(err instanceof CleanCoreApiError ? err.message : 'Không thể ngừng sử dụng mô hình tàu này.')
+    } finally {
+      setRetireBusy(false)
+    }
+  }
+
+  async function openGovernanceModal(modelId: string, ver: FleetModelVersion) {
+    setGovError(null)
+    setGovLoading(true)
+    setGovModalOpen(true)
+    setGovEligibilityTarget(
+      ver.standardEligibility === 'STANDARD_APPROVED' || ver.standardEligibility === 'LEGACY_RESTRICTED'
+        ? ver.standardEligibility
+        : 'STANDARD_DRAFT',
+    )
+    try {
+      const [profiles, cabinTypes] = await Promise.all([
+        listModelVersionCabinProfiles({ modelId, versionId: ver.id }),
+        listCabinTypes(),
+      ])
+      setGovProfiles(profiles)
+      setGovCabinTypes(cabinTypes.filter(ct => ct.status === 'ACTIVE'))
+      const drafts: Record<string, { defaultCabinTypeId: string; displayRoomLabel: string; approvalStatus: 'PENDING_APPROVAL' | 'APPROVED' | 'RETIRED' }> = {}
+      for (const p of profiles) {
+        drafts[p.modelCabinCode] = {
+          defaultCabinTypeId: p.defaultCabinTypeId,
+          displayRoomLabel: p.displayRoomLabel,
+          approvalStatus: p.approvalStatus === 'APPROVED' || p.approvalStatus === 'RETIRED' ? p.approvalStatus : 'PENDING_APPROVAL',
+        }
+      }
+      setGovProfileDrafts(drafts)
+    } catch (err) {
+      setGovError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải cấu hình chuẩn hóa phiên bản mô hình.')
+    } finally {
+      setGovLoading(false)
+    }
+  }
+
+  async function handleSaveGovernanceProfiles() {
+    if (!selectedModel || !activeVersionForModel || govBusy || govProfiles.length === 0) return
+    setGovBusy(true)
+    setGovError(null)
+    try {
+      const ctById = new Map(govCabinTypes.map(ct => [ct.id, ct]))
+      const payload = govProfiles.map(p => {
+        const d = govProfileDrafts[p.modelCabinCode]
+        const nextTypeId = d?.defaultCabinTypeId || p.defaultCabinTypeId
+        const nextStatus = d?.approvalStatus ?? (p.approvalStatus === 'APPROVED' || p.approvalStatus === 'RETIRED' ? p.approvalStatus : 'PENDING_APPROVAL')
+        const ct = ctById.get(nextTypeId)
+        return {
+          deckCode: p.deckCode,
+          modelCabinCode: p.modelCabinCode,
+          defaultCabinTypeId: nextTypeId,
+          displayRoomLabel: (d?.displayRoomLabel ?? p.displayRoomLabel).trim() || p.displayRoomLabel,
+          marketedAreaM2: p.marketedAreaM2,
+          physicalBays: p.physicalBays,
+          approvedMinOccupancy: nextStatus === 'APPROVED' ? (ct?.minOccupancy ?? p.approvedMinOccupancy) : p.approvedMinOccupancy,
+          approvedMaxOccupancy: nextStatus === 'APPROVED' ? (ct?.maxOccupancy ?? p.approvedMaxOccupancy) : p.approvedMaxOccupancy,
+          approvalStatus: nextStatus,
+          provenance: p.provenance,
+          allowedCabinTypeIds: p.allowedCabinTypeIds,
+        }
+      })
+      const saved = await upsertModelVersionCabinProfiles({
+        modelId: selectedModel.id,
+        versionId: activeVersionForModel.id,
+        profiles: payload,
+      })
+      setGovProfiles(saved)
+      setFeedback({
+        title: 'Đã lưu hồ sơ phòng mô hình',
+        message: `Đã cập nhật ${saved.length} hồ sơ phòng cho phiên bản v${activeVersionForModel.version}.`,
+      })
+    } catch (err) {
+      setGovError(err instanceof CleanCoreApiError ? err.message : 'Không thể lưu hồ sơ phòng mô hình.')
+    } finally {
+      setGovBusy(false)
+    }
+  }
+
+  async function handleUpdateEligibility() {
+    if (!selectedModel || !activeVersionForModel || govBusy) return
+    setGovBusy(true)
+    setGovError(null)
+    try {
+      const res = await updateModelVersionStandardEligibility({
+        modelId: selectedModel.id,
+        versionId: activeVersionForModel.id,
+        standardEligibility: govEligibilityTarget,
+      })
+      setFeedback({
+        title: 'Đã cập nhật trạng thái chuẩn hóa mô hình',
+        message: `Phiên bản v${activeVersionForModel.version} đã chuyển sang ${(FLEET_STANDARD_ELIGIBILITY_LABELS as Record<string, string>)[res.standardEligibility] ?? res.standardEligibility} (${res.approvedProfileCount}/${res.cabinCount} phòng đạt duyệt).`,
+      })
+      setGovModalOpen(false)
+      setDetailReloadTick(t => t + 1)
+      setVersionsReloadTick(t => t + 1)
+      setReloadTick(t => t + 1)
+    } catch (err) {
+      setGovError(err instanceof CleanCoreApiError ? err.message : 'Không thể cập nhật trạng thái chuẩn hóa mô hình.')
+    } finally {
+      setGovBusy(false)
+    }
+  }
+
+  const visibleVersions = versionsSlice.modelId === activeModelId
+    ? [...versionsSlice.items].sort((a, b) => b.version - a.version)
+    : []
   const totalVersions = versionsSlice.modelId === activeModelId ? versionsSlice.total : 0
   const totalVersionPages = Math.max(1, Math.ceil(totalVersions / VERSION_PAGE_SIZE))
   const versionsError = versionsSlice.modelId === activeModelId ? versionsSlice.error : null
@@ -752,8 +893,10 @@ export function ShipModelsPage({
 
                 <DataTable
                   label="Danh sách mô hình tàu"
-                  headers={['Mô hình', 'Phiên bản hiện hành', 'Sức chứa thiết kế', 'Mô hình 3D', 'Trạng thái', 'Thao tác']}
+                  headers={['Mô hình', 'Phiên bản', 'Sức chứa', 'Tệp 3D', 'Trạng thái', 'Thao tác']}
                   numericColumns={[2]}
+                  compact
+                  stickyLastColumn
                 >
                   {modelsPage.items.map(model => {
                     const cached = detailCache[model.id]
@@ -775,7 +918,7 @@ export function ShipModelsPage({
                           >
                             <span className={styles.modelNameText}>{model.name}</span>
                             <span className={styles.modelCodeText}>{model.code}</span>
-                            <span className={styles.modelMobileOpenCue} aria-hidden="true">Xem chi tiết →</span>
+                            <span className={styles.modelMobileOpenCue} aria-hidden="true">Chi tiết →</span>
                           </button>
                         </td>
                         {!latestVer && !confirmedEmpty ? (
@@ -785,7 +928,7 @@ export function ShipModelsPage({
                         ) : (
                           <>
                             <td className={styles.nowrap}>
-                              {latestVer ? `Phiên bản ${latestVer.version}` : 'Chưa có phiên bản'}
+                              {latestVer ? `Phiên bản ${latestVer.version}` : 'Chưa có'}
                             </td>
                             <td className={styles.numericCell}>
                               {latestVer
@@ -795,7 +938,7 @@ export function ShipModelsPage({
                             <td className={styles.nowrap}>
                               {latestVer ? (
                                 <Badge
-                                  label={latestVer.binaryAssetAvailable ? 'Có tệp 3D' : 'Chỉ có thông số'}
+                                  label={latestVer.binaryAssetAvailable ? 'Có tệp 3D' : 'Chỉ thông số'}
                                   tone={latestVer.binaryAssetAvailable ? 'success' : 'neutral'}
                                 />
                               ) : (
@@ -819,7 +962,7 @@ export function ShipModelsPage({
                               autoWidth
                               onClick={() => openModelDetail(model)}
                             >
-                              Xem chi tiết
+                              Chi tiết
                             </Button>
                           </div>
                         </td>
@@ -866,11 +1009,38 @@ export function ShipModelsPage({
               <Icon name="arrowLeft" size={16} />
               <span>Quay lại danh sách</span>
             </Button>
-            {canImportVersion && (
-              <Button type="button" tone="primary" autoWidth onClick={openNewVersionModal}>
-                Nhập phiên bản mới
-              </Button>
-            )}
+            <div className={styles.actionRow}>
+              {canImport && activeVersionForModel && !activeDetailForbidden && (
+                <Button
+                  type="button"
+                  tone="secondary"
+                  size="compact"
+                  autoWidth
+                  onClick={() => void openGovernanceModal(selectedModel.id, activeVersionForModel)}
+                >
+                  Hồ sơ phòng & chuẩn hóa
+                </Button>
+              )}
+              {canImportVersion && (
+                <Button
+                  type="button"
+                  tone="danger"
+                  size="compact"
+                  autoWidth
+                  onClick={() => {
+                    setRetireError(null)
+                    setRetireModalOpen(true)
+                  }}
+                >
+                  Ngừng mô hình
+                </Button>
+              )}
+              {canImportVersion && (
+                <Button type="button" tone="primary" autoWidth onClick={openNewVersionModal}>
+                  Nhập phiên bản mới
+                </Button>
+              )}
+            </div>
           </div>
 
           <header className={styles.stack} style={{ gap: '6px' }}>
@@ -1075,9 +1245,33 @@ export function ShipModelsPage({
             <Panel
               title={`Thiết kế & cấu trúc — Phiên bản ${activeVersionForModel.version}`}
               subtitle="Phòng tham khảo thuộc hồ sơ thiết kế mô hình, không phải phòng mở bán trên chuyến."
+              actions={
+                activeVersionForModel.standardEligibility ? (
+                  <Badge
+                    label={FLEET_STANDARD_ELIGIBILITY_LABELS[activeVersionForModel.standardEligibility]}
+                    tone={
+                      activeVersionForModel.standardEligibility === 'STANDARD_APPROVED'
+                        ? 'success'
+                        : activeVersionForModel.standardEligibility === 'STANDARD_DRAFT'
+                          ? 'warning'
+                          : 'neutral'
+                    }
+                  />
+                ) : (
+                  <Badge label="Chưa phân loại chuẩn" tone="neutral" />
+                )
+              }
             >
               <div className={styles.stack}>
                 <div className={styles.metaGrid}>
+                  <div className={styles.metaItem}>
+                    <span className={styles.metaLabel}>Trạng thái chuẩn hóa</span>
+                    <span className={styles.metaValue}>
+                      {activeVersionForModel.standardEligibility
+                        ? FLEET_STANDARD_ELIGIBILITY_LABELS[activeVersionForModel.standardEligibility]
+                        : 'Chưa phân loại'}
+                    </span>
+                  </div>
                   <div className={styles.metaItem}>
                     <span className={styles.metaLabel}>Sức chứa thiết kế</span>
                     <span className={styles.metaValue}>
@@ -1106,16 +1300,34 @@ export function ShipModelsPage({
                         versionId: activeVersionForModel.id,
                         selectedNode,
                         onPick: node => {
-                          setSelectedNode(node)
-                          const matched = activeManifest.areas.find(a => a.code === node)
-                          setSelectedAreaKey(matched ? `${matched.deckCode}:${matched.code}` : '')
+                          if (!node) return
+                          const matchedArea = activeManifest.areas.find(a => a.code === node)
+                          if (matchedArea) {
+                            setSelectedNode(matchedArea.code)
+                            setSelectedAreaKey(`${matchedArea.deckCode}:${matchedArea.code}`)
+                            setStructureTab('areas')
+                            return
+                          }
+                          const matchedCabin = activeManifest.cabins.find(c => c.code === node)
+                          if (matchedCabin) {
+                            setSelectedNode(matchedCabin.code)
+                            setSelectedAreaKey('')
+                            setStructureTab('cabins')
+                            return
+                          }
+                          const matchedDeck = activeManifest.decks.find(d => d.code === node)
+                          if (matchedDeck) {
+                            setSelectedNode(matchedDeck.code)
+                            setSelectedAreaKey('')
+                            setStructureTab('decks')
+                          }
                         },
                         selectionLabel: selectedNode || undefined,
                         selectionContext: selectedNode ? 'Đối tượng đang chọn trên mô hình' : undefined,
                       })
                     ) : (
                       <Notice tone="info" title="Phiên bản này chưa có tệp mô hình 3D">
-                        Bạn vẫn có thể tra cứu đầy đủ danh sách boong, khu vực thiết kế và phòng tham khảo ở bảng bên cạnh.
+                        Bạn vẫn có thể tra cứu đầy đủ danh sách boong, khu vực thiết kế và phòng tham khảo trong mục cấu trúc mô hình.
                       </Notice>
                     )}
                   </div>
@@ -1172,11 +1384,13 @@ export function ShipModelsPage({
                                   }}
                                 >
                                   <span className={styles.inspectorPrimary}>
-                                    {area.name} ({area.code}) —{' '}
-                                    <span className={styles.deckToken}>Boong {area.deckCode}</span>
+                                    <strong>{area.name}</strong>
                                   </span>
-                                  <span className={styles.inspectorTypeTag}>
-                                    {FLEET_AREA_TYPE_LABELS[area.areaType]}
+                                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
+                                    <span className={styles.deckCodeBadge}>{area.deckCode}</span>
+                                    <span className={styles.inspectorTypeTag}>
+                                      {FLEET_AREA_TYPE_LABELS[area.areaType]}
+                                    </span>
                                   </span>
                                 </button>
                               </li>
@@ -1193,12 +1407,28 @@ export function ShipModelsPage({
                         </p>
                       ) : (
                         <ul className={styles.inspectorList}>
-                          {activeManifest.decks.map(deck => (
-                            <li key={deck.code} className={styles.inspectorBtn} style={{ cursor: 'default' }}>
-                              <span><strong>{deck.name}</strong> ({deck.code})</span>
-                              <span>{deck.ordinal !== null ? `Tầng ${deck.ordinal}` : '—'}</span>
-                            </li>
-                          ))}
+                          {activeManifest.decks.map(deck => {
+                            const isPicked = selectedNode === deck.code
+                            return (
+                              <li key={deck.code}>
+                                <button
+                                  type="button"
+                                  className={`${styles.inspectorBtn} ${isPicked ? styles.inspectorBtnActive : ''}`.trim()}
+                                  onClick={() => {
+                                    setSelectedAreaKey('')
+                                    setSelectedNode(deck.code)
+                                  }}
+                                >
+                                  <span className={styles.inspectorPrimary}>
+                                    <strong>{deck.name}</strong> ({deck.code})
+                                  </span>
+                                  <span className={styles.inspectorTypeTag}>
+                                    {deck.ordinal !== null ? `Tầng ${deck.ordinal}` : '—'}
+                                  </span>
+                                </button>
+                              </li>
+                            )
+                          })}
                         </ul>
                       )
                     )}
@@ -1210,12 +1440,26 @@ export function ShipModelsPage({
                         </p>
                       ) : (
                         <ul className={styles.inspectorList}>
-                          {activeManifest.cabins.map(cabin => (
-                            <li key={`${cabin.deckCode}:${cabin.code}`} className={styles.inspectorBtn} style={{ cursor: 'default' }}>
-                              <span><strong>{cabin.name}</strong> ({cabin.code})</span>
-                              <span>Boong {cabin.deckCode}</span>
-                            </li>
-                          ))}
+                          {activeManifest.cabins.map(cabin => {
+                            const isPicked = selectedNode === cabin.code
+                            return (
+                              <li key={`${cabin.deckCode}:${cabin.code}`}>
+                                <button
+                                  type="button"
+                                  className={`${styles.inspectorBtn} ${isPicked ? styles.inspectorBtnActive : ''}`.trim()}
+                                  onClick={() => {
+                                    setSelectedAreaKey('')
+                                    setSelectedNode(cabin.code)
+                                  }}
+                                >
+                                  <span className={styles.inspectorPrimary}>
+                                    <strong>{cabin.name}</strong>
+                                  </span>
+                                  <span className={styles.deckCodeBadge}>{cabin.deckCode}</span>
+                                </button>
+                              </li>
+                            )
+                          })}
                         </ul>
                       )
                     )}
@@ -1335,6 +1579,128 @@ export function ShipModelsPage({
               </div>
             )}
           </form>
+        </Modal>
+      )}
+
+      {retireModalOpen && selectedModel && (
+        <Modal
+          title={`Ngừng sử dụng mô hình: ${selectedModel.name}`}
+          onClose={() => { if (!retireBusy) setRetireModalOpen(false) }}
+          busy={retireBusy}
+          protectChanges={false}
+          footer={
+            <div className={styles.modalFooter}>
+              <Button type="button" tone="secondary" autoWidth disabled={retireBusy} onClick={() => setRetireModalOpen(false)}>
+                Hủy
+              </Button>
+              <Button type="button" tone="danger" autoWidth busy={retireBusy} onClick={() => void handleRetireModel()}>
+                Xác nhận ngừng mô hình
+              </Button>
+            </div>
+          }
+        >
+          <div className={styles.formStack}>
+            {retireError && <Notice tone="error" title="Không thể ngừng sử dụng mô hình">{retireError}</Notice>}
+            <Notice tone="warning" title="Kiểm tra ràng buộc trước khi ngừng mô hình">
+              Chỉ có thể ngừng sử dụng mô hình <strong>{selectedModel.code}</strong> khi không còn tàu đang khai thác hoặc chuyến du thuyền còn hiệu lực tham chiếu tới mô hình này.
+            </Notice>
+          </div>
+        </Modal>
+      )}
+
+      {govModalOpen && selectedModel && activeVersionForModel && (
+        <Modal
+          title={`Hồ sơ phòng & chuẩn hóa — ${selectedModel.code} v${activeVersionForModel.version}`}
+          description="Cấu hình ánh xạ hạng phòng chuẩn cho từng phòng mô hình và trạng thái đủ điều kiện khởi tạo tàu."
+          wide
+          onClose={() => { if (!govBusy) setGovModalOpen(false) }}
+          busy={govBusy}
+          footer={
+            <div className={styles.modalFooter}>
+              <Button type="button" tone="secondary" autoWidth disabled={govBusy} onClick={() => setGovModalOpen(false)}>
+                Đóng
+              </Button>
+              {govProfiles.length > 0 && (
+                <Button type="button" tone="secondary" autoWidth busy={govBusy} onClick={() => void handleSaveGovernanceProfiles()}>
+                  Lưu hồ sơ phòng ({govProfiles.length})
+                </Button>
+              )}
+              <Button type="button" tone="primary" autoWidth busy={govBusy} onClick={() => void handleUpdateEligibility()}>
+                Cập nhật chuẩn hóa
+              </Button>
+            </div>
+          }
+        >
+          <div className={styles.formStack}>
+            {govError && <Notice tone="error" title="Không thể cập nhật">{govError}</Notice>}
+            <Field htmlFor="gov-eligibility-select" label="Trạng thái chuẩn hóa phiên bản mô hình">
+              <select
+                id="gov-eligibility-select"
+                value={govEligibilityTarget}
+                onChange={e => setGovEligibilityTarget(e.target.value as 'STANDARD_APPROVED' | 'STANDARD_DRAFT' | 'LEGACY_RESTRICTED')}
+                disabled={govBusy}
+              >
+                <option value="STANDARD_DRAFT">Bản nháp chuẩn hóa</option>
+                <option value="STANDARD_APPROVED">Chuẩn đã phê duyệt (cho phép cấp tàu mới)</option>
+                <option value="LEGACY_RESTRICTED">Hạn chế (chỉ giữ tàu hiện hữu)</option>
+              </select>
+            </Field>
+            {govLoading ? (
+              <Loading label="Đang tải danh sách hồ sơ phòng mô hình…" />
+            ) : govProfiles.length === 0 ? (
+              <Empty title="Phiên bản này chưa có hồ sơ phòng được khởi tạo" />
+            ) : (
+              <DataTable label="Hồ sơ phòng phiên bản mô hình" headers={['Boong / Mã phòng', 'Tên hiển thị', 'Hạng phòng mặc định', 'Trạng thái duyệt']} compact>
+                {govProfiles.map(p => {
+                  const d = govProfileDrafts[p.modelCabinCode] ?? {
+                    defaultCabinTypeId: p.defaultCabinTypeId,
+                    displayRoomLabel: p.displayRoomLabel,
+                    approvalStatus: p.approvalStatus === 'APPROVED' || p.approvalStatus === 'RETIRED' ? p.approvalStatus : 'PENDING_APPROVAL',
+                  }
+                  return (
+                    <tr key={p.id}>
+                      <td className={styles.nowrap}>
+                        <strong>{p.modelCabinCode}</strong> · Boong {p.deckCode}
+                      </td>
+                      <td>
+                        <input
+                          type="text"
+                          maxLength={40}
+                          value={d.displayRoomLabel}
+                          disabled={govBusy}
+                          onChange={e => setGovProfileDrafts(prev => ({ ...prev, [p.modelCabinCode]: { ...d, displayRoomLabel: e.target.value } }))}
+                        />
+                      </td>
+                      <td>
+                        <select
+                          value={d.defaultCabinTypeId}
+                          disabled={govBusy}
+                          onChange={e => setGovProfileDrafts(prev => ({ ...prev, [p.modelCabinCode]: { ...d, defaultCabinTypeId: e.target.value } }))}
+                        >
+                          {govCabinTypes.map(ct => (
+                            <option key={ct.id} value={ct.id}>
+                              {ct.name} ({ct.code} · {ct.minOccupancy}–{ct.maxOccupancy} khách)
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td>
+                        <select
+                          value={d.approvalStatus}
+                          disabled={govBusy}
+                          onChange={e => setGovProfileDrafts(prev => ({ ...prev, [p.modelCabinCode]: { ...d, approvalStatus: e.target.value as 'PENDING_APPROVAL' | 'APPROVED' | 'RETIRED' } }))}
+                        >
+                          <option value="PENDING_APPROVAL">Chờ duyệt</option>
+                          <option value="APPROVED">Đã phê duyệt</option>
+                          <option value="RETIRED">Ngừng dùng</option>
+                        </select>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </DataTable>
+            )}
+          </div>
         </Modal>
       )}
     </div>

@@ -3,6 +3,7 @@ import { useLocation, useNavigate, useParams, useSearchParams } from 'react-rout
 import {
   Badge,
   Button,
+  CleanCoreDateInput,
   DataTable,
   Empty,
   EntityIdentity,
@@ -16,6 +17,7 @@ import {
   Panel,
 } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
+import { isCleanCoreUuid, isIncompleteOrInvalidDateSentinel } from '@/shared/lib/clean-core-date-input'
 import {
   computeCommissionBreakdownVnd,
   formatVnDateOnly,
@@ -100,7 +102,9 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
   const isAsm = mode === 'asm'
   const isFinance = mode === 'finance'
   const basePath = isAsm ? '/asm/suppliers' : '/finance/contracts'
-  const { supplierId: routeSupplierId } = useParams<{ supplierId?: string }>()
+  const { supplierId: rawRouteSupplierId } = useParams<{ supplierId?: string }>()
+  const invalidRouteSupplierId = Boolean(rawRouteSupplierId && !isCleanCoreUuid(rawRouteSupplierId))
+  const routeSupplierId = invalidRouteSupplierId ? undefined : rawRouteSupplierId
   const navigate = useNavigate()
   const location = useLocation()
   const navState = (location.state ?? null) as DetailNavState | null
@@ -303,7 +307,7 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
 
   // Fetch suppliers list
   useEffect(() => {
-    if (isDetailView) return
+    if (isDetailView || invalidRouteSupplierId) return
     const controller = new AbortController()
     const seq = ++listSeqRef.current
     listSuppliers({ q: appliedQuery, page, size: pageSize, signal: controller.signal })
@@ -321,7 +325,7 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
         setSettledListKey(listKey)
       })
     return () => controller.abort()
-  }, [isDetailView, appliedQuery, page, pageSize, listKey])
+  }, [isDetailView, invalidRouteSupplierId, appliedQuery, page, pageSize, listKey])
 
   // Restore focus on return to list
   useEffect(() => {
@@ -771,10 +775,15 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
     const errs: Record<string, string | undefined> = {}
     if (!conCode.trim()) errs.conCode = 'Vui lòng nhập mã hợp đồng.'
     if (!conValidFrom) errs.conValidFrom = 'Vui lòng chọn ngày bắt đầu hiệu lực.'
+    else if (isIncompleteOrInvalidDateSentinel(conValidFrom)) errs.conValidFrom = 'Ngày bắt đầu hiệu lực chưa hợp lệ (định dạng dd/MM/yyyy).'
     if (!conValidTo) errs.conValidTo = 'Vui lòng chọn ngày kết thúc hiệu lực.'
-    else if (conValidFrom && conValidTo < conValidFrom) errs.conValidTo = 'Ngày kết thúc không được trước ngày bắt đầu.'
-    else if (conValidFrom && !isContractDurationValid(conValidFrom, conValidTo)) {
+    else if (isIncompleteOrInvalidDateSentinel(conValidTo)) errs.conValidTo = 'Ngày kết thúc hiệu lực chưa hợp lệ (định dạng dd/MM/yyyy).'
+    else if (conValidFrom && !isIncompleteOrInvalidDateSentinel(conValidFrom) && conValidTo < conValidFrom) errs.conValidTo = 'Ngày kết thúc không được trước ngày bắt đầu.'
+    else if (conValidFrom && !isIncompleteOrInvalidDateSentinel(conValidFrom) && !isContractDurationValid(conValidFrom, conValidTo)) {
       errs.conValidTo = 'Hợp đồng dài hạn phải có ngày kết thúc lớn hơn ngày bắt đầu tối thiểu 3 tháng theo lịch.'
+    }
+    if (isIncompleteOrInvalidDateSentinel(conSignedOn)) {
+      errs.conSignedOn = 'Ngày ký kết chưa hợp lệ (định dạng dd/MM/yyyy).'
     }
     setFieldErrors(errs)
     if (Object.keys(errs).length > 0) return
@@ -810,10 +819,15 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
     if (mutatingRef.current || !supplierDetail || supplierDetail.id !== routeSupplierId || !editingContract) return
     const errs: Record<string, string | undefined> = {}
     if (!conValidFrom) errs.conValidFrom = 'Vui lòng chọn ngày bắt đầu hiệu lực.'
+    else if (isIncompleteOrInvalidDateSentinel(conValidFrom)) errs.conValidFrom = 'Ngày bắt đầu hiệu lực chưa hợp lệ (định dạng dd/MM/yyyy).'
     if (!conValidTo) errs.conValidTo = 'Vui lòng chọn ngày kết thúc hiệu lực.'
-    else if (conValidFrom && conValidTo < conValidFrom) errs.conValidTo = 'Ngày kết thúc không được trước ngày bắt đầu.'
-    else if (conValidFrom && !isContractDurationValid(conValidFrom, conValidTo)) {
+    else if (isIncompleteOrInvalidDateSentinel(conValidTo)) errs.conValidTo = 'Ngày kết thúc hiệu lực chưa hợp lệ (định dạng dd/MM/yyyy).'
+    else if (conValidFrom && !isIncompleteOrInvalidDateSentinel(conValidFrom) && conValidTo < conValidFrom) errs.conValidTo = 'Ngày kết thúc không được trước ngày bắt đầu.'
+    else if (conValidFrom && !isIncompleteOrInvalidDateSentinel(conValidFrom) && !isContractDurationValid(conValidFrom, conValidTo)) {
       errs.conValidTo = 'Hợp đồng dài hạn phải có ngày kết thúc lớn hơn ngày bắt đầu tối thiểu 3 tháng theo lịch.'
+    }
+    if (isIncompleteOrInvalidDateSentinel(conSignedOn)) {
+      errs.conSignedOn = 'Ngày ký kết chưa hợp lệ (định dạng dd/MM/yyyy).'
     }
     setFieldErrors(errs)
     if (Object.keys(errs).length > 0) return
@@ -1093,14 +1107,14 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
           label="Từ ngày"
           error={windowFieldError?.field === 'from' ? windowFieldError.message : undefined}
         >
-          <input
+          <CleanCoreDateInput
             id="commercial-use-from"
-            type="date"
+            emitSentinels
             value={draftUseFrom}
-            onChange={e => {
+            onChangeIso={next => {
               setWindowState({
                 ...activeWindow,
-                draftFrom: e.target.value,
+                draftFrom: next,
                 fieldError: activeWindow.fieldError?.field === 'from' ? null : activeWindow.fieldError,
               })
             }}
@@ -1111,14 +1125,14 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
           label="Đến ngày"
           error={windowFieldError?.field === 'to' ? windowFieldError.message : undefined}
         >
-          <input
+          <CleanCoreDateInput
             id="commercial-use-to"
-            type="date"
+            emitSentinels
             value={draftUseTo}
-            onChange={e => {
+            onChangeIso={next => {
               setWindowState({
                 ...activeWindow,
-                draftTo: e.target.value,
+                draftTo: next,
                 fieldError: activeWindow.fieldError?.field === 'to' ? null : activeWindow.fieldError,
               })
             }}
@@ -1134,6 +1148,25 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
       )}
     </div>
   )
+
+  if (invalidRouteSupplierId) {
+    return (
+      <div className={styles.stack}>
+        <PageHeader
+          title="Mã đối tác không hợp lệ"
+          breadcrumbItems={[{ label: isAsm ? 'Đối tác cung ứng' : 'Hợp đồng và đơn giá', to: basePath }]}
+        />
+        <Panel>
+          <Empty title="Đường dẫn hồ sơ đối tác không hợp lệ">
+            <p style={{ margin: '0 0 12px' }}>Mã đối tác trên đường dẫn không đúng định dạng. Vui lòng chọn đối tác từ danh sách.</p>
+            <Button type="button" tone="secondary" autoWidth onClick={() => navigate(basePath)}>
+              Quay lại danh sách
+            </Button>
+          </Empty>
+        </Panel>
+      </div>
+    )
+  }
 
   return (
     <div className={styles.stack}>
@@ -1344,7 +1377,7 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
           <PageHeader
             variant="detail"
             title={`${activeDetail.name} (${activeDetail.code})`}
-            description={`${SUPPLIER_KIND_LABELS[activeDetail.kind]} · ${formatCatalogStatusLabel(activeDetail.status)}`}
+            description={SUPPLIER_KIND_LABELS[activeDetail.kind]}
             breadcrumbItems={[{ label: isAsm ? 'Đối tác cung ứng' : 'Hợp đồng và đơn giá', to: navState?.listSearch ? `${basePath}?${navState.listSearch}` : basePath }]}
             meta={<Badge label={formatCatalogStatusLabel(activeDetail.status)} tone={statusTone(activeDetail.status)} />}
             actions={
@@ -1780,7 +1813,7 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
                           autoWidth
                           onClick={() => scrollBackToContractRow(selectedContract.id)}
                         >
-                          Quay lại danh sách hợp đồng
+                          ↑ Về danh sách hợp đồng
                         </Button>
                       }
                     >
@@ -1854,9 +1887,13 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
                             label="Đơn giá thỏa thuận"
                             headers={['Dịch vụ / Hoạt động', 'Đơn giá thỏa thuận', 'Tỷ lệ hoa hồng', 'Thời hạn áp dụng', 'Trạng thái', '']}
                             numericColumns={[1, 2]}
+                            compact
+                            stickyLastColumn
                           >
                             {rates.map(r => {
                               const off = offeringLookup.get(r.offeringId)
+                              const offName = r.offeringName ?? off?.name ?? 'Dịch vụ thuộc hợp đồng'
+                              const offCode = r.offeringCode ?? off?.code ?? null
                               const withinContract =
                                 r.effectiveFrom >= selectedContract.validFrom
                                 && r.effectiveTo <= selectedContract.validTo
@@ -1868,8 +1905,8 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
                                     : { label: 'Trong kỳ hợp đồng', tone: 'success' as const }
                               return (
                                 <tr key={r.id}>
-                                  <td className={styles.nowrap}>
-                                    {off ? <EntityIdentity name={off.name} code={off.code} /> : 'Dịch vụ thuộc hợp đồng'}
+                                  <td style={{ maxWidth: 240 }}>
+                                    <EntityIdentity name={offName} code={offCode} />
                                   </td>
                                   <td className={styles.numericCell}><strong>{formatVnd(r.priceVnd)}</strong></td>
                                   <td className={styles.numericCell}>{Number((r.commissionRate * 100).toFixed(4))}%</td>
@@ -2051,18 +2088,19 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
                       <div className={styles.desktopTable}>
                         <DataTable
                           label="Đội thuê ngoài"
-                          headers={['Gói đội', 'Phân loại', 'Số người', 'Đơn giá / ngày', 'Phiên bản', 'Trạng thái', '']}
-                          numericColumns={[2, 3, 4]}
+                          headers={['Gói đội', 'Phân loại', 'Số người', 'Đơn giá / ngày', 'Trạng thái', '']}
+                          numericColumns={[2, 3]}
+                          compact
+                          stickyLastColumn
                         >
                           {teams.map(t => (
                             <tr key={t.id}>
-                              <td className={styles.nowrap}><EntityIdentity name={t.name} code={t.code} /></td>
-                              <td className={styles.nowrap}>{TEAM_TYPE_LABELS[t.teamType]}</td>
+                              <td style={{ maxWidth: 230 }}><EntityIdentity name={t.name} code={`${t.code} · v${t.version}`} /></td>
+                              <td>{TEAM_TYPE_LABELS[t.teamType]}</td>
                               <td className={styles.numericCell}>{t.headcount}</td>
                               <td className={styles.numericCell}>{t.pricePerDayVnd === null ? 'Không hiển thị' : formatVnd(t.pricePerDayVnd)}</td>
-                              <td className={styles.numericCell}>v{t.version}</td>
                               <td className={styles.nowrap}><Badge label={formatCatalogStatusLabel(t.status)} tone={statusTone(t.status)} /></td>
-                              <td>
+                              <td className={styles.nowrap}>
                                 <div className={styles.actionRow}>
                                   {t.status === 'PROPOSED' && (
                                     <Button
@@ -2374,7 +2412,7 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
             </Field>
             <div className={styles.formGrid}>
               <Field htmlFor="con-from" label="Hiệu lực từ ngày *" error={fieldErrors.conValidFrom}>
-                <input id="con-from" type="date" value={conValidFrom} onChange={e => setConValidFrom(e.target.value)} disabled={mutating} />
+                <CleanCoreDateInput id="con-from" emitSentinels value={conValidFrom} onChangeIso={setConValidFrom} disabled={mutating} />
               </Field>
               <Field
                 htmlFor="con-to"
@@ -2382,12 +2420,12 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
                 hint="Phải lớn hơn ngày bắt đầu trên 3 tháng."
                 error={fieldErrors.conValidTo}
               >
-                <input id="con-to" type="date" value={conValidTo} onChange={e => setConValidTo(e.target.value)} disabled={mutating} />
+                <CleanCoreDateInput id="con-to" emitSentinels value={conValidTo} onChangeIso={setConValidTo} disabled={mutating} />
               </Field>
             </div>
             <div className={styles.formGrid}>
-              <Field htmlFor="con-signed" label="Ngày ký kết">
-                <input id="con-signed" type="date" value={conSignedOn} onChange={e => setConSignedOn(e.target.value)} disabled={mutating} />
+              <Field htmlFor="con-signed" label="Ngày ký kết" error={fieldErrors.conSignedOn}>
+                <CleanCoreDateInput id="con-signed" emitSentinels value={conSignedOn} onChangeIso={setConSignedOn} disabled={mutating} />
               </Field>
               <Field htmlFor="con-doc" label="Số hiệu văn bản / tham chiếu">
                 <input id="con-doc" type="text" value={conDocRef} onChange={e => setConDocRef(e.target.value)} disabled={mutating} />
@@ -2453,7 +2491,7 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
                 hint={parseExactVnd(teamRateVnd) !== null ? `Hiển thị: ${formatVnd(parseExactVnd(teamRateVnd)!)}` : 'Nhập số nguyên VNĐ không âm.'}
                 error={fieldErrors.teamRateVnd}
               >
-                <input id="team-rate" type="text" value={teamRateVnd} onChange={e => setTeamRateVnd(e.target.value)} disabled={mutating} placeholder="Ví dụ: 15000000" />
+                <input id="team-rate" type="text" value={teamRateVnd} onChange={e => setTeamRateVnd(e.target.value)} disabled={mutating} placeholder="Ví dụ: 15.000.000" />
               </Field>
             </div>
             <Field htmlFor="team-contact" label="Đại diện đội">
@@ -2517,6 +2555,14 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
             ? computeCommissionBreakdownVnd(confirmAction.rate.priceVnd, confirmAction.rate.commissionRate * 100)
             : null
         const rateOffering = confirmAction.kind === 'rate' ? offeringLookup.get(confirmAction.rate.offeringId) : null
+        const rateOfferingName =
+          confirmAction.kind === 'rate'
+            ? (confirmAction.rate.offeringName ?? rateOffering?.name ?? null)
+            : null
+        const rateOfferingCode =
+          confirmAction.kind === 'rate'
+            ? (confirmAction.rate.offeringCode ?? rateOffering?.code ?? null)
+            : null
 
         return (
           <Modal
@@ -2591,7 +2637,7 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
                   <div className={styles.confirmBox}>
                     <div><span className={styles.confirmLabel}>Đối tác</span><strong>{activeDetail.name} ({activeDetail.code})</strong></div>
                     <div><span className={styles.confirmLabel}>Hợp đồng</span><strong>{confirmAction.contract.code}</strong></div>
-                    <div><span className={styles.confirmLabel}>Dịch vụ / Hoạt động</span><strong>{rateOffering ? `${rateOffering.name} (${rateOffering.code})` : 'Dịch vụ thuộc hợp đồng'}</strong></div>
+                    <div><span className={styles.confirmLabel}>Dịch vụ / Hoạt động</span><strong>{rateOfferingName ? (rateOfferingCode ? `${rateOfferingName} (${rateOfferingCode})` : rateOfferingName) : 'Dịch vụ thuộc hợp đồng'}</strong></div>
                     <div><span className={styles.confirmLabel}>Hiệu lực áp dụng</span><strong>{formatVnDateOnly(confirmAction.rate.effectiveFrom)} → {formatVnDateOnly(confirmAction.rate.effectiveTo)}</strong></div>
                     <div><span className={styles.confirmLabel}>Đơn giá thỏa thuận</span><strong>{formatVnd(confirmAction.rate.priceVnd)}</strong></div>
                     <div><span className={styles.confirmLabel}>Tỷ lệ hoa hồng</span><strong>{Number((confirmAction.rate.commissionRate * 100).toFixed(4))}%</strong></div>

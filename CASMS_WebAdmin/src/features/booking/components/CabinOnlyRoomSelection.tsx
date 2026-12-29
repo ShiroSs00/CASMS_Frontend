@@ -88,7 +88,7 @@ export function CabinOnlyRoomSelection({ cabins, shipId, renderModel, onChange }
               {available.filter(cabin => grouped.has(cabin.cabinId) && grouped.get(cabin.cabinId)!.length < roomCapacity(cabin))
                 .map(cabin => <option key={cabin.cabinId} value={cabin.cabinId}>{cabinRoomLabel(cabin)}</option>)}
             </select>
-            {draft.passengers.length > 1 && <Button tone="text" onClick={() => remove([index], false)}>Bỏ hành khách {index + 1}</Button>}
+            {draft.passengers.length > 1 && <Button tone="danger" size="compact" autoWidth onClick={() => remove([index], false)}>Bỏ khách {index + 1}</Button>}
           </Field>)}
         </div>
       </Notice>}
@@ -127,7 +127,7 @@ export function CabinOnlyRoomSelection({ cabins, shipId, renderModel, onChange }
                   {(indexes.length > 1 || (cabin && roomCapacity(cabin) === 2)) && <option value={2}>2 khách</option>}
                 </select>
               </Field>
-              <Button tone="text" onClick={() => remove(indexes, true)}>Bỏ phòng</Button>
+              <Button tone="danger" size="compact" autoWidth onClick={() => remove(indexes, true)}>Bỏ phòng</Button>
             </div>
           </li>
         })}

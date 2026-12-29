@@ -9,7 +9,9 @@ import {
   listAllAuthorizedDestinations,
   listAllAuthorizedPorts,
   listAllAuthorizedShips,
+  listAllShipAreas,
   listShipMaintenanceBlocks,
+  listShipOfferingPlacements,
   listShipsAvailability,
   OnboardPlacementsPage,
   PortsPage,
@@ -17,17 +19,22 @@ import {
   ShipsWorkspacePage,
   type CandidatePickerRenderer,
   type ModelViewerRenderer,
+  type ShipInspectionPort,
 } from '@/features/fleet-clean-core'
 import {
   listAllCatalogPages,
   listAllOfferings,
+  listAllSupplierContracts,
   listAllSuppliers,
+  listContractRates,
   listCrewTeams,
+  listMenus,
   ShipActivitiesPage,
   SupplierPortalPage,
   SuppliersWorkspacePage,
   type SupplierSection,
 } from '@/features/catalog-clean-core'
+import { FinanceOperationsPage } from '@/features/finance-clean-core'
 import {
   CreateCruisePage,
   CruisesListPage,
@@ -35,12 +42,20 @@ import {
   getCruiseDepartureReadiness,
   getCruiseDetail,
   getCruiseReadiness,
+  getCruiseShipInspection,
   getOperationalTimeline,
   listCruiseOfferings,
+  listCruises,
+  OpsGovernancePage,
   PortOperationsWorkspacePage,
   RouteLegsPage,
   TemplatesPage,
+  upsertCruiseInspectionItem,
+  WeatherMonitoringPage,
   type EligibleCrewTeamOption,
+  type OnboardOfferingCandidateOption,
+  type OnboardOfferingMenuOption,
+  type OnboardOfferingRateOption,
   type OpsManagerPickerRenderer,
   type PlanningCandidatePickerRenderer,
 } from '@/features/planning-clean-core'
@@ -119,10 +134,32 @@ export function CleanCoreAssignmentCandidatesRoute() {
   )
 }
 
+const shipInspectionPort: ShipInspectionPort = {
+  listCruisesForShip: async (shipId, signal) => {
+    const all = await listCruises({ signal })
+    return all
+      .filter(c => c.shipId === shipId)
+      .map(c => ({
+        id: c.id,
+        code: c.code,
+        title: c.title,
+        shipId: c.shipId,
+        status: c.status,
+        departureAt: c.departureAt,
+      }))
+  },
+  getInspection: (cruiseId, signal) => getCruiseShipInspection({ cruiseId, signal }),
+  upsertItem: params => upsertCruiseInspectionItem(params),
+}
+
 export function CleanCoreShipManagerFleetRoute() {
   return (
     <CleanCoreShell allowedRoles={['SHIP_MANAGER']}>
-      <ShipsWorkspacePage mode="ship-manager" renderViewer={renderCleanCoreViewer} />
+      <ShipsWorkspacePage
+        mode="ship-manager"
+        renderViewer={renderCleanCoreViewer}
+        inspectionPort={shipInspectionPort}
+      />
     </CleanCoreShell>
   )
 }
@@ -134,6 +171,7 @@ export function CleanCoreOpsFleetRoute() {
         mode="ops"
         renderViewer={renderCleanCoreViewer}
         renderShipManagerPicker={renderShipManagerCandidatePicker}
+        inspectionPort={shipInspectionPort}
       />
     </CleanCoreShell>
   )
@@ -203,6 +241,14 @@ export function CleanCoreFinanceContractsRoute() {
   )
 }
 
+export function CleanCoreFinanceOperationsRoute() {
+  return (
+    <CleanCoreShell allowedRoles={['FINANCE_OFFICER']}>
+      <FinanceOperationsPage />
+    </CleanCoreShell>
+  )
+}
+
 export function CleanCoreSupplierSectionRoute({ section }: { section: SupplierSection }) {
   const loadPortsFn = useCallback(
     (signal: AbortSignal) => listAllAuthorizedPorts({ signal }),
@@ -255,9 +301,44 @@ const renderOpsCruiseManagerPicker: OpsManagerPickerRenderer = ({
 
 export function CleanCoreOpsRouteLegsRoute() {
   const loadPortsFn = useCallback((signal?: AbortSignal) => listAllAuthorizedPorts({ signal }), [])
+  const loadShipsFn = useCallback((signal?: AbortSignal) => listAllAuthorizedShips({ signal }), [])
   return (
     <CleanCoreShell allowedRoles={['OPERATIONS_MANAGER']}>
-      <RouteLegsPage canManage loadPorts={loadPortsFn} />
+      <RouteLegsPage canManage loadPorts={loadPortsFn} loadShips={loadShipsFn} />
+    </CleanCoreShell>
+  )
+}
+
+export function CleanCoreOpsTemplatesRoute() {
+  const loadPortsFn = useCallback((signal?: AbortSignal) => listAllAuthorizedPorts({ signal }), [])
+  return (
+    <CleanCoreShell allowedRoles={['OPERATIONS_MANAGER']}>
+      <TemplatesPage loadPorts={loadPortsFn} />
+    </CleanCoreShell>
+  )
+}
+
+export function CleanCoreOpsGovernanceRoute() {
+  return (
+    <CleanCoreShell allowedRoles={['OPERATIONS_MANAGER']}>
+      <OpsGovernancePage />
+    </CleanCoreShell>
+  )
+}
+
+export function CleanCoreOpsWeatherRoute() {
+  const loadPortsFn = useCallback((signal?: AbortSignal) => listAllAuthorizedPorts({ signal }), [])
+  return (
+    <CleanCoreShell allowedRoles={['OPERATIONS_MANAGER']}>
+      <WeatherMonitoringPage loadPorts={loadPortsFn} />
+    </CleanCoreShell>
+  )
+}
+
+export function CleanCoreOpsPortOperationsRoute() {
+  return (
+    <CleanCoreShell allowedRoles={['OPERATIONS_MANAGER']}>
+      <PortOperationsWorkspacePage actorRole="OPERATIONS_MANAGER" />
     </CleanCoreShell>
   )
 }
@@ -354,6 +435,146 @@ export function CleanCoreCruiseStudioRoute({ actorMode }: { actorMode: 'cm' | 'a
     }
     return out
   }, [])
+  const loadOnboardCandidatesFn = useCallback(
+    async (
+      params: { shipId: string; departureAt: string; returnAt: string },
+      signal?: AbortSignal,
+    ): Promise<readonly OnboardOfferingCandidateOption[]> => {
+      const [placementsPage, areasRes, allSuppliers, shipIncludedOfferings] = await Promise.all([
+        listAllCatalogPages(
+          (page, size, sig) => listShipOfferingPlacements({ shipId: params.shipId, status: 'ACTIVE', page, size, signal: sig }),
+          { pageSize: 50, maxPages: 20, signal, codePrefix: 'CRUISE_ONBOARD_PLACEMENTS', entityLabel: 'vị trí dịch vụ trên tàu' },
+        ),
+        listAllShipAreas({ shipId: params.shipId, signal }).catch(() => []),
+        listAllSuppliers({ signal }),
+        listAllOfferings({ scope: 'ship-included', signal }).catch(() => []),
+      ])
+
+      const activePlacements = placementsPage.filter(p => p.status !== 'RETIRED' && p.shipId === params.shipId)
+      if (activePlacements.length === 0) return []
+
+      const areaById = new Map(areasRes.map(a => [a.id, a]))
+      const shipIncludedById = new Map(shipIncludedOfferings.map(o => [o.id, o]))
+      const activeServiceSuppliers = allSuppliers.filter(s => s.status === 'ACTIVE' && s.kind === 'SERVICE_ACTIVITY')
+
+      const supplierOfferingIds = new Set(
+        activePlacements.filter(p => p.offeringSourceType !== 'SHIP_INCLUDED').map(p => p.offeringId),
+      )
+
+      const offeringOwnerById = new Map<string, { supplierId: string; supplierName: string; code: string; name: string }>()
+      const relevantSupplierIds = new Set<string>()
+      const CONCURRENCY = 4
+      if (supplierOfferingIds.size > 0) {
+        for (let i = 0; i < activeServiceSuppliers.length; i += CONCURRENCY) {
+          if (signal?.aborted) break
+          const batch = activeServiceSuppliers.slice(i, i + CONCURRENCY)
+          const batchResults = await Promise.all(
+            batch.map(async s => {
+              const items = await listAllOfferings({ scope: s.id, signal })
+              return { supplier: s, items }
+            }),
+          )
+          for (const { supplier, items } of batchResults) {
+            for (const o of items) {
+              if (supplierOfferingIds.has(o.id) && o.status === 'ACTIVE') {
+                offeringOwnerById.set(o.id, {
+                  supplierId: supplier.id,
+                  supplierName: supplier.name,
+                  code: o.code,
+                  name: o.name,
+                })
+                relevantSupplierIds.add(supplier.id)
+              }
+            }
+          }
+        }
+      }
+
+      const ratesByOfferingId = new Map<string, OnboardOfferingRateOption[]>()
+      const menusByOfferingId = new Map<string, OnboardOfferingMenuOption[]>()
+      const supplierIdsList = Array.from(relevantSupplierIds)
+      for (let i = 0; i < supplierIdsList.length; i += CONCURRENCY) {
+        if (signal?.aborted) break
+        const batch = supplierIdsList.slice(i, i + CONCURRENCY)
+        await Promise.all(
+          batch.map(async supplierId => {
+            const [contracts, menus] = await Promise.all([
+              listAllSupplierContracts({ supplierId, signal }),
+              listAllCatalogPages(
+                (page, size, sig) => listMenus({ scope: supplierId, page, size, signal: sig }),
+                { pageSize: 50, maxPages: 10, signal, codePrefix: 'CRUISE_ONBOARD_MENUS', entityLabel: 'thực đơn đối tác' },
+              ).catch(() => []),
+            ])
+            for (const m of menus) {
+              if (m.status !== 'ACTIVE' || !supplierOfferingIds.has(m.offeringId)) continue
+              const list = menusByOfferingId.get(m.offeringId) ?? []
+              list.push({
+                menuId: m.id,
+                name: m.name,
+                status: m.status,
+                effectiveFrom: m.effectiveFrom,
+                effectiveTo: m.effectiveTo,
+              })
+              menusByOfferingId.set(m.offeringId, list)
+            }
+            const activeContracts = contracts.filter(c => c.status === 'ACTIVE')
+            for (const contract of activeContracts) {
+              const rates = await listAllCatalogPages(
+                (page, size, sig) => listContractRates({ supplierId, contractId: contract.id, page, size, signal: sig }),
+                { pageSize: 50, maxPages: 10, signal, codePrefix: 'CRUISE_ONBOARD_RATES', entityLabel: 'biểu giá dịch vụ' },
+              )
+              for (const r of rates) {
+                if (r.status !== 'APPROVED' || !supplierOfferingIds.has(r.offeringId)) continue
+                const list = ratesByOfferingId.get(r.offeringId) ?? []
+                list.push({
+                  rateId: r.id,
+                  contractId: contract.id,
+                  contractCode: contract.code,
+                  priceVnd: r.priceVnd,
+                  commissionRate: r.commissionRate,
+                  effectiveFrom: r.effectiveFrom,
+                  effectiveTo: r.effectiveTo,
+                  contractValidFrom: contract.validFrom,
+                  contractValidTo: contract.validTo,
+                })
+                ratesByOfferingId.set(r.offeringId, list)
+              }
+            }
+          }),
+        )
+      }
+
+      const out: OnboardOfferingCandidateOption[] = []
+      for (const p of activePlacements) {
+        const isShipIncluded = p.offeringSourceType === 'SHIP_INCLUDED' || shipIncludedById.has(p.offeringId)
+        const shipIncluded = shipIncludedById.get(p.offeringId)
+        const owner = offeringOwnerById.get(p.offeringId)
+        // Skip commercial placements whose offering is no longer ACTIVE or supplier is inactive
+        if (!isShipIncluded && !owner) continue
+        if (isShipIncluded && shipIncluded && shipIncluded.status !== 'ACTIVE') continue
+        const area = p.shipAreaId ? areaById.get(p.shipAreaId) : null
+        out.push({
+          placementId: p.id,
+          offeringId: p.offeringId,
+          offeringCode: p.offeringCode ?? owner?.code ?? shipIncluded?.code ?? 'DV',
+          offeringName: p.offeringName ?? owner?.name ?? shipIncluded?.name ?? 'Dịch vụ trên tàu',
+          sourceKind: isShipIncluded ? 'SHIP_INCLUDED' : 'COMMERCIAL',
+          shipId: params.shipId,
+          shipAreaId: p.shipAreaId,
+          shipAreaName: area?.name ?? null,
+          deckCode: area?.deckCode ?? null,
+          supplierId: isShipIncluded ? null : (owner?.supplierId ?? null),
+          supplierName: isShipIncluded ? null : (owner?.supplierName ?? null),
+          operatingConditions: p.operatingConditions,
+          operationallyEligible: p.operationallyEligible,
+          rates: isShipIncluded ? [] : (ratesByOfferingId.get(p.offeringId) ?? []),
+          menus: isShipIncluded ? [] : (menusByOfferingId.get(p.offeringId) ?? []),
+        })
+      }
+      return out
+    },
+    [],
+  )
   const loadCrewTeamsFn = useCallback(async (signal?: AbortSignal): Promise<readonly EligibleCrewTeamOption[]> => {
     const allSuppliers = await listAllSuppliers({ signal })
     const activeCrewSuppliers = allSuppliers.filter(s => s.status === 'ACTIVE' && s.kind === 'CREW')
@@ -395,7 +616,8 @@ export function CleanCoreCruiseStudioRoute({ actorMode }: { actorMode: 'cm' | 'a
         actorUserId={session?.identity.id ?? null}
         loadPorts={loadPortsFn}
         loadShips={actorMode === 'cm' ? loadShipsFn : undefined}
-        loadShoreOfferingCandidates={actorMode === 'asm' ? loadShoreCandidatesFn : undefined}
+        loadShoreOfferingCandidates={actorMode === 'asm' || actorMode === 'cm' ? loadShoreCandidatesFn : undefined}
+        loadOnboardOfferingCandidates={actorMode === 'asm' || actorMode === 'cm' ? loadOnboardCandidatesFn : undefined}
         loadCrewTeamOptions={actorMode === 'cm' ? loadCrewTeamsFn : undefined}
         renderAsmPicker={actorMode === 'cm' ? renderAsmCandidatePicker : undefined}
         renderOpsManagerPicker={actorMode === 'ops' ? renderOpsCruiseManagerPicker : undefined}

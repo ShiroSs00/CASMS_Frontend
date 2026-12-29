@@ -5,7 +5,7 @@
 }
 
 .tableContainer :global([role='region']) {
-  padding-bottom: 120px;
+  padding-bottom: 12px;
 }
 
 .accountCell {

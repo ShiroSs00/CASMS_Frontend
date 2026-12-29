@@ -464,7 +464,7 @@ export function mapReadinessCheckStatusVi(status: string | null | undefined): {
   tone: 'success' | 'danger' | 'warning' | 'neutral'
 } {
   if (status === 'PASS') return { label: 'Đã đáp ứng', tone: 'success' }
-  if (status === 'BLOCKED' || status === 'FAIL') return { label: 'Cần bổ sung', tone: 'danger' }
+  if (status === 'BLOCKED' || status === 'BLOCKER' || status === 'FAIL') return { label: 'Cần bổ sung', tone: 'danger' }
   if (status === 'WARNING') return { label: 'Cần kiểm tra', tone: 'warning' }
   return { label: 'Chưa xác định', tone: 'neutral' }
 }
@@ -565,6 +565,7 @@ export function mapReadinessIssueToAction(
 export type UnifiedReadinessState =
   | 'loading'
   | 'unavailable'
+  | 'closed'
   | 'inconsistent'
   | 'needs-attention'
   | 'ready-with-warnings'
@@ -644,6 +645,19 @@ export function deriveStudioReadinessPresentation(input: {
   }
 
   const warnings: FeasibilityIssue[] = (r.issues ?? []).filter(iss => iss.severity === 'WARNING')
+
+  // Terminal closed cruises (BE-03: CANCELLED / COMPLETED return planningReady=false, approvalReady=false, blockers=[])
+  if (input.cruiseStatus === 'CANCELLED' || input.cruiseStatus === 'COMPLETED') {
+    return {
+      state: 'closed',
+      shortLabel: input.cruiseStatus === 'CANCELLED' ? 'Đã hủy' : 'Hoàn thành',
+      blockerCount: 0,
+      warningCount: warnings.length,
+      blockers: [],
+      warnings,
+      sidebarBadge: undefined,
+    }
+  }
 
   // Contradiction: planningReady=true while blockers still exist
   if (r.planningReady && mergedBlockers.length > 0) {
@@ -800,12 +814,17 @@ export function formatAffectedEntityTypeVi(entityType: string | null | undefined
   switch ((entityType ?? '').trim().toUpperCase()) {
     case 'OFFERING_WINDOW':
       return 'Khung giờ phục vụ'
+    case 'CRUISE':
+      return 'Hồ sơ chuyến'
+    case 'CRUISE_TEAM':
+    case 'CREW_TEAM':
+      return 'Đội ngũ vận hành'
+    case 'CRUISE_OFFERING':
+      return 'Dịch vụ / hoạt động trên chuyến'
     case 'SHORE_ACTIVITY':
       return 'Hoạt động trên bờ'
     case 'SERVICE_PACKAGE':
       return 'Gói dịch vụ'
-    case 'CREW_TEAM':
-      return 'Đội ngũ vận hành'
     case 'WEATHER_REVIEW':
       return 'Đánh giá thời tiết'
     default:
@@ -818,13 +837,25 @@ export function formatImpactKindVi(impactKind: string | null | undefined): strin
     case 'SHIFTED':
       return 'Thay đổi thời gian'
     case 'REMOVED':
-      return 'Cần gỡ bỏ'
+    case 'REMOVED_BY_REQUEST':
+      return 'Sẽ gỡ bỏ theo yêu cầu'
+    case 'ORPHANED':
+    case 'REMAP_REQUIRED':
+      return 'Cần gán lại điểm dừng hoặc gỡ bỏ'
+    case 'STOP_NOT_ELIGIBLE':
+      return 'Điểm dừng không còn hỗ trợ lên bờ'
+    case 'LOCATION_MISMATCH':
+      return 'Lệch địa điểm cảng dừng'
+    case 'CONFLICT':
+      return 'Xung đột thời gian'
+    case 'CONTRACT_OUT_OF_RANGE':
+      return 'Ngoài hiệu lực hợp đồng'
+    case 'RATE_OUT_OF_RANGE':
+      return 'Ngoài hiệu lực đơn giá'
     case 'INVALIDATED':
       return 'Cần rà soát lại'
     case 'AFFECTED':
       return 'Chịu ảnh hưởng'
-    case 'REMAP_REQUIRED':
-      return 'Cần gán lại điểm dừng'
     default:
       return 'Cần kiểm tra'
   }
@@ -885,5 +916,356 @@ export function sanitizeInternalReturnPath(
     return qs ? `${parsed.pathname}?${qs}` : parsed.pathname
   } catch {
     return allowedBasePath
+  }
+}
+
+// ============================================================
+// FE-PLAN-01..06 — Tour & Cruise Setup Integrity Helpers
+// ============================================================
+
+/**
+ * FE-PLAN-02: Compute next unique offering_window.seq without colliding after deletions.
+ */
+export function computeNextOfferingWindowSeq(
+  windows: readonly { cruiseOfferingId: string; seq: number }[],
+  cruiseOfferingId: string,
+): number {
+  let maxSeq = 0
+  for (const w of windows) {
+    if (w.cruiseOfferingId === cruiseOfferingId && Number.isSafeInteger(w.seq) && w.seq > maxSeq) {
+      maxSeq = w.seq
+    }
+  }
+  return maxSeq + 1
+}
+
+/**
+ * FE-PLAN-03: Suggest tour window capacity strictly from confirmed/requested positive integers
+ * without fabricating hardcoded 20/24 defaults.
+ */
+export function resolveInitialTourWindowCapacity(
+  confirmedCapacity: number | null | undefined,
+  requestedHeadcountRaw: string | number | null | undefined,
+): string {
+  const validConfirmed =
+    typeof confirmedCapacity === 'number' && Number.isSafeInteger(confirmedCapacity) && confirmedCapacity >= 1
+      ? confirmedCapacity
+      : null
+  const parsedReq =
+    typeof requestedHeadcountRaw === 'number'
+      ? (Number.isSafeInteger(requestedHeadcountRaw) && requestedHeadcountRaw >= 1 ? requestedHeadcountRaw : null)
+      : typeof requestedHeadcountRaw === 'string' && /^\d+$/.test(requestedHeadcountRaw.trim())
+        ? (() => {
+            const n = Number(requestedHeadcountRaw.trim())
+            return Number.isSafeInteger(n) && n >= 1 ? n : null
+          })()
+        : null
+
+  if (validConfirmed !== null && parsedReq !== null) {
+    return String(Math.min(validConfirmed, parsedReq))
+  }
+  if (validConfirmed !== null) return String(validConfirmed)
+  if (parsedReq !== null) return String(parsedReq)
+  return ''
+}
+
+/**
+ * FE-PLAN-03: Pick default cruisePortId when opening the "Thêm khung giờ" modal.
+ * Onboard / ship-included offerings MUST default to '' (unattached to a port stop) so they
+ * never accidentally inherit Stop #1 (where arrival == departure causes 400).
+ */
+export function resolveDefaultWindowStopId(params: {
+  offering: { id: string; offeringId: string; sourceKind: string }
+  stops: readonly { id: string; shoreAccessApplicable?: boolean }[]
+  existingWindows: readonly { cruiseOfferingId: string; cruisePortId: string | null }[]
+  shoreOfferingIds: ReadonlySet<string>
+  onboardOfferingIds?: ReadonlySet<string>
+}): string {
+  if (params.offering.sourceKind === 'SHIP_INCLUDED') return ''
+  if (params.onboardOfferingIds?.has(params.offering.offeringId)) return ''
+  const existingForOffering = params.existingWindows.filter(w => w.cruiseOfferingId === params.offering.id)
+  const existingStopId = existingForOffering.find(w => w.cruisePortId && params.stops.some(s => s.id === w.cruisePortId))?.cruisePortId
+  if (existingStopId) return existingStopId
+  if (params.shoreOfferingIds.has(params.offering.offeringId)) {
+    return params.stops.find(s => s.shoreAccessApplicable)?.id ?? params.stops[0]?.id ?? ''
+  }
+  return ''
+}
+
+/**
+ * FE-PLAN-04 & FE-PLAN-05: Filter confirmed directional route legs matching exact (origin -> destination).
+ */
+export function findMatchingConfirmedRouteLegs<
+  T extends { id: string; status: string; originPortId: string; destinationPortId: string },
+>(
+  routeLegs: readonly T[],
+  originPortId: string,
+  destinationPortId: string,
+): readonly T[] {
+  if (!originPortId || !destinationPortId) return []
+  return routeLegs.filter(
+    rl =>
+      rl.status === 'CONFIRMED'
+      && rl.originPortId === originPortId
+      && rl.destinationPortId === destinationPortId,
+  )
+}
+
+/**
+ * FE-PLAN-04: Generate valid default stop offsets for a new template version, keeping 1-day templates on Day 1.
+ */
+export function resolveDefaultTemplateVersionStops(
+  ports: readonly { id: string }[],
+  durationDays: number,
+): readonly {
+  portId: string
+  arrivalOffsetMinutes: number
+  departureOffsetMinutes: number
+  shipPortFeeVnd: number
+}[] {
+  const p1 = ports[0]?.id ?? ''
+  const p2 = ports[1]?.id ?? p1
+  const safeDays = Number.isSafeInteger(durationDays) && durationDays >= 1 ? Math.min(30, durationDays) : 1
+  if (safeDays === 1) {
+    return [
+      { portId: p1, arrivalOffsetMinutes: 0, departureOffsetMinutes: 0, shipPortFeeVnd: 2_000_000 },
+      { portId: p2, arrivalOffsetMinutes: 180, departureOffsetMinutes: 420, shipPortFeeVnd: 2_500_000 },
+      { portId: p1, arrivalOffsetMinutes: 600, departureOffsetMinutes: 600, shipPortFeeVnd: 2_000_000 },
+    ]
+  }
+  const endOffset = (safeDays - 1) * 1440
+  return [
+    { portId: p1, arrivalOffsetMinutes: 0, departureOffsetMinutes: 0, shipPortFeeVnd: 2_000_000 },
+    { portId: p2, arrivalOffsetMinutes: 240, departureOffsetMinutes: 720, shipPortFeeVnd: 2_500_000 },
+    { portId: p1, arrivalOffsetMinutes: endOffset, departureOffsetMinutes: endOffset, shipPortFeeVnd: 2_000_000 },
+  ]
+}
+
+export type TemplateVersionStopDraftInput = {
+  portId: string
+  arrivalOffsetMinutes: number | null
+  departureOffsetMinutes: number | null
+  disembarkPrepRaw: string
+  allAboardBufferRaw: string
+  shipPortFeeRaw: string
+}
+
+export type TemplateVersionValidationResult =
+  | {
+      valid: true
+      durationDays: number
+      durationNights: number
+      stops: readonly {
+        seq: number
+        portId: string
+        arrivalOffsetMinutes: number
+        departureOffsetMinutes: number
+        disembarkPrepMinutes: number | null
+        allAboardBufferMinutes: number | null
+        shipPortFeeVnd: number
+      }[]
+    }
+  | {
+      valid: false
+      error: string
+    }
+
+function parseOptionalNonNegInt(raw: string): { ok: boolean; value: number | null } {
+  const trimmed = raw.trim()
+  if (!trimmed) return { ok: true, value: null }
+  if (!/^\d+$/.test(trimmed)) return { ok: false, value: null }
+  const n = Number(trimmed)
+  if (!Number.isSafeInteger(n) || n < 0) return { ok: false, value: null }
+  return { ok: true, value: n }
+}
+
+/**
+ * FE-PLAN-04: Canonical client-side validation for creating a template version.
+ */
+export function validateTemplateVersionDraft(params: {
+  durationDaysRaw: string
+  durationNightsRaw: string
+  stops: readonly TemplateVersionStopDraftInput[]
+  legRouteIds: readonly string[]
+  routeLegs: readonly { id: string; status: string; originPortId: string; destinationPortId: string }[]
+}): TemplateVersionValidationResult {
+  const daysRaw = params.durationDaysRaw.trim()
+  const days = /^\d+$/.test(daysRaw) ? Number(daysRaw) : Number.NaN
+  if (!Number.isSafeInteger(days) || days < 1 || days > 30) {
+    return { valid: false, error: 'Số ngày phải là số nguyên từ 1 đến 30.' }
+  }
+  const nightsRaw = params.durationNightsRaw.trim()
+  const nights = /^\d+$/.test(nightsRaw) ? Number(nightsRaw) : Number.NaN
+  if (!Number.isSafeInteger(nights) || nights < 0 || nights > days) {
+    return { valid: false, error: `Số đêm phải là số nguyên từ 0 đến ${days}.` }
+  }
+  if (params.stops.length < 2) {
+    return { valid: false, error: 'Phiên bản khung chuyến cần tối thiểu 2 điểm dừng.' }
+  }
+
+  const parsedStops: {
+    seq: number
+    portId: string
+    arrivalOffsetMinutes: number
+    departureOffsetMinutes: number
+    disembarkPrepMinutes: number | null
+    allAboardBufferMinutes: number | null
+    shipPortFeeVnd: number
+  }[] = []
+
+  let prevDepOffset = -1
+  for (let idx = 0; idx < params.stops.length; idx += 1) {
+    const row = params.stops[idx]
+    const numLabel = `#${idx + 1}`
+    if (!row.portId) {
+      return { valid: false, error: `Điểm dừng ${numLabel} chưa chọn cảng dừng.` }
+    }
+    if (row.arrivalOffsetMinutes === null || row.departureOffsetMinutes === null) {
+      return { valid: false, error: `Điểm dừng ${numLabel} có giờ không đúng định dạng 24h HH:mm (00:00–23:59).` }
+    }
+    if (row.departureOffsetMinutes < row.arrivalOffsetMinutes) {
+      return { valid: false, error: `Điểm dừng ${numLabel} có mốc rời trước mốc đến.` }
+    }
+    if (prevDepOffset >= 0 && row.arrivalOffsetMinutes <= prevDepOffset) {
+      return {
+        valid: false,
+        error: `Điểm dừng ${numLabel} phải có mốc đến sau mốc rời của điểm dừng #${idx}.`,
+      }
+    }
+    const disembark = parseOptionalNonNegInt(row.disembarkPrepRaw)
+    if (!disembark.ok) {
+      return { valid: false, error: `Điểm dừng ${numLabel}: thời gian chuẩn bị xuống bờ phải là số nguyên không âm.` }
+    }
+    const allAboard = parseOptionalNonNegInt(row.allAboardBufferRaw)
+    if (!allAboard.ok) {
+      return { valid: false, error: `Điểm dừng ${numLabel}: thời gian đệm trở lại tàu phải là số nguyên không âm.` }
+    }
+    const stayMin = row.departureOffsetMinutes - row.arrivalOffsetMinutes
+    if ((disembark.value ?? 0) + (allAboard.value ?? 0) > stayMin) {
+      return {
+        valid: false,
+        error: `Điểm dừng ${numLabel}: tổng thời gian chuẩn bị xuống bờ và đệm trở lại tàu vượt thời gian lưu cảng (${stayMin} phút).`,
+      }
+    }
+    const fee = parseOptionalNonNegInt(row.shipPortFeeRaw)
+    if (!fee.ok) {
+      return { valid: false, error: `Điểm dừng ${numLabel}: phí cảng dự kiến phải là số nguyên không âm (VND).` }
+    }
+    parsedStops.push({
+      seq: idx + 1,
+      portId: row.portId,
+      arrivalOffsetMinutes: row.arrivalOffsetMinutes,
+      departureOffsetMinutes: row.departureOffsetMinutes,
+      disembarkPrepMinutes: disembark.value,
+      allAboardBufferMinutes: allAboard.value,
+      shipPortFeeVnd: fee.value ?? 0,
+    })
+    prevDepOffset = row.departureOffsetMinutes
+  }
+
+  for (let idx = 0; idx < parsedStops.length - 1; idx += 1) {
+    const legId = params.legRouteIds[idx]
+    if (!legId) continue
+    const leg = params.routeLegs.find(rl => rl.id === legId)
+    const fromStop = parsedStops[idx]
+    const toStop = parsedStops[idx + 1]
+    if (
+      !leg
+      || leg.status !== 'CONFIRMED'
+      || leg.originPortId !== fromStop.portId
+      || leg.destinationPortId !== toStop.portId
+    ) {
+      return {
+        valid: false,
+        error: `Chặng nối #${idx + 1} → #${idx + 2} không khớp cặp cảng hoặc chưa ở trạng thái đã xác nhận.`,
+      }
+    }
+  }
+
+  return { valid: true, durationDays: days, durationNights: nights, stops: parsedStops }
+}
+
+/**
+ * FE-PLAN-05: Compute inserted stop departure time strictly from earliest arrival + requestedStayMinutes,
+ * clamped to candidateLatestDepartureAt only when keeping downstream schedule. Never inflates stay to consume all slack.
+ */
+export function computeInsertedStopDepartureIso(option: {
+  mode: string
+  candidateEarliestArrivalAt: string | null
+  candidateLatestDepartureAt: string | null
+  requestedStayMinutes: number
+}): string | null {
+  if (!option.candidateEarliestArrivalAt) return null
+  const arrMs = Date.parse(option.candidateEarliestArrivalAt)
+  if (!Number.isFinite(arrMs)) return null
+  const stayMs = Math.max(0, option.requestedStayMinutes) * 60_000
+  let depMs = arrMs + stayMs
+  if (option.mode === 'KEEP_DOWNSTREAM_SCHEDULE' && option.candidateLatestDepartureAt) {
+    const latestMs = Date.parse(option.candidateLatestDepartureAt)
+    if (Number.isFinite(latestMs) && latestMs >= arrMs) {
+      depMs = Math.min(depMs, latestMs)
+    }
+  }
+  return new Date(depMs).toISOString()
+}
+
+/**
+ * FE-PLAN-06: Resolve readable offering name for shore confirmations even before the offering is added to cruise program.
+ */
+export function resolveShoreConfirmationOfferingName(
+  offeringId: string,
+  offerings: readonly { offeringId: string; offeringName: string }[],
+  shoreCandidates: readonly { offeringId: string; name: string }[],
+  discoveryActivities?: readonly { offeringId: string; offeringName: string }[],
+): string {
+  const fromProgram = offerings.find(o => o.offeringId === offeringId)?.offeringName
+  if (fromProgram?.trim()) return fromProgram
+  const fromCatalog = shoreCandidates.find(c => c.offeringId === offeringId)?.name
+  if (fromCatalog?.trim()) return fromCatalog
+  const fromDiscovery = discoveryActivities?.find(a => a.offeringId === offeringId)?.offeringName
+  if (fromDiscovery?.trim()) return fromDiscovery
+  return 'Hoạt động trên bờ'
+}
+
+/**
+ * FE-PLAN-01: Evaluate whether an approved commercial rate + active contract cover the cruise dates
+ * for FULL_VOYAGE vs SCHEDULED_WINDOWS.
+ */
+export function evaluateOnboardRateCoverageForCruise(params: {
+  effectiveFrom: string
+  effectiveTo: string
+  contractValidFrom: string
+  contractValidTo: string
+  cruiseDepartureDateVn: string
+  cruiseReturnDateVn: string
+  coverageMode: 'FULL_VOYAGE' | 'SCHEDULED_WINDOWS'
+}): { compatible: boolean; coversFullVoyage: boolean; reason: string | null } {
+  const { effectiveFrom, effectiveTo, contractValidFrom, contractValidTo, cruiseDepartureDateVn, cruiseReturnDateVn, coverageMode } = params
+  const coversFullVoyage =
+    contractValidFrom <= cruiseDepartureDateVn
+    && contractValidTo >= cruiseReturnDateVn
+    && effectiveFrom <= cruiseDepartureDateVn
+    && effectiveTo >= cruiseReturnDateVn
+
+  if (coverageMode === 'FULL_VOYAGE') {
+    if (coversFullVoyage) return { compatible: true, coversFullVoyage: true, reason: null }
+    return {
+      compatible: false,
+      coversFullVoyage: false,
+      reason: 'Biểu giá hoặc hợp đồng không bao phủ trọn ngày khởi hành → trở về; hãy chọn biểu giá khác hoặc chuyển sang chế độ Theo khung phục vụ.',
+    }
+  }
+  const overlapsVoyage =
+    contractValidFrom <= cruiseReturnDateVn
+    && contractValidTo >= cruiseDepartureDateVn
+    && effectiveFrom <= cruiseReturnDateVn
+    && effectiveTo >= cruiseDepartureDateVn
+  if (overlapsVoyage) {
+    return { compatible: true, coversFullVoyage, reason: null }
+  }
+  return {
+    compatible: false,
+    coversFullVoyage: false,
+    reason: 'Biểu giá hoặc hợp đồng không giao với khoảng thời gian khai thác của chuyến.',
   }
 }

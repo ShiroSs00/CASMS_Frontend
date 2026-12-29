@@ -165,7 +165,8 @@ test('P02-B: Catalog snake_case decoding, exact VND, commission fraction, >3-mon
 
   // Exact VND & commission conversion
   assert.equal(parseExactVnd('15.000.000'), 15000000)
-  assert.equal(parseExactVnd('12.5'), 125)
+  assert.equal(parseExactVnd('12.5'), null)
+  assert.equal(parseExactVnd('100.50'), null)
   assert.equal(parseExactVnd('-100'), null)
   assert.equal(percentToCommissionFraction('12.5'), 0.125)
   assert.equal(percentToCommissionFraction('101'), null)

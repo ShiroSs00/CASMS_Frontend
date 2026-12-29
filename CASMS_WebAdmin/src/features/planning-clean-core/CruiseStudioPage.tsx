@@ -3,6 +3,7 @@ import { useLocation, useNavigate, useParams, useSearchParams } from 'react-rout
 import {
   Badge,
   Button,
+  CleanCoreDateTimeInput,
   Empty,
   Field,
   Loading,
@@ -12,6 +13,7 @@ import {
   Panel,
 } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
+import { isCleanCoreUuid } from '@/shared/lib/clean-core-date-input'
 import {
   CRUISE_STATUS_LABELS,
   READINESS_GROUP_LABELS,
@@ -63,6 +65,14 @@ import {
   type WeatherReviewView,
 } from './planning-api'
 import {
+  getCruiseShipInspection,
+  getCruiseSyncStatus,
+  listCruiseOfflineReviewsForStudio,
+  type CruiseOfflineReviewItem,
+  type CruiseSyncStatusView,
+  type ShipInspectionView,
+} from './trip-operations-api'
+import {
   deriveStudioReadinessPresentation,
   formatCruiseCapacitySummary,
   formatCruiseEffectiveCapacity,
@@ -70,6 +80,7 @@ import {
   getActiveReturnedPlanEvent,
   mapReadinessCheckStatusVi,
   mapReadinessIssueToAction,
+  matchesVietnameseSearch,
   returnUrlStorageKey,
   sanitizeInternalReturnPath,
   type ItineraryCommitSnapshot,
@@ -80,6 +91,7 @@ import { StudioItineraryTab } from './StudioItineraryTab'
 import {
   StudioResourcesTab,
   type EligibleCrewTeamOption,
+  type OnboardOfferingCandidateOption,
   type OpsManagerPickerRenderer,
   type PlanningCandidatePickerRenderer,
   type ShoreOfferingCandidateOption,
@@ -161,6 +173,13 @@ function formatShipReplacementBlockerVi(raw: string): string {
 }
 
 function formatShipReplacementActionVi(raw: string): string {
+  const upper = raw.trim().toUpperCase()
+  if (upper === 'REDUCE_MAX_PASSENGERS' || upper.startsWith('REDUCE_MAX_PASSENGERS:')) {
+    return 'Giảm số khách tối đa của bản nháp chuyến xuống bằng hoặc thấp hơn sức chứa tàu thay thế trong mục Chỉnh sửa bản nháp.'
+  }
+  if (upper === 'UPDATE_ITINERARY_LEGS' || upper.startsWith('UPDATE_ITINERARY_LEGS:')) {
+    return 'Cập nhật lại các chặng hải trình tương thích với tàu thay thế sau khi chuyển đổi.'
+  }
   const lower = raw.toLowerCase()
   if (lower.includes('maxpassengers') || lower.includes('capacity')) {
     const match = raw.match(/<=\s*(\d+)/)
@@ -196,6 +215,7 @@ export function CruiseStudioPage({
   loadShips,
   loadCrewTeamOptions,
   loadShoreOfferingCandidates,
+  loadOnboardOfferingCandidates,
   renderAsmPicker,
   renderOpsManagerPicker,
   onContextualNavChange,
@@ -206,11 +226,17 @@ export function CruiseStudioPage({
   loadShips?: (signal?: AbortSignal) => Promise<readonly { id: string; code: string; name: string }[]>
   loadCrewTeamOptions?: (signal?: AbortSignal) => Promise<readonly EligibleCrewTeamOption[]>
   loadShoreOfferingCandidates?: (signal?: AbortSignal) => Promise<readonly ShoreOfferingCandidateOption[]>
+  loadOnboardOfferingCandidates?: (
+    params: { shipId: string; departureAt: string; returnAt: string },
+    signal?: AbortSignal,
+  ) => Promise<readonly OnboardOfferingCandidateOption[]>
   renderAsmPicker?: PlanningCandidatePickerRenderer
   renderOpsManagerPicker?: OpsManagerPickerRenderer
   onContextualNavChange?: (nav: StudioContextualNavDescriptor | null) => void
 }) {
-  const { cruiseId } = useParams<{ cruiseId: string }>()
+  const { cruiseId: rawCruiseId } = useParams<{ cruiseId: string }>()
+  const invalidCruiseId = Boolean(rawCruiseId && !isCleanCoreUuid(rawCruiseId))
+  const cruiseId = invalidCruiseId ? undefined : rawCruiseId
   const navigate = useNavigate()
   const location = useLocation()
   const [searchParams, setSearchParams] = useSearchParams()
@@ -264,6 +290,9 @@ export function CruiseStudioPage({
   const [costs, setCosts] = useState<readonly CruiseCostView[]>([])
   const [readiness, setReadiness] = useState<CruiseReadiness | null>(null)
   const [departureReadiness, setDepartureReadiness] = useState<DepartureReadinessView | null>(null)
+  const [shipInspection, setShipInspection] = useState<ShipInspectionView | null>(null)
+  const [syncStatus, setSyncStatus] = useState<CruiseSyncStatusView | null>(null)
+  const [offlineReviews, setOfflineReviews] = useState<readonly CruiseOfflineReviewItem[]>([])
   const [reviewHistory, setReviewHistory] = useState<readonly CruiseReviewEventView[]>([])
   const [weatherRefs, setWeatherRefs] = useState<readonly WeatherReferenceView[]>([])
   const [weatherReviews, setWeatherReviews] = useState<readonly WeatherReviewView[]>([])
@@ -273,6 +302,7 @@ export function CruiseStudioPage({
   const [routeLegs, setRouteLegs] = useState<readonly RouteLegView[]>([])
   const [crewTeamOptions, setCrewTeamOptions] = useState<readonly EligibleCrewTeamOption[]>([])
   const [shoreOfferingCandidates, setShoreOfferingCandidates] = useState<readonly ShoreOfferingCandidateOption[]>([])
+  const [onboardOfferingCandidates, setOnboardOfferingCandidates] = useState<readonly OnboardOfferingCandidateOption[]>([])
   const [shoreConfirmations, setShoreConfirmations] = useState<readonly ShoreTripConfirmationView[]>([])
   const [regulations, setRegulations] = useState<readonly CruiseRegulationView[]>([])
 
@@ -281,6 +311,10 @@ export function CruiseStudioPage({
     itinerary: string | null
     program: string | null
     readiness: string | null
+    departureReadiness: string | null
+    shipInspection: string | null
+    syncStatus: string | null
+    offlineReviews: string | null
     regulations: string | null
     costs: string | null
     packages: string | null
@@ -290,10 +324,15 @@ export function CruiseStudioPage({
     ships: string | null
     shoreConfirmations: string | null
     shoreCandidates: string | null
+    onboardCandidates: string | null
   }>({
     itinerary: null,
     program: null,
     readiness: null,
+    departureReadiness: null,
+    shipInspection: null,
+    syncStatus: null,
+    offlineReviews: null,
     regulations: null,
     costs: null,
     packages: null,
@@ -303,6 +342,7 @@ export function CruiseStudioPage({
     ships: null,
     shoreConfirmations: null,
     shoreCandidates: null,
+    onboardCandidates: null,
   })
   const [sectionReloadTick, setSectionReloadTick] = useState(0)
   const [replaceShipSearch, setReplaceShipSearch] = useState('')
@@ -311,8 +351,9 @@ export function CruiseStudioPage({
     ships: boolean
     crewTeams: boolean
     shoreCandidates: boolean
+    onboardCandidatesShipId: string | null
     routeLegs: boolean
-  }>({ contextKey: '', ships: false, crewTeams: false, shoreCandidates: false, routeLegs: false })
+  }>({ contextKey: '', ships: false, crewTeams: false, shoreCandidates: false, onboardCandidatesShipId: null, routeLegs: false })
 
   // Batch 02E: Draft cruise editing modal
   const [draftEditOpen, setDraftEditOpen] = useState(false)
@@ -357,6 +398,7 @@ export function CruiseStudioPage({
         ships: false,
         crewTeams: false,
         shoreCandidates: false,
+        onboardCandidatesShipId: null,
         routeLegs: false,
       }
     }
@@ -552,11 +594,24 @@ export function CruiseStudioPage({
 
     if (section === 'program') {
       const needsShoreCandidates =
-        actorMode === 'asm' && cruiseState.status === 'DRAFT' && Boolean(loadShoreOfferingCandidates) && !dirCache.shoreCandidates
+        (actorMode === 'asm' || actorMode === 'cm')
+        && Boolean(loadShoreOfferingCandidates)
+        && !dirCache.shoreCandidates
+      const needsOnboardCandidates =
+        (actorMode === 'asm' || actorMode === 'cm')
+        && cruiseState.status === 'DRAFT'
+        && Boolean(loadOnboardOfferingCandidates)
+        && dirCache.onboardCandidatesShipId !== cruiseState.shipId
       Promise.allSettled([
         listShoreConfirmations({ cruiseId, signal }),
         needsShoreCandidates && loadShoreOfferingCandidates ? loadShoreOfferingCandidates(signal) : Promise.resolve(null),
-      ]).then(([shoreConfRes, shoreCandRes]) => {
+        needsOnboardCandidates && loadOnboardOfferingCandidates
+          ? loadOnboardOfferingCandidates(
+              { shipId: cruiseState.shipId, departureAt: cruiseState.departureAt, returnAt: cruiseState.returnAt },
+              signal,
+            )
+          : Promise.resolve(null),
+      ]).then(([shoreConfRes, shoreCandRes, onboardCandRes]) => {
         if (signal.aborted) return
         setShoreConfirmations(shoreConfRes.status === 'fulfilled' ? shoreConfRes.value : [])
         if (needsShoreCandidates) {
@@ -569,6 +624,19 @@ export function CruiseStudioPage({
             setSectionErrors(prev => ({
               ...prev,
               shoreCandidates: settledErrorMessage(shoreCandRes.reason, 'Không thể tải danh sách hoạt động trên bờ.'),
+            }))
+          }
+        }
+        if (needsOnboardCandidates) {
+          if (onboardCandRes.status === 'fulfilled' && onboardCandRes.value !== null) {
+            setOnboardOfferingCandidates(onboardCandRes.value)
+            dirCache.onboardCandidatesShipId = cruiseState.shipId
+            setSectionErrors(prev => ({ ...prev, onboardCandidates: null }))
+          } else if (onboardCandRes.status === 'rejected') {
+            setOnboardOfferingCandidates([])
+            setSectionErrors(prev => ({
+              ...prev,
+              onboardCandidates: settledErrorMessage(onboardCandRes.reason, 'Không thể tải danh sách dịch vụ và hoạt động trên tàu.'),
             }))
           }
         }
@@ -594,16 +662,36 @@ export function CruiseStudioPage({
     }
 
     if (section === 'review') {
+      const shouldLoadSync =
+        actorMode === 'ops'
+        && (cruiseState.status === 'IN_PROGRESS' || cruiseState.status === 'COMPLETED')
+      const shouldLoadOfflineReviews =
+        (actorMode === 'ops' || actorMode === 'asm')
+        && (cruiseState.status === 'IN_PROGRESS' || cruiseState.status === 'COMPLETED')
       Promise.allSettled([
         listCruiseReviewHistory({ cruiseId, signal }),
         getCruiseDepartureReadiness({ cruiseId, signal }),
-      ]).then(([histRes, depRes]) => {
+        getCruiseShipInspection({ cruiseId, signal }),
+        shouldLoadSync ? getCruiseSyncStatus({ cruiseId, signal }) : Promise.resolve(null),
+        shouldLoadOfflineReviews ? listCruiseOfflineReviewsForStudio({ cruiseId, status: 'NEEDS_REVIEW', signal }) : Promise.resolve(null),
+      ]).then(([histRes, depRes, inspRes, syncRes, revRes]) => {
         if (signal.aborted) return
         setReviewHistory(histRes.status === 'fulfilled' ? histRes.value : [])
         setDepartureReadiness(depRes.status === 'fulfilled' ? depRes.value : null)
+        setShipInspection(inspRes.status === 'fulfilled' ? inspRes.value : null)
+        setSyncStatus(syncRes.status === 'fulfilled' ? syncRes.value : null)
+        setOfflineReviews(revRes.status === 'fulfilled' && revRes.value ? revRes.value : [])
         setSectionErrors(prev => ({
           ...prev,
           reviewHistory: histRes.status === 'rejected' ? settledErrorMessage(histRes.reason, 'Không thể tải lịch sử rà soát kế hoạch.') : null,
+          departureReadiness: depRes.status === 'rejected' ? settledErrorMessage(depRes.reason, 'Không thể tải trạng thái điều kiện khởi hành.') : null,
+          shipInspection: inspRes.status === 'rejected' ? settledErrorMessage(inspRes.reason, 'Không thể tải hồ sơ kiểm tra tàu T-3.') : null,
+          syncStatus: shouldLoadSync && syncRes.status === 'rejected'
+            ? settledErrorMessage(syncRes.reason, 'Không thể tải trạng thái đồng bộ dữ liệu sau chuyến.')
+            : null,
+          offlineReviews: shouldLoadOfflineReviews && revRes.status === 'rejected'
+            ? settledErrorMessage(revRes.reason, 'Không thể tải danh sách bản ghi ngoại tuyến chờ rà soát.')
+            : null,
         }))
       })
     }
@@ -624,6 +712,7 @@ export function CruiseStudioPage({
     loadShips,
     loadCrewTeamOptions,
     loadShoreOfferingCandidates,
+    loadOnboardOfferingCandidates,
   ])
 
   useEffect(() => {
@@ -653,6 +742,7 @@ export function CruiseStudioPage({
       readiness,
       loading: !readiness && !sectionErrors.readiness,
       error: sectionErrors.readiness,
+      cruiseStatus: cruiseState.status,
     })
     onContextualNavChange({
       backTo: returnTo,
@@ -752,6 +842,22 @@ export function CruiseStudioPage({
 
   const cruise =
     cruiseState && cruiseState.id === cruiseId && settledContextKey === expectedContextKey ? cruiseState : null
+
+  if (invalidCruiseId) {
+    return (
+      <div className={styles.stack}>
+        <PageHeader title="Mã chuyến du thuyền không hợp lệ" breadcrumbItems={[{ label: listLabel, to: returnTo }]} />
+        <Panel>
+          <Empty title="Đường dẫn hồ sơ chuyến không hợp lệ">
+            <p style={{ margin: '0 0 12px' }}>Mã chuyến du thuyền trên đường dẫn không đúng định dạng. Vui lòng chọn chuyến từ danh sách.</p>
+            <Button type="button" tone="secondary" autoWidth onClick={() => navigate(returnTo)}>
+              Quay lại danh sách
+            </Button>
+          </Empty>
+        </Panel>
+      </div>
+    )
+  }
 
   if ((loading || settledContextKey !== expectedContextKey) && !cruise) {
     return (
@@ -889,6 +995,7 @@ export function CruiseStudioPage({
           readiness,
           loading: !readiness && !sectionErrors.readiness,
           error: sectionErrors.readiness,
+          cruiseStatus: activeCruise.status,
         })
         return (
           <div className={styles.studioMetaBar}>
@@ -959,6 +1066,7 @@ export function CruiseStudioPage({
           readiness,
           loading: !readiness && !sectionErrors.readiness,
           error: sectionErrors.readiness,
+          cruiseStatus: cruise.status,
         })
         const blockerItems = readinessPresentation.blockers
         const warningItems = readinessPresentation.warnings
@@ -988,7 +1096,7 @@ export function CruiseStudioPage({
                       {routePresentation.detail && (
                         <span className={styles.metaText}>{routePresentation.detail}</span>
                       )}
-                      <Button type="button" tone="text" size="compact" autoWidth onClick={() => selectSection('itinerary')}>Mở hải trình →</Button>
+                      <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => selectSection('itinerary')}>Mở hải trình</Button>
                     </>
                   )}
                 </div>
@@ -1055,7 +1163,27 @@ export function CruiseStudioPage({
                       </Notice>
                     )}
 
-                    {blockerItems.length > 0 ? (
+                    {cruise.status === 'CANCELLED' ? (
+                      <Notice tone="warning" title="Chuyến du thuyền đã bị hủy">
+                        <div className={styles.cardHeaderRow}>
+                          <span>
+                            Hồ sơ chuyến đã đóng băng ở trạng thái Đã hủy và chỉ còn chế độ lưu trữ/tra cứu; không thể gửi duyệt hoặc mở bán.
+                          </span>
+                          <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => selectSection('review')}>
+                            Xem lịch sử rà soát
+                          </Button>
+                        </div>
+                      </Notice>
+                    ) : cruise.status === 'COMPLETED' ? (
+                      <Notice tone="info" title="Chuyến du thuyền đã hoàn thành">
+                        <div className={styles.cardHeaderRow}>
+                          <span>Hồ sơ kế hoạch đã kết thúc vòng đời vận hành và được lưu trữ đối chiếu.</span>
+                          <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => selectSection('review')}>
+                            Xem lịch sử rà soát
+                          </Button>
+                        </div>
+                      </Notice>
+                    ) : blockerItems.length > 0 ? (
                       <div className={styles.stack} style={{ gap: 8 }}>
                         <strong>Điều kiện ngăn gửi duyệt / phê duyệt ({blockerItems.length})</strong>
                         {blockerItems.map((item, idx) => {
@@ -1157,8 +1285,8 @@ export function CruiseStudioPage({
                                   {chk.unknownCount > 0 ? ` · ${chk.unknownCount} chưa xác định` : ''}
                                 </span>
                                 {target.canAct && (
-                                  <Button type="button" tone="text" size="compact" autoWidth onClick={() => selectSection(target.section)}>
-                                    {target.actionLabel} →
+                                  <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => selectSection(target.section)}>
+                                    {target.actionLabel}
                                   </Button>
                                 )}
                               </div>
@@ -1177,15 +1305,15 @@ export function CruiseStudioPage({
               <Panel
                 title="Phản hồi rà soát gần nhất"
                 actions={
-                  <Button type="button" tone="text" size="compact" autoWidth onClick={() => selectSection('review')}>
-                    Xem đầy đủ lịch sử →
+                  <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => selectSection('review')}>
+                    Xem lịch sử
                   </Button>
                 }
               >
                 <div className={styles.readinessCard}>
                   <div className={styles.cardHeaderRow}>
                     <Badge
-                      label={REVIEW_DECISION_LABELS[latestReview.decision] ?? latestReview.decision}
+                      label={REVIEW_DECISION_LABELS[latestReview.decision] ?? 'Đã rà soát'}
                       tone={latestReview.decision === 'APPROVED' ? 'success' : latestReview.decision === 'SUBMITTED' ? 'neutral' : 'warning'}
                     />
                     <span className={styles.metaText}>{formatVnDateTime(latestReview.createdAt)}</span>
@@ -1204,7 +1332,7 @@ export function CruiseStudioPage({
                     <div key={reg.regulationId} className={styles.readinessCard}>
                       <div className={styles.cardHeaderRow}>
                         <strong>{reg.title}</strong>
-                        <Badge label={`${reg.code} · v${reg.version}`} tone="neutral" />
+                        <Badge label={`${reg.code} · Phiên bản ${reg.version}`} tone="neutral" />
                       </div>
                       <p className={styles.metaText} style={{ margin: '4px 0 0' }}>{reg.body}</p>
                     </div>
@@ -1389,6 +1517,7 @@ export function CruiseStudioPage({
           weatherError={weatherError}
           crewTeamOptions={crewTeamOptions}
           shoreOfferingCandidates={shoreOfferingCandidates}
+          onboardOfferingCandidates={onboardOfferingCandidates}
           canEditTeamsAndAssign={canEditItineraryAndTeams}
           canEditCommercial={canEditCommercial}
           programError={sectionErrors.program}
@@ -1396,9 +1525,11 @@ export function CruiseStudioPage({
           crewTeamsError={sectionErrors.crewTeams}
           shoreConfirmationsError={sectionErrors.shoreConfirmations}
           shoreCandidatesError={sectionErrors.shoreCandidates}
+          onboardCandidatesError={sectionErrors.onboardCandidates}
           onReloadSection={() => {
             loadedDirectoriesRef.current.crewTeams = false
             loadedDirectoriesRef.current.shoreCandidates = false
+            loadedDirectoriesRef.current.onboardCandidatesShipId = null
             setSectionReloadTick(t => t + 1)
           }}
           renderAsmPicker={renderAsmPicker}
@@ -1420,6 +1551,7 @@ export function CruiseStudioPage({
           costsError={sectionErrors.costs}
           canEditPackages={canEditCommercial}
           canEditPricingAndCosts={canEditItineraryAndTeams}
+          canEditActualCosts={actorMode === 'ops' && (activeCruise.status === 'IN_PROGRESS' || activeCruise.status === 'COMPLETED')}
           onReloadDetail={() => reloadStudio()}
           onReloadSection={() => setSectionReloadTick(t => t + 1)}
           onMutated={handleMutated}
@@ -1433,6 +1565,13 @@ export function CruiseStudioPage({
           readiness={readiness}
           readinessError={sectionErrors.readiness}
           departureReadiness={departureReadiness}
+          departureReadinessError={sectionErrors.departureReadiness}
+          shipInspection={shipInspection}
+          shipInspectionError={sectionErrors.shipInspection}
+          syncStatus={syncStatus}
+          syncStatusError={sectionErrors.syncStatus}
+          offlineReviews={offlineReviews}
+          offlineReviewsError={sectionErrors.offlineReviews}
           regulations={regulations}
           regulationsError={sectionErrors.regulations}
           reviewHistory={reviewHistory}
@@ -1493,6 +1632,12 @@ export function CruiseStudioPage({
                   setDraftBusy(false)
                   return
                 }
+                const depMs = Date.parse(cruise.departureAt)
+                if (closeIso && Number.isFinite(depMs) && Date.parse(closeIso) > depMs) {
+                  setDraftError('Thời điểm đóng bán phải trước hoặc bằng thời điểm khởi hành của chuyến.')
+                  setDraftBusy(false)
+                  return
+                }
                 await patchCruiseDraft({
                   cruiseId: cruise.id,
                   revision: cruise.revision,
@@ -1543,10 +1688,10 @@ export function CruiseStudioPage({
               <strong>3. Thời gian mở và đóng bán dự kiến</strong>
               <div className={styles.formGrid} style={{ marginTop: 8 }}>
                 <Field htmlFor="draft-sale-open" label="Mở bán từ">
-                  <input id="draft-sale-open" type="datetime-local" value={draftSaleOpen} onChange={e => setDraftSaleOpen(e.target.value)} />
+                  <CleanCoreDateTimeInput id="draft-sale-open" emitSentinels value={draftSaleOpen} onChangeLocal={setDraftSaleOpen} />
                 </Field>
                 <Field htmlFor="draft-sale-close" label="Đóng bán lúc">
-                  <input id="draft-sale-close" type="datetime-local" value={draftSaleClose} onChange={e => setDraftSaleClose(e.target.value)} />
+                  <CleanCoreDateTimeInput id="draft-sale-close" emitSentinels value={draftSaleClose} onChangeLocal={setDraftSaleClose} />
                 </Field>
               </div>
             </div>
@@ -1672,9 +1817,9 @@ export function CruiseStudioPage({
                   {ships
                     .filter(s => s.id !== cruise.shipId)
                     .filter(s => {
-                      const q = replaceShipSearch.trim().toLowerCase()
+                      const q = replaceShipSearch.trim()
                       if (!q) return true
-                      return s.id === candidateShipId || s.name.toLowerCase().includes(q) || s.code.toLowerCase().includes(q)
+                      return s.id === candidateShipId || matchesVietnameseSearch(s.name, q) || matchesVietnameseSearch(s.code, q)
                     })
                     .map(s => (
                       <option key={s.id} value={s.id}>{s.name} ({s.code})</option>

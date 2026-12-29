@@ -169,7 +169,7 @@ export function BookingPartyStep({ maxCabinCapacity, cabinOnly = false }: { maxC
                 {groups.length > 1 && (
                   <div className={styles.roomActionSlot}>
                     {!isLeadRoom && (
-                      <Button tone="text" size="compact" autoWidth onClick={() => removeRoom(group.key)}>
+                      <Button tone="danger" size="compact" autoWidth onClick={() => removeRoom(group.key)}>
                         Xóa phòng
                       </Button>
                     )}

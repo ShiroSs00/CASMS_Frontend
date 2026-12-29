@@ -26,7 +26,7 @@ import {
 } from '../api/clean-core-passenger-api'
 import { LocalQrSvg } from '../components/LocalQrSvg'
 import { getCleanCoreCountryLabel } from '@/shared/lib/clean-core-countries'
-import { formatCountdownMs, formatDateTimeIct, formatLocalDateVn, formatOperationalStatusLabel, formatVnd } from '../lib/clean-core-format'
+import { formatCountdownMs, formatDateTimeIct, formatLocalDateVn, formatOperationalStatusLabel, formatVnd, isUuid } from '../lib/clean-core-format'
 import styles from './CleanCoreBooking.module.css'
 
 const POLL_BACKOFF_MS = [5000, 8000, 12000, 15000, 20000, 30000]
@@ -49,6 +49,10 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
   const [forbidden, setForbidden] = useState(false)
   const [qrImgFailed, setQrImgFailed] = useState(false)
   const [copiedField, setCopiedField] = useState<string | null>(null)
+  const [copyError, setCopyError] = useState<string | null>(null)
+  const [autoPollPaused, setAutoPollPaused] = useState(false)
+  const [pollRestartTick, setPollRestartTick] = useState(0)
+  const [cancelBannerError, setCancelBannerError] = useState<string | null>(null)
   const [nowMs, setNowMs] = useState(() => getCleanCoreServerNowMs())
 
   // Cancel modal state
@@ -65,8 +69,9 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
   const inFlightRef = useRef(false)
   const lastBookingStatusRef = useRef<string | null>(null)
 
+  const validBookingId = isUuid(bookingId)
   const requestKey = `${bookingId ?? ''}|${reloadTick}`
-  const loading = Boolean(bookingId && isAuthenticated) && settledKey !== requestKey
+  const loading = Boolean(validBookingId && isAuthenticated) && settledKey !== requestKey
 
   const refreshBookingSilent = useCallback(async (signal?: AbortSignal, opts?: { background?: boolean }) => {
     if (!bookingId || inFlightRef.current) return
@@ -115,7 +120,7 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
 
   // Initial load of booking detail + optional entitlements & provisioning status
   useEffect(() => {
-    if (!bookingId || !isAuthenticated) return
+    if (!validBookingId || !isAuthenticated) return
     const controller = new AbortController()
     pollCountRef.current = 0
 
@@ -163,7 +168,7 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
       })
 
     return () => controller.abort()
-  }, [bookingId, isAuthenticated, requestKey])
+  }, [bookingId, isAuthenticated, requestKey, validBookingId])
 
   // 1-second absolute clock ticker while pending payment
   const paymentDeadlineMs = useMemo(() => (booking ? computePaymentDeadlineMs(booking) : null), [booking])
@@ -184,7 +189,11 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
     let cancelled = false
 
     const scheduleNext = () => {
-      if (cancelled || document.hidden || pollCountRef.current >= MAX_AUTO_POLLS) return
+      if (cancelled || document.hidden) return
+      if (pollCountRef.current >= MAX_AUTO_POLLS) {
+        setAutoPollPaused(true)
+        return
+      }
       const delay = POLL_BACKOFF_MS[Math.min(pollCountRef.current, POLL_BACKOFF_MS.length - 1)]
       timer = window.setTimeout(async () => {
         if (cancelled || document.hidden) return
@@ -212,7 +221,7 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
       if (timer !== null) window.clearTimeout(timer)
       document.removeEventListener('visibilitychange', onVisibilityChange)
     }
-  }, [booking?.bookingStatus, booking?.paymentStatus, refreshBookingSilent]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [booking?.bookingStatus, booking?.paymentStatus, pollRestartTick, refreshBookingSilent]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Trigger ONE readback when clock crosses payment instruction deadline and ONE when crossing hold deadline
   const payDeadlineReadbackKeyRef = useRef<string | null>(null)
@@ -245,12 +254,26 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
   }
 
   async function handleCopyField(fieldKey: string, text: string) {
+    setCopyError(null)
     try {
-      await navigator.clipboard.writeText(text)
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text)
+      } else {
+        const area = document.createElement('textarea')
+        area.value = text
+        area.setAttribute('readonly', '')
+        area.style.position = 'fixed'
+        area.style.opacity = '0'
+        document.body.appendChild(area)
+        area.select()
+        const ok = document.execCommand('copy')
+        document.body.removeChild(area)
+        if (!ok) throw new Error('copy_failed')
+      }
       setCopiedField(fieldKey)
       window.setTimeout(() => setCopiedField(prev => (prev === fieldKey ? null : prev)), 2500)
     } catch {
-      // Clipboard API may be unavailable
+      setCopyError('Trình duyệt không cho phép sao chép tự động. Vui lòng bôi đen và sao chép thủ công.')
     }
   }
 
@@ -266,6 +289,9 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
         ...prev,
         [passengerId]: err instanceof CleanCoreApiError ? err.message : 'Chưa thể cấp mã lên tàu lúc này.',
       }))
+      if (err instanceof CleanCoreApiError && err.code === 'QR_UNAVAILABLE') {
+        void refreshBookingSilent()
+      }
     } finally {
       setQrBusyPassengerId(null)
     }
@@ -287,6 +313,9 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
         ...prev,
         [passengerId]: err instanceof CleanCoreApiError ? err.message : 'Chưa thể thu hồi mã lên tàu lúc này.',
       }))
+      if (err instanceof CleanCoreApiError && err.code === 'QR_UNAVAILABLE') {
+        void refreshBookingSilent()
+      }
     } finally {
       setQrBusyPassengerId(null)
     }
@@ -296,6 +325,7 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
     if (!booking || cancelling) return
     setCancelling(true)
     setCancelError(null)
+    setCancelBannerError(null)
     try {
       const updated = await cancelCleanCoreBooking({
         bookingId: booking.id,
@@ -315,6 +345,7 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
           || err.code === 'PAYMENT_EXCEPTION_REQUIRES_RECONCILIATION'
           || lastBookingStatusRef.current !== 'PENDING_PAYMENT'
         ) {
+          setCancelBannerError(err.message)
           setCancelOpen(false)
         }
       } else {
@@ -342,7 +373,7 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
             <Button type="button" tone="secondary" autoWidth onClick={() => navigate('/my-bookings')}>
               Về danh sách đơn của tôi
             </Button>
-            {!forbidden && (
+            {!forbidden && validBookingId && (
               <Button type="button" tone="primary" autoWidth onClick={() => setReloadTick(t => t + 1)}>
                 Thử tải lại
               </Button>
@@ -408,14 +439,12 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
           <p style={{ margin: '0 0 10px' }}>
             Hệ thống đã ghi nhận thanh toán đầy đủ ({formatVnd(booking.paidAmountVnd)}).
             {booking.activeEntitlementCount > 0
-              ? ' Hành khách tham gia chuyến có thể xem lịch trình, quyền lợi và sơ đồ tàu tại mục Chuyến tôi tham gia.'
-              : ' Bạn có thể theo dõi danh sách phòng, hành khách và tình trạng liên kết tài khoản của đơn ngay trên trang này.'}
+              ? ' Hành khách tham gia chuyến có thể xem lịch trình, quyền lợi, sơ đồ tàu và mã lên tàu tại mục Chuyến tôi tham gia.'
+              : ' Bạn có thể theo dõi lịch trình, thông tin phòng, sơ đồ tàu và tình trạng liên kết tài khoản tại mục Chuyến tôi tham gia hoặc ngay trên trang này.'}
           </p>
-          {booking.activeEntitlementCount > 0 && (
-            <Button type="button" tone="primary" size="compact" autoWidth onClick={() => navigate(`/my-trips/${booking.id}`)}>
-              Xem chuyến tôi tham gia
-            </Button>
-          )}
+          <Button type="button" tone="primary" size="compact" autoWidth onClick={() => navigate(`/my-trips/${booking.id}`)}>
+            Xem chuyến tôi tham gia
+          </Button>
         </Notice>
       )}
 
@@ -512,6 +541,9 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
                           Hiệu lực hướng dẫn đến: <strong className={styles.tabular}>{formatDateTimeIct(instruction.expiresAt)}</strong>
                         </div>
                       )}
+                      <Notice tone="info" title="Chuyển chính xác số tiền từ mã QR">
+                        Vui lòng giữ nguyên đúng số tiền và nội dung chuyển khoản khi quét QR. Hệ thống chỉ xác nhận giao dịch khớp chính xác toàn bộ giá trị đơn (không áp dụng chuyển thiếu hoặc chuyển bù nhiều lần).
+                      </Notice>
                     </div>
 
                     <div className={styles.qrFrame}>
@@ -529,7 +561,7 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
                 {payMode === 'manual_transfer_available' && instruction && instruction.accountNumber && (
                   <div style={{ display: 'grid', gap: 10 }}>
                     <Notice tone="info" title="Chuyển khoản theo thông tin tài khoản">
-                      Ảnh QR hiện chưa hiển thị được. Bạn có thể sao chép đầy đủ thông tin tài khoản, số tiền và nội dung chuyển khoản bên dưới.
+                      Ảnh QR hiện chưa hiển thị được. Bạn có thể sao chép đầy đủ thông tin tài khoản, chuyển chính xác toàn bộ số tiền và nội dung bên dưới (không áp dụng chuyển thiếu hoặc chuyển bù nhiều lần).
                     </Notice>
                     <div>Ngân hàng: <strong>{instruction.bankName}</strong></div>
                     <div>Chủ tài khoản: <strong>{instruction.accountName}</strong></div>
@@ -578,13 +610,30 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
                   </div>
                 )}
 
+                {autoPollPaused && booking.bookingStatus === 'PENDING_PAYMENT' && booking.paymentStatus === 'UNPAID' && (
+                  <Notice tone="info" title="Tự động kiểm tra thanh toán đang tạm dừng">
+                    Sau khi chuyển khoản, bấm <strong>Kiểm tra thanh toán</strong> bên dưới để đồng bộ trạng thái xác nhận mới nhất.
+                  </Notice>
+                )}
+
+                {copyError && (
+                  <Notice tone="warning" title="Chưa thể sao chép tự động">
+                    {copyError}
+                  </Notice>
+                )}
+
                 <div className={styles.actionRow}>
                   <Button
                     type="button"
                     tone="primary"
                     autoWidth
                     busy={checkingPayment}
-                    onClick={() => void refreshBookingSilent()}
+                    onClick={() => {
+                      pollCountRef.current = 0
+                      setAutoPollPaused(false)
+                      setPollRestartTick(t => t + 1)
+                      void refreshBookingSilent()
+                    }}
                   >
                     {checkingPayment ? 'Đang kiểm tra…' : 'Kiểm tra thanh toán'}
                   </Button>
@@ -594,6 +643,9 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
                     autoWidth
                     disabled={checkingPayment}
                     onClick={() => {
+                      pollCountRef.current = 0
+                      setAutoPollPaused(false)
+                      setPollRestartTick(t => t + 1)
                       setQrImgFailed(false)
                       void refreshBookingSilent()
                     }}
@@ -601,7 +653,15 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
                     Tải lại hướng dẫn thanh toán
                   </Button>
                   {canCancel && (
-                    <Button type="button" tone="danger" autoWidth onClick={() => setCancelOpen(true)}>
+                    <Button
+                      type="button"
+                      tone="danger"
+                      autoWidth
+                      onClick={() => {
+                        setCancelError(null)
+                        setCancelOpen(true)
+                      }}
+                    >
                       Hủy giữ chỗ
                     </Button>
                   )}
@@ -610,6 +670,11 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
                   <p className={styles.mutedText} style={{ margin: 0 }}>
                     {cancelGuard.blockReason}
                   </p>
+                )}
+                {cancelBannerError && (
+                  <Notice tone="warning" title="Cập nhật trạng thái hủy đơn">
+                    {cancelBannerError}
+                  </Notice>
                 )}
               </div>
             </Panel>
@@ -658,7 +723,7 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
                                     {issuedQr && (
                                       <Button
                                         type="button"
-                                        tone="text"
+                                        tone="danger"
                                         size="compact"
                                         autoWidth
                                         disabled={Boolean(qrBusyPassengerId)}
@@ -699,58 +764,108 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
             </div>
           </Panel>
 
-          {/* Entitlements */}
-          {entitlements && entitlements.length > 0 && (
-            <Panel title="Quyền lợi của đơn">
-              <ul className={styles.benefitList}>
-                {entitlements.map(ent => (
-                  <li key={ent.id}>
-                    <strong>{ent.offeringName}</strong> · Trạng thái: {formatOperationalStatusLabel(ent.status)}
-                  </li>
-                ))}
-              </ul>
-            </Panel>
-          )}
+          {/* Entitlements grouped by passenger */}
+          {entitlements && entitlements.length > 0 && (() => {
+            const passengerById = new Map(booking.passengers.map(p => [p.id, p]))
+            const roomById = new Map(booking.rooms.map(r => [r.id, r]))
+            const grouped = new Map<string, { label: string; meta: string; items: BookingEntitlementView[] }>()
+            for (const ent of entitlements) {
+              const pax = ent.bookingPassengerId ? passengerById.get(ent.bookingPassengerId) : undefined
+              const key = pax ? pax.id : 'shared'
+              const room = pax?.bookingRoomId ? roomById.get(pax.bookingRoomId) : undefined
+              if (!grouped.has(key)) {
+                grouped.set(key, {
+                  label: pax ? pax.fullName : 'Quyền lợi chung của đơn',
+                  meta: room ? `Phòng ${room.cabinCode}` : '',
+                  items: [],
+                })
+              }
+              grouped.get(key)!.items.push(ent)
+            }
+            const groups = [...grouped.entries()]
+            return (
+              <Panel
+                title={`Quyền lợi của đơn (${entitlements.length} mục · ${groups.length} hành khách)`}
+                subtitle="Quyền lợi được gom theo từng hành khách để dễ đối chiếu."
+              >
+                <div style={{ display: 'grid', gap: 10 }}>
+                  {groups.map(([key, group], idx) => (
+                    <details key={key} className={styles.passengerCard} open={idx === 0 || groups.length <= 2}>
+                      <summary style={{ cursor: 'pointer', display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                        <span>
+                          <strong>{group.label}</strong>
+                          {group.meta ? <span className={styles.mutedText}> · {group.meta}</span> : null}
+                        </span>
+                        <Badge label={`${group.items.length} quyền lợi`} tone="neutral" />
+                      </summary>
+                      <ul className={styles.benefitList} style={{ marginTop: 10 }}>
+                        {group.items.map(ent => (
+                          <li key={ent.id}>
+                            <strong>{ent.offeringName}</strong> · Trạng thái: {formatOperationalStatusLabel(ent.status)}
+                          </li>
+                        ))}
+                      </ul>
+                    </details>
+                  ))}
+                </div>
+              </Panel>
+            )
+          })()}
 
           {/* Provisioning status (customer-safe projection, zero lastError / unmasked phone) */}
-          {provisioning && (
-            <Panel
-              title="Trạng thái liên kết tài khoản hành khách"
-              subtitle="Hiển thị độc lập với trạng thái thanh toán và quyền lợi dịch vụ."
-            >
-              <div style={{ display: 'grid', gap: 8 }}>
-                <div className={styles.mutedText}>
-                  Trạng thái xử lý: <strong>{formatOperationalStatusLabel(provisioning.taskStatus)}</strong>
-                  {provisioning.emailNotification?.recipientMasked
-                    ? ` · Email thông báo: ${provisioning.emailNotification.recipientMasked} (${formatOperationalStatusLabel(provisioning.emailNotification.status)})`
-                    : ''}
-                </div>
-                {provisioning.passengers.length > 0 && (
-                  <ul className={styles.benefitList}>
-                    {provisioning.passengers.map(p => {
-                      const isConflict = p.linkStatus === 'IDENTITY_CONFLICT' || p.provisioningStatus === 'IDENTITY_CONFLICT'
-                      const needsVerify = !isConflict && (p.linkStatus === 'PENDING_VERIFICATION' || p.provisioningStatus === 'VERIFICATION_REQUIRED')
-                      return (
-                        <li key={p.bookingPassengerId}>
-                          <strong>{p.fullName}</strong>
-                          {p.maskedPhone ? ` (${p.maskedPhone})` : ''} · Liên kết:{' '}
-                          <Badge
-                            label={formatOperationalStatusLabel(p.linkStatus)}
-                            tone={isConflict ? 'error' : needsVerify ? 'warning' : 'success'}
-                          />{' '}
-                          · Tài khoản:{' '}
-                          <Badge
-                            label={formatOperationalStatusLabel(p.provisioningStatus)}
-                            tone={isConflict ? 'error' : needsVerify ? 'warning' : 'neutral'}
-                          />
-                        </li>
-                      )
-                    })}
-                  </ul>
+          {provisioning && booking.bookingStatus !== 'PENDING_PAYMENT' && (() => {
+            const bookingInactive = booking.bookingStatus === 'EXPIRED' || booking.bookingStatus === 'CANCELLED'
+            const resolveProvisioningTone = (rawStatus: string | null | undefined): 'success' | 'warning' | 'error' | 'neutral' => {
+              const norm = (rawStatus ?? '').toUpperCase()
+              if (norm === 'IDENTITY_CONFLICT' || norm === 'FAILED' || norm === 'FAILED_PERMANENT') return 'error'
+              if (norm === 'PENDING_VERIFICATION' || norm === 'VERIFICATION_REQUIRED' || norm === 'FAILED_RETRYABLE') return 'warning'
+              if (norm === 'ACTIVE' || norm === 'COMPLETED' || norm === 'LINKED' || norm === 'VERIFIED' || norm === 'ALREADY_EXISTS' || norm === 'PROVISIONED') return 'success'
+              return 'neutral'
+            }
+            return (
+              <Panel
+                title="Trạng thái liên kết tài khoản hành khách"
+                subtitle="Hiển thị độc lập với trạng thái thanh toán và quyền lợi dịch vụ."
+              >
+                {bookingInactive ? (
+                  <Notice
+                    tone="info"
+                    title={booking.bookingStatus === 'EXPIRED' ? 'Đơn đặt chỗ đã hết hạn' : 'Đơn đặt chỗ đã bị hủy'}
+                  >
+                    Hệ thống không tiếp tục kích hoạt hoặc liên kết tài khoản hành khách cho đơn đã hết hiệu lực.
+                  </Notice>
+                ) : (
+                  <div style={{ display: 'grid', gap: 8 }}>
+                    <div className={styles.mutedText}>
+                      Trạng thái xử lý: <strong>{formatOperationalStatusLabel(provisioning.taskStatus)}</strong>
+                      {provisioning.emailNotification?.recipientMasked
+                        ? ` · Email thông báo: ${provisioning.emailNotification.recipientMasked} (${formatOperationalStatusLabel(provisioning.emailNotification.status)})`
+                        : ''}
+                    </div>
+                    {provisioning.passengers.length > 0 && (
+                      <ul className={styles.benefitList}>
+                        {provisioning.passengers.map(p => (
+                          <li key={p.bookingPassengerId}>
+                            <strong>{p.fullName}</strong>
+                            {p.maskedPhone ? ` (${p.maskedPhone})` : ''} · Liên kết:{' '}
+                            <Badge
+                              label={formatOperationalStatusLabel(p.linkStatus)}
+                              tone={resolveProvisioningTone(p.linkStatus)}
+                            />{' '}
+                            · Tài khoản:{' '}
+                            <Badge
+                              label={formatOperationalStatusLabel(p.provisioningStatus)}
+                              tone={resolveProvisioningTone(p.provisioningStatus)}
+                            />
+                          </li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
                 )}
-              </div>
-            </Panel>
-          )}
+              </Panel>
+            )
+          })()}
         </div>
 
         <aside className={styles.stickyAside}>
@@ -806,10 +921,11 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
                 {cancelError}
               </Notice>
             )}
-            <Field htmlFor="cc-cancel-reason" label="Lý do hủy (không bắt buộc)">
+            <Field htmlFor="cc-cancel-reason" label="Lý do hủy (không bắt buộc, tối đa 500 ký tự)">
               <input
                 id="cc-cancel-reason"
                 type="text"
+                maxLength={500}
                 placeholder="Ví dụ: Thay đổi kế hoạch"
                 value={cancelReason}
                 onChange={e => setCancelReason(e.target.value)}
