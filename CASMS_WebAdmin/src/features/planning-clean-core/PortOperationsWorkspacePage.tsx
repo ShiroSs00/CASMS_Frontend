@@ -1296,8 +1296,8 @@ export function PortOperationsWorkspacePage({
                 <input id="act-corr-reason" type="text" maxLength={500} value={actCorrectionReason} onChange={e => { actualAttemptRef.current.reset(); setActCorrectionReason(e.target.value) }} />
               </Field>
             )}
-            <Field htmlFor="act-internal" label="Ghi chú vận hành nội bộ (tùy chọn)" hint={`${actInternalNote.length} / 500 ký tự`}>
-              <input id="act-internal" type="text" maxLength={500} value={actInternalNote} onChange={e => { actualAttemptRef.current.reset(); setActInternalNote(e.target.value) }} />
+            <Field htmlFor="act-internal" label="Ghi chú vận hành nội bộ (tùy chọn)" hint={`${actInternalNote.length} / 1000 ký tự`}>
+              <input id="act-internal" type="text" maxLength={1000} value={actInternalNote} onChange={e => { actualAttemptRef.current.reset(); setActInternalNote(e.target.value) }} />
             </Field>
           </form>
         </Modal>

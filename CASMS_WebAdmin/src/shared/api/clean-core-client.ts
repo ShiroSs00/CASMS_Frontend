@@ -128,7 +128,7 @@ const APPROVED_JSON_PATHS: readonly RegExp[] = [
   new RegExp(`^/cruises/${UUID_SEG}/ship-replacement/preview$`, 'i'),
   new RegExp(`^/cruises/${UUID_SEG}/cabins/reconcile$`, 'i'),
   new RegExp(`^/cruises/${UUID_SEG}/cabin-prices/${UUID_SEG}$`, 'i'),
-  new RegExp(`^/cruises/${UUID_SEG}/teams/(SHIP_CREW|HOUSEKEEPING_CREW)$`, 'i'),
+  new RegExp(`^/cruises/${UUID_SEG}/teams/(batch|SHIP_CREW|HOUSEKEEPING_CREW)$`, 'i'),
   new RegExp(`^/cruises/${UUID_SEG}/shore-confirmations/${UUID_SEG}/revoke$`, 'i'),
   new RegExp(`^/cruises/${UUID_SEG}/stops/${UUID_SEG}/(eligible-activities|shore-confirmation-candidates)$`, 'i'),
   new RegExp(`^/cruises/${UUID_SEG}/offerings/${UUID_SEG}$`, 'i'),

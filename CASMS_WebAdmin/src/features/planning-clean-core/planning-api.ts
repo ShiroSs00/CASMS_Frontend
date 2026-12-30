@@ -618,6 +618,7 @@ export type CruiseCostView = {
   returnReason?: string | null
   returnedAt?: string | null
   evidenceRef?: string | null
+  verifiedAt?: string | null
 }
 
 export type OccupancyScenario = {
@@ -1691,6 +1692,7 @@ export function decodeCruiseCost(raw: unknown): CruiseCostView {
     returnReason: optStr(raw, 'returnReason'),
     returnedAt: optStr(raw, 'returnedAt'),
     evidenceRef: optStr(raw, 'evidenceRef') ?? optStr(raw, 'submissionEvidenceRef'),
+    verifiedAt: optStr(raw, 'verifiedAt'),
   }
 }
 
@@ -2531,6 +2533,49 @@ export async function assignCruiseTeam(params: {
 }
 
 /**
+ * BE-G4-13 (PR #157–158): Atomic batch crew team assignment (1–2 distinct roles in one transaction).
+ * PUT /api/cruises/{id}/teams/batch accepts CruiseTeamInput[] and returns CruiseTeamView[].
+ */
+export async function assignCruiseTeamsBatch(params: {
+  cruiseId: string
+  teams: readonly TeamSelection[]
+  revision: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}): Promise<{ teams: CruiseTeamView[]; cruiseRevision: number | null }> {
+  const { data, meta } = await cleanCoreRequestWithMeta({
+    method: 'PUT',
+    path: `/cruises/${params.cruiseId}/teams/batch`,
+    auth: 'required',
+    headers: formatIfMatchRevision(params.revision),
+    body: params.teams,
+    signal: params.signal,
+    decode: (raw): CruiseTeamView[] => {
+      if (!Array.isArray(raw)) malformed('INVALID_CRUISE_TEAMS_BATCH')
+      return raw.map(item => {
+        if (!isRecord(item)) malformed('INVALID_CRUISE_TEAM')
+        return {
+          id: str(item, 'id'),
+          teamRole: str(item, 'teamRole') as TeamRole,
+          supplierId: str(item, 'supplierId'),
+          supplierTeamId: str(item, 'supplierTeamId'),
+          contractId: str(item, 'contractId'),
+          headcountInfo: num(item, 'headcountInfo'),
+          billableDays: num(item, 'billableDays'),
+          dayRateVnd: num(item, 'dayRateVnd'),
+          totalCostVnd: num(item, 'totalCostVnd'),
+          validFrom: str(item, 'validFrom'),
+          validTo: str(item, 'validTo'),
+          frozen: item.frozen === true,
+        }
+      })
+    },
+    fetchImpl: params.fetchImpl,
+  })
+  return { teams: data, cruiseRevision: meta.cruiseRevision }
+}
+
+/**
  * BE PUT /api/cruises/{id}/teams accepts a single CruiseTeamInput per request and returns CruiseTeamView
  * alongside X-Cruise-Revision. Assigns each selected team sequentially, threading the updated revision.
  */
@@ -2635,6 +2680,7 @@ export function patchCruiseOffering(params: {
   placementId?: string | null
   rateId?: string | null
   menuId?: string | null
+  clearMenu?: boolean
   coverageMode?: CoverageMode
   revision: number
   signal?: AbortSignal
@@ -2649,6 +2695,7 @@ export function patchCruiseOffering(params: {
       ...(params.placementId !== undefined ? { placementId: params.placementId } : {}),
       ...(params.rateId !== undefined ? { rateId: params.rateId } : {}),
       ...(params.menuId !== undefined ? { menuId: params.menuId } : {}),
+      ...(params.clearMenu ? { clearMenu: true } : {}),
       ...(params.coverageMode ? { coverageMode: params.coverageMode } : {}),
     },
     signal: params.signal,
@@ -2747,6 +2794,7 @@ export function previewOfferingWindow(params: {
   startsAt: string
   endsAt: string
   capacity: number
+  excludeWindowId?: string | null
   signal?: AbortSignal
   fetchImpl?: typeof fetch
 }) {
@@ -2760,6 +2808,7 @@ export function previewOfferingWindow(params: {
       startsAt: params.startsAt,
       endsAt: params.endsAt,
       capacity: params.capacity,
+      ...(params.excludeWindowId ? { excludeWindowId: params.excludeWindowId } : {}),
     },
     signal: params.signal,
     decode: (raw): OfferingWindowPreviewResponse => {
@@ -2809,6 +2858,7 @@ export function patchOfferingWindow(params: {
   cruiseId: string
   windowId: string
   cruisePortId?: string | null
+  clearCruisePort?: boolean
   seq?: number
   startsAt?: string
   endsAt?: string
@@ -2824,6 +2874,7 @@ export function patchOfferingWindow(params: {
     headers: formatIfMatchRevision(params.revision),
     body: {
       ...(params.cruisePortId !== undefined ? { cruisePortId: params.cruisePortId } : {}),
+      ...(params.clearCruisePort ? { clearCruisePort: true } : {}),
       ...(params.seq !== undefined ? { seq: params.seq } : {}),
       ...(params.startsAt ? { startsAt: params.startsAt } : {}),
       ...(params.endsAt ? { endsAt: params.endsAt } : {}),
@@ -3341,6 +3392,7 @@ export function mergeCruiseCostsWithVerification(
       returnReason: ver.returnReason ?? base.returnReason,
       returnedAt: ver.returnedAt ?? base.returnedAt,
       evidenceRef: ver.evidenceRef ?? base.evidenceRef,
+      verifiedAt: ver.verifiedAt ?? base.verifiedAt,
     }
   })
 }

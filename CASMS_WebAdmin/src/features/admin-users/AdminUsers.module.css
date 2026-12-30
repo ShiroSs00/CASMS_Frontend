@@ -21,6 +21,12 @@
   white-space: nowrap;
 }
 
+.statusSubtle {
+  margin-top: 4px;
+  font-size: var(--text-xs, 12px);
+  color: var(--muted, #506777);
+}
+
 .numericCell {
   text-align: right;
   font-variant-numeric: tabular-nums;

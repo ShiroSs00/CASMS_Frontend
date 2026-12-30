@@ -11,6 +11,7 @@ import {
   getBookingHoldDeadlineMs,
   getCleanCoreBookingDetail,
   getCleanCoreBookingProvisioningStatus,
+  isDisplayableUnmaskedAccountNumber,
   listCleanCoreBookingEntitlements,
   PAYMENT_STATUS_LABELS,
   resolvePaymentDisplayMode,
@@ -634,9 +635,26 @@ export function CleanCoreBookingDetailPage({ isAuthenticated }: { isAuthenticate
                     <div style={{ display: 'grid', gap: 8 }}>
                       <div>Ngân hàng: <strong>{instruction.bankName}</strong></div>
                       <div>Chủ tài khoản: <strong>{instruction.accountName}</strong></div>
-                      <div>
-                        Số tài khoản (đã che): <strong className={styles.tabular}>{instruction.accountNumberMasked}</strong>
-                      </div>
+                      {isDisplayableUnmaskedAccountNumber(instruction.accountNumber) ? (
+                        <div className={styles.actionRow}>
+                          <span>
+                            Số tài khoản: <strong className={styles.tabular}>{instruction.accountNumber}</strong>
+                          </span>
+                          <Button
+                            type="button"
+                            tone="secondary"
+                            size="compact"
+                            autoWidth
+                            onClick={() => void handleCopyField('account', instruction.accountNumber!)}
+                          >
+                            {copiedField === 'account' ? 'Đã sao chép' : 'Sao chép số tài khoản'}
+                          </Button>
+                        </div>
+                      ) : (
+                        <div>
+                          Số tài khoản (đã che): <strong className={styles.tabular}>{instruction.accountNumberMasked}</strong>
+                        </div>
+                      )}
                       <div className={styles.actionRow}>
                         <span>
                           Số tiền cần chuyển: <strong className={styles.priceHighlight}>{formatVnd(instruction.expectedAmountVnd)}</strong>

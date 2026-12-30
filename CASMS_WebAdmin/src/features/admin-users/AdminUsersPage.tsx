@@ -713,13 +713,17 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
   }
 
   function buildRowMenuItems(user: AdminUserSummary): OverflowMenuItem[] {
-    const resetDisabled = user.role === 'PASSENGER'
+    const isDisabledWithPassword = user.status === 'DISABLED' && user.neverActivated === false
+    const isDisabledNeverActivated = user.status === 'DISABLED' && user.neverActivated === true
+    const resetDisabled = user.role === 'PASSENGER' || isDisabledWithPassword
     const resetLabel =
       user.role === 'PASSENGER'
         ? 'Cấp lại mã kích hoạt (tự phục vụ với Hành khách)'
-        : user.status === 'DISABLED'
-          ? 'Cấp lại mã kích hoạt (chưa kích hoạt lần đầu)'
-          : 'Cấp lại mã kích hoạt'
+        : isDisabledWithPassword
+          ? 'Cấp lại mã kích hoạt (cần kích hoạt lại tài khoản trước)'
+          : user.status === 'DISABLED'
+            ? 'Cấp lại mã kích hoạt (chưa kích hoạt lần đầu)'
+            : 'Cấp lại mã kích hoạt'
     const items: OverflowMenuItem[] = [
       {
         id: 'reset',
@@ -737,7 +741,10 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
     if (user.status === 'DISABLED') {
       items.push({
         id: 'enable',
-        label: 'Kích hoạt lại tài khoản',
+        label: isDisabledNeverActivated
+          ? 'Kích hoạt lại tài khoản (cần cấp mã kích hoạt lần đầu)'
+          : 'Kích hoạt lại tài khoản',
+        disabled: isDisabledNeverActivated,
         dividerBefore: true,
         onSelect: () => openEnableModal(user),
       })
@@ -940,6 +947,9 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
                     <td className={styles.roleCell}>{CLEAN_CORE_ROLE_LABELS[user.role]}</td>
                     <td className={styles.statusCell}>
                       <Badge label={ADMIN_USER_STATUS_LABELS[user.status]} tone={statusTone(user.status)} />
+                      {user.status === 'DISABLED' && user.neverActivated === true && (
+                        <div className={styles.statusSubtle}>Chưa kích hoạt lần đầu</div>
+                      )}
                     </td>
                     <td className={styles.numericCell}>
                       {user.activeShipAssignmentCount > 0 ? (

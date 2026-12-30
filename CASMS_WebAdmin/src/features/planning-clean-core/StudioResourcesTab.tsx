@@ -993,12 +993,17 @@ export function StudioResourcesTab({
     setEditOfferingError(null)
     setConflictWindowIds([])
     const menuChanged = editOfferingMenuId !== (editOfferingTarget.menuId ?? '')
+    const clearingMenu = menuChanged && !editOfferingMenuId && Boolean(editOfferingTarget.menuId)
     try {
       await patchCruiseOffering({
         cruiseId: cruise.id,
         cruiseOfferingId: editOfferingTarget.id,
         rateId: selectedRate.rateId,
-        ...(menuChanged && editOfferingMenuId ? { menuId: editOfferingMenuId } : {}),
+        ...(clearingMenu
+          ? { menuId: null, clearMenu: true }
+          : menuChanged && editOfferingMenuId
+            ? { menuId: editOfferingMenuId }
+            : {}),
         revision: cruise.revision,
       })
       const offName = editOfferingTarget.offeringName
@@ -1111,6 +1116,7 @@ export function StudioResourcesTab({
         startsAt: startsIso,
         endsAt: endsIso,
         capacity: parsedCap,
+        excludeWindowId: editingWindow?.id ?? null,
       })
       setWinPreview(res)
     } catch (err) {
@@ -1152,10 +1158,12 @@ export function StudioResourcesTab({
     setError(null)
     try {
       if (editingWindow) {
+        const clearingPort = Boolean(editingWindow.cruisePortId) && !winStopId
         await patchOfferingWindow({
           cruiseId: cruise.id,
           windowId: editingWindow.id,
           cruisePortId: winStopId || null,
+          ...(clearingPort ? { clearCruisePort: true } : {}),
           startsAt: startsIso,
           endsAt: endsIso,
           capacity: parsedCap,
@@ -2872,8 +2880,8 @@ export function StudioResourcesTab({
               <Notice tone={overlapsExistingConfirmation ? 'error' : 'warning'} title={`Đã có ${existingConfirmationsForPair.length} xác nhận đang hiệu lực tại điểm dừng này`}>
                 {existingConfirmationsForPair.map(sc => `${formatVnDateTime(sc.confirmedStartsAt)} → ${formatVnDateTime(sc.confirmedEndsAt)} (${sc.confirmedCapacity} khách)`).join('; ')}.
                 {overlapsExistingConfirmation
-                  ? ' Khung giờ bạn nhập đang trùng/giao nhau với xác nhận hiện có. Hãy thu hồi xác nhận cũ và nhập khung giờ mới không trùng lặp.'
-                  : ' Nếu cần điều chỉnh mốc giờ, hãy thu hồi xác nhận cũ và tạo xác nhận mới với khung giờ khác (không lặp lại đúng khung giờ đã thu hồi).'}
+                  ? ' Khung giờ bạn nhập đang trùng/giao nhau với xác nhận hiện có. Hãy thu hồi xác nhận cũ trước khi tạo xác nhận thay thế.'
+                  : ' Nếu cần điều chỉnh mốc giờ, bạn có thể thu hồi xác nhận cũ rồi tạo lại xác nhận mới.'}
               </Notice>
             )}
             {outsideStopWindow && (
@@ -2997,7 +3005,7 @@ export function StudioResourcesTab({
         const retDateVn = isoToVnDateYmd(cruise.returnAt, true)
         const selectedMenu = selectedCandidate?.menus.find(m => m.menuId === onboardMenuId) ?? null
         const menuOutsideVoyage = Boolean(
-          selectedMenu && depDateVn && retDateVn && (selectedMenu.effectiveFrom > retDateVn || selectedMenu.effectiveTo < depDateVn),
+          selectedMenu && depDateVn && retDateVn && (selectedMenu.effectiveFrom > depDateVn || selectedMenu.effectiveTo < retDateVn),
         )
         const selectedRate = selectedCandidate?.rates.find(r => r.rateId === onboardRateId) ?? null
         const rateCoverage =
@@ -3172,8 +3180,8 @@ export function StudioResourcesTab({
                         </Field>
                       )}
                       {menuOutsideVoyage && (
-                        <Notice tone="warning" title="Thực đơn nằm ngoài khung ngày chuyến">
-                          Thời hạn hiệu lực của thực đơn đã chọn không giao với khoảng ngày khởi hành → trở về của chuyến. Vui lòng chọn thực đơn phù hợp hơn.
+                        <Notice tone="warning" title="Thực đơn chưa bao phủ trọn khung ngày chuyến">
+                          Kỳ hiệu lực của thực đơn đã chọn không bao phủ trọn khoảng ngày khởi hành → trở về của chuyến nên hệ thống sẽ từ chối khi lưu. Vui lòng chọn thực đơn phù hợp hoặc bỏ chọn thực đơn.
                         </Notice>
                       )}
                     </>
@@ -3208,7 +3216,7 @@ export function StudioResourcesTab({
           || editOfferingMenuId !== (editOfferingTarget.menuId ?? '')
         const pickedEditMenu = matchedCand?.menus.find(m => m.menuId === editOfferingMenuId) ?? null
         const editMenuOutsideVoyage = Boolean(
-          pickedEditMenu && depDateVn && retDateVn && (pickedEditMenu.effectiveFrom > retDateVn || pickedEditMenu.effectiveTo < depDateVn),
+          pickedEditMenu && depDateVn && retDateVn && (pickedEditMenu.effectiveFrom > depDateVn || pickedEditMenu.effectiveTo < retDateVn),
         )
         const hasExistingMenu = Boolean(editOfferingTarget.menuId)
         return (
@@ -3259,11 +3267,11 @@ export function StudioResourcesTab({
                   {rateCov.reason}
                 </Notice>
               )}
-              {(matchedCand?.menus.length ?? 0) > 0 && (
+              {((matchedCand?.menus.length ?? 0) > 0 || hasExistingMenu) && (
                 <Field
                   htmlFor="edit-offering-menu"
                   label="Thực đơn áp dụng (tùy chọn)"
-                  hint={hasExistingMenu ? 'Dịch vụ đã gắn thực đơn; để gỡ hẳn thực đơn, hãy gỡ dịch vụ và thêm lại sau khi hoàn tất điều chỉnh.' : undefined}
+                  hint={hasExistingMenu ? 'Chọn "Không gắn thực đơn riêng" để gỡ thực đơn hiện tại khỏi dịch vụ trên chuyến.' : 'Thực đơn áp dụng phải đang hoạt động và bao phủ toàn bộ khoảng ngày của chuyến.'}
                 >
                   <select
                     id="edit-offering-menu"
@@ -3271,8 +3279,8 @@ export function StudioResourcesTab({
                     disabled={busy}
                     onChange={e => setEditOfferingMenuId(e.target.value)}
                   >
-                    <option value="" disabled={hasExistingMenu}>
-                      {hasExistingMenu ? '— Giữ nguyên thực đơn hiện tại —' : '— Không gắn thực đơn riêng —'}
+                    <option value="">
+                      — Không gắn thực đơn riêng —
                     </option>
                     {(matchedCand?.menus ?? []).map(m => (
                       <option key={m.menuId} value={m.menuId}>
@@ -3283,8 +3291,8 @@ export function StudioResourcesTab({
                 </Field>
               )}
               {editMenuOutsideVoyage && (
-                <Notice tone="warning" title="Thực đơn nằm ngoài khung ngày chuyến">
-                  Thời hạn hiệu lực của thực đơn đã chọn không giao với khoảng ngày của chuyến.
+                <Notice tone="warning" title="Thực đơn chưa bao phủ trọn khung ngày chuyến">
+                  Kỳ hiệu lực của thực đơn đã chọn không bao phủ trọn khoảng ngày khởi hành → trở về của chuyến nên hệ thống sẽ từ chối khi lưu.
                 </Notice>
               )}
             </form>

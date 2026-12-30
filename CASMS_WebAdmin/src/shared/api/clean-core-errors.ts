@@ -39,6 +39,7 @@ export class CleanCoreApiError extends Error {
   readonly code?: string
   readonly field?: string
   readonly serverToday?: string
+  readonly maxAllowed?: number
   readonly correlationId?: string
   readonly issues?: readonly CleanCoreStructuredIssue[]
   readonly blockers?: readonly CleanCoreOperationalBlocker[]
@@ -51,6 +52,7 @@ export class CleanCoreApiError extends Error {
     code?: string
     field?: string
     serverToday?: string
+    maxAllowed?: number
     correlationId?: string
     issues?: readonly CleanCoreStructuredIssue[]
     blockers?: readonly CleanCoreOperationalBlocker[]
@@ -63,6 +65,7 @@ export class CleanCoreApiError extends Error {
     this.code = params.code
     this.field = params.field
     this.serverToday = params.serverToday
+    this.maxAllowed = params.maxAllowed
     this.correlationId = params.correlationId
     this.issues = params.issues
     this.blockers = params.blockers
@@ -126,7 +129,7 @@ export function mapCleanCoreHttpMessage(
   status: number,
   context: CleanCoreErrorContext,
   code?: string,
-  meta?: { field?: string; serverToday?: string },
+  meta?: { field?: string; serverToday?: string; maxAllowed?: number },
 ): string {
   if (code) {
     const safeField = meta?.field?.trim()
@@ -330,6 +333,23 @@ export function mapCleanCoreHttpMessage(
         return 'Nhóm đối tác cung ứng không hợp lệ.'
       case 'INVALID_SUPPLIER_STATUS':
         return 'Trạng thái lọc đối tác cung ứng không hợp lệ.'
+      // PR #157-158 (839592bf): BE-G3-01 & BE-G4-12 structured 409 error codes
+      case 'CONTRACT_SIGNATURE_REQUIRED':
+        return 'Hợp đồng cần có ngày ký hợp lệ trước khi gửi phê duyệt.'
+      case 'CONTRACT_TERMS_LOCKED':
+        return 'Điều khoản của hợp đồng đã gửi duyệt hoặc đang được tham chiếu nên không thể thay đổi.'
+      case 'SUPPLIER_CAPABILITY_IN_USE':
+        return 'Không thể gỡ năng lực cung ứng vì đối tác đang có dịch vụ hoặc đội nhân sự sử dụng năng lực này.'
+      case 'RATE_INELIGIBLE_OR_OVERLAPPING':
+        return 'Đơn giá không đủ điều kiện áp dụng hoặc trùng khoảng thời gian hiệu lực với một đơn giá đã phê duyệt khác.'
+      case 'SUPPLIER_HAS_ACTIVE_RESOURCES':
+        return 'Không thể ngừng đối tác khi vẫn còn hợp đồng, dịch vụ, thực đơn hoặc đội nhân sự đang hoạt động. Vui lòng ngừng các tài nguyên liên quan trước.'
+      case 'MENU_DATES_REQUIRE_APPROVED_RATE':
+        return 'Kỳ hiệu lực của thực đơn phải nằm trong thời hạn biểu giá đã phê duyệt hiện hành cùng dịch vụ và sản phẩm đang hoạt động.'
+      case 'MAX_PASSENGERS_EXCEEDS_CAPACITY':
+        return typeof meta?.maxAllowed === 'number' && Number.isSafeInteger(meta.maxAllowed) && meta.maxAllowed > 0
+          ? `Sức chứa hành khách tối đa vượt giới hạn khai thác hiện có của tàu và phòng (tối đa ${meta.maxAllowed} khách).`
+          : 'Sức chứa hành khách tối đa vượt giới hạn khai thác hiện có của tàu và danh sách phòng.'
       default:
         break
     }
@@ -394,6 +414,7 @@ export function parseCleanCoreHttpError(
   let code: string | undefined
   let field: string | undefined
   let serverToday: string | undefined
+  let maxAllowed: number | undefined
   let correlationId: string | undefined
   let issues: readonly CleanCoreStructuredIssue[] | undefined
   let blockers: readonly CleanCoreOperationalBlocker[] | undefined
@@ -412,6 +433,9 @@ export function parseCleanCoreHttpError(
         if (typeof parsed.serverToday === 'string' && parsed.serverToday.trim()) {
           serverToday = parsed.serverToday.trim()
         }
+        if (typeof parsed.maxAllowed === 'number' && Number.isSafeInteger(parsed.maxAllowed) && parsed.maxAllowed > 0) {
+          maxAllowed = parsed.maxAllowed
+        }
         if (typeof parsed.correlationId === 'string' && parsed.correlationId.trim()) {
           correlationId = parsed.correlationId.trim()
         }
@@ -424,12 +448,13 @@ export function parseCleanCoreHttpError(
   }
 
   return new CleanCoreApiError({
-    message: mapCleanCoreHttpMessage(status, context, code, { field, serverToday }),
+    message: mapCleanCoreHttpMessage(status, context, code, { field, serverToday, maxAllowed }),
     status,
     kind: 'http',
     code,
     field,
     serverToday,
+    maxAllowed,
     correlationId,
     issues,
     blockers,
