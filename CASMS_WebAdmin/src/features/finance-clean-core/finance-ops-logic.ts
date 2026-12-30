@@ -233,7 +233,12 @@ export function formatSettlementLineDescriptionVi(raw: string): string {
   if (portFeeMatch) {
     return portFeeMatch[1] ? `Phí cảng theo lịch dừng ${portFeeMatch[1]}` : 'Tổng phí cảng theo lịch trình'
   }
-  return trimmed
+  if (/^estimated$/i.test(trimmed)) return 'Dự toán'
+  const genericEstimatedMatch = /^Estimated\s+(.+)$/i.exec(trimmed)
+  if (genericEstimatedMatch) {
+    return `Dự toán ${genericEstimatedMatch[1].trim()}`
+  }
+  return trimmed.replace(/\(\s*estimated\s*\)/gi, '(dự toán)').replace(/\bestimated\b/gi, 'dự toán')
 }
 
 export type SettlementPaymentValidationResult =
@@ -270,7 +275,7 @@ export function validateSettlementPaymentInput(params: {
   if (amt > params.outstandingAmountVnd) {
     return {
       ok: false,
-      error: `Số tiền thanh toán (${Math.round(amt).toLocaleString('vi-VN')} ₫) vượt quá số còn phải trả (${Math.round(params.outstandingAmountVnd).toLocaleString('vi-VN')} ₫).`,
+      error: `Số tiền thanh toán (${Math.round(amt).toLocaleString('vi-VN')}\u00A0₫) vượt quá số còn phải trả (${Math.round(params.outstandingAmountVnd).toLocaleString('vi-VN')}\u00A0₫).`,
     }
   }
   const dateTrimmed = params.paymentDate.trim()

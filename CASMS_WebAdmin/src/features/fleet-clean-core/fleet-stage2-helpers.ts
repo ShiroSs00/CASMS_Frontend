@@ -262,7 +262,7 @@ export function formatMaintenanceBlockerStatusVi(status: string | null | undefin
     case 'APPROVED':
       return 'Đã phê duyệt'
     case 'IN_PROGRESS':
-      return 'Đang khởi hành'
+      return 'Đang vận hành'
     case 'DRAFT':
       return 'Bản nháp'
     case 'COMPLETED':

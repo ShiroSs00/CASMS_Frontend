@@ -282,7 +282,7 @@ export function CruisesListPage({
                 <option value="DRAFT">Bản nháp</option>
                 <option value="PENDING_APPROVAL">Chờ phê duyệt</option>
                 <option value="APPROVED">Đã phê duyệt</option>
-                <option value="IN_PROGRESS">Đang khởi hành</option>
+                <option value="IN_PROGRESS">Đang vận hành</option>
                 <option value="COMPLETED">Đã hoàn thành</option>
                 <option value="CANCELLED">Đã hủy</option>
               </select>

@@ -38,7 +38,7 @@ export function formatCatalogBlockerStatusVi(status: string | null | undefined):
     case 'APPROVED':
       return 'Đã phê duyệt'
     case 'IN_PROGRESS':
-      return 'Đang khởi hành'
+      return 'Đang vận hành'
     case 'PENDING_APPROVAL':
       return 'Chờ phê duyệt'
     case 'DRAFT':

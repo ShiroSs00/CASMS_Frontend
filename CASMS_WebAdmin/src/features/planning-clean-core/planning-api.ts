@@ -687,7 +687,7 @@ export const CRUISE_STATUS_LABELS: Readonly<Record<CruiseStatus, string>> = {
   DRAFT: 'Bản nháp',
   PENDING_APPROVAL: 'Chờ phê duyệt',
   APPROVED: 'Đã phê duyệt',
-  IN_PROGRESS: 'Đang khởi hành',
+  IN_PROGRESS: 'Đang vận hành',
   COMPLETED: 'Đã hoàn thành',
   CANCELLED: 'Đã hủy',
 }

@@ -219,7 +219,7 @@ function formatCruiseStatusVi(status: string): string {
     case 'DRAFT': return 'Bản nháp'
     case 'PENDING_APPROVAL': return 'Chờ phê duyệt'
     case 'APPROVED': return 'Đã phê duyệt'
-    case 'IN_PROGRESS': return 'Đang khởi hành'
+    case 'IN_PROGRESS': return 'Đang vận hành'
     case 'COMPLETED': return 'Đã hoàn thành'
     case 'CANCELLED': return 'Đã hủy'
     default: return 'Đang xử lý'
@@ -516,14 +516,20 @@ export function SupplierPortalPage({
             }
           }
         } else if (section === 'shore-confirmations') {
-          const res = await listSupplierShoreConfirmationCruises({
-            q: appliedQuery,
-            includePortMatchedDrafts,
-            page,
-            size: pageSize,
-            signal: controller.signal,
-          })
-          if (!controller.signal.aborted && seq === listSeqRef.current) setShoreCruisesPage(res)
+          if (ownProfile && !ownProfile.capabilities.includes('SHORE_ACTIVITY')) {
+            if (!controller.signal.aborted && seq === listSeqRef.current) {
+              setShoreCruisesPage({ items: [], page: 0, size: pageSize, total: 0 })
+            }
+          } else {
+            const res = await listSupplierShoreConfirmationCruises({
+              q: appliedQuery,
+              includePortMatchedDrafts,
+              page,
+              size: pageSize,
+              signal: controller.signal,
+            })
+            if (!controller.signal.aborted && seq === listSeqRef.current) setShoreCruisesPage(res)
+          }
         }
         if (!controller.signal.aborted && seq === listSeqRef.current) {
           setError(null)
@@ -538,7 +544,7 @@ export function SupplierPortalPage({
     }
     void run()
     return () => controller.abort()
-  }, [section, appliedQuery, page, pageSize, includePortMatchedDrafts, requestKey])
+  }, [section, appliedQuery, page, pageSize, includePortMatchedDrafts, requestKey, ownProfile])
 
   const ratesReqKey = section === 'contracts' && selectedContract
     ? `${selectedContract.id}|${ratesPageIdx}|${ratesTick}|${reloadTick}`
@@ -1553,7 +1559,7 @@ export function SupplierPortalPage({
       return
     }
     if (!/^\d+$/.test(teamHeadcount.trim()) || !Number.isSafeInteger(hc) || hc < 1 || hc > 2147483647 || vnd === null) {
-      setModalError('Vui lòng nhập số người dương và đơn giá VNĐ nguyên hợp lệ.')
+      setModalError('Vui lòng nhập số lượng nhân sự lớn hơn 0 và đơn giá VNĐ nguyên hợp lệ.')
       return
     }
     const normalizedCode = (teamPredecessor ? teamPredecessor.code : teamCode).trim().toUpperCase()
@@ -3002,6 +3008,23 @@ export function SupplierPortalPage({
       )}
 
       {section === 'shore-confirmations' && (
+        ownProfile && !ownCaps.includes('SHORE_ACTIVITY') ? (
+          <Panel title="Xác nhận hoạt động trên bờ">
+            <Empty title="Đơn vị chưa đăng ký cung cấp hoạt động trên bờ">
+              <p>
+                Hồ sơ đơn vị <strong>{ownProfile.name}</strong> hiện không bao gồm năng lực hoạt động trên bờ,
+                nên không phát sinh yêu cầu xác nhận lịch đón/trả khách tại cảng.
+              </p>
+              {isServiceSupplier && (
+                <div style={{ marginTop: 12 }}>
+                  <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/supplier/offerings')}>
+                    Chuyển sang Dịch vụ &amp; hoạt động trên tàu
+                  </Button>
+                </div>
+              )}
+            </Empty>
+          </Panel>
+        ) : (
         <Panel
           title={`Chuyến du thuyền cần xác nhận hoạt động bờ${shoreCruisesPage ? ` (${shoreCruisesPage.total})` : ''}`}
         >
@@ -3180,6 +3203,7 @@ export function SupplierPortalPage({
             ),
           )}
         </Panel>
+        )
       )}
 
       {/* Shore Activity Location Modal */}

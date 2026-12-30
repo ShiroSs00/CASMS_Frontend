@@ -97,6 +97,8 @@ export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
     const nextFieldErrors: { code?: string; name?: string; min?: string; max?: string } = {}
     if (!trimmedCode || trimmedCode.length > 50 || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,49}$/.test(trimmedCode)) {
       nextFieldErrors.code = 'Mã hạng phòng gồm chữ, số, dấu gạch dưới hoặc gạch ngang (tối đa 50 ký tự).'
+    } else if (items?.some(ct => ct.code.trim().toUpperCase() === trimmedCode.toUpperCase())) {
+      nextFieldErrors.code = 'Mã hạng phòng này đã tồn tại trong danh mục. Vui lòng chọn mã khác.'
     }
     if (!trimmedName || trimmedName.length > 120) {
       nextFieldErrors.name = 'Tên hạng phòng là bắt buộc và không vượt quá 120 ký tự.'
@@ -128,7 +130,13 @@ export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
       setMaxOcc('2')
       setReloadTick(t => t + 1)
     } catch (err) {
-      setFormError(err instanceof CleanCoreApiError ? err.message : 'Không thể tạo hạng phòng.')
+      if (err instanceof CleanCoreApiError && err.status === 409 && (!err.code || err.code === 'CABIN_TYPE_CODE_EXISTS' || err.code === 'CONFLICT')) {
+        const dupMsg = 'Mã hạng phòng này đã tồn tại trong danh mục. Vui lòng chọn mã khác.'
+        setCreateFieldErrors({ code: dupMsg })
+        setFormError(dupMsg)
+      } else {
+        setFormError(err instanceof CleanCoreApiError ? err.message : 'Không thể tạo hạng phòng.')
+      }
     } finally {
       setSaving(false)
     }
@@ -284,7 +292,7 @@ export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
               label="Mã hạng phòng *"
               hint={
                 CABIN_TYPE_PRESETS.find(p => p.code === codePreset)?.note
-                  ?? 'Chọn nhanh mã hạng phòng tiêu chuẩn từ danh sách hoặc chọn "Tự nhập mã khác".'
+                  ?? 'Chọn nhanh mã hạng phòng tiêu chuẩn từ danh sách hoặc chọn "Khác (tự nhập mã hạng phòng…)".'
               }
               error={codePreset !== 'CUSTOM' ? createFieldErrors.code : undefined}
             >

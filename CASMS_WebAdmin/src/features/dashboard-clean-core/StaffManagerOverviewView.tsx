@@ -515,7 +515,7 @@ export function StaffManagerOverviewView({ actorId, ports }: { actorId: string; 
                           eyebrow="Đồng bộ ngoại tuyến"
                           eyebrowTone={selectedCruise.openOfflineReviews > 0 ? 'warning' : 'info'}
                           title={`${selectedCruise.openOfflineReviews} bản ghi ngoại tuyến cần rà soát`}
-                          subtitle="Mở danh sách đọc để kiểm tra loại sự kiện, thời điểm ghi nhận và lý do cần đối chiếu."
+                          subtitle="Mở danh sách để xem loại sự kiện, thời điểm ghi nhận và xử lý các bản ghi thuộc phạm vi phụ trách."
                           badgeLabel={selectedCruise.openOfflineReviews > 0 ? 'Xem bản ghi' : 'Đã xử lý'}
                           badgeTone={selectedCruise.openOfflineReviews > 0 ? 'warning' : 'success'}
                           onClick={() => setReviewsOpen(true)}
@@ -574,7 +574,13 @@ export function StaffManagerOverviewView({ actorId, ports }: { actorId: string; 
           dirty={Boolean(resolveTarget && resolveNote.trim())}
           busy={resolveBusy}
           title={`Bản ghi ngoại tuyến cần rà soát · ${selectedCruise.code}`}
-          description="Danh sách các sự kiện đang ở trạng thái chờ đối chiếu — có thể chấp nhận xử lý lại hoặc từ chối & đóng"
+          description={
+            reviews && reviews.length > 0
+              ? reviews.some(item => item.eventType !== 'SERVICE_USAGE')
+                ? 'Danh sách bản ghi chờ đối chiếu — bạn có thể xử lý các bản ghi thủ tục và điểm danh thuộc phạm vi nhân sự chuyến.'
+                : 'Danh sách bản ghi chờ đối chiếu (chỉ xem đối với lượt dùng dịch vụ — do Quản lý vận hành hoặc Quản lý dịch vụ xử lý).'
+              : 'Theo dõi các bản ghi ngoại tuyến cần đối chiếu trên chuyến này.'
+          }
           onClose={() => { if (!resolveBusy) { setReviewsOpen(false); setResolveTarget(null); setResolveSuccess(null) } }}
           footer={
             <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={resolveBusy} onClick={() => { setReviewsOpen(false); setResolveTarget(null); setResolveSuccess(null) }}>

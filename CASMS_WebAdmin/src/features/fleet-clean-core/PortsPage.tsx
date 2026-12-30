@@ -456,6 +456,18 @@ export function PortsPage({ canManage = false }: { canManage?: boolean }) {
     if (!trimmedName || trimmedName.length > 200) {
       nextCreateErrors.name = 'Tên là bắt buộc và không vượt quá 200 ký tự.'
     }
+    const createCoordCheck = modal === 'port'
+      ? validatePortCoordinates(editLatitude, editLongitude)
+      : ({ valid: true, latitude: null, longitude: null } as const)
+    if (modal === 'port' && !createCoordCheck.valid) {
+      setPortFieldErrors({
+        ...nextCreateErrors,
+        lat: createCoordCheck.latError,
+        lng: createCoordCheck.lngError,
+      })
+      setFormError(nextCreateErrors.code ?? nextCreateErrors.name ?? createCoordCheck.summary)
+      return
+    }
     if (nextCreateErrors.code || nextCreateErrors.name) {
       setPortFieldErrors(nextCreateErrors)
       setFormError('Vui lòng kiểm tra lại các trường đánh dấu lỗi trước khi lưu.')
@@ -468,22 +480,68 @@ export function PortsPage({ canManage = false }: { canManage?: boolean }) {
     try {
       if (modal === 'port') {
         const created = await createPort({ code, name, countryCode: countryOrDetails || 'VN' })
-        setSelectedPort(created)
+        const createLat = createCoordCheck.valid ? createCoordCheck.latitude : null
+        const createLng = createCoordCheck.valid ? createCoordCheck.longitude : null
+        const effectiveShoreAccess = editPointKind === 'WAYPOINT' ? false : editShoreAccess
+        const needsDetailPatch =
+          editPointKind !== 'PORT'
+          || effectiveShoreAccess
+          || createLat !== null
+          || createLng !== null
+          || editSourceRef.trim().length > 0
+        let finalPort = created
+        let partialPatchWarning = false
+        if (needsDetailPatch) {
+          try {
+            const detail = await getPortDetail({ portId: created.id })
+            const patched = await patchPort({
+              portId: created.id,
+              name: detail.name,
+              pointKind: editPointKind,
+              shoreAccessConfirmed: effectiveShoreAccess,
+              latitude: createLat,
+              longitude: createLng,
+              status: 'ACTIVE',
+              sourceReference: editSourceRef.trim() || null,
+              revision: detail.revision,
+            })
+            finalPort = {
+              ...created,
+              name: patched.name,
+              pointKind: patched.pointKind,
+              shoreAccessConfirmed: patched.shoreAccessConfirmed,
+              hasCoordinates: patched.latitude !== null && patched.longitude !== null,
+              latitude: patched.latitude,
+              longitude: patched.longitude,
+            }
+          } catch {
+            partialPatchWarning = true
+          }
+        }
+        setSelectedPort(finalPort)
         setDestDraftQuery('')
         setDestAppliedQuery('')
         setDestPageIdx(0)
         setPortsPage(prev => {
           if (!prev || appliedQuery) return prev
-          const exists = prev.items.some(p => p.id === created.id)
+          const exists = prev.items.some(p => p.id === finalPort.id)
           if (exists) return prev
           return {
             ...prev,
             total: prev.total + 1,
-            items: page === 0 ? [created, ...prev.items].slice(0, pageSize) : prev.items,
+            items: page === 0 ? [finalPort, ...prev.items].slice(0, pageSize) : prev.items,
           }
         })
-        setFeedback(`Đã tạo cảng ${created.name} (${created.code}). Hãy bổ sung tọa độ (vĩ độ/kinh độ) để tra cứu thời tiết cảng và xác nhận điều kiện tiếp cận bờ.`)
-        setRecentlyCreatedPort(created)
+        if (partialPatchWarning) {
+          setFeedback(`Đã tạo cảng ${finalPort.name} (${finalPort.code}), nhưng chưa lưu được cấu hình tọa độ / loại điểm. Vui lòng bấm "Chỉnh sửa" để hoàn tất.`)
+          setRecentlyCreatedPort(finalPort)
+        } else if (finalPort.hasCoordinates) {
+          setFeedback(`Đã tạo cảng ${finalPort.name} (${finalPort.code}) kèm thông tin vận hành và tọa độ.`)
+          setRecentlyCreatedPort(null)
+        } else {
+          setFeedback(`Đã tạo cảng ${finalPort.name} (${finalPort.code}). Bạn có thể bổ sung tọa độ (vĩ độ/kinh độ) bất cứ lúc nào để tra cứu thời tiết cảng.`)
+          setRecentlyCreatedPort(finalPort)
+        }
       } else if (modal === 'destination' && selectedPort) {
         const created = await createPortDestination({
           portId: selectedPort.id,
@@ -520,6 +578,11 @@ export function PortsPage({ canManage = false }: { canManage?: boolean }) {
                 setCode('')
                 setName('')
                 setCountryOrDetails('VN')
+                setEditPointKind('PORT')
+                setEditShoreAccess(false)
+                setEditLatitude('')
+                setEditLongitude('')
+                setEditSourceRef('')
                 setPortFieldErrors({})
                 setFormError(null)
                 setModal('port')
@@ -1044,13 +1107,92 @@ export function PortsPage({ canManage = false }: { canManage?: boolean }) {
                   />
                 </Field>
                 {modal === 'port' ? (
-                  <Field htmlFor="port-country" label="Quốc gia *">
-                    <select id="port-country" value={countryOrDetails} onChange={e => setCountryOrDetails(e.target.value)} disabled={saving}>
-                      {PORT_COUNTRIES.map(c => (
-                        <option key={c.code} value={c.code}>{c.label} ({c.code})</option>
-                      ))}
-                    </select>
-                  </Field>
+                  <>
+                    <div className={styles.formGrid}>
+                      <Field htmlFor="port-country" label="Quốc gia *">
+                        <select id="port-country" value={countryOrDetails} onChange={e => setCountryOrDetails(e.target.value)} disabled={saving}>
+                          {PORT_COUNTRIES.map(c => (
+                            <option key={c.code} value={c.code}>{c.label} ({c.code})</option>
+                          ))}
+                        </select>
+                      </Field>
+                      <Field htmlFor="create-port-kind" label="Loại điểm vận hành">
+                        <select
+                          id="create-port-kind"
+                          value={editPointKind}
+                          onChange={e => {
+                            const nextKind = e.target.value as 'PORT' | 'ANCHORAGE' | 'WAYPOINT'
+                            setEditPointKind(nextKind)
+                            if (nextKind === 'WAYPOINT') setEditShoreAccess(false)
+                          }}
+                          disabled={saving}
+                        >
+                          <option value="PORT">Cảng dừng (bến cảng)</option>
+                          <option value="ANCHORAGE">Điểm neo đậu (vịnh/đảo)</option>
+                          <option value="WAYPOINT">Điểm trung chuyển hành trình</option>
+                        </select>
+                      </Field>
+                    </div>
+                    <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: editPointKind === 'WAYPOINT' ? 'not-allowed' : 'pointer', opacity: editPointKind === 'WAYPOINT' ? 0.65 : 1 }}>
+                      <input
+                        type="checkbox"
+                        checked={editPointKind === 'WAYPOINT' ? false : editShoreAccess}
+                        onChange={e => setEditShoreAccess(e.target.checked)}
+                        disabled={saving || editPointKind === 'WAYPOINT'}
+                      />
+                      <span>
+                        Đã xác nhận điều kiện tiếp cận bờ (cho phép tổ chức tour bờ)
+                        {editPointKind === 'WAYPOINT' ? ' — không áp dụng cho điểm trung chuyển' : ''}
+                      </span>
+                    </label>
+                    <div className={styles.formGrid}>
+                      <Field
+                        htmlFor="create-port-lat"
+                        label="Vĩ độ (tùy chọn)"
+                        hint="Nhập đủ cả Vĩ độ & Kinh độ (-90..90, vd: 20.9101)"
+                        error={portFieldErrors.lat}
+                      >
+                        <input
+                          id="create-port-lat"
+                          type="number"
+                          step="0.0001"
+                          min={-90}
+                          max={90}
+                          value={editLatitude}
+                          onChange={e => {
+                            setEditLatitude(e.target.value)
+                            if (portFieldErrors.lat || portFieldErrors.lng) setPortFieldErrors(prev => ({ ...prev, lat: undefined, lng: undefined }))
+                            if (formError) setFormError(null)
+                          }}
+                          disabled={saving}
+                        />
+                      </Field>
+                      <Field
+                        htmlFor="create-port-lng"
+                        label="Kinh độ (tùy chọn)"
+                        hint="Khoảng -180..180 (vd: 107.0448)"
+                        error={portFieldErrors.lng}
+                      >
+                        <input
+                          id="create-port-lng"
+                          type="number"
+                          step="0.0001"
+                          min={-180}
+                          max={180}
+                          value={editLongitude}
+                          onChange={e => {
+                            setEditLongitude(e.target.value)
+                            if (portFieldErrors.lat || portFieldErrors.lng) setPortFieldErrors(prev => ({ ...prev, lat: undefined, lng: undefined }))
+                            if (formError) setFormError(null)
+                          }}
+                          disabled={saving}
+                        />
+                      </Field>
+                    </div>
+                    <Field htmlFor="create-port-source" label="Nguồn tham chiếu xác minh (tùy chọn)">
+                      <input id="create-port-source" type="text" maxLength={500} value={editSourceRef} onChange={e => setEditSourceRef(e.target.value)} disabled={saving} />
+                    </Field>
+                  </>
                 ) : (
                   <Field htmlFor="dest-details" label="Mô tả chi tiết">
                     <input id="dest-details" type="text" value={countryOrDetails} onChange={e => setCountryOrDetails(e.target.value)} disabled={saving} />

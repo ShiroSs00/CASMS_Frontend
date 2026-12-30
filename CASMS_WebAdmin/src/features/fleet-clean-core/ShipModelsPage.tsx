@@ -20,6 +20,7 @@ import { formatDeckCodeOrFallback } from '@/shared/lib/clean-core-labels'
 import {
   FLEET_AREA_TYPE_LABELS,
   FLEET_STANDARD_ELIGIBILITY_LABELS,
+  formatShipModelCodeVi,
   getShipModelDetail,
   importModelVersionBundle,
   importShipModelBundle,
@@ -947,7 +948,7 @@ export function ShipModelsPage({
                             onClick={() => openModelDetail(model)}
                           >
                             <span className={styles.modelNameText}>{model.name}</span>
-                            <span className={styles.modelCodeText}>{model.code}</span>
+                            <span className={styles.modelCodeText}>{formatShipModelCodeVi(model.code)}</span>
                             <span className={styles.modelMobileOpenCue} aria-hidden="true">Chi tiết →</span>
                           </button>
                         </td>
@@ -1430,7 +1431,7 @@ export function ShipModelsPage({
                                   }}
                                 >
                                   <span className={styles.inspectorPrimary}>
-                                    <strong>{deck.name}</strong> ({deck.code})
+                                    <strong>{formatDeckCodeOrFallback(deck.code, deck.name)}</strong>
                                   </span>
                                   <span className={styles.inspectorTypeTag}>
                                     {deck.ordinal !== null ? `Tầng ${deck.ordinal}` : '—'}

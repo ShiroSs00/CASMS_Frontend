@@ -2263,7 +2263,7 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
                                   : null
                                 return (
                                   <tr key={r.id}>
-                                    <td style={{ maxWidth: 240 }}>
+                                    <td style={{ maxWidth: 200 }}>
                                       <EntityIdentity name={offName} code={offCode} />
                                       {off && off.status !== 'ACTIVE' && (
                                         <div className={styles.subtleText}>
@@ -2278,9 +2278,12 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
                                         <div className={styles.subtleText}>Trả NCC: {formatVnd(breakdown.supplierPayableVnd)}</div>
                                       )}
                                     </td>
-                                    <td className={styles.nowrap}>
-                                      <div>{formatVnDateOnly(r.effectiveFrom)} → {formatVnDateOnly(r.effectiveTo)}</div>
-                                      <Badge label={rateTemporal.label} tone={rateTemporal.tone} />
+                                    <td>
+                                      <div className={styles.nowrap}>Từ: {formatVnDateOnly(r.effectiveFrom)}</div>
+                                      <div className={styles.nowrap}>Đến: {formatVnDateOnly(r.effectiveTo)}</div>
+                                      <div style={{ marginTop: 4 }}>
+                                        <Badge label={rateTemporal.label} tone={rateTemporal.tone} />
+                                      </div>
                                     </td>
                                     <td>
                                       <div className={styles.nowrap}>
@@ -3443,7 +3446,7 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
                         ? 'Hợp đồng sẽ được chuyển cho Quản lý tài chính xem xét phê duyệt. Sau khi gửi duyệt sẽ không thể chỉnh sửa bản nháp.'
                         : confirmAction.action === 'approve'
                           ? 'Hợp đồng sẽ chuyển sang Đang hiệu lực. Các đơn giá đề xuất thuộc hợp đồng vẫn cần được phê duyệt riêng từng mục.'
-                          : 'Hợp đồng sẽ chuyển sang Đã chấm dứt và không thể tiếp tục áp dụng cho các đơn giá mới. Nếu còn chuyến đã duyệt/đang khởi hành cam kết hợp đồng này, hệ thống sẽ chặn thao tác.'}
+                          : 'Hợp đồng sẽ chuyển sang Đã chấm dứt và không thể tiếp tục áp dụng cho các đơn giá mới. Nếu còn chuyến đã duyệt/đang vận hành cam kết hợp đồng này, hệ thống sẽ chặn thao tác.'}
                     </Notice>
                   )}
                 </>
@@ -3477,7 +3480,7 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
                         ? 'Đơn giá này sẽ được phê duyệt làm căn cứ áp dụng thương mại trong kỳ hiệu lực đã khai báo (không được chồng lấn ngày với đơn giá đã duyệt trước đó của cùng dịch vụ).'
                         : confirmAction.action === 'reject'
                           ? 'Đơn giá đề xuất sẽ chuyển sang trạng thái Từ chối.'
-                          : 'Đơn giá sẽ chuyển sang Ngừng áp dụng cho các kế hoạch mới (hệ thống sẽ chặn nếu còn chuyến đã duyệt/đang khởi hành sử dụng đơn giá này).'}
+                          : 'Đơn giá sẽ chuyển sang Ngừng áp dụng cho các kế hoạch mới (hệ thống sẽ chặn nếu còn chuyến đã duyệt/đang vận hành sử dụng đơn giá này).'}
                     </Notice>
                   )}
                 </>
@@ -3496,7 +3499,7 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
                       ? confirmAction.team.previousTeamId
                         ? 'Đây là phiên bản kế nhiệm: khi phê duyệt, phiên bản trước sẽ tự động chuyển sang Ngừng áp dụng. Hợp đồng áp dụng phải đang trong kỳ hiệu lực hiện tại.'
                         : 'Gói đội thuê ngoài sẽ chuyển sang Đã phê duyệt để điều phối theo kế hoạch chuyến.'
-                      : 'Gói đội thuê ngoài sẽ chuyển sang Ngừng áp dụng (hệ thống sẽ chặn nếu còn chuyến đã duyệt/đang khởi hành đang cam kết gói đội này).'}
+                      : 'Gói đội thuê ngoài sẽ chuyển sang Ngừng áp dụng (hệ thống sẽ chặn nếu còn chuyến đã duyệt/đang vận hành đang cam kết gói đội này).'}
                   </Notice>
                 </>
               )}

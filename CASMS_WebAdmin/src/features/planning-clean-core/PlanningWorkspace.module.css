@@ -363,6 +363,92 @@
   gap: 6px;
 }
 
+.stopCard {
+  padding: 14px 16px;
+  border-radius: var(--radius-panel, 10px);
+  border: 1px solid var(--border-default, #d5e0e4);
+  background: var(--surface-default, #ffffff);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.stopCardError {
+  border-color: var(--danger, #b42318);
+  background: color-mix(in srgb, var(--danger, #b42318) 3%, var(--surface-default, #ffffff));
+}
+
+.stopCardHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--border-default, #d5e0e4);
+}
+
+.stopCardHeading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.stopSeqBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 999px;
+  background: var(--brand-navy, #0b2a4a);
+  color: var(--accent-on, #ffffff);
+  font-size: 0.78rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+}
+
+.stopStayPill {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 10px;
+  border-radius: 999px;
+  background: var(--surface-subtle, #f4f6f8);
+  color: var(--text-secondary, #506777);
+  font-size: 0.78rem;
+  font-weight: 600;
+}
+
+.stopTimingGrid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+  gap: 12px 14px;
+  align-items: start;
+}
+
+.stopDayTimeGroup {
+  display: grid;
+  grid-template-columns: 86px minmax(0, 1fr);
+  gap: 8px;
+  align-items: start;
+}
+
+.stopMiniField {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.stopMiniLabel {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--text-secondary, #506777);
+}
+
 .optionCompareGrid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
