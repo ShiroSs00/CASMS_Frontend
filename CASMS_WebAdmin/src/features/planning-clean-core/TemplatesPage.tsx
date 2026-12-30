@@ -17,8 +17,11 @@ import {
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import { isCleanCoreUuid } from '@/shared/lib/clean-core-date-input'
 import {
+  evaluateTemplateStopTimingsInline,
   findMatchingConfirmedRouteLegs,
   matchesVietnameseSearch,
+  normalizeFlexibleClockHm,
+  parseFlexibleClockToOffset,
   resolveDefaultTemplateVersionStops,
   sanitizeInternalReturnPath,
   validateTemplateVersionDraft,
@@ -102,24 +105,12 @@ function makeDraftStopFromOffsets(params: {
 }
 
 function sanitizeStopRowTiming(row: DraftStopRow): DraftStopRow {
-  const arrMin = parseClockToOffset(row.arrivalDay, row.arrivalTime)
-  const depMin = parseClockToOffset(row.departureDay, row.departureTime)
-  if (depMin <= arrMin && (row.disembarkPrepMinutes !== '' || row.allAboardBufferMinutes !== '')) {
+  const arrMin = parseFlexibleClockToOffset(row.arrivalDay, row.arrivalTime)
+  const depMin = parseFlexibleClockToOffset(row.departureDay, row.departureTime)
+  if (arrMin !== null && depMin !== null && depMin <= arrMin && (row.disembarkPrepMinutes !== '' || row.allAboardBufferMinutes !== '')) {
     return { ...row, disembarkPrepMinutes: '', allAboardBufferMinutes: '' }
   }
   return row
-}
-
-function parseStrictClockToOffset(day: number, hhmm: string): number | null {
-  const match = /^([01]\d|2[0-3]):([0-5]\d)$/.exec((hhmm ?? '').trim())
-  if (!match) return null
-  const hours = Number(match[1])
-  const minutes = Number(match[2])
-  return dayHourMinToOffsetMinutes(Math.max(1, day), hours, minutes)
-}
-
-function parseClockToOffset(day: number, hhmm: string): number {
-  return parseStrictClockToOffset(day, hhmm) ?? dayHourMinToOffsetMinutes(Math.max(1, day), 0, 0)
 }
 
 export function TemplatesPage({
@@ -369,12 +360,18 @@ export function TemplatesPage({
   async function handleCreateVersion(e: FormEvent) {
     e.preventDefault()
     if (saveLockRef.current || saving || !selectedTemplate) return
+    const normalizedStopRows = stopRows.map(row => ({
+      ...row,
+      arrivalTime: normalizeFlexibleClockHm(row.arrivalTime) ?? row.arrivalTime,
+      departureTime: normalizeFlexibleClockHm(row.departureTime) ?? row.departureTime,
+    }))
+    setStopRows(normalizedStopRows)
     const validation = validateTemplateVersionDraft({
       durationDaysRaw: verDays,
       durationNightsRaw: verNights,
-      stops: stopRows.map(row => {
-        const arrOffset = parseStrictClockToOffset(row.arrivalDay, row.arrivalTime)
-        const depOffset = parseStrictClockToOffset(row.departureDay, row.departureTime)
+      stops: normalizedStopRows.map(row => {
+        const arrOffset = parseFlexibleClockToOffset(row.arrivalDay, row.arrivalTime)
+        const depOffset = parseFlexibleClockToOffset(row.departureDay, row.departureTime)
         const hasStay = arrOffset !== null && depOffset !== null && depOffset > arrOffset
         return {
           portId: row.portId,
@@ -1065,238 +1062,297 @@ export function TemplatesPage({
               </Field>
             </div>
 
-            {stopRows.map((row, idx) => {
-              const arrMin = parseClockToOffset(row.arrivalDay, row.arrivalTime)
-              const depMin = parseClockToOffset(row.departureDay, row.departureTime)
-              const stayMin = Math.max(0, depMin - arrMin)
-              const nextStopRow = stopRows[idx + 1]
-              const compatibleLegs = nextStopRow
-                ? findMatchingConfirmedRouteLegs(routeLegs, row.portId, nextStopRow.portId)
-                : []
-              const matchedLeg = compatibleLegs.find(rl => rl.id === legRouteIds[idx])
-              return (
-                <div key={row.clientKey} className={styles.readinessCard}>
-                  <div className={styles.cardHeaderRow}>
-                    <strong>
-                      Điểm dừng #{idx + 1} · Lưu cảng {stayMin > 0 ? formatDurationHmVi(stayMin) : 'Điểm xuất phát / kết thúc'}
-                    </strong>
-                    {stopRows.length > 2 && (
-                      <Button
-                        type="button"
-                        tone="danger"
-                        size="compact"
-                        autoWidth
-                        disabled={saving}
-                        onClick={() => {
-                          setVersionDraftTouched(true)
-                          setConfirmCloneVersion(false)
-                          const nextStops = stopRows.filter((_, i) => i !== idx)
-                          setStopRows(nextStops)
-                          setLegRouteIds(prev => {
-                            const next = [...prev]
-                            if (idx === 0) {
-                              next.shift()
-                            } else if (idx >= prev.length) {
-                              next.pop()
-                            } else {
-                              const bridged = findMatchingConfirmedRouteLegs(
-                                routeLegs,
-                                nextStops[idx - 1]?.portId ?? '',
-                                nextStops[idx]?.portId ?? '',
-                              )
-                              next.splice(idx - 1, 2, bridged[0]?.id ?? '')
-                            }
-                            return next
-                          })
-                        }}
+            {(() => {
+              const stopTimings = evaluateTemplateStopTimingsInline(stopRows)
+              return stopRows.map((row, idx) => {
+                const timing = stopTimings[idx]
+                const arrMin = timing.arrivalOffset
+                const depMin = timing.departureOffset
+                const stayMin = timing.stayMinutes !== null && timing.stayMinutes > 0 ? timing.stayMinutes : 0
+                const nextStopRow = stopRows[idx + 1]
+                const compatibleLegs = nextStopRow
+                  ? findMatchingConfirmedRouteLegs(routeLegs, row.portId, nextStopRow.portId)
+                  : []
+                const matchedLeg = compatibleLegs.find(rl => rl.id === legRouteIds[idx])
+                const stopPort = portById.get(row.portId)
+                return (
+                  <div key={row.clientKey} className={`${styles.stopCard} ${timing.hasError ? styles.stopCardError : ''}`.trim()}>
+                    <div className={styles.stopCardHeader}>
+                      <div className={styles.stopCardHeading}>
+                        <span className={styles.stopSeqBadge}>#{idx + 1}</span>
+                        <strong>{stopPort ? `${stopPort.name} (${stopPort.code})` : `Điểm dừng #${idx + 1}`}</strong>
+                        <span className={styles.stopStayPill}>
+                          {timing.hasError
+                            ? 'Cần chỉnh mốc thời gian'
+                            : stayMin > 0
+                              ? `Lưu cảng ${formatDurationHmVi(stayMin)}`
+                              : 'Điểm xuất phát / kết thúc'}
+                        </span>
+                      </div>
+                      {stopRows.length > 2 && (
+                        <Button
+                          type="button"
+                          tone="danger"
+                          size="compact"
+                          autoWidth
+                          disabled={saving}
+                          onClick={() => {
+                            setVersionDraftTouched(true)
+                            setConfirmCloneVersion(false)
+                            const nextStops = stopRows.filter((_, i) => i !== idx)
+                            setStopRows(nextStops)
+                            setLegRouteIds(prev => {
+                              const next = [...prev]
+                              if (idx === 0) {
+                                next.shift()
+                              } else if (idx >= prev.length) {
+                                next.pop()
+                              } else {
+                                const bridged = findMatchingConfirmedRouteLegs(
+                                  routeLegs,
+                                  nextStops[idx - 1]?.portId ?? '',
+                                  nextStops[idx]?.portId ?? '',
+                                )
+                                next.splice(idx - 1, 2, bridged[0]?.id ?? '')
+                              }
+                              return next
+                            })
+                          }}
+                        >
+                          Xóa điểm dừng
+                        </Button>
+                      )}
+                    </div>
+                    <div className={styles.stopTimingGrid}>
+                      <Field htmlFor={`stop-port-${idx}`} label="Cảng dừng *">
+                        <select
+                          id={`stop-port-${idx}`}
+                          value={row.portId}
+                          onChange={e => {
+                            setVersionDraftTouched(true)
+                            setConfirmCloneVersion(false)
+                            const nextPortId = e.target.value
+                            const updatedStops = stopRows.map((r, i) => (i === idx ? { ...r, portId: nextPortId } : r))
+                            setStopRows(updatedStops)
+                            // FE-PLAN-04: Re-match or clear adjacent legs when stop port changes so mismatched legs are never kept
+                            setLegRouteIds(prev =>
+                              prev.map((legId, legIdx) => {
+                                if (legIdx !== idx - 1 && legIdx !== idx) return legId
+                                const fromPort = updatedStops[legIdx]?.portId ?? ''
+                                const toPort = updatedStops[legIdx + 1]?.portId ?? ''
+                                const validLegs = findMatchingConfirmedRouteLegs(routeLegs, fromPort, toPort)
+                                if (legId && validLegs.some(rl => rl.id === legId)) return legId
+                                return validLegs[0]?.id ?? ''
+                              }),
+                            )
+                          }}
+                        >
+                          {activePorts.length === 0 && <option value="">-- Chưa có cảng hợp lệ --</option>}
+                          {activePorts.map(p => <option key={p.id} value={p.id}>{p.name} ({p.code})</option>)}
+                          {row.portId && !activePorts.some(p => p.id === row.portId) && portById.get(row.portId) && (
+                            <option value={row.portId}>{portById.get(row.portId)!.name} ({portById.get(row.portId)!.code})</option>
+                          )}
+                        </select>
+                      </Field>
+                      <Field
+                        htmlFor={`stop-arr-time-${idx}`}
+                        label="Mốc đến (Ngày · Giờ 24h)"
+                        hint={
+                          arrMin !== null
+                            ? `Sau giờ khởi hành: ${formatDurationHmVi(arrMin)}`
+                            : 'Nhập giờ 24h HH:mm (VD: 08:30, tự chuẩn hóa khi rời ô)'
+                        }
+                        error={timing.arrivalError}
                       >
-                        Xóa điểm dừng
-                      </Button>
+                        <div className={styles.stopDayTimeGroup}>
+                          <div className={styles.stopMiniField}>
+                            <span className={styles.stopMiniLabel}>Ngày thứ</span>
+                            <input
+                              id={`stop-arr-day-${idx}`}
+                              type="number"
+                              min={1}
+                              max={30}
+                              aria-label={`Ngày đến điểm dừng ${idx + 1}`}
+                              aria-invalid={timing.arrivalError ? true : undefined}
+                              value={row.arrivalDay}
+                              onChange={e => {
+                                setVersionDraftTouched(true)
+                                setConfirmCloneVersion(false)
+                                setStopRows(prev =>
+                                  prev.map((r, i) =>
+                                    i === idx ? sanitizeStopRowTiming({ ...r, arrivalDay: Math.max(1, Number(e.target.value) || 1) }) : r,
+                                  ),
+                                )
+                              }}
+                            />
+                          </div>
+                          <div className={styles.stopMiniField}>
+                            <span className={styles.stopMiniLabel}>Giờ (24h)</span>
+                            <input
+                              id={`stop-arr-time-${idx}`}
+                              type="text"
+                              inputMode="numeric"
+                              placeholder="08:30"
+                              aria-label={`Giờ đến điểm dừng ${idx + 1} (định dạng 24h HH:mm)`}
+                              aria-invalid={timing.arrivalError ? true : undefined}
+                              value={row.arrivalTime}
+                              onChange={e => {
+                                setVersionDraftTouched(true)
+                                setConfirmCloneVersion(false)
+                                setStopRows(prev =>
+                                  prev.map((r, i) =>
+                                    i === idx ? sanitizeStopRowTiming({ ...r, arrivalTime: e.target.value }) : r,
+                                  ),
+                                )
+                              }}
+                              onBlur={() => {
+                                const normalized = normalizeFlexibleClockHm(row.arrivalTime)
+                                if (normalized && normalized !== row.arrivalTime) {
+                                  setStopRows(prev =>
+                                    prev.map((r, i) => (i === idx ? sanitizeStopRowTiming({ ...r, arrivalTime: normalized }) : r)),
+                                  )
+                                }
+                              }}
+                            />
+                          </div>
+                        </div>
+                      </Field>
+                      <Field
+                        htmlFor={`stop-dep-time-${idx}`}
+                        label="Mốc rời (Ngày · Giờ 24h)"
+                        hint={
+                          depMin !== null
+                            ? `Sau giờ khởi hành: ${formatDurationHmVi(depMin)}`
+                            : 'Nhập giờ 24h HH:mm (VD: 12:00, tự chuẩn hóa khi rời ô)'
+                        }
+                        error={timing.departureError}
+                      >
+                        <div className={styles.stopDayTimeGroup}>
+                          <div className={styles.stopMiniField}>
+                            <span className={styles.stopMiniLabel}>Ngày thứ</span>
+                            <input
+                              id={`stop-dep-day-${idx}`}
+                              type="number"
+                              min={1}
+                              max={30}
+                              aria-label={`Ngày rời điểm dừng ${idx + 1}`}
+                              aria-invalid={timing.departureError ? true : undefined}
+                              value={row.departureDay}
+                              onChange={e => {
+                                setVersionDraftTouched(true)
+                                setConfirmCloneVersion(false)
+                                setStopRows(prev =>
+                                  prev.map((r, i) =>
+                                    i === idx ? sanitizeStopRowTiming({ ...r, departureDay: Math.max(1, Number(e.target.value) || 1) }) : r,
+                                  ),
+                                )
+                              }}
+                            />
+                          </div>
+                          <div className={styles.stopMiniField}>
+                            <span className={styles.stopMiniLabel}>Giờ (24h)</span>
+                            <input
+                              id={`stop-dep-time-${idx}`}
+                              type="text"
+                              inputMode="numeric"
+                              placeholder="12:00"
+                              aria-label={`Giờ rời điểm dừng ${idx + 1} (định dạng 24h HH:mm)`}
+                              aria-invalid={timing.departureError ? true : undefined}
+                              value={row.departureTime}
+                              onChange={e => {
+                                setVersionDraftTouched(true)
+                                setConfirmCloneVersion(false)
+                                setStopRows(prev =>
+                                  prev.map((r, i) =>
+                                    i === idx ? sanitizeStopRowTiming({ ...r, departureTime: e.target.value }) : r,
+                                  ),
+                                )
+                              }}
+                              onBlur={() => {
+                                const normalized = normalizeFlexibleClockHm(row.departureTime)
+                                if (normalized && normalized !== row.departureTime) {
+                                  setStopRows(prev =>
+                                    prev.map((r, i) => (i === idx ? sanitizeStopRowTiming({ ...r, departureTime: normalized }) : r)),
+                                  )
+                                }
+                              }}
+                            />
+                          </div>
+                        </div>
+                      </Field>
+                      <Field
+                        htmlFor={`stop-fee-${idx}`}
+                        label="Phí cảng dự kiến (VND)"
+                        hint={row.shipPortFeeVnd.trim() && Number.isFinite(Number(row.shipPortFeeVnd)) ? `Hiển thị: ${formatVndAmount(Number(row.shipPortFeeVnd))}` : undefined}
+                      >
+                        <input
+                          id={`stop-fee-${idx}`}
+                          type="number"
+                          min={0}
+                          value={row.shipPortFeeVnd}
+                          onChange={e => setStopRows(prev => prev.map((r, i) => (i === idx ? { ...r, shipPortFeeVnd: e.target.value } : r)))}
+                        />
+                      </Field>
+                      {stayMin > 0 && (
+                        <>
+                          <Field htmlFor={`stop-disembark-${idx}`} label="Chuẩn bị xuống bờ (phút)">
+                            <input
+                              id={`stop-disembark-${idx}`}
+                              type="number"
+                              min={0}
+                              placeholder="VD: 15"
+                              value={row.disembarkPrepMinutes}
+                              onChange={e => setStopRows(prev => prev.map((r, i) => (i === idx ? { ...r, disembarkPrepMinutes: e.target.value } : r)))}
+                            />
+                          </Field>
+                          <Field htmlFor={`stop-allaboard-${idx}`} label="Đệm trở lại tàu (phút)">
+                            <input
+                              id={`stop-allaboard-${idx}`}
+                              type="number"
+                              min={0}
+                              placeholder="VD: 30"
+                              value={row.allAboardBufferMinutes}
+                              onChange={e => setStopRows(prev => prev.map((r, i) => (i === idx ? { ...r, allAboardBufferMinutes: e.target.value } : r)))}
+                            />
+                          </Field>
+                        </>
+                      )}
+                    </div>
+                    {idx < stopRows.length - 1 && (
+                      <Field
+                        htmlFor={`leg-ref-${idx}`}
+                        label={`Chặng nối #${idx + 1} → #${idx + 2}`}
+                        hint={
+                          matchedLeg
+                            ? `Hành trình chuẩn: ${formatDurationHmVi(matchedLeg.requiredSailingMinutes)} (di chuyển ${matchedLeg.confirmedTravelMinutes}p + dự phòng ${matchedLeg.planningBufferMinutes}p).${
+                                matchedLeg.effectiveFrom || matchedLeg.effectiveTo
+                                  ? ` Cần ngày khởi hành để kiểm tra hiệu lực (${matchedLeg.effectiveFrom ? formatLocalDateVi(matchedLeg.effectiveFrom) : 'không giới hạn'} → ${matchedLeg.effectiveTo ? formatLocalDateVi(matchedLeg.effectiveTo) : 'không giới hạn'}).`
+                                  : ''
+                              }`
+                            : compatibleLegs.length === 0
+                              ? 'Chưa có chặng di chuyển đã xác nhận khớp cặp cảng này — hệ thống sẽ tự khớp hoặc báo điểm chặn khi lập chuyến.'
+                              : 'Chưa ghim chặng cụ thể; hệ thống sẽ tự chọn chặng xác nhận còn hiệu lực theo ngày khởi hành thực tế.'
+                        }
+                      >
+                        <select
+                          id={`leg-ref-${idx}`}
+                          value={matchedLeg ? matchedLeg.id : ''}
+                          onChange={e => setLegRouteIds(prev => prev.map((id, i) => (i === idx ? e.target.value : id)))}
+                        >
+                          <option value="">— Tự khớp chặng đã xác nhận khi lập chuyến —</option>
+                          {compatibleLegs.map(rl => (
+                            <option key={rl.id} value={rl.id}>
+                              {portById.get(rl.originPortId)?.name ?? rl.originPortCode} ({rl.originPortCode}) → {portById.get(rl.destinationPortId)?.name ?? rl.destinationPortCode} ({rl.destinationPortCode}) — Phiên bản {rl.version}, {formatDurationHmVi(rl.requiredSailingMinutes)}
+                              {rl.effectiveFrom || rl.effectiveTo ? ` (${rl.effectiveFrom ? formatLocalDateVi(rl.effectiveFrom) : '…'} → ${rl.effectiveTo ? formatLocalDateVi(rl.effectiveTo) : '…'})` : ''}
+                            </option>
+                          ))}
+                        </select>
+                      </Field>
                     )}
                   </div>
-                  <div className={styles.formGrid} style={{ marginTop: 8 }}>
-                    <Field htmlFor={`stop-port-${idx}`} label="Cảng dừng *">
-                      <select
-                        id={`stop-port-${idx}`}
-                        value={row.portId}
-                        onChange={e => {
-                          setVersionDraftTouched(true)
-                          setConfirmCloneVersion(false)
-                          const nextPortId = e.target.value
-                          const updatedStops = stopRows.map((r, i) => (i === idx ? { ...r, portId: nextPortId } : r))
-                          setStopRows(updatedStops)
-                          // FE-PLAN-04: Re-match or clear adjacent legs when stop port changes so mismatched legs are never kept
-                          setLegRouteIds(prev =>
-                            prev.map((legId, legIdx) => {
-                              if (legIdx !== idx - 1 && legIdx !== idx) return legId
-                              const fromPort = updatedStops[legIdx]?.portId ?? ''
-                              const toPort = updatedStops[legIdx + 1]?.portId ?? ''
-                              const validLegs = findMatchingConfirmedRouteLegs(routeLegs, fromPort, toPort)
-                              if (legId && validLegs.some(rl => rl.id === legId)) return legId
-                              return validLegs[0]?.id ?? ''
-                            }),
-                          )
-                        }}
-                      >
-                        {activePorts.length === 0 && <option value="">-- Chưa có cảng hợp lệ --</option>}
-                        {activePorts.map(p => <option key={p.id} value={p.id}>{p.name} ({p.code})</option>)}
-                        {row.portId && !activePorts.some(p => p.id === row.portId) && portById.get(row.portId) && (
-                          <option value={row.portId}>{portById.get(row.portId)!.name} ({portById.get(row.portId)!.code})</option>
-                        )}
-                      </select>
-                    </Field>
-                    <Field htmlFor={`stop-arr-day-${idx}`} label="Mốc đến tương đối (Ngày · +HH:mm 24h)" hint={`Cách giờ xuất phát: ${formatDurationHmVi(arrMin)}`}>
-                      <div className={styles.actionRow}>
-                        <input
-                          id={`stop-arr-day-${idx}`}
-                          type="number"
-                          min={1}
-                          aria-label={`Ngày đến điểm dừng ${idx + 1}`}
-                          value={row.arrivalDay}
-                          onChange={e => {
-                            setVersionDraftTouched(true)
-                            setConfirmCloneVersion(false)
-                            setStopRows(prev =>
-                              prev.map((r, i) =>
-                                i === idx ? sanitizeStopRowTiming({ ...r, arrivalDay: Math.max(1, Number(e.target.value) || 1) }) : r,
-                              ),
-                            )
-                          }}
-                          style={{ width: 72 }}
-                        />
-                        <input
-                          id={`stop-arr-time-${idx}`}
-                          type="text"
-                          inputMode="numeric"
-                          pattern="^([01]\d|2[0-3]):[0-5]\d$"
-                          placeholder="00:00"
-                          aria-label={`Giờ tương đối đến điểm dừng ${idx + 1} (định dạng 24h HH:mm)`}
-                          value={row.arrivalTime}
-                          onChange={e => {
-                            setVersionDraftTouched(true)
-                            setConfirmCloneVersion(false)
-                            setStopRows(prev =>
-                              prev.map((r, i) =>
-                                i === idx ? sanitizeStopRowTiming({ ...r, arrivalTime: e.target.value }) : r,
-                              ),
-                            )
-                          }}
-                          style={{ flex: 1 }}
-                        />
-                      </div>
-                    </Field>
-                    <Field htmlFor={`stop-dep-day-${idx}`} label="Mốc rời tương đối (Ngày · +HH:mm 24h)" hint={`Cách giờ xuất phát: ${formatDurationHmVi(depMin)}`}>
-                      <div className={styles.actionRow}>
-                        <input
-                          id={`stop-dep-day-${idx}`}
-                          type="number"
-                          min={1}
-                          aria-label={`Ngày rời điểm dừng ${idx + 1}`}
-                          value={row.departureDay}
-                          onChange={e => {
-                            setVersionDraftTouched(true)
-                            setConfirmCloneVersion(false)
-                            setStopRows(prev =>
-                              prev.map((r, i) =>
-                                i === idx ? sanitizeStopRowTiming({ ...r, departureDay: Math.max(1, Number(e.target.value) || 1) }) : r,
-                              ),
-                            )
-                          }}
-                          style={{ width: 72 }}
-                        />
-                        <input
-                          id={`stop-dep-time-${idx}`}
-                          type="text"
-                          inputMode="numeric"
-                          pattern="^([01]\d|2[0-3]):[0-5]\d$"
-                          placeholder="00:00"
-                          aria-label={`Giờ tương đối rời điểm dừng ${idx + 1} (định dạng 24h HH:mm)`}
-                          value={row.departureTime}
-                          onChange={e => {
-                            setVersionDraftTouched(true)
-                            setConfirmCloneVersion(false)
-                            setStopRows(prev =>
-                              prev.map((r, i) =>
-                                i === idx ? sanitizeStopRowTiming({ ...r, departureTime: e.target.value }) : r,
-                              ),
-                            )
-                          }}
-                          style={{ flex: 1 }}
-                        />
-                      </div>
-                    </Field>
-                    <Field
-                      htmlFor={`stop-fee-${idx}`}
-                      label="Phí cảng dự kiến (VND)"
-                      hint={row.shipPortFeeVnd.trim() && Number.isFinite(Number(row.shipPortFeeVnd)) ? `Hiển thị: ${formatVndAmount(Number(row.shipPortFeeVnd))}` : undefined}
-                    >
-                      <input
-                        id={`stop-fee-${idx}`}
-                        type="number"
-                        min={0}
-                        value={row.shipPortFeeVnd}
-                        onChange={e => setStopRows(prev => prev.map((r, i) => (i === idx ? { ...r, shipPortFeeVnd: e.target.value } : r)))}
-                      />
-                    </Field>
-                    {stayMin > 0 && (
-                      <>
-                        <Field htmlFor={`stop-disembark-${idx}`} label="Chuẩn bị xuống bờ (phút)">
-                          <input
-                            id={`stop-disembark-${idx}`}
-                            type="number"
-                            min={0}
-                            placeholder="VD: 15"
-                            value={row.disembarkPrepMinutes}
-                            onChange={e => setStopRows(prev => prev.map((r, i) => (i === idx ? { ...r, disembarkPrepMinutes: e.target.value } : r)))}
-                          />
-                        </Field>
-                        <Field htmlFor={`stop-allaboard-${idx}`} label="Đệm trở lại tàu (phút)">
-                          <input
-                            id={`stop-allaboard-${idx}`}
-                            type="number"
-                            min={0}
-                            placeholder="VD: 30"
-                            value={row.allAboardBufferMinutes}
-                            onChange={e => setStopRows(prev => prev.map((r, i) => (i === idx ? { ...r, allAboardBufferMinutes: e.target.value } : r)))}
-                          />
-                        </Field>
-                      </>
-                    )}
-                  </div>
-                  {idx < stopRows.length - 1 && (
-                    <Field
-                      htmlFor={`leg-ref-${idx}`}
-                      label={`Chặng nối #${idx + 1} → #${idx + 2}`}
-                      hint={
-                        matchedLeg
-                          ? `Hành trình chuẩn: ${formatDurationHmVi(matchedLeg.requiredSailingMinutes)} (di chuyển ${matchedLeg.confirmedTravelMinutes}p + dự phòng ${matchedLeg.planningBufferMinutes}p).${
-                              matchedLeg.effectiveFrom || matchedLeg.effectiveTo
-                                ? ` Cần ngày khởi hành để kiểm tra hiệu lực (${matchedLeg.effectiveFrom ? formatLocalDateVi(matchedLeg.effectiveFrom) : 'không giới hạn'} → ${matchedLeg.effectiveTo ? formatLocalDateVi(matchedLeg.effectiveTo) : 'không giới hạn'}).`
-                                : ''
-                            }`
-                          : compatibleLegs.length === 0
-                            ? 'Chưa có chặng di chuyển đã xác nhận khớp cặp cảng này — hệ thống sẽ tự khớp hoặc báo điểm chặn khi lập chuyến.'
-                            : 'Chưa ghim chặng cụ thể; hệ thống sẽ tự chọn chặng xác nhận còn hiệu lực theo ngày khởi hành thực tế.'
-                      }
-                    >
-                      <select
-                        id={`leg-ref-${idx}`}
-                        value={matchedLeg ? matchedLeg.id : ''}
-                        onChange={e => setLegRouteIds(prev => prev.map((id, i) => (i === idx ? e.target.value : id)))}
-                      >
-                        <option value="">— Tự khớp chặng đã xác nhận khi lập chuyến —</option>
-                        {compatibleLegs.map(rl => (
-                          <option key={rl.id} value={rl.id}>
-                            {portById.get(rl.originPortId)?.name ?? rl.originPortCode} ({rl.originPortCode}) → {portById.get(rl.destinationPortId)?.name ?? rl.destinationPortCode} ({rl.destinationPortCode}) — Phiên bản {rl.version}, {formatDurationHmVi(rl.requiredSailingMinutes)}
-                            {rl.effectiveFrom || rl.effectiveTo ? ` (${rl.effectiveFrom ? formatLocalDateVi(rl.effectiveFrom) : '…'} → ${rl.effectiveTo ? formatLocalDateVi(rl.effectiveTo) : '…'})` : ''}
-                          </option>
-                        ))}
-                      </select>
-                    </Field>
-                  )}
-                </div>
-              )
-            })}
+                )
+              })
+            })()}
 
             <div>
               <Button
@@ -1368,7 +1424,7 @@ export function TemplatesPage({
             {(() => {
               const routeNames = stopRows.map(r => portById.get(r.portId)?.name ?? 'Cảng dừng').join(' → ')
               const lastStop = stopRows[stopRows.length - 1]
-              const totalElapsedMin = lastStop ? parseClockToOffset(lastStop.departureDay, lastStop.departureTime) : 0
+              const totalElapsedMin = lastStop ? (parseFlexibleClockToOffset(lastStop.departureDay, lastStop.departureTime) ?? 0) : 0
               const totalFeesVnd = stopRows.reduce((sum, r) => sum + (Number(r.shipPortFeeVnd) || 0), 0)
               return (
                 <div className={styles.readinessCard}>

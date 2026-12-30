@@ -124,7 +124,11 @@ export function formatVnDate(iso: string | null | undefined): string {
 export function formatVnShortDate(iso: string | null | undefined): string {
   const ms = parseInstantMs(iso)
   if (ms === null) return '—'
-  return vnShortDateFormatter.format(new Date(ms))
+  const parts = vnShortDateFormatter.formatToParts(new Date(ms))
+  const day = parts.find(p => p.type === 'day')?.value
+  const month = parts.find(p => p.type === 'month')?.value
+  if (day && month) return `${day}/${month}`
+  return vnShortDateFormatter.format(new Date(ms)).replace(/-/g, '/')
 }
 
 export function formatVnDateTime(iso: string | null | undefined): string {
@@ -136,7 +140,13 @@ export function formatVnDateTime(iso: string | null | undefined): string {
 export function formatVnShortDateTime(iso: string | null | undefined): string {
   const ms = parseInstantMs(iso)
   if (ms === null) return 'Chưa xác định'
-  return vnShortDateTimeFormatter.format(new Date(ms))
+  const parts = vnShortDateTimeFormatter.formatToParts(new Date(ms))
+  const hour = parts.find(p => p.type === 'hour')?.value
+  const minute = parts.find(p => p.type === 'minute')?.value
+  const day = parts.find(p => p.type === 'day')?.value
+  const month = parts.find(p => p.type === 'month')?.value
+  if (hour && minute && day && month) return `${hour}:${minute} ${day}/${month}`
+  return vnShortDateTimeFormatter.format(new Date(ms)).replace(/(\d{2})-(\d{2})/, '$1/$2')
 }
 
 /**

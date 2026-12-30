@@ -20,6 +20,7 @@ import {
   FLEET_DEVICE_STATUS_LABELS,
   FLEET_OFFERING_SOURCE_LABELS,
   FLEET_PLACEMENT_STATUS_LABELS,
+  formatPosDeviceTypeVi,
   deleteShipOfferingPlacement,
   getDevicePlacement,
   getPosDeviceOfferingScope,
@@ -909,7 +910,7 @@ export function OnboardPlacementsPage({
               <div className={styles.desktopTable}>
                 <DataTable
                   label="Danh sách bố trí dịch vụ trên tàu"
-                  headers={['Dịch vụ / Hoạt động', 'Khu vực trên tàu', 'Lịch giờ & điều kiện vận hành', 'Trạng thái', 'Khả năng vận hành', '']}
+                  headers={['Dịch vụ / Hoạt động', 'Khu vực trên tàu', 'Lịch giờ & điều kiện vận hành', 'Trạng thái & đủ điều kiện', '']}
                   compact
                   stickyLastColumn
                 >
@@ -946,13 +947,13 @@ export function OnboardPlacementsPage({
                           )}
                         </td>
                         <td className={styles.nowrap}>
-                          <Badge label={placementStatusLabel} tone={placementStatusTone} />
-                        </td>
-                        <td className={styles.nowrap}>
-                          <Badge
-                            label={p.operationallyEligible ? 'Đủ điều kiện' : 'Chưa đủ điều kiện'}
-                            tone={p.operationallyEligible ? 'success' : 'warning'}
-                          />
+                          <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 4 }}>
+                            <Badge label={placementStatusLabel} tone={placementStatusTone} />
+                            <Badge
+                              label={p.operationallyEligible ? 'Đủ điều kiện' : 'Chưa đủ điều kiện'}
+                              tone={p.operationallyEligible ? 'success' : 'warning'}
+                            />
+                          </div>
                         </td>
                         <td className={styles.nowrap}>
                           <Button
@@ -1063,13 +1064,13 @@ export function OnboardPlacementsPage({
                   {posDevices.map(dev => {
                     const areaId = posDeviceAreaById[dev.id]
                     const area = areaId ? areaById.get(areaId) : null
-                    const typeLabel = posTypeByCode.get(dev.deviceType) ?? 'Thiết bị POS'
+                    const typeLabel = formatPosDeviceTypeVi(dev.deviceType, posTypeByCode.get(dev.deviceType))
                     return (
                       <tr key={dev.id}>
                         <td className={styles.wrapCodeCell}>
                           <EntityIdentity name={dev.code} code={dev.serialNumber} />
                         </td>
-                        <td>{dev.deviceModel ? `${typeLabel} · ${dev.deviceModel}` : typeLabel}</td>
+                        <td style={{ minWidth: 145 }}>{dev.deviceModel ? `${typeLabel} · ${dev.deviceModel}` : typeLabel}</td>
                         <td className={styles.wrapCodeCell}>
                           {area ? `${area.name} (${formatDeckCodeOrFallback(area.deckCode)})` : dev.currentPlacementId ? 'Đang gắn khu vực' : 'Chưa gắn khu vực'}
                         </td>
@@ -1100,7 +1101,7 @@ export function OnboardPlacementsPage({
                 {posDevices.map(dev => {
                   const areaId = posDeviceAreaById[dev.id]
                   const area = areaId ? areaById.get(areaId) : null
-                  const typeLabel = posTypeByCode.get(dev.deviceType) ?? 'Thiết bị POS'
+                  const typeLabel = formatPosDeviceTypeVi(dev.deviceType, posTypeByCode.get(dev.deviceType))
                   return (
                     <article key={dev.id} className={styles.mobileCard}>
                       <div className={styles.mobileCardTop}>

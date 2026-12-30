@@ -1592,7 +1592,7 @@ test('AUDIT-GD2-R2: Stage 2 Pass 2 maintenance blockers, edit-ship cap/dirty, ha
   // GĐ2-R2-P0-01: Maintenance committed-cruise blocker status mapping
   assert.equal(formatMaintenanceBlockerStatusVi('PENDING_APPROVAL'), 'Chờ phê duyệt')
   assert.equal(formatMaintenanceBlockerStatusVi('APPROVED'), 'Đã phê duyệt')
-  assert.equal(formatMaintenanceBlockerStatusVi('IN_PROGRESS'), 'Đang khởi hành')
+  assert.equal(formatMaintenanceBlockerStatusVi('IN_PROGRESS'), 'Đang vận hành')
   assert.equal(formatMaintenanceBlockerStatusVi('UNKNOWN_FUTURE_STATUS'), 'Đang cam kết')
 
   // GĐ2-R2-P1-01: Cutover blocker raw-enum / empty detail sanitization
@@ -1664,7 +1664,7 @@ test('AUDIT-GD3: Stage 3 Supplier Ecosystem, Commercial Contracts/Rates, Crew Te
   assert.equal(isValidCatalogCode('BAD CODE'), false)
 
   // GĐ3-P0-06 & P1-04: Blocker status & full planning blocker translations
-  assert.equal(formatCatalogBlockerStatusVi('IN_PROGRESS'), 'Đang khởi hành')
+  assert.equal(formatCatalogBlockerStatusVi('IN_PROGRESS'), 'Đang vận hành')
   assert.equal(formatCatalogBlockerStatusVi('APPROVED'), 'Đã phê duyệt')
   assert.match(formatCatalogPlanningBlockerVi('RATE_NOT_APPROVED'), /phê duyệt/i)
   assert.match(formatCatalogPlanningBlockerVi('RATE_DATE_OUT_OF_RANGE'), /đơn giá/i)

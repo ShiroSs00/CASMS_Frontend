@@ -1498,6 +1498,118 @@ export function formatAffectedEntityDetailVi(detail: string | null | undefined):
   return sanitized
 }
 
+export type TemplateStopTimingEvaluation = {
+  readonly arrivalOffset: number | null
+  readonly departureOffset: number | null
+  readonly stayMinutes: number | null
+  readonly arrivalError?: string
+  readonly departureError?: string
+  readonly hasError: boolean
+}
+
+/**
+ * AUD-04: Normalizes flexible 24h clock input into canonical HH:mm ("8:30" -> "08:30", "9:5" -> "09:05",
+ * "0830" -> "08:30", "830" -> "08:30", "8" -> "08:00"). Returns null if malformed or out of 00:00..23:59.
+ */
+export function normalizeFlexibleClockHm(raw: string | null | undefined): string | null {
+  const trimmed = (raw ?? '').trim()
+  if (!trimmed) return null
+  const colonMatch = /^(\d{1,2}):(\d{1,2})$/.exec(trimmed)
+  if (colonMatch) {
+    const h = Number(colonMatch[1])
+    const m = Number(colonMatch[2])
+    if (h >= 0 && h <= 23 && m >= 0 && m <= 59) {
+      return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
+    }
+    return null
+  }
+  const digitsMatch = /^(\d{1,4})$/.exec(trimmed)
+  if (digitsMatch) {
+    const digits = digitsMatch[1]
+    let h: number
+    let m: number
+    if (digits.length <= 2) {
+      h = Number(digits)
+      m = 0
+    } else if (digits.length === 3) {
+      h = Number(digits.slice(0, 1))
+      m = Number(digits.slice(1))
+    } else {
+      h = Number(digits.slice(0, 2))
+      m = Number(digits.slice(2))
+    }
+    if (h >= 0 && h <= 23 && m >= 0 && m <= 59) {
+      return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`
+    }
+  }
+  return null
+}
+
+/**
+ * AUD-04: Parses flexible (day >= 1, 24h clock) into total minutes offset from voyage start.
+ * Returns null (never silently falls back to 00:00) when the time string is invalid.
+ */
+export function parseFlexibleClockToOffset(day: number, hhmm: string): number | null {
+  const normalized = normalizeFlexibleClockHm(hhmm)
+  if (!normalized) return null
+  const [hStr, mStr] = normalized.split(':')
+  const safeDay = Number.isFinite(day) && day >= 1 ? Math.trunc(day) : 1
+  return (safeDay - 1) * 1440 + Number(hStr) * 60 + Number(mStr)
+}
+
+/**
+ * AUD-03: Evaluates inline timing rules for all draft stops in a template version:
+ * - arrivalTime / departureTime valid 24h clock
+ * - departureOffset >= arrivalOffset for each stop
+ * - arrivalOffset(i) > departureOffset(i-1) across consecutive stops
+ */
+export function evaluateTemplateStopTimingsInline(
+  rows: readonly {
+    arrivalDay: number
+    arrivalTime: string
+    departureDay: number
+    departureTime: string
+  }[],
+): readonly TemplateStopTimingEvaluation[] {
+  const results: TemplateStopTimingEvaluation[] = []
+  let prevDepOffset: number | null = null
+  for (let idx = 0; idx < rows.length; idx += 1) {
+    const row = rows[idx]
+    const arrivalOffset = parseFlexibleClockToOffset(row.arrivalDay, row.arrivalTime)
+    const departureOffset = parseFlexibleClockToOffset(row.departureDay, row.departureTime)
+    let arrivalError: string | undefined
+    let departureError: string | undefined
+
+    if (arrivalOffset === null) {
+      arrivalError = 'Nhập giờ đến hợp lệ dạng 24h HH:mm (VD: 08:30).'
+    } else if (prevDepOffset !== null && arrivalOffset <= prevDepOffset) {
+      arrivalError = `Mốc đến phải sau mốc rời của điểm dừng #${idx}.`
+    }
+
+    if (departureOffset === null) {
+      departureError = 'Nhập giờ rời hợp lệ dạng 24h HH:mm (VD: 12:00).'
+    } else if (arrivalOffset !== null && departureOffset < arrivalOffset) {
+      departureError = 'Mốc rời phải lớn hơn hoặc bằng mốc đến của điểm dừng này.'
+    }
+
+    const stayMinutes =
+      arrivalOffset !== null && departureOffset !== null
+        ? departureOffset - arrivalOffset
+        : null
+
+    results.push({
+      arrivalOffset,
+      departureOffset,
+      stayMinutes,
+      arrivalError,
+      departureError,
+      hasError: Boolean(arrivalError || departureError),
+    })
+    prevDepOffset = departureOffset
+  }
+  return results
+}
+
 /**
  * GĐ4-R2-P1-06: Exact BigInt HALF_UP commission calculation matching BE CruiseEconomicsEngine
  * (BigDecimal.multiply().setScale(0, RoundingMode.HALF_UP)), eliminating IEEE-754 1 VND drift.

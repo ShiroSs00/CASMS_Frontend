@@ -1529,6 +1529,46 @@ const SIMULATED_SPEED_SOURCES: Record<string, string> = {
   SYSTEM_ESTIMATE: 'Ước tính hệ thống (chưa chứng nhận)',
 }
 
+export function formatPosDeviceTypeVi(deviceType: string, fallbackDisplayName?: string | null): string {
+  switch ((deviceType ?? '').trim().toUpperCase()) {
+    case 'HANDHELD_POS': return 'Máy POS cầm tay'
+    case 'FIXED_POS': return 'Máy POS cố định'
+    case 'COUNTER_POS': return 'Máy POS quầy dịch vụ'
+    case 'TABLET': return 'Máy tính bảng'
+    case 'TABLET_POS': return 'Máy tính bảng POS'
+    case 'KIOSK': return 'Kiosk tự phục vụ'
+    case 'KIOSK_POS': return 'Kiosk tự phục vụ / check-in'
+    default: {
+      const fb = fallbackDisplayName?.trim()
+      if (fb) {
+        if (/^tablet\s*pos$/i.test(fb)) return 'Máy tính bảng POS'
+        if (/^handheld\s*pos$/i.test(fb)) return 'Máy POS cầm tay'
+        if (/^fixed\s*pos$/i.test(fb)) return 'Máy POS cố định'
+        if (/^counter\s*pos$/i.test(fb)) return 'Máy POS quầy dịch vụ'
+        if (/^kiosk\s*pos$/i.test(fb)) return 'Kiosk tự phục vụ / check-in'
+        return fb
+      }
+      return 'Thiết bị POS'
+    }
+  }
+}
+
+/**
+ * Formats internal UPPER_SNAKE_CASE model codes (e.g. BHAYA_SOUL) into readable titles
+ * while preserving alphanumeric fleet/hull identifiers (e.g. OCV-01, M-2026).
+ */
+export function formatShipModelCodeVi(modelCode: string | null | undefined): string {
+  if (!modelCode || !modelCode.trim()) return 'Chưa gắn mô hình'
+  const trimmed = modelCode.trim()
+  if (/^[A-Z]+(?:_[A-Z]+)+$/.test(trimmed)) {
+    return trimmed
+      .split('_')
+      .map(part => part.charAt(0) + part.slice(1).toLowerCase())
+      .join(' ')
+  }
+  return trimmed
+}
+
 export function formatShipSpeedSourceLabel(source: string | null | undefined): string {
   if (!source || !source.trim()) return 'Chưa cấu hình'
   const trimmed = source.trim()
@@ -1537,6 +1577,12 @@ export function formatShipSpeedSourceLabel(source: string | null | undefined): s
     return /standard conditions/i.test(trimmed)
       ? 'Ước tính trong điều kiện tiêu chuẩn (chưa chứng nhận)'
       : SIMULATED_SPEED_SOURCES.DEMO_ESTIMATE
+  }
+  if (/engineering\s+reference\s+assumption|not\s+certified/i.test(trimmed)) {
+    return 'Thông số kỹ thuật tham chiếu (chưa chứng nhận đăng kiểm)'
+  }
+  if (/scenario\s+standard\s+sea\s+state|standard\s+sea\s+state/i.test(trimmed)) {
+    return 'Điều kiện mặt biển tiêu chuẩn theo kịch bản'
   }
   if (/giả định phòng lab|phòng lab|không phải số liệu chứng nhận|synthetic/i.test(trimmed)) {
     return 'Thông số tham chiếu vận hành (chưa gắn hồ sơ đăng kiểm)'

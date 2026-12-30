@@ -15,6 +15,10 @@ const DECK_TOKEN_VI: Readonly<Record<string, string>> = {
   POOL: 'Boong hồ bơi',
   OBSERVATION: 'Boong quan sát',
   MEZZANINE: 'Boong lửng',
+  SPIRIT: 'Boong Spirit',
+  BRIDGE: 'Boong lái',
+  PROMENADE: 'Boong dạo biển',
+  LOUNGE: 'Boong sảnh',
 }
 
 const VENUE_DECK_EN_TO_VI: readonly [RegExp, string][] = [
@@ -27,11 +31,12 @@ const VENUE_DECK_EN_TO_VI: readonly [RegExp, string][] = [
   [/\bMain\s+Deck\b/gi, 'Boong chính'],
   [/\bLower\s+Deck\b/gi, 'Boong dưới'],
   [/\bMezzanine\s+Deck\b/gi, 'Boong lửng'],
+  [/\bSpirit\s+Deck\b/gi, 'Boong Spirit'],
 ]
 
 /**
- * Formats a deck display name or raw technical deck code (e.g. D01_MAIN, D02_UPPER, Main Deck)
- * into clean Vietnamese without exposing internal enum tokens or repeating "Boong".
+ * Formats a deck display name or raw technical deck code (e.g. D01_MAIN, D04_SPIRIT,
+ * BHAYA_SOUL_DECK_02_UPPER, Main Deck) into clean Vietnamese without exposing internal tokens.
  */
 export function formatDeckLabelVi(deckName?: string | null, deckCode?: string | null): string | null {
   const candidates = [deckName, deckCode]
@@ -44,7 +49,10 @@ export function formatDeckLabelVi(deckName?: string | null, deckCode?: string | 
     const directSuffix = DECK_TOKEN_VI[upper.replace(/_DECK$/, '')]
     if (directSuffix) return directSuffix
 
-    const codeMatch = /^(?:D|DECK_?)0*(\d+)(?:[_-]([A-Z]+))?$/.exec(upper)
+    // Strip internal model prefix such as BHAYA_SOUL_DECK_01_MAIN or OCV_DECK_D04_SPIRIT
+    const strippedUpper = upper.replace(/^[A-Z0-9_]+_DECK_/, 'DECK_')
+
+    const codeMatch = /^(?:D|DECK_?)0*(\d+)(?:[_-]([A-Z]+))?$/.exec(strippedUpper)
     if (codeMatch) {
       const deckNum = codeMatch[1]
       const suffix = codeMatch[2]
@@ -52,10 +60,18 @@ export function formatDeckLabelVi(deckName?: string | null, deckCode?: string | 
       return `Boong ${deckNum}`
     }
 
+    const prefixedTokenMatch = /^DECK_([A-Z]+)$/.exec(strippedUpper)
+    if (prefixedTokenMatch && DECK_TOKEN_VI[prefixedTokenMatch[1]]) {
+      return DECK_TOKEN_VI[prefixedTokenMatch[1]]
+    }
+
     let localized = trimmed
     for (const [pattern, replacement] of VENUE_DECK_EN_TO_VI) {
       localized = localized.replace(pattern, replacement)
     }
+    localized = localized.replace(/\b[A-Z0-9]+(?:_[A-Z0-9]+)*_DECK_0*(\d+)(?:_([A-Z]+))?\b/g, (_m, num: string, suffix?: string) => {
+      return suffix && DECK_TOKEN_VI[suffix] ? `${DECK_TOKEN_VI[suffix]} (Tầng ${num})` : `Boong ${num}`
+    })
     localized = localized.replace(/\bD0*(\d+)_([A-Z]+)\b/g, (_match, num: string, suffix: string) => {
       return DECK_TOKEN_VI[suffix] ? `${DECK_TOKEN_VI[suffix]} (Tầng ${num})` : `Boong ${num}`
     })
@@ -161,4 +177,26 @@ export function formatSyncOriginKindLabel(originKind: string | null | undefined)
     default:
       return 'Nguồn đồng bộ chuyến'
   }
+}
+
+/**
+ * Derives clean 2-letter avatar initials from a username/display name without picking
+ * numeric suffix digits (e.g. "fin-01" -> "FI", "st-01" -> "ST", "minh.nguyen" -> "MN").
+ */
+export function deriveAccountInitials(username: string): string {
+  const cleaned = username.trim()
+  if (!cleaned) return 'NV'
+  const words = cleaned.split(/[\s._-]+/).filter(Boolean)
+  const alphaWords = words.filter(w => /^[A-Za-zÀ-ỹ]+$/.test(w))
+  if (alphaWords.length >= 2) {
+    return `${alphaWords[0][0]}${alphaWords[alphaWords.length - 1][0]}`.toLocaleUpperCase('vi-VN')
+  }
+  if (alphaWords.length === 1) {
+    return alphaWords[0].slice(0, 2).toLocaleUpperCase('vi-VN')
+  }
+  const lettersOnly = cleaned.replace(/[^A-Za-zÀ-ỹ]/g, '')
+  if (lettersOnly.length >= 2) {
+    return lettersOnly.slice(0, 2).toLocaleUpperCase('vi-VN')
+  }
+  return cleaned.slice(0, 2).toLocaleUpperCase('vi-VN')
 }

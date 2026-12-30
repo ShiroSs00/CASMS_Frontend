@@ -6,6 +6,7 @@ import {
   type AdminShellNavGroup,
 } from '@/shared/ui/admin-shell'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
+import { deriveAccountInitials } from '@/shared/lib/clean-core-labels'
 import { useCleanCoreAuth } from './clean-core-auth-context'
 import {
   CLEAN_CORE_ROLE_HOME,
@@ -25,16 +26,6 @@ import accountStyles from '../components/AdminAccountActions.module.css'
 import styles from './CleanCoreShell.module.css'
 
 export type { CleanCoreContextualNav, CleanCoreContextualNavGroup, CleanCoreContextualNavItem }
-
-function deriveInitials(username: string): string {
-  const cleaned = username.trim()
-  if (!cleaned) return 'NV'
-  const words = cleaned.split(/[\s._-]+/).filter(Boolean)
-  if (words.length >= 2) {
-    return `${words[0][0]}${words[words.length - 1][0]}`.toLocaleUpperCase('vi-VN')
-  }
-  return cleaned.slice(0, 2).toLocaleUpperCase('vi-VN')
-}
 
 function CleanCoreAccountMenu({
   username,
@@ -99,7 +90,7 @@ function CleanCoreAccountMenu({
     }
   }
 
-  const initials = deriveInitials(username)
+  const initials = deriveAccountInitials(username)
 
   return (
     <div ref={containerRef} className={accountStyles.account} data-open={open ? 'true' : 'false'}>

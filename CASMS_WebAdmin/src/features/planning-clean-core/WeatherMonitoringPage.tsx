@@ -848,8 +848,11 @@ export function WeatherMonitoringPage({
                     )}
                   </td>
                   <td>{formatWeatherHazardTypeVi(b.hazardType)} · {severityLabel(b.officialSeverity)}</td>
-                  <td className={styles.nowrap}>{formatVnDateTime(b.effectiveFrom)} → {formatVnDateTime(b.expiresAt)}</td>
-                  <td className={styles.numericCell}>{b.impactedCruiseAlertCount} cảnh báo</td>
+                  <td>
+                    <div className={styles.nowrap}>Từ: {formatVnDateTime(b.effectiveFrom)}</div>
+                    <div className={styles.nowrap}>Đến: {formatVnDateTime(b.expiresAt)}</div>
+                  </td>
+                  <td className={styles.numericCell}>{b.impactedCruiseAlertCount}</td>
                   <td className={styles.nowrap}>
                     <Badge label={bulletinStatusLabel(b.status)} tone={bulletinStatusTone(b.status)} />
                   </td>
@@ -1145,7 +1148,16 @@ export function WeatherMonitoringPage({
                   onChangeLocal={next => {
                     setBulFromLocal(next)
                     clearBulFieldError('effectiveFrom')
-                    clearBulFieldError('expiresAt')
+                    const fromIso = isIncompleteOrInvalidDateSentinel(next) ? null : toIctOffsetTimestamp(next)
+                    const toIso = isIncompleteOrInvalidDateSentinel(bulToLocal) ? null : toIctOffsetTimestamp(bulToLocal)
+                    if (fromIso && toIso && Date.parse(toIso) <= Date.parse(fromIso)) {
+                      setBulFieldErrors(prev => ({
+                        ...prev,
+                        expiresAt: 'Thời điểm hết hiệu lực phải sau thời điểm bắt đầu hiệu lực.',
+                      }))
+                    } else {
+                      clearBulFieldError('expiresAt')
+                    }
                   }}
                   disabled={busy}
                 />
@@ -1157,7 +1169,16 @@ export function WeatherMonitoringPage({
                   value={bulToLocal}
                   onChangeLocal={next => {
                     setBulToLocal(next)
-                    clearBulFieldError('expiresAt')
+                    const fromIso = isIncompleteOrInvalidDateSentinel(bulFromLocal) ? null : toIctOffsetTimestamp(bulFromLocal)
+                    const toIso = isIncompleteOrInvalidDateSentinel(next) ? null : toIctOffsetTimestamp(next)
+                    if (fromIso && toIso && Date.parse(toIso) <= Date.parse(fromIso)) {
+                      setBulFieldErrors(prev => ({
+                        ...prev,
+                        expiresAt: 'Thời điểm hết hiệu lực phải sau thời điểm bắt đầu hiệu lực.',
+                      }))
+                    } else {
+                      clearBulFieldError('expiresAt')
+                    }
                   }}
                   disabled={busy}
                 />

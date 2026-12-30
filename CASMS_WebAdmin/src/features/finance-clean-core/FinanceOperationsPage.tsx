@@ -65,7 +65,7 @@ type FinanceOpsTab = 'costs' | 'settlements' | 'payables' | 'bank'
 
 function formatVnd(amount: number | null | undefined): string {
   if (amount === null || amount === undefined || !Number.isFinite(amount)) return '—'
-  return `${Math.round(amount).toLocaleString('vi-VN')} ₫`
+  return `${Math.round(amount).toLocaleString('vi-VN')}\u00A0₫`
 }
 
 const formatVnDateTime = formatFinanceDateTimeVi

@@ -1883,18 +1883,19 @@ export function StudioResourcesTab({
                           </div>
                         )}
                       </td>
-                      <td className={styles.nowrap}>
+                      <td>
                         <Badge
                           label={off.sourceKind === 'SHIP_INCLUDED' ? 'Hoạt động tàu' : 'Dịch vụ thương mại'}
                           tone={off.sourceKind === 'SHIP_INCLUDED' ? 'neutral' : 'success'}
                         />
                       </td>
-                      <td className={styles.nowrap}>
+                      <td>
                         {canEditCommercial && !off.frozen && !shoreOfferingIds.has(off.offeringId) ? (
                           <select
                             aria-label={`Chế độ bao phủ ${off.offeringName}`}
                             value={off.coverageMode}
                             disabled={busy}
+                            style={{ maxWidth: 155 }}
                             onChange={e => void handleToggleCoverageMode(off, e.target.value as CoverageMode)}
                           >
                             <option value="FULL_VOYAGE">Suốt chuyến</option>
