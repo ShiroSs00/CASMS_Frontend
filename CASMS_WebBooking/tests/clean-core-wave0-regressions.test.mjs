@@ -12,7 +12,8 @@ import {
   setCleanCoreAccessToken,
   subscribeCleanCoreUnauthorized,
 } from '../src/shared/api/clean-core-session.ts'
-import { CleanCoreApiError, parseCleanCoreHttpError } from '../src/shared/api/clean-core-errors.ts'
+import { CleanCoreApiError, mapCleanCoreHttpMessage, parseCleanCoreHttpError } from '../src/shared/api/clean-core-errors.ts'
+import { isDisplayableUnmaskedAccountNumber } from '../src/features/booking/api/clean-core-bookings-api.ts'
 import {
   canonicalRevision,
   cleanCoreBinaryRequest,
@@ -901,4 +902,24 @@ test('AUDIT-GD5-R2: BE timingStatus ON_SCHEDULE/ACTUAL_RECORDED, overdue all-abo
   assert.match(chartsSrc, /isPassengerEntitlementRevoked/)
   assert.match(chartsSrc, /Rời tàu sớm nhất/)
   assert.doesNotMatch(chartsSrc, /Lên bờ sớm nhất/)
+})
+
+test('SYNC-BE157-158 (839592bf): BE-G5-01 unmasked accountNumber copy in qr_ready & BE-G5-06 INVALID_DATE_OF_BIRTH error map', () => {
+  assert.equal(isDisplayableUnmaskedAccountNumber('0123456789'), true)
+  assert.equal(isDisplayableUnmaskedAccountNumber('******6789'), false)
+  assert.equal(isDisplayableUnmaskedAccountNumber(null), false)
+
+  const dobMsg = mapCleanCoreHttpMessage(400, 'profile', 'INVALID_DATE_OF_BIRTH')
+  assert.match(dobMsg, /Ngày sinh không hợp lệ/)
+  assert.ok(!dobMsg.includes('INVALID_DATE_OF_BIRTH'))
+
+  const bookingDetailSrc = readFileSync(
+    resolve(process.cwd(), 'src/features/booking/pages/CleanCoreBookingDetailPage.tsx'),
+    'utf8',
+  )
+  assert.match(
+    bookingDetailSrc,
+    /isDisplayableUnmaskedAccountNumber\(instruction\.accountNumber\)/,
+    'CleanCoreBookingDetailPage must display & allow copying full BE-G5-01 accountNumber in qr_ready mode',
+  )
 })

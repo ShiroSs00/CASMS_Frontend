@@ -3,11 +3,12 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
-import { mapCleanCoreHttpMessage } from '../src/shared/api/clean-core-errors.ts'
+import { mapCleanCoreHttpMessage, parseCleanCoreHttpError } from '../src/shared/api/clean-core-errors.ts'
 import {
   clearCleanCoreSession,
   setCleanCoreAccessToken,
 } from '../src/shared/api/clean-core-session.ts'
+import { decodeAdminUserSummary } from '../src/features/admin-users/admin-users-api.ts'
 import {
   decodePort,
   listPorts,
@@ -16,6 +17,14 @@ import {
   decodeSupplierProfile,
   listSuppliers,
 } from '../src/features/catalog-clean-core/catalog-api.ts'
+import {
+  assignCruiseTeamsBatch,
+  decodeCruiseCost,
+  mergeCruiseCostsWithVerification,
+  patchCruiseOffering,
+  patchOfferingWindow,
+  previewOfferingWindow,
+} from '../src/features/planning-clean-core/planning-api.ts'
 import {
   decodeCostRow,
   decodeSettlement,
@@ -134,7 +143,7 @@ test('SYNC-04 (BUG-BE-05): decodePort decodes all 6 PR #156 fields and preserves
   }
 })
 
-test('SYNC-07 (BE-OPT-04 + BE-G6-01 guard): decodeSupplierProfile reads pending counts and listSuppliers sends status/CREW safely', async () => {
+test('SYNC-07 (BE-OPT-04 + BE-G6-01 resolved in PR #157-158): decodeSupplierProfile reads pending counts and listSuppliers forwards SERVICE_ACTIVITY & CREW', async () => {
   const sup = decodeSupplierProfile({
     id: SUP_ID,
     code: 'SUP-HL',
@@ -172,15 +181,14 @@ test('SYNC-07 (BE-OPT-04 + BE-G6-01 guard): decodeSupplierProfile reads pending 
     assert.match(captured[0].url, /status=ACTIVE/)
     assert.match(captured[0].url, /kind=CREW/)
 
-    // Never forward SERVICE_ACTIVITY or SERVICE to BE until BE-G6-01 is fixed
+    // BE-G6-01 fixed in PR #157-158 (839592bf): forward kind=SERVICE_ACTIVITY directly server-side
     await listSuppliers({
       status: 'ACTIVE',
-      // @ts-expect-error runtime guard test against accidentally forwarding SERVICE_ACTIVITY
       kind: 'SERVICE_ACTIVITY',
       fetchImpl: mockJsonFetch({ items: [], total: 0, page: 0, size: 20 }, captured),
     })
     assert.match(captured[1].url, /status=ACTIVE/)
-    assert.ok(!captured[1].url.includes('kind='), 'Must not send kind=SERVICE_ACTIVITY to BE while BE-G6-01 is open')
+    assert.match(captured[1].url, /kind=SERVICE_ACTIVITY/)
   } finally {
     clearCleanCoreSession()
   }
@@ -418,4 +426,208 @@ test('AUDIT-GD6-R2: V41 weather statuses/hazards/priorities, P01-P07 advisory sa
   })
   assert.equal(actualEv?.exceedsMaxSpeed, true)
   assert.equal(actualEv?.discrepancyNote, 'Vượt tốc độ tối đa; cần OPS kiểm chứng.')
+})
+
+test('SYNC-BE157-158 (839592bf): BE-G3-01, BE-G4-01/02/03/04/11/12/13/14, BE-G6-03/05 sync contracts', async () => {
+  // 1. BE-G3-01 (6 structured 409 trigger codes) & BE-G4-12 (MAX_PASSENGERS_EXCEEDS_CAPACITY + maxAllowed)
+  const triggerCodes = [
+    'CONTRACT_SIGNATURE_REQUIRED',
+    'CONTRACT_TERMS_LOCKED',
+    'SUPPLIER_CAPABILITY_IN_USE',
+    'RATE_INELIGIBLE_OR_OVERLAPPING',
+    'SUPPLIER_HAS_ACTIVE_RESOURCES',
+    'MENU_DATES_REQUIRE_APPROVED_RATE',
+  ]
+  const generic409 = mapCleanCoreHttpMessage(409, 'default')
+  for (const code of triggerCodes) {
+    const msg = mapCleanCoreHttpMessage(409, 'default', code)
+    assert.notEqual(msg, generic409, `Code ${code} must map to explicit Vietnamese copy`)
+    assert.ok(!msg.includes(code), `Message for ${code} must not leak raw enum`)
+  }
+  const capErr = parseCleanCoreHttpError(
+    409,
+    JSON.stringify({ code: 'MAX_PASSENGERS_EXCEEDS_CAPACITY', field: 'maxPassengers', maxAllowed: 180 }),
+    'application/json',
+  )
+  assert.equal(capErr.code, 'MAX_PASSENGERS_EXCEEDS_CAPACITY')
+  assert.equal(capErr.maxAllowed, 180)
+  assert.match(capErr.message, /180 khách/)
+
+  // 2. BE-G4-03: decodeCruiseCost & mergeCruiseCostsWithVerification preserve verifiedAt
+  const verifiedCost = decodeCruiseCost({
+    id: COST_ID,
+    costGroup: 'OPERATION',
+    costType: 'FUEL',
+    description: 'Nhiên liệu',
+    estimatedVnd: 1000000,
+    actualVnd: 950000,
+    derivedSource: 'MANUAL',
+    verificationStatus: 'VERIFIED',
+    revision: 3,
+    evidenceRef: 'HD-01',
+    verifiedAt: '2026-12-30T08:30:00Z',
+  })
+  assert.equal(verifiedCost.verifiedAt, '2026-12-30T08:30:00Z')
+  const merged = mergeCruiseCostsWithVerification(
+    [{ ...verifiedCost, verifiedAt: null }],
+    [verifiedCost],
+  )
+  assert.equal(merged[0].verifiedAt, '2026-12-30T08:30:00Z')
+
+  // 3. BE-G6-03: decodeAdminUserSummary decodes neverActivated & hasPassword cleanly
+  const neverActUser = decodeAdminUserSummary({
+    id: '90000000-0000-4000-8000-000000000001',
+    username: 'ops.new',
+    role: 'OPERATIONS_MANAGER',
+    status: 'DISABLED',
+    supplierId: null,
+    supplierStatus: null,
+    activeShipAssignmentCount: 0,
+    activeCruiseAssignmentCount: 0,
+    email: 'ops.new@ocevie.vn',
+    fleetCapabilities: [],
+    neverActivated: true,
+    hasPassword: false,
+  })
+  assert.equal(neverActUser.neverActivated, true)
+  assert.equal(neverActUser.hasPassword, false)
+
+  const legacyUser = decodeAdminUserSummary({
+    id: '90000000-0000-4000-8000-000000000002',
+    username: 'ops.legacy',
+    role: 'OPERATIONS_MANAGER',
+    status: 'ACTIVE',
+    supplierId: null,
+    supplierStatus: null,
+    activeShipAssignmentCount: 0,
+    activeCruiseAssignmentCount: 0,
+    email: null,
+  })
+  assert.equal(legacyUser.neverActivated, undefined)
+  assert.equal(legacyUser.hasPassword, undefined)
+
+  // 4. BE-G4-01 (clearMenu), BE-G4-04 (excludeWindowId), BE-G4-13 (teams/batch), BE-G4-14 (clearCruisePort)
+  const captured = []
+  setCleanCoreAccessToken('be158-sync-token')
+  try {
+    await patchCruiseOffering({
+      cruiseId: CRUISE_ID,
+      cruiseOfferingId: COST_ID,
+      menuId: null,
+      clearMenu: true,
+      revision: 2,
+      fetchImpl: mockJsonFetch({
+        id: COST_ID,
+        offeringId: SUP_ID,
+        placementId: null,
+        sourceKind: 'COMMERCIAL',
+        supplierId: SUP_ID,
+        contractId: SETTLE_ID,
+        rateId: PORT_ID,
+        menuId: null,
+        offeringName: 'Nhà hàng Vịnh Ngọc',
+        pricePerPassengerVnd: 500000,
+        commissionRate: 0.1,
+        coverageMode: 'FULL_VOYAGE',
+        frozen: false,
+      }, captured),
+    })
+    assert.equal(captured[0].body.clearMenu, true)
+    assert.equal(captured[0].body.menuId, null)
+
+    await previewOfferingWindow({
+      cruiseId: CRUISE_ID,
+      cruiseOfferingId: COST_ID,
+      cruisePortId: null,
+      startsAt: '2026-12-30T08:00:00+07:00',
+      endsAt: '2026-12-30T10:00:00+07:00',
+      capacity: 40,
+      excludeWindowId: SETTLE_ID,
+      fetchImpl: mockJsonFetch({
+        cruiseId: CRUISE_ID,
+        cruiseOfferingId: COST_ID,
+        status: 'FEASIBLE',
+        issues: [],
+      }, captured),
+    })
+    assert.equal(captured[1].body.excludeWindowId, SETTLE_ID)
+
+    await patchOfferingWindow({
+      cruiseId: CRUISE_ID,
+      windowId: SETTLE_ID,
+      cruisePortId: null,
+      clearCruisePort: true,
+      revision: 4,
+      fetchImpl: mockJsonFetch({
+        id: SETTLE_ID,
+        cruiseOfferingId: COST_ID,
+        cruisePortId: null,
+        seq: 1,
+        startsAt: '2026-12-30T08:00:00+07:00',
+        endsAt: '2026-12-30T10:00:00+07:00',
+        capacity: 40,
+      }, captured),
+    })
+    assert.equal(captured[2].body.clearCruisePort, true)
+
+    const batchRes = await assignCruiseTeamsBatch({
+      cruiseId: CRUISE_ID,
+      revision: 5,
+      teams: [
+        { teamRole: 'SHIP_CREW', supplierTeamId: SUP_ID, contractId: SETTLE_ID },
+        { teamRole: 'HOUSEKEEPING_CREW', supplierTeamId: PORT_ID, contractId: SETTLE_ID },
+      ],
+      fetchImpl: async (input, init) => {
+        const url = typeof input === 'string' ? input : input.url
+        captured.push({ url, body: init?.body ? JSON.parse(String(init.body)) : null })
+        return new Response(
+          JSON.stringify([
+            {
+              id: COST_ID,
+              teamRole: 'SHIP_CREW',
+              supplierId: SUP_ID,
+              supplierTeamId: SUP_ID,
+              contractId: SETTLE_ID,
+              headcountInfo: 12,
+              billableDays: 3,
+              dayRateVnd: 1000000,
+              totalCostVnd: 3000000,
+              validFrom: '2026-12-01',
+              validTo: '2027-01-31',
+              frozen: false,
+            },
+            {
+              id: PORT_ID,
+              teamRole: 'HOUSEKEEPING_CREW',
+              supplierId: SUP_ID,
+              supplierTeamId: PORT_ID,
+              contractId: SETTLE_ID,
+              headcountInfo: 8,
+              billableDays: 3,
+              dayRateVnd: 800000,
+              totalCostVnd: 2400000,
+              validFrom: '2026-12-01',
+              validTo: '2027-01-31',
+              frozen: false,
+            },
+          ]),
+          { status: 200, headers: { 'content-type': 'application/json', 'x-cruise-revision': '7' } },
+        )
+      },
+    })
+    assert.match(captured[3].url, new RegExp(`/cruises/${CRUISE_ID}/teams/batch$`))
+    assert.equal(captured[3].body.length, 2)
+    assert.equal(batchRes.teams.length, 2)
+    assert.equal(batchRes.cruiseRevision, 7)
+  } finally {
+    clearCleanCoreSession()
+  }
+
+  // 5. BE-G4-02 (RETIRED package status), BE-G4-11 (CANCELLED review event), BE-G6-05 (1000-char operationalNote)
+  const commSrc = readFileSync(resolve(process.cwd(), 'src/features/planning-clean-core/StudioCommercialTab.tsx'), 'utf8')
+  assert.match(commSrc, /<option value="RETIRED">Ngừng áp dụng<\/option>/, 'StudioCommercialTab must enable RETIRED package option')
+  assert.doesNotMatch(commSrc, /value="INACTIVE" disabled/, 'StudioCommercialTab must remove temporary disabled INACTIVE workaround')
+
+  const portOpsSrc = readFileSync(resolve(process.cwd(), 'src/features/planning-clean-core/PortOperationsWorkspacePage.tsx'), 'utf8')
+  assert.match(portOpsSrc, /id="act-internal"[^>]*maxLength=\{1000\}/, 'PortOperationsWorkspacePage operationalNote must match BE 1000-char limit')
 })

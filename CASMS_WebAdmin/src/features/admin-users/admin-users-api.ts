@@ -42,6 +42,9 @@ export type AdminUserSummary = {
   activeCruiseAssignmentCount: number
   email: string | null
   fleetCapabilities?: readonly string[]
+  /** BE-G6-03 (PR #157–158): true when password_hash IS NULL (never completed initial activation). */
+  neverActivated?: boolean
+  hasPassword?: boolean
 }
 
 export type AdminUserPage = {
@@ -180,6 +183,8 @@ export function decodeAdminUserSummary(raw: unknown): AdminUserSummary {
   const fleetCapabilities = Array.isArray(raw.fleetCapabilities)
     ? raw.fleetCapabilities.filter((c): c is string => typeof c === 'string' && c.trim().length > 0).map(c => c.trim())
     : []
+  const neverActivated = typeof raw.neverActivated === 'boolean' ? raw.neverActivated : undefined
+  const hasPassword = typeof raw.hasPassword === 'boolean' ? raw.hasPassword : undefined
   return {
     id,
     username: raw.username.trim(),
@@ -191,6 +196,8 @@ export function decodeAdminUserSummary(raw: unknown): AdminUserSummary {
     activeCruiseAssignmentCount,
     email,
     fleetCapabilities,
+    ...(neverActivated !== undefined ? { neverActivated } : {}),
+    ...(hasPassword !== undefined ? { hasPassword } : {}),
   }
 }
 

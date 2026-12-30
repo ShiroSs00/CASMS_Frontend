@@ -131,7 +131,7 @@ export function StudioCommercialTab({
   const [pkgModal, setPkgModal] = useState<'create' | ServicePackageView | null>(null)
   const [pkgCode, setPkgCode] = useState('')
   const [pkgName, setPkgName] = useState('')
-  const [pkgStatus, setPkgStatus] = useState<'ACTIVE' | 'INACTIVE'>('ACTIVE')
+  const [pkgStatus, setPkgStatus] = useState<'ACTIVE' | 'RETIRED'>('ACTIVE')
   const [pkgOfferingIds, setPkgOfferingIds] = useState<readonly string[]>([])
   const [pkgModalError, setPkgModalError] = useState<string | null>(null)
 
@@ -332,7 +332,7 @@ export function StudioCommercialTab({
           cruiseId: cruise.id,
           packageId: pkgModal.id,
           name: trimmedName,
-          ...(pkgStatus === 'ACTIVE' ? { status: 'ACTIVE' } : {}),
+          status: pkgStatus,
           cruiseOfferingIds: pkgOfferingIds,
           packageRevision: pkgModal.revision,
           cruiseRevision: cruise.revision,
@@ -801,7 +801,7 @@ export function StudioCommercialTab({
                             onClick={() => {
                               setPkgCode(pkg.code)
                               setPkgName(pkg.name)
-                              setPkgStatus(pkg.status === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE')
+                              setPkgStatus(pkg.status === 'RETIRED' || pkg.status === 'INACTIVE' ? 'RETIRED' : 'ACTIVE')
                               setPkgOfferingIds([...pkg.cruiseOfferingIds])
                               setPkgModalError(null)
                               setPkgModal(pkg)
@@ -1166,6 +1166,11 @@ export function StudioCommercialTab({
                     {c.verificationStatus && (c.actualVnd !== null || c.verificationStatus !== 'UNVERIFIED') && (
                       <div style={{ marginTop: 4 }}>
                         <Badge label={COST_VERIFICATION_STATUS_LABELS[c.verificationStatus]} tone={verTone} />
+                        {c.verificationStatus === 'VERIFIED' && c.verifiedAt && (
+                          <div className={styles.metaText} style={{ marginTop: 2 }}>
+                            Đã duyệt: {formatVnDateTime(c.verifiedAt)}
+                          </div>
+                        )}
                       </div>
                     )}
                   </td>
@@ -1590,7 +1595,7 @@ export function StudioCommercialTab({
             ? Boolean(pkgCode.trim() || pkgName.trim() || pkgOfferingIds.length > 0)
             : (
               pkgName.trim() !== pkgModal.name.trim()
-              || pkgStatus !== (pkgModal.status === 'INACTIVE' ? 'INACTIVE' : 'ACTIVE')
+              || pkgStatus !== (pkgModal.status === 'RETIRED' || pkgModal.status === 'INACTIVE' ? 'RETIRED' : 'ACTIVE')
               || pkgOfferingIds.length !== pkgModal.cruiseOfferingIds.length
               || pkgOfferingIds.some(id => !pkgModal.cruiseOfferingIds.includes(id))
             )
@@ -1649,16 +1654,16 @@ export function StudioCommercialTab({
               <Field
                 htmlFor="pkg-status"
                 label="Trạng thái áp dụng"
-                hint="Gói bản nháp hiện giữ trạng thái Đang áp dụng; nếu không sử dụng gói này, hãy dùng nút Xóa gói."
+                hint="Chọn Ngừng áp dụng để tạm đóng gói nghỉ dưỡng khỏi mở bán mà vẫn giữ lịch sử cấu hình."
               >
                 <select
                   id="pkg-status"
                   value={pkgStatus}
                   disabled={busy}
-                  onChange={e => setPkgStatus(e.target.value as 'ACTIVE' | 'INACTIVE')}
+                  onChange={e => setPkgStatus(e.target.value as 'ACTIVE' | 'RETIRED')}
                 >
                   <option value="ACTIVE">Đang áp dụng</option>
-                  <option value="INACTIVE" disabled>Ngừng áp dụng (đang chờ đồng bộ từ máy chủ)</option>
+                  <option value="RETIRED">Ngừng áp dụng</option>
                 </select>
               </Field>
             )}

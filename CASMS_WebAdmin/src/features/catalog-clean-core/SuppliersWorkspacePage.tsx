@@ -363,35 +363,42 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
     if (isDetailView || invalidRouteSupplierId) return
     const controller = new AbortController()
     const seq = ++listSeqRef.current
-    // SYNC-07 (BE-OPT-04 + BE-G6-01 guard): Forward status & kind='CREW' server-side;
-    // keep safe client-side filter for SERVICE_ACTIVITY because BE PR #156 rejects kind=SERVICE_ACTIVITY.
-    const loadPromise: Promise<CatalogPage<SupplierProfile>> =
-      appliedKind === 'SERVICE_ACTIVITY'
-        ? listAllSuppliers({
-            q: appliedQuery || undefined,
-            status: appliedStatus || undefined,
-            signal: controller.signal,
-          }).then(all => {
-            const filtered = all.filter(sup => sup.kind === 'SERVICE_ACTIVITY')
-            const total = filtered.length
-            const maxPage = Math.max(0, Math.ceil(total / pageSize) - 1)
-            const safePage = Math.min(page, maxPage)
-            const start = safePage * pageSize
-            return {
-              items: filtered.slice(start, start + pageSize),
-              total,
-              page: safePage,
-              size: pageSize,
-            }
-          })
-        : listSuppliers({
-            q: appliedQuery,
-            status: appliedStatus || undefined,
-            kind: appliedKind === 'CREW' ? 'CREW' : undefined,
-            page,
+    // BE-G6-01 (PR #157–158): Forward status & kind (SERVICE_ACTIVITY / CREW) directly server-side;
+    // keep graceful fallback only if an older server build returns 400 INVALID_SUPPLIER_KIND.
+    const loadPromise: Promise<CatalogPage<SupplierProfile>> = listSuppliers({
+      q: appliedQuery,
+      status: appliedStatus || undefined,
+      kind: appliedKind || undefined,
+      page,
+      size: pageSize,
+      signal: controller.signal,
+    }).catch(err => {
+      if (
+        appliedKind === 'SERVICE_ACTIVITY'
+        && err instanceof CleanCoreApiError
+        && err.status === 400
+        && err.code === 'INVALID_SUPPLIER_KIND'
+      ) {
+        return listAllSuppliers({
+          q: appliedQuery || undefined,
+          status: appliedStatus || undefined,
+          signal: controller.signal,
+        }).then(all => {
+          const filtered = all.filter(sup => sup.kind === 'SERVICE_ACTIVITY')
+          const total = filtered.length
+          const maxPage = Math.max(0, Math.ceil(total / pageSize) - 1)
+          const safePage = Math.min(page, maxPage)
+          const start = safePage * pageSize
+          return {
+            items: filtered.slice(start, start + pageSize),
+            total,
+            page: safePage,
             size: pageSize,
-            signal: controller.signal,
-          })
+          }
+        })
+      }
+      throw err
+    })
 
     loadPromise
       .then(res => {

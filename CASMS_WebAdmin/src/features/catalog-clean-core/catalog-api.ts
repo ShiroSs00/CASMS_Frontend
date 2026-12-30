@@ -777,11 +777,10 @@ export function listSuppliers(params: {
   q?: string
   status?: 'DRAFT' | 'ACTIVE' | 'INACTIVE' | ''
   /**
-   * BE-G6-01 guard (PR #156 SupplierCatalog.java:43): BE validates Set.of("SERVICE", "CREW")
-   * instead of DB enum "SERVICE_ACTIVITY", so only kind='CREW' is safe to forward server-side
-   * until BE fixes SupplierCatalog.list().
+   * BE-G6-01 (PR #157–158 SupplierCatalog.java:36–40): BE accepts SERVICE_ACTIVITY & CREW
+   * directly as server-side query params.
    */
-  kind?: 'CREW' | ''
+  kind?: SupplierKind | ''
   page?: number
   size?: number
   signal?: AbortSignal
@@ -792,8 +791,8 @@ export function listSuppliers(params: {
   if (params.status === 'DRAFT' || params.status === 'ACTIVE' || params.status === 'INACTIVE') {
     query.status = params.status
   }
-  if (params.kind === 'CREW') {
-    query.kind = 'CREW'
+  if (params.kind === 'SERVICE_ACTIVITY' || params.kind === 'CREW') {
+    query.kind = params.kind
   }
   return cleanCoreRequest({
     method: 'GET',

@@ -117,6 +117,8 @@ export function mapCleanCoreHttpMessage(status: number, context: CleanCoreErrorC
       return 'Hành khách này đã được liên kết với tài khoản của bạn. Hệ thống đang cập nhật danh sách chuyến đi.'
     case 'OTP_RESEND_COOLDOWN':
       return 'Bạn vừa yêu cầu mã xác minh. Vui lòng chờ hết thời gian giãn cách trước khi gửi lại.'
+    case 'INVALID_DATE_OF_BIRTH':
+      return 'Ngày sinh không hợp lệ (không thể nằm trong tương lai). Vui lòng kiểm tra lại.'
     default:
       break
   }

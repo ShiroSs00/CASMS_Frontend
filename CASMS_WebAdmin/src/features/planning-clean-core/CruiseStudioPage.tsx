@@ -40,6 +40,7 @@ import {
   listWeatherReviews,
   mergeCruiseCostsWithVerification,
   patchCruiseDraft,
+  assignCruiseTeamsBatch,
   previewShipReplacement,
   reconcileCruiseCabins,
   replaceCruiseShip,
@@ -876,7 +877,21 @@ export function CruiseStudioPage({
     let reason: string | null = null
     let isDefinitiveHttp = false
     try {
-      await replaceCruiseTeams({ cruiseId, teams: requested, revision: cruise.revision, signal: controller.signal })
+      // BE-G4-13 (PR #157–158): Use atomic PUT /cruises/{id}/teams/batch when assigning both roles together,
+      // falling back to sequential replaceCruiseTeams only if an older server responds 404/405.
+      if (requested.length > 1) {
+        try {
+          await assignCruiseTeamsBatch({ cruiseId, teams: requested, revision: cruise.revision, signal: controller.signal })
+        } catch (batchErr) {
+          if (batchErr instanceof CleanCoreApiError && (batchErr.status === 404 || batchErr.status === 405)) {
+            await replaceCruiseTeams({ cruiseId, teams: requested, revision: cruise.revision, signal: controller.signal })
+          } else {
+            throw batchErr
+          }
+        }
+      } else {
+        await replaceCruiseTeams({ cruiseId, teams: requested, revision: cruise.revision, signal: controller.signal })
+      }
     } catch (err) {
       if (controller.signal.aborted) return
       isDefinitiveHttp = err instanceof CleanCoreApiError && err.kind === 'http'

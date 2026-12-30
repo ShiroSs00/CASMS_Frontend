@@ -1709,7 +1709,15 @@ export function StudioReviewTab({
                 <div className={styles.cardHeaderRow}>
                   <Badge
                     label={REVIEW_DECISION_LABELS[ev.decision] ?? 'Sự kiện rà soát'}
-                    tone={ev.decision === 'APPROVED' ? 'success' : ev.decision === 'RETURNED' || ev.decision === 'REJECTED' ? 'warning' : 'neutral'}
+                    tone={
+                      ev.decision === 'APPROVED'
+                        ? 'success'
+                        : ev.decision === 'CANCELLED'
+                          ? 'error'
+                          : ev.decision === 'RETURNED' || ev.decision === 'REJECTED'
+                            ? 'warning'
+                            : 'neutral'
+                    }
                   />
                   <span className={styles.metaText}>
                     {formatVnDateTime(ev.createdAt)} · Phiên bản #{ev.reviewedRevision}
