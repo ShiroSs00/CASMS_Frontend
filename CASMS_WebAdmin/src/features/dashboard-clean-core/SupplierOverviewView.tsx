@@ -329,6 +329,7 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
                   setFrom(next)
                   setSettlementPage(0)
                   setSchedulePage(0)
+                  setProductPage(0)
                 }
               }}
               onBlur={() => {
@@ -350,6 +351,7 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
                   setTo(next)
                   setSettlementPage(0)
                   setSchedulePage(0)
+                  setProductPage(0)
                 }
               }}
               onBlur={() => {
@@ -367,6 +369,7 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
                 setDateBasis(e.target.value as SupplierDateBasis)
                 setSettlementPage(0)
                 setSchedulePage(0)
+                setProductPage(0)
               }}
             >
               <option value="PLANNED_DEPARTURE">Ngày khởi hành chuyến</option>
@@ -391,6 +394,7 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
                     setToBlurredIncomplete(false)
                     setSettlementPage(0)
                     setSchedulePage(0)
+                    setProductPage(0)
                   }}
                 >
                   <span>Khoảng ngày: {from ? formatYmdDisplay(from) : 'Từ đầu'} – {to ? formatYmdDisplay(to) : 'Hiện tại'}</span>
@@ -405,6 +409,7 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
                     setDateBasis('PLANNED_DEPARTURE')
                     setSettlementPage(0)
                     setSchedulePage(0)
+                    setProductPage(0)
                   }}
                 >
                   <span>{formatSupplierDateBasisLabel(dateBasis)}</span>
@@ -427,6 +432,7 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
                 setDateBasis('PLANNED_DEPARTURE')
                 setSettlementPage(0)
                 setSchedulePage(0)
+                setProductPage(0)
               }}
             >
               Đặt lại bộ lọc
@@ -585,7 +591,7 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
                         id="sup-settle-q"
                         type="search"
                         className={styles.filterControlCompact}
-                        placeholder="Ví dụ: F2-CR-0233"
+                        placeholder="Nhập mã chuyến…"
                         value={settlementQuery}
                         onChange={e => {
                           setSettlementQuery(e.target.value)
@@ -671,6 +677,7 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
                       numericColumns={[2, 3]}
                       headers={['Chuyến', 'Trạng thái', 'Giá trị dịch vụ', 'Đơn vị được hưởng', 'Thao tác']}
                       compact
+                      stickyLastColumn
                     >
                       {pagedSettlements.slice.map(row => (
                         <tr key={row.cruiseId}>
@@ -809,6 +816,7 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
                     numericColumns={[3, 4]}
                     headers={['Chuyến', 'Trạng thái', 'Mức sử dụng dịch vụ', 'Điểm danh', 'Món / SP', 'Thao tác']}
                     compact
+                    stickyLastColumn
                   >
                     {pagedSchedule.slice.map(row => (
                       <tr key={row.cruiseId}>

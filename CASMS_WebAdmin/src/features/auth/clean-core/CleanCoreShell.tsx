@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router'
 import { Button, Field, Icon, Modal, Notice, PageHeader, Panel, PasswordInput } from '@/shared/ui'
 import {
@@ -50,10 +50,14 @@ function CleanCoreAccountMenu({
   const [open, setOpen] = useState(false)
   const containerRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
+  const itemRefs = useRef<Array<HTMLButtonElement | null>>([])
   const menuId = useId()
 
   useEffect(() => {
     if (!open) return
+    const raf = requestAnimationFrame(() => {
+      itemRefs.current[0]?.focus()
+    })
     function closeOutside(event: PointerEvent) {
       if (event.target instanceof Node && !containerRef.current?.contains(event.target)) {
         setOpen(false)
@@ -68,10 +72,32 @@ function CleanCoreAccountMenu({
     document.addEventListener('pointerdown', closeOutside)
     document.addEventListener('keydown', closeOnEscape)
     return () => {
+      cancelAnimationFrame(raf)
       document.removeEventListener('pointerdown', closeOutside)
       document.removeEventListener('keydown', closeOnEscape)
     }
   }, [open])
+
+  function handleMenuKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    const items = itemRefs.current.filter((el): el is HTMLButtonElement => Boolean(el))
+    if (items.length === 0) return
+    const activeIndex = items.findIndex(el => el === document.activeElement)
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      items[(activeIndex + 1 + items.length) % items.length]?.focus()
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      items[(activeIndex - 1 + items.length) % items.length]?.focus()
+    } else if (event.key === 'Home') {
+      event.preventDefault()
+      items[0]?.focus()
+    } else if (event.key === 'End') {
+      event.preventDefault()
+      items[items.length - 1]?.focus()
+    } else if (event.key === 'Tab') {
+      setOpen(false)
+    }
+  }
 
   const initials = deriveInitials(username)
 
@@ -86,6 +112,12 @@ function CleanCoreAccountMenu({
         aria-controls={open ? menuId : undefined}
         aria-label={`Tài khoản ${username}, ${roleLabel}`}
         onClick={() => setOpen(prev => !prev)}
+        onKeyDown={event => {
+          if (event.key === 'ArrowDown' && !open) {
+            event.preventDefault()
+            setOpen(true)
+          }
+        }}
       >
         <span className={accountStyles.avatar} aria-hidden="true">
           {initials}
@@ -100,7 +132,13 @@ function CleanCoreAccountMenu({
       </button>
 
       {open && (
-        <div id={menuId} role="menu" aria-label="Thông tin tài khoản" className={accountStyles.menu}>
+        <div
+          id={menuId}
+          role="menu"
+          aria-label="Thông tin tài khoản"
+          className={accountStyles.menu}
+          onKeyDown={handleMenuKeyDown}
+        >
           <div className={accountStyles.menuHeader}>
             <strong className={accountStyles.menuName}>{username}</strong>
             <span className={accountStyles.menuRole}>{roleLabel}</span>
@@ -112,6 +150,7 @@ function CleanCoreAccountMenu({
           <div className={accountStyles.menuDivider} role="separator" />
 
           <button
+            ref={el => { itemRefs.current[0] = el }}
             type="button"
             role="menuitem"
             className={accountStyles.workspaceBtn}
@@ -125,6 +164,7 @@ function CleanCoreAccountMenu({
           </button>
 
           <button
+            ref={el => { itemRefs.current[1] = el }}
             type="button"
             role="menuitem"
             className={accountStyles.logoutBtn}
@@ -159,34 +199,44 @@ export function CleanCoreShell({
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
   const [pwdSuccess, setPwdSuccess] = useState(false)
+  const [passwordChangedRedirect, setPasswordChangedRedirect] = useState(false)
   const [pwdBusy, setPwdBusy] = useState(false)
   const [pwdError, setPwdError] = useState<string | null>(null)
+  const [pwdFieldErrors, setPwdFieldErrors] = useState<{
+    current?: string
+    next?: string
+    confirm?: string
+  }>({})
 
   async function handleChangePassword(e: FormEvent) {
     e.preventDefault()
     if (pwdBusy) return
+    const nextErrors: { current?: string; next?: string; confirm?: string } = {}
     if (!currentPassword) {
-      setPwdError('Vui lòng nhập mật khẩu hiện tại.')
-      return
+      nextErrors.current = 'Vui lòng nhập mật khẩu hiện tại.'
+    } else if (utf8ByteLength(currentPassword) > 72) {
+      nextErrors.current = 'Mật khẩu hiện tại quá dài (tối đa 72 byte UTF-8).'
     }
-    if (utf8ByteLength(currentPassword) > 72) {
-      setPwdError('Mật khẩu hiện tại quá dài (tối đa 72 byte UTF-8).')
-      return
+    if (!newPassword) {
+      nextErrors.next = 'Vui lòng nhập mật khẩu mới.'
+    } else if (!newPassword.trim()) {
+      nextErrors.next = 'Mật khẩu mới không được chỉ gồm khoảng trắng.'
+    } else if (newPassword.length < 12) {
+      nextErrors.next = 'Mật khẩu mới phải có ít nhất 12 ký tự.'
+    } else if (utf8ByteLength(newPassword) > 72) {
+      nextErrors.next = 'Mật khẩu mới quá dài (tối đa 72 byte UTF-8). Vui lòng dùng mật khẩu ngắn hơn.'
+    } else if (newPassword === currentPassword) {
+      nextErrors.next = 'Mật khẩu mới phải khác mật khẩu hiện tại.'
     }
-    if (newPassword.length < 12) {
-      setPwdError('Mật khẩu mới phải có ít nhất 12 ký tự.')
-      return
+    if (!confirmPassword) {
+      nextErrors.confirm = 'Vui lòng nhập lại mật khẩu mới.'
+    } else if (newPassword !== confirmPassword) {
+      nextErrors.confirm = 'Xác nhận mật khẩu mới không khớp.'
     }
-    if (utf8ByteLength(newPassword) > 72) {
-      setPwdError('Mật khẩu mới quá dài (tối đa 72 byte UTF-8). Vui lòng dùng mật khẩu ngắn hơn.')
-      return
-    }
-    if (newPassword === currentPassword) {
-      setPwdError('Mật khẩu mới phải khác mật khẩu hiện tại.')
-      return
-    }
-    if (newPassword !== confirmPassword) {
-      setPwdError('Xác nhận mật khẩu mới không khớp.')
+
+    setPwdFieldErrors(nextErrors)
+    if (nextErrors.current || nextErrors.next || nextErrors.confirm) {
+      setPwdError(null)
       return
     }
     setPwdBusy(true)
@@ -196,16 +246,21 @@ export function CleanCoreShell({
       setCurrentPassword('')
       setNewPassword('')
       setConfirmPassword('')
+      setPwdFieldErrors({})
       setPwdSuccess(true)
       setPwdOpen(false)
       // BE increments auth_version on password change, invalidating the old JWT immediately.
+      setPasswordChangedRedirect(true)
       logout()
-      navigate('/login?passwordChanged=1', { replace: true })
     } catch (err) {
       setPwdError(err instanceof CleanCoreApiError ? err.message : 'Không thể đổi mật khẩu.')
     } finally {
       setPwdBusy(false)
     }
+  }
+
+  if (passwordChangedRedirect) {
+    return <Navigate to="/login?passwordChanged=1" replace />
   }
 
   if (status !== 'authenticated' || !session) {
@@ -259,6 +314,7 @@ export function CleanCoreShell({
               setConfirmPassword('')
               setPwdSuccess(false)
               setPwdError(null)
+              setPwdFieldErrors({})
               setPwdOpen(true)
             }}
             onLogout={logout}
@@ -372,34 +428,70 @@ export function CleanCoreShell({
                   {pwdError}
                 </Notice>
               )}
-              <Field htmlFor="cc-pwd-current" label="Mật khẩu hiện tại *">
+              <Field htmlFor="cc-pwd-current" label="Mật khẩu hiện tại *" error={pwdFieldErrors.current}>
                 <PasswordInput
                   id="cc-pwd-current"
                   autoComplete="current-password"
                   value={currentPassword}
-                  onChange={e => setCurrentPassword(e.target.value)}
+                  onChange={e => {
+                    setCurrentPassword(e.target.value)
+                    if (pwdError) setPwdError(null)
+                    if (pwdFieldErrors.current) setPwdFieldErrors(prev => ({ ...prev, current: undefined }))
+                  }}
                   disabled={pwdBusy}
                   showLabel="Hiện mật khẩu hiện tại"
                   hideLabel="Ẩn mật khẩu hiện tại"
                 />
               </Field>
-              <Field htmlFor="cc-pwd-new" label="Mật khẩu mới *" hint="Ít nhất 12 ký tự.">
+              <Field
+                htmlFor="cc-pwd-new"
+                label="Mật khẩu mới *"
+                error={pwdFieldErrors.next}
+                hint={
+                  newPassword.length === 0
+                    ? 'Ít nhất 12 ký tự, không chỉ gồm khoảng trắng.'
+                    : !newPassword.trim()
+                      ? 'Mật khẩu mới không được chỉ gồm khoảng trắng.'
+                      : newPassword.length < 12
+                        ? `Đã nhập ${newPassword.length}/12 ký tự (cần thêm ${12 - newPassword.length} ký tự).`
+                        : `Đạt độ dài tối thiểu (${newPassword.length} ký tự).`
+                }
+              >
                 <PasswordInput
                   id="cc-pwd-new"
                   autoComplete="new-password"
                   value={newPassword}
-                  onChange={e => setNewPassword(e.target.value)}
+                  onChange={e => {
+                    setNewPassword(e.target.value)
+                    if (pwdError) setPwdError(null)
+                    if (pwdFieldErrors.next) setPwdFieldErrors(prev => ({ ...prev, next: undefined }))
+                  }}
                   disabled={pwdBusy}
                   showLabel="Hiện mật khẩu mới"
                   hideLabel="Ẩn mật khẩu mới"
                 />
               </Field>
-              <Field htmlFor="cc-pwd-confirm" label="Xác nhận mật khẩu mới *">
+              <Field
+                htmlFor="cc-pwd-confirm"
+                label="Xác nhận mật khẩu mới *"
+                error={pwdFieldErrors.confirm}
+                hint={
+                  confirmPassword.length > 0
+                    ? confirmPassword === newPassword
+                      ? 'Đã khớp với mật khẩu mới.'
+                      : 'Chưa khớp với mật khẩu mới.'
+                    : undefined
+                }
+              >
                 <PasswordInput
                   id="cc-pwd-confirm"
                   autoComplete="new-password"
                   value={confirmPassword}
-                  onChange={e => setConfirmPassword(e.target.value)}
+                  onChange={e => {
+                    setConfirmPassword(e.target.value)
+                    if (pwdError) setPwdError(null)
+                    if (pwdFieldErrors.confirm) setPwdFieldErrors(prev => ({ ...prev, confirm: undefined }))
+                  }}
                   disabled={pwdBusy}
                   showLabel="Hiện mật khẩu xác nhận"
                   hideLabel="Ẩn mật khẩu xác nhận"

@@ -177,8 +177,10 @@ export function AssignmentCandidatePicker({
 
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
+    const trimmed = draftQuery.trim()
+    setDraftQuery(trimmed)
     setPage(0)
-    setAppliedQuery(draftQuery)
+    setAppliedQuery(trimmed)
     onSelectionInvalidated?.()
   }
 
@@ -327,6 +329,8 @@ export function AssignmentCandidatePicker({
           <DataTable
             label="Danh sách nhân viên phân công"
             headers={onSelect ? ['Tên đăng nhập', 'Vai trò', 'Trạng thái vai trò', ''] : ['Tên đăng nhập', 'Vai trò', 'Trạng thái vai trò']}
+            compact
+            stickyLastColumn={Boolean(onSelect)}
           >
             {data.items.map(candidate => {
               const isSelected = selectedId === candidate.id

@@ -1,4 +1,5 @@
 import { useCallback, useMemo, useState } from 'react'
+import { useParams } from 'react-router'
 import { CleanCoreShell, useCleanCoreAuth, WEBADMIN_CLEAN_CORE_ROLES, type CleanCoreContextualNav } from '@/features/auth/clean-core'
 import { CleanCoreDashboardPage, type DashboardPorts } from '@/features/dashboard-clean-core'
 import { AdminUsersPage, listAdminUsers } from '@/features/admin-users'
@@ -77,6 +78,10 @@ const dashboardPorts: DashboardPorts = {
   loadOperationalTimeline: (cruiseId, signal) => getOperationalTimeline({ cruiseId, signal }),
   loadCruiseOfferings: (cruiseId, signal) => listCruiseOfferings({ cruiseId, signal }),
   loadShipMaintenanceBlocks: (shipId, signal) => listShipMaintenanceBlocks({ shipId, signal }),
+  loadAuthorizedShips: async signal => {
+    const ships = await listAllAuthorizedShips({ signal })
+    return ships.map(s => ({ id: s.id, code: s.code, name: s.name }))
+  },
   loadAdminUsers: ({ status, role, page, size, signal }) =>
     listAdminUsers({ status, role, page, size, sort: 'username,asc', signal }),
 }
@@ -250,6 +255,7 @@ export function CleanCoreFinanceOperationsRoute() {
 }
 
 export function CleanCoreSupplierSectionRoute({ section }: { section: SupplierSection }) {
+  const { session } = useCleanCoreAuth()
   const loadPortsFn = useCallback(
     (signal: AbortSignal) => listAllAuthorizedPorts({ signal }),
     [],
@@ -262,6 +268,7 @@ export function CleanCoreSupplierSectionRoute({ section }: { section: SupplierSe
     <CleanCoreShell allowedRoles={['SUPPLIER']}>
       <SupplierPortalPage
         section={section}
+        ownSupplierId={session?.identity.supplierId ?? null}
         loadPorts={loadPortsFn}
         loadPortDestinations={loadDestinationsFn}
       />
@@ -313,7 +320,7 @@ export function CleanCoreOpsTemplatesRoute() {
   const loadPortsFn = useCallback((signal?: AbortSignal) => listAllAuthorizedPorts({ signal }), [])
   return (
     <CleanCoreShell allowedRoles={['OPERATIONS_MANAGER']}>
-      <TemplatesPage loadPorts={loadPortsFn} />
+      <TemplatesPage actorMode="ops" loadPorts={loadPortsFn} />
     </CleanCoreShell>
   )
 }
@@ -356,7 +363,7 @@ export function CleanCoreCmTemplatesRoute() {
   const loadPortsFn = useCallback((signal?: AbortSignal) => listAllAuthorizedPorts({ signal }), [])
   return (
     <CleanCoreShell allowedRoles={['CRUISE_MANAGER']}>
-      <TemplatesPage loadPorts={loadPortsFn} />
+      <TemplatesPage actorMode="cm" loadPorts={loadPortsFn} />
     </CleanCoreShell>
   )
 }
@@ -394,6 +401,7 @@ export function CleanCoreStaffOperationsRoute() {
 }
 
 export function CleanCoreCruiseStudioRoute({ actorMode }: { actorMode: 'cm' | 'asm' | 'ops' }) {
+  const { cruiseId } = useParams()
   const { session } = useCleanCoreAuth()
   const role = actorMode === 'cm' ? 'CRUISE_MANAGER' : actorMode === 'asm' ? 'ACTIVITY_SERVICE_MANAGER' : 'OPERATIONS_MANAGER'
   const [contextualNav, setContextualNav] = useState<CleanCoreContextualNav | null>(null)
@@ -419,7 +427,7 @@ export function CleanCoreCruiseStudioRoute({ actorMode }: { actorMode: 'cm' | 'a
         batch.map(async s => {
           const items = await listAllOfferings({ scope: s.id, signal })
           return items
-            .filter(o => o.locationType === 'ONSHORE' && o.status !== 'RETIRED')
+            .filter(o => o.locationType === 'ONSHORE' && o.status === 'ACTIVE')
             .map(o => ({
               offeringId: o.id,
               code: o.code,
@@ -562,6 +570,7 @@ export function CleanCoreCruiseStudioRoute({ actorMode }: { actorMode: 'cm' | 'a
           shipId: params.shipId,
           shipAreaId: p.shipAreaId,
           shipAreaName: area?.name ?? null,
+          shipAreaStatus: area?.status ?? null,
           deckCode: area?.deckCode ?? null,
           supplierId: isShipIncluded ? null : (owner?.supplierId ?? null),
           supplierName: isShipIncluded ? null : (owner?.supplierName ?? null),
@@ -575,47 +584,69 @@ export function CleanCoreCruiseStudioRoute({ actorMode }: { actorMode: 'cm' | 'a
     },
     [],
   )
-  const loadCrewTeamsFn = useCallback(async (signal?: AbortSignal): Promise<readonly EligibleCrewTeamOption[]> => {
-    const allSuppliers = await listAllSuppliers({ signal })
-    const activeCrewSuppliers = allSuppliers.filter(s => s.status === 'ACTIVE' && s.kind === 'CREW')
-    const out: EligibleCrewTeamOption[] = []
-    const CONCURRENCY = 4
-    for (let i = 0; i < activeCrewSuppliers.length; i += CONCURRENCY) {
-      if (signal?.aborted) break
-      const batch = activeCrewSuppliers.slice(i, i + CONCURRENCY)
-      const pages = await Promise.all(
-        batch.map(s =>
-          listAllCatalogPages(
-            (page, size, sig) => listCrewTeams({ supplierId: s.id, page, size, signal: sig }),
-            { pageSize: 50, maxPages: 20, signal, codePrefix: 'CRUISE_CREW_TEAMS', entityLabel: 'đội thuê ngoài' },
+  const loadCrewTeamsFn = useCallback(
+    async (
+      params: { departureAt: string; returnAt: string },
+      signal?: AbortSignal,
+    ): Promise<readonly EligibleCrewTeamOption[]> => {
+      const toVnYmd = (iso: string, subtractMs = false): string | undefined => {
+        const ms = Date.parse(iso)
+        if (!Number.isFinite(ms)) return undefined
+        return new Intl.DateTimeFormat('en-CA', {
+          timeZone: 'Asia/Ho_Chi_Minh',
+          year: 'numeric',
+          month: '2-digit',
+          day: '2-digit',
+        }).format(new Date(subtractMs ? ms - 1 : ms))
+      }
+      const useFrom = toVnYmd(params.departureAt)
+      const useTo = toVnYmd(params.returnAt, true)
+      const allSuppliers = await listAllSuppliers({ signal })
+      const activeCrewSuppliers = allSuppliers.filter(s => s.status === 'ACTIVE' && s.kind === 'CREW')
+      const out: EligibleCrewTeamOption[] = []
+      const CONCURRENCY = 4
+      for (let i = 0; i < activeCrewSuppliers.length; i += CONCURRENCY) {
+        if (signal?.aborted) break
+        const batch = activeCrewSuppliers.slice(i, i + CONCURRENCY)
+        const pages = await Promise.all(
+          batch.map(s =>
+            listAllCatalogPages(
+              (page, size, sig) => listCrewTeams({ supplierId: s.id, useFrom, useTo, page, size, signal: sig }),
+              { pageSize: 50, maxPages: 20, signal, codePrefix: 'CRUISE_CREW_TEAMS', entityLabel: 'đội thuê ngoài' },
+            ),
           ),
-        ),
-      )
-      for (const list of pages) {
-        for (const t of list) {
-          if (t.status !== 'APPROVED') continue
-          out.push({
-            id: t.id,
-            contractId: t.contractId,
-            code: t.code,
-            name: t.name,
-            teamType: t.teamType,
-            headcount: t.headcount,
-            pricePerDayVnd: t.pricePerDayVnd,
-          })
+        )
+        for (const list of pages) {
+          for (const t of list) {
+            if (t.status !== 'APPROVED') continue
+            out.push({
+              id: t.id,
+              contractId: t.contractId,
+              code: t.code,
+              name: t.name,
+              teamType: t.teamType,
+              headcount: t.headcount,
+              pricePerDayVnd: t.pricePerDayVnd,
+              eligible: t.eligible,
+              planningEligible: t.planningEligible,
+              planningBlockerReason: t.planningBlockerReason,
+            })
+          }
         }
       }
-    }
-    return out
-  }, [])
+      return out
+    },
+    [],
+  )
 
   return (
     <CleanCoreShell allowedRoles={[role]} contextualNav={contextualNav}>
       <CruiseStudioPage
+        key={cruiseId ?? ''}
         actorMode={actorMode}
         actorUserId={session?.identity.id ?? null}
         loadPorts={loadPortsFn}
-        loadShips={actorMode === 'cm' ? loadShipsFn : undefined}
+        loadShips={loadShipsFn}
         loadShoreOfferingCandidates={actorMode === 'asm' || actorMode === 'cm' ? loadShoreCandidatesFn : undefined}
         loadOnboardOfferingCandidates={actorMode === 'asm' || actorMode === 'cm' ? loadOnboardCandidatesFn : undefined}
         loadCrewTeamOptions={actorMode === 'cm' ? loadCrewTeamsFn : undefined}

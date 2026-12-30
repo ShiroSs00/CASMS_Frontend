@@ -1,0 +1,308 @@
+/**
+ * Pure Finance Operations business logic & localization helpers.
+ * Strictly aligned with BE ReportingSettlementService.java (zero React/DOM imports for direct Node testability).
+ */
+
+import { isValidIsoDateString } from '@/shared/lib/clean-core-date-input'
+
+export function todayIctIsoDate(now: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).formatToParts(now)
+  const get = (t: string) => parts.find(p => p.type === t)?.value ?? ''
+  return `${get('year')}-${get('month')}-${get('day')}`
+}
+
+export function formatFinanceDateTimeVi(iso: string | null | undefined): string {
+  if (!iso) return '—'
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return '—'
+  const parts = new Intl.DateTimeFormat('vi-VN', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: false,
+    hourCycle: 'h23',
+  }).formatToParts(date)
+  const get = (t: string) => parts.find(p => p.type === t)?.value ?? ''
+  const rawHour = get('hour')
+  const hour = rawHour === '24' ? '00' : rawHour
+  return `${get('day')}/${get('month')}/${get('year')} ${hour}:${get('minute')}`
+}
+
+export type FinanceBadgeTone = 'success' | 'warning' | 'info' | 'neutral'
+
+export type SettlementStatusDisplay = {
+  readonly label: string
+  readonly tone: FinanceBadgeTone
+}
+
+export function parseSignedIntegerVnd(raw: string): number | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  const isSignedDigits = /^-?\d+$/.test(trimmed)
+  const isSignedDotGrouped = /^-?\d{1,3}(?:\.\d{3})+$/.test(trimmed)
+  if (!isSignedDigits && !isSignedDotGrouped) return null
+  const amt = Number(trimmed.replace(/\./g, ''))
+  return Number.isSafeInteger(amt) ? amt : null
+}
+
+export function formatCostStatusVi(status: string): SettlementStatusDisplay {
+  switch (status.trim().toUpperCase()) {
+    case 'VERIFIED':
+      return { label: 'Đã xác minh', tone: 'success' }
+    case 'SUBMITTED':
+      return { label: 'Chờ tài chính duyệt', tone: 'info' }
+    case 'RETURNED':
+      return { label: 'Đã trả lại', tone: 'warning' }
+    default:
+      return { label: 'Chưa nộp duyệt', tone: 'neutral' }
+  }
+}
+
+export function formatCostHistoryActionVi(action: string): string {
+  switch (action.trim().toUpperCase()) {
+    case 'CREATED':
+      return 'Khởi tạo chi phí'
+    case 'UPDATED':
+    case 'ACTUAL_UPDATED':
+    case 'DRAFT_UPDATED':
+      return 'Cập nhật số liệu thực tế'
+    case 'ACTUAL_SUBMITTED':
+    case 'SUBMITTED':
+      return 'Gửi tài chính xác minh'
+    case 'VERIFIED':
+      return 'Tài chính đã xác minh'
+    case 'RETURNED':
+      return 'Tài chính trả lại chỉnh sửa'
+    default:
+      return 'Cập nhật xác minh'
+  }
+}
+
+export function formatCostTypeVi(type: string): string {
+  switch (type.trim().toUpperCase()) {
+    case 'SHIP_CREW_RENTAL':
+      return 'Thuê đội thuyền viên'
+    case 'HOUSEKEEPING_RENTAL':
+      return 'Thuê đội buồng phòng'
+    case 'FUEL':
+      return 'Nhiên liệu vận hành'
+    case 'SHIP_PORT_FEE':
+    case 'PORT_FEE':
+      return 'Phí cảng & neo đậu'
+    default:
+      return 'Chi phí vận hành khác'
+  }
+}
+
+/**
+ * Mirrors BE ReportingSettlementService.java:
+ * - Generated settlements start at READY_FOR_REVIEW (or legacy DRAFT)
+ * - Partial payment keeps status=FINALIZED with paymentProgressStatus=PARTIALLY_PAID
+ * - Full payment transitions status=PAID
+ */
+export function formatSettlementStatusVi(
+  status: string,
+  paymentProgressStatus?: string | null,
+): SettlementStatusDisplay {
+  const normStatus = status.trim().toUpperCase()
+  const normProgress = (paymentProgressStatus ?? '').trim().toUpperCase()
+  switch (normStatus) {
+    case 'PAID':
+      return { label: 'Đã thanh toán đủ', tone: 'success' }
+    case 'FINALIZED':
+      if (normProgress === 'PARTIALLY_PAID') {
+        return { label: 'Đã chốt · Trả một phần', tone: 'info' }
+      }
+      return { label: 'Đã chốt · Chờ chi trả', tone: 'info' }
+    case 'PARTIALLY_PAID':
+      return { label: 'Thanh toán một phần', tone: 'info' }
+    case 'READY_FOR_REVIEW':
+      return { label: 'Chờ rà soát & chốt', tone: 'warning' }
+    case 'DRAFT':
+      return { label: 'Bản nháp', tone: 'neutral' }
+    default:
+      return { label: 'Đang theo dõi', tone: 'neutral' }
+  }
+}
+
+/** BE finalizeSettlement & addSettlementAdjustment allow DRAFT and READY_FOR_REVIEW. */
+export function canEditOrFinalizeSettlement(status: string): boolean {
+  const norm = status.trim().toUpperCase()
+  return norm === 'DRAFT' || norm === 'READY_FOR_REVIEW'
+}
+
+/** BE recordSettlementPayment strictly requires status === FINALIZED and remaining > 0. */
+export function canRecordSettlementPayment(settlement: {
+  readonly status: string
+  readonly outstandingAmountVnd: number
+}): boolean {
+  return settlement.status.trim().toUpperCase() === 'FINALIZED' && settlement.outstandingAmountVnd > 0
+}
+
+/**
+ * Translates all BE ReportingSettlementService.evaluateSettlementReadinessInternal blocking issue codes.
+ */
+export function formatReadinessIssueVi(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return 'Còn điều kiện bắt buộc trước khi lập phiếu quyết toán.'
+  const upper = trimmed.toUpperCase()
+  const colonIdx = upper.indexOf(':')
+  const prefix = colonIdx >= 0 ? upper.slice(0, colonIdx) : upper
+  const suffix = colonIdx >= 0 ? trimmed.slice(colonIdx + 1).trim() : ''
+
+  switch (prefix) {
+    case 'CRUISE_NOT_COMPLETED':
+      return 'Chuyến du thuyền chưa ở trạng thái Hoàn thành vận hành.'
+    case 'MISSING_SYNC_STATE':
+      return 'Chưa khởi tạo trạng thái đồng bộ dữ liệu ngoại tuyến của chuyến.'
+    case 'ZERO_SOURCES_NOT_CONFIRMED':
+      return 'Quản lý vận hành chưa xác nhận chuyến không phát sinh nguồn đồng bộ ngoại tuyến.'
+    case 'VOYAGE_SYNC_NOT_CLOSED':
+    case 'SYNC_NOT_CLOSED':
+      return 'Chuyến chưa chốt đồng bộ dữ liệu ngoại tuyến (cần chốt đồng bộ tại hồ sơ chuyến trước khi quyết toán).'
+    case 'OPEN_OFFLINE_REVIEWS': {
+      const count = /^\d+$/.test(suffix) ? Number(suffix) : null
+      return count && count > 0
+        ? `Còn ${count} bản ghi ngoại tuyến đang chờ rà soát.`
+        : 'Còn bản ghi ngoại tuyến chưa được rà soát.'
+    }
+    case 'OPEN_PAYMENT_RECONCILIATIONS':
+    case 'REFUND_PENDING': {
+      const count = /^\d+$/.test(suffix) ? Number(suffix) : null
+      return count && count > 0
+        ? `Còn ${count} hồ sơ đối soát thanh toán đang mở liên quan đến chuyến này.`
+        : 'Còn hồ sơ đối soát hoặc hoàn tiền liên quan đến chuyến chưa xử lý xong.'
+    }
+    case 'UNVERIFIED_COSTS':
+    case 'UNVERIFIED_ACTUAL_COSTS': {
+      const count = /^\d+$/.test(suffix) ? Number(suffix) : null
+      if (count !== null && count > 0) {
+        return `Còn ${count} khoản chi phí thực tế chưa được Tài chính xác minh.`
+      }
+      return 'Chưa có đủ khoản chi phí thực tế được Tài chính xác minh.'
+    }
+    case 'MISSING_MANDATORY_COST':
+      return suffix
+        ? `Thiếu khoản chi phí thực tế bắt buộc đã xác minh: ${formatCostTypeVi(suffix)}.`
+        : 'Thiếu khoản chi phí thực tế bắt buộc đã xác minh.'
+    default:
+      if (/^[A-Z0-9_]+(?::[A-Z0-9_.-]+)?$/.test(trimmed)) {
+        return 'Còn điều kiện bắt buộc trước khi lập phiếu quyết toán.'
+      }
+      return trimmed
+  }
+}
+
+/**
+ * Localizes BE-generated English settlement & cost line descriptions cleanly into Vietnamese.
+ */
+export function formatSettlementLineDescriptionVi(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return '—'
+  const crewMatch = /^Crew\s+rental:\s*(.+)$/i.exec(trimmed)
+  if (crewMatch) {
+    const role = crewMatch[1].trim().toUpperCase()
+    if (role === 'SHIP_CREW') return 'Thuê đội thuyền viên'
+    if (role === 'HOUSEKEEPING_CREW') return 'Thuê đội buồng phòng'
+    return 'Thuê đội nhân sự theo chuyến'
+  }
+  const adjMatch = /^Adjustment:\s*(.+)$/i.exec(trimmed)
+  if (adjMatch) {
+    return `Điều chỉnh: ${adjMatch[1].trim()}`
+  }
+  const derivedCrewMatch = /^Derived\s+(SHIP_CREW|HOUSEKEEPING_CREW)\s+rental(?:\s*\((\d+)\s*days?\))?/i.exec(trimmed)
+  if (derivedCrewMatch) {
+    const roleLabel = derivedCrewMatch[1].toUpperCase() === 'SHIP_CREW' ? 'đội thuyền viên' : 'đội buồng phòng'
+    return derivedCrewMatch[2]
+      ? `Thuê ${roleLabel} theo lịch (${derivedCrewMatch[2]} ngày)`
+      : `Thuê ${roleLabel} theo lịch chuyến`
+  }
+  const fuelMatch = /^Estimated\s+fuel\s+allocation(?:\s+for\s+(.+))?$/i.exec(trimmed)
+  if (fuelMatch) {
+    return fuelMatch[1] ? `Dự toán nhiên liệu cho hải trình ${fuelMatch[1]}` : 'Dự toán nhiên liệu cho hải trình'
+  }
+  const portFeeMatch = /^Derived\s+(?:ship\s+)?port(?:[-\s]call)?\s+fee(?:s)?(?:\s+for\s+(.+))?$/i.exec(trimmed)
+  if (portFeeMatch) {
+    return portFeeMatch[1] ? `Phí cảng theo lịch dừng ${portFeeMatch[1]}` : 'Tổng phí cảng theo lịch trình'
+  }
+  return trimmed
+}
+
+export type SettlementPaymentValidationResult =
+  | {
+      readonly ok: true
+      readonly amountVnd: number
+      readonly paymentDate: string
+      readonly evidenceRef: string
+      readonly note: string | null
+    }
+  | {
+      readonly ok: false
+      readonly error: string
+    }
+
+/**
+ * Mirrors BE ReportingSettlementService.recordSettlementPayment rules:
+ * - amountVnd > 0 and <= outstandingAmountVnd
+ * - paymentDate valid YYYY-MM-DD and <= todayVnIso (Vietnam calendar date)
+ * - evidenceRef required (non-blank, <= 255 chars)
+ */
+export function validateSettlementPaymentInput(params: {
+  readonly amountRaw: string
+  readonly paymentDate: string
+  readonly evidenceRef: string
+  readonly note?: string
+  readonly outstandingAmountVnd: number
+  readonly todayVnIso?: string
+}): SettlementPaymentValidationResult {
+  const amt = parseSignedIntegerVnd(params.amountRaw)
+  if (amt === null || amt <= 0) {
+    return { ok: false, error: 'Vui lòng nhập số tiền thanh toán nguyên dương (VND).' }
+  }
+  if (amt > params.outstandingAmountVnd) {
+    return {
+      ok: false,
+      error: `Số tiền thanh toán (${Math.round(amt).toLocaleString('vi-VN')} ₫) vượt quá số còn phải trả (${Math.round(params.outstandingAmountVnd).toLocaleString('vi-VN')} ₫).`,
+    }
+  }
+  const dateTrimmed = params.paymentDate.trim()
+  if (!dateTrimmed || !isValidIsoDateString(dateTrimmed)) {
+    return { ok: false, error: 'Vui lòng nhập ngày thanh toán hợp lệ (dd/MM/yyyy).' }
+  }
+  const todayIso = params.todayVnIso ?? todayIctIsoDate()
+  if (dateTrimmed > todayIso) {
+    return { ok: false, error: 'Ngày thanh toán không được lớn hơn ngày hôm nay theo giờ Việt Nam.' }
+  }
+  const refTrimmed = params.evidenceRef.trim()
+  if (!refTrimmed) {
+    return { ok: false, error: 'Vui lòng nhập số ủy nhiệm chi hoặc mã chứng từ thanh toán.' }
+  }
+  if (refTrimmed.length > 255) {
+    return { ok: false, error: 'Số ủy nhiệm chi / chứng từ không được vượt quá 255 ký tự.' }
+  }
+  const noteTrimmed = (params.note ?? '').trim()
+  if (noteTrimmed.length > 500) {
+    return { ok: false, error: 'Ghi chú không được vượt quá 500 ký tự.' }
+  }
+  return {
+    ok: true,
+    amountVnd: amt,
+    paymentDate: dateTrimmed,
+    evidenceRef: refTrimmed,
+    note: noteTrimmed || null,
+  }
+}
+
+export function isDefinitiveNonCreatedFinanceError(status: number | null | undefined, kind?: string): boolean {
+  if (kind === 'timeout' || kind === 'network' || kind === 'abort') return false
+  if (typeof status !== 'number' || status === 0 || status === 408 || status === 429 || status >= 500) return false
+  return status >= 400 && status < 500
+}

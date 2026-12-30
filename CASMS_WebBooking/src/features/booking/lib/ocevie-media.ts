@@ -24,6 +24,7 @@ export type FeaturedDestination = {
   readonly name: string
   readonly subtitle: string
   readonly searchQuery: string
+  readonly matchKeywords: readonly string[]
   readonly image: OceVieMediaAsset
 }
 
@@ -33,6 +34,7 @@ export const FEATURED_VN_DESTINATIONS: readonly FeaturedDestination[] = [
     name: 'Vịnh Hạ Long – Tuần Châu',
     subtitle: 'Di sản thiên nhiên · Đảo Ti Tốp & Hang Sáng Tối',
     searchQuery: 'Hạ Long',
+    matchKeywords: ['HA LONG', 'TUAN CHAU', 'TI TOP', 'LAN HA', 'CAT BA', 'VNHLG', 'HL-'],
     image: { src: '/images/ports/ha-long-bay.webp', alt: 'Toàn cảnh di sản vịnh Hạ Long' },
   },
   {
@@ -40,6 +42,7 @@ export const FEATURED_VN_DESTINATIONS: readonly FeaturedDestination[] = [
     name: 'Vịnh Nha Trang',
     subtitle: 'Hòn Tằm · Hòn Mun · Vịnh đảo nước trong',
     searchQuery: 'Nha Trang',
+    matchKeywords: ['NHA TRANG', 'HON TAM', 'HON MUN', 'CAM RANH', 'VNNHA'],
     image: { src: '/images/ports/coastal-excursion.jpg', alt: 'Hải trình vịnh đảo Nha Trang' },
   },
   {
@@ -47,6 +50,7 @@ export const FEATURED_VN_DESTINATIONS: readonly FeaturedDestination[] = [
     name: 'Quần đảo Côn Đảo',
     subtitle: 'Hòn Bảy Cạnh · Hòn Cau · Nghỉ dưỡng biển khơi',
     searchQuery: 'Côn Đảo',
+    matchKeywords: ['CON DAO', 'BEN DAM', 'HON BAY CANH', 'VNCDO'],
     image: { src: '/images/ports/con-dao-boutique-yacht.jpg', alt: 'Du thuyền nghỉ dưỡng quy mô vừa tại quần đảo Côn Đảo' },
   },
   {
@@ -54,9 +58,27 @@ export const FEATURED_VN_DESTINATIONS: readonly FeaturedDestination[] = [
     name: 'Bờ biển Đà Nẵng',
     subtitle: 'Cảng Tiên Sa · Hành trình duyên hải miền Trung',
     searchQuery: 'Đà Nẵng',
+    matchKeywords: ['DA NANG', 'TIEN SA', 'DUYEN HAI', 'HOI AN', 'CHAN MAY', 'MIEN TRUNG', 'VNDAD', 'F1-DN-'],
     image: { src: '/images/ports/da-nang-panorama.webp', alt: 'Toàn cảnh bờ biển Đà Nẵng' },
   },
 ]
+
+export function matchFeaturedDestination(
+  dest: FeaturedDestination,
+  cruise: {
+    title?: string | null
+    originPortName?: string | null
+    originPortCode?: string | null
+    shipName?: string | null
+  },
+): boolean {
+  const haystack = normalizeMediaKey(
+    `${cruise.title ?? ''} ${cruise.originPortName ?? ''} ${cruise.originPortCode ?? ''} ${cruise.shipName ?? ''}`,
+  )
+  const key = normalizeMediaKey(dest.searchQuery)
+  if (key && haystack.includes(key)) return true
+  return dest.matchKeywords.some(kw => haystack.includes(kw))
+}
 
 export function normalizeMediaKey(value: string | null | undefined): string {
   if (!value) return ''

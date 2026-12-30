@@ -23,14 +23,14 @@ const CABIN_TYPE_PRESETS: readonly {
   readonly max: string
   readonly note: string
 }[] = [
-  { code: 'INTERIOR', name: 'Interior', min: '1', max: '2', note: 'Phòng tiêu chuẩn không cửa sổ hướng biển' },
-  { code: 'OCEAN_VIEW', name: 'Ocean View', min: '1', max: '2', note: 'Phòng có cửa sổ / khung kính hướng biển' },
-  { code: 'BALCONY', name: 'Balcony', min: '1', max: '2', note: 'Phòng có ban công riêng ngắm biển' },
-  { code: 'DELUXE', name: 'Deluxe', min: '1', max: '2', note: 'Phòng hạng trung cao cấp hướng biển' },
-  { code: 'FAMILY_TWIN', name: 'Family Twin', min: '2', max: '4', note: 'Phòng gia đình 2 giường hoặc sức chứa mở rộng' },
-  { code: 'SUITE', name: 'Suite', min: '1', max: '2', note: 'Phòng hạng sang diện tích lớn, tiện nghi cao cấp' },
-  { code: 'JUNIOR_SUITE', name: 'Junior Suite', min: '1', max: '2', note: 'Phòng Suite tiêu chuẩn rộng rãi' },
-  { code: 'GRAND_SUITE', name: 'Grand Suite', min: '1', max: '4', note: 'Phòng Suite cỡ lớn có khu tiếp khách riêng' },
+  { code: 'INTERIOR', name: 'Phòng Tiêu chuẩn (Interior)', min: '1', max: '2', note: 'Phòng tiêu chuẩn không cửa sổ hướng biển' },
+  { code: 'OCEAN_VIEW', name: 'Phòng Hướng biển (Ocean View)', min: '1', max: '2', note: 'Phòng có cửa sổ / khung kính hướng biển' },
+  { code: 'BALCONY', name: 'Phòng Ban công (Balcony)', min: '1', max: '2', note: 'Phòng có ban công riêng ngắm biển' },
+  { code: 'DELUXE', name: 'Phòng Cao cấp (Deluxe)', min: '1', max: '2', note: 'Phòng hạng trung cao cấp hướng biển' },
+  { code: 'FAMILY_TWIN', name: 'Phòng Gia đình (Family Twin)', min: '2', max: '4', note: 'Phòng gia đình 2 giường hoặc sức chứa mở rộng' },
+  { code: 'SUITE', name: 'Phòng Suite Hạng sang', min: '1', max: '2', note: 'Phòng hạng sang diện tích lớn, tiện nghi cao cấp' },
+  { code: 'JUNIOR_SUITE', name: 'Phòng Junior Suite', min: '1', max: '2', note: 'Phòng Suite tiêu chuẩn rộng rãi' },
+  { code: 'GRAND_SUITE', name: 'Phòng Grand Suite', min: '1', max: '4', note: 'Phòng Suite cỡ lớn có khu tiếp khách riêng' },
 ]
 
 export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
@@ -50,9 +50,19 @@ export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
   const [minOcc, setMinOcc] = useState('1')
   const [maxOcc, setMaxOcc] = useState('2')
   const [formError, setFormError] = useState<string | null>(null)
+  const [createFieldErrors, setCreateFieldErrors] = useState<{
+    code?: string
+    name?: string
+    min?: string
+    max?: string
+  }>({})
+  const [editNameError, setEditNameError] = useState<string | undefined>(undefined)
   const [saving, setSaving] = useState(false)
 
   const loading = settledTick !== reloadTick
+  const editDirty = Boolean(
+    editTarget && (editName.trim() !== editTarget.name || editStatus !== editTarget.status),
+  )
 
   useEffect(() => {
     const controller = new AbortController()
@@ -84,19 +94,28 @@ export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
     const max = maxValid ? Number(maxStr) : NaN
     const trimmedCode = code.trim()
     const trimmedName = name.trim()
+    const nextFieldErrors: { code?: string; name?: string; min?: string; max?: string } = {}
     if (!trimmedCode || trimmedCode.length > 50 || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,49}$/.test(trimmedCode)) {
-      setFormError('Mã hạng phòng gồm chữ, số, dấu gạch dưới hoặc gạch ngang (tối đa 50 ký tự).')
-      return
+      nextFieldErrors.code = 'Mã hạng phòng gồm chữ, số, dấu gạch dưới hoặc gạch ngang (tối đa 50 ký tự).'
     }
     if (!trimmedName || trimmedName.length > 120) {
-      setFormError('Tên hạng phòng là bắt buộc và không vượt quá 120 ký tự.')
-      return
+      nextFieldErrors.name = 'Tên hạng phòng là bắt buộc và không vượt quá 120 ký tự.'
     }
-    if (!minValid || !maxValid || !Number.isSafeInteger(min) || !Number.isSafeInteger(max) || min < 1 || max > 50 || max < min) {
-      setFormError('Số khách tối thiểu/tối đa phải là số nguyên từ 1 đến 50 (tối đa ≥ tối thiểu).')
+    if (!minValid || !Number.isSafeInteger(min) || min < 1 || min > 50) {
+      nextFieldErrors.min = 'Số khách tối thiểu phải là số nguyên từ 1 đến 50.'
+    }
+    if (!maxValid || !Number.isSafeInteger(max) || max < 1 || max > 50) {
+      nextFieldErrors.max = 'Số khách tối đa phải là số nguyên từ 1 đến 50.'
+    } else if (!nextFieldErrors.min && max < min) {
+      nextFieldErrors.max = 'Số khách tối đa phải lớn hơn hoặc bằng số khách tối thiểu.'
+    }
+    if (Object.keys(nextFieldErrors).length > 0) {
+      setCreateFieldErrors(nextFieldErrors)
+      setFormError('Vui lòng kiểm tra lại các trường đánh dấu lỗi trước khi lưu.')
       return
     }
     setSaving(true)
+    setCreateFieldErrors({})
     setFormError(null)
     try {
       const created = await createCabinType({ code, name, minOccupancy: min, maxOccupancy: max })
@@ -120,14 +139,15 @@ export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
     if (saving || !editTarget || !canCreate) return
     const trimmedEditName = editName.trim()
     if (!trimmedEditName || trimmedEditName.length > 120) {
-      setFormError('Vui lòng nhập tên hạng phòng hợp lệ (tối đa 120 ký tự).')
+      setEditNameError('Vui lòng nhập tên hạng phòng hợp lệ (tối đa 120 ký tự).')
+      setFormError(null)
       return
     }
-    if (trimmedEditName === editTarget.name && editStatus === editTarget.status) {
-      setEditTarget(null)
+    if (!editDirty) {
       return
     }
     setSaving(true)
+    setEditNameError(undefined)
     setFormError(null)
     try {
       const updated = await patchCabinType({
@@ -153,7 +173,22 @@ export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
         description="Xem số khách được phép ở mỗi phòng theo cấu hình từng hạng. Tên hạng phòng không quyết định sức chứa."
         actions={
           canCreate ? (
-            <Button type="button" tone="primary" autoWidth onClick={() => { setFeedback(null); setFormError(null); setCodePreset(''); setCode(''); setName(''); setMinOcc('1'); setMaxOcc('2'); setOpenCreate(true) }}>
+            <Button
+              type="button"
+              tone="primary"
+              autoWidth
+              onClick={() => {
+                setFeedback(null)
+                setFormError(null)
+                setCreateFieldErrors({})
+                setCodePreset('')
+                setCode('')
+                setName('')
+                setMinOcc('1')
+                setMaxOcc('2')
+                setOpenCreate(true)
+              }}
+            >
               Thêm hạng phòng
             </Button>
           ) : undefined
@@ -182,6 +217,8 @@ export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
             label="Danh mục hạng phòng"
             headers={canCreate ? ['Hạng phòng', 'Số khách tối thiểu', 'Số khách tối đa', 'Trạng thái', ''] : ['Hạng phòng', 'Số khách tối thiểu', 'Số khách tối đa', 'Trạng thái']}
             numericColumns={[1, 2]}
+            compact
+            stickyLastColumn={canCreate}
           >
             {items.map(ct => (
               <tr key={ct.id}>
@@ -209,6 +246,7 @@ export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
                           setEditTarget(ct)
                           setEditName(ct.name)
                           setEditStatus(ct.status)
+                          setEditNameError(undefined)
                           setFormError(null)
                         }}
                       >
@@ -248,6 +286,7 @@ export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
                 CABIN_TYPE_PRESETS.find(p => p.code === codePreset)?.note
                   ?? 'Chọn nhanh mã hạng phòng tiêu chuẩn từ danh sách hoặc chọn "Tự nhập mã khác".'
               }
+              error={codePreset !== 'CUSTOM' ? createFieldErrors.code : undefined}
             >
               <select
                 id="ct-code-preset"
@@ -257,12 +296,14 @@ export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
                   const val = e.target.value
                   setCodePreset(val)
                   setFormError(null)
+                  setCreateFieldErrors(prev => ({ ...prev, code: undefined }))
                   const matched = CABIN_TYPE_PRESETS.find(p => p.code === val)
                   if (matched) {
                     setCode(matched.code)
                     setName(matched.name)
                     setMinOcc(matched.min)
                     setMaxOcc(matched.max)
+                    setCreateFieldErrors({})
                   } else if (val === 'CUSTOM') {
                     setCode('')
                   } else {
@@ -280,19 +321,34 @@ export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
               </select>
             </Field>
             {codePreset === 'CUSTOM' && (
-              <Field htmlFor="ct-code" label="Nhập mã hạng phòng tùy chỉnh *" hint="Ví dụ: ROYAL_SUITE, PENTHOUSE">
+              <Field htmlFor="ct-code" label="Nhập mã hạng phòng tùy chỉnh *" hint="Ví dụ: ROYAL_SUITE, PENTHOUSE" error={createFieldErrors.code}>
                 <input
                   id="ct-code"
                   type="text"
+                  maxLength={50}
                   value={code}
-                  onChange={e => setCode(e.target.value.toUpperCase())}
+                  onChange={e => {
+                    setCode(e.target.value.toUpperCase())
+                    if (createFieldErrors.code) setCreateFieldErrors(prev => ({ ...prev, code: undefined }))
+                  }}
                   disabled={saving}
                   placeholder="Ví dụ: ROYAL_SUITE"
                 />
               </Field>
             )}
-            <Field htmlFor="ct-name" label="Tên hạng phòng *" hint="Tự điền theo mã đã chọn; bạn có thể chỉnh lại tên hiển thị theo đội tàu.">
-              <input id="ct-name" type="text" list="cc-cabin-type-name-options" value={name} onChange={e => setName(e.target.value)} disabled={saving} />
+            <Field htmlFor="ct-name" label="Tên hạng phòng *" hint="Tự điền theo mã đã chọn; bạn có thể chỉnh lại tên hiển thị theo đội tàu." error={createFieldErrors.name}>
+              <input
+                id="ct-name"
+                type="text"
+                maxLength={120}
+                list="cc-cabin-type-name-options"
+                value={name}
+                onChange={e => {
+                  setName(e.target.value)
+                  if (createFieldErrors.name) setCreateFieldErrors(prev => ({ ...prev, name: undefined }))
+                }}
+                disabled={saving}
+              />
               <datalist id="cc-cabin-type-name-options">
                 {CABIN_TYPE_PRESETS.map(preset => (
                   <option key={preset.code} value={preset.name}>{preset.note}</option>
@@ -300,11 +356,35 @@ export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
               </datalist>
             </Field>
             <div className={styles.formGrid}>
-              <Field htmlFor="ct-min" label="Số khách tối thiểu *">
-                <input id="ct-min" type="number" min={1} value={minOcc} onChange={e => setMinOcc(e.target.value)} disabled={saving} />
+              <Field htmlFor="ct-min" label="Số khách tối thiểu *" error={createFieldErrors.min}>
+                <input
+                  id="ct-min"
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={minOcc}
+                  onChange={e => {
+                    setMinOcc(e.target.value)
+                    if (createFieldErrors.min || createFieldErrors.max) {
+                      setCreateFieldErrors(prev => ({ ...prev, min: undefined, max: undefined }))
+                    }
+                  }}
+                  disabled={saving}
+                />
               </Field>
-              <Field htmlFor="ct-max" label="Số khách tối đa *">
-                <input id="ct-max" type="number" min={1} value={maxOcc} onChange={e => setMaxOcc(e.target.value)} disabled={saving} />
+              <Field htmlFor="ct-max" label="Số khách tối đa *" error={createFieldErrors.max}>
+                <input
+                  id="ct-max"
+                  type="number"
+                  min={1}
+                  max={50}
+                  value={maxOcc}
+                  onChange={e => {
+                    setMaxOcc(e.target.value)
+                    if (createFieldErrors.max) setCreateFieldErrors(prev => ({ ...prev, max: undefined }))
+                  }}
+                  disabled={saving}
+                />
               </Field>
             </div>
           </form>
@@ -316,12 +396,13 @@ export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
           title={`Cập nhật hạng phòng ${editTarget.code}`}
           onClose={() => { if (!saving) setEditTarget(null) }}
           busy={saving}
+          dirty={editDirty}
           footer={
             <div className={styles.modalFooter}>
               <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={saving} onClick={() => setEditTarget(null)}>
                 Hủy
               </Button>
-              <Button type="submit" form="cc-cabin-type-edit-form" tone="primary" autoWidth busy={saving}>
+              <Button type="submit" form="cc-cabin-type-edit-form" tone="primary" autoWidth busy={saving} disabled={saving || !editDirty}>
                 {saving ? 'Đang lưu…' : 'Lưu thay đổi'}
               </Button>
             </div>
@@ -329,8 +410,19 @@ export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
         >
           <form id="cc-cabin-type-edit-form" className={styles.formStack} onSubmit={handleEdit} noValidate>
             {formError && <Notice tone="error" title="Không thể lưu">{formError}</Notice>}
-            <Field htmlFor="ct-edit-name" label="Tên hạng phòng *" hint="Có thể chọn nhanh từ danh sách gợi ý hoặc giữ tên riêng của đội tàu.">
-              <input id="ct-edit-name" type="text" list="cc-cabin-type-edit-options" value={editName} onChange={e => setEditName(e.target.value)} disabled={saving} />
+            <Field htmlFor="ct-edit-name" label="Tên hạng phòng *" hint="Có thể chọn nhanh từ danh sách gợi ý hoặc giữ tên riêng của đội tàu." error={editNameError}>
+              <input
+                id="ct-edit-name"
+                type="text"
+                maxLength={120}
+                list="cc-cabin-type-edit-options"
+                value={editName}
+                onChange={e => {
+                  setEditName(e.target.value)
+                  if (editNameError) setEditNameError(undefined)
+                }}
+                disabled={saving}
+              />
               <datalist id="cc-cabin-type-edit-options">
                 {CABIN_TYPE_PRESETS.map(preset => (
                   <option key={preset.code} value={preset.name}>{preset.note}</option>

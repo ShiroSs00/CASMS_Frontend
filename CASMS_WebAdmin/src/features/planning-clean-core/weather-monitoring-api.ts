@@ -329,7 +329,7 @@ export function createWeatherBulletin(params: {
   regionCode?: string | null
   affectedPortIds: readonly string[]
   title: string
-  summary: string
+  summary?: string | null
   issuedAt: string
   effectiveFrom: string
   expiresAt: string
@@ -350,7 +350,7 @@ export function createWeatherBulletin(params: {
       regionCode: params.regionCode?.trim() || null,
       affectedPortIds: params.affectedPortIds,
       title: params.title.trim(),
-      summary: params.summary.trim(),
+      summary: params.summary?.trim() || null,
       issuedAt: params.issuedAt,
       effectiveFrom: params.effectiveFrom,
       expiresAt: params.expiresAt,
@@ -422,4 +422,116 @@ export function previewWeatherReschedule(params: {
     },
     fetchImpl: params.fetchImpl,
   })
+}
+
+const WEATHER_TEXT_PREFIX_LABELS_VI: Readonly<Record<string, string>> = {
+  SHIP_MAINTENANCE_CONFLICT: 'Trùng lịch bảo trì tàu',
+  SHIP_SCHEDULE_COLLISION: 'Trùng lịch chạy tàu',
+  TEAM_CONTRACT_EXPIRED: 'Hết hiệu lực đội thuê ngoài',
+  COMMERCIAL_RATE_OUT_OF_RANGE: 'Hết hiệu lực biểu giá dịch vụ',
+  KEEP_SCHEDULE: 'Giữ nguyên lịch trình',
+  MONITOR_CLOSELY: 'Theo dõi sát diễn biến',
+  RESCHEDULE_CONSIDERED: 'Cân nhắc dời lịch khởi hành',
+  CANCEL_CONSIDERED: 'Cân nhắc hủy chuyến',
+}
+
+export const TERMINAL_WEATHER_ALERT_STATUSES: ReadonlySet<string> = new Set([
+  'RESOLVED',
+  'RETRACTED',
+  'SUPERSEDED',
+  'EXPIRED',
+])
+
+export function isWeatherAlertActionable(status: string): boolean {
+  return !TERMINAL_WEATHER_ALERT_STATUSES.has(status.trim().toUpperCase())
+}
+
+export function formatWeatherAlertStatusVi(status: string): string {
+  switch (status.trim().toUpperCase()) {
+    case 'OPEN': return 'Chưa xử lý'
+    case 'REVIEW_REQUIRED': return 'Cần rà soát lại'
+    case 'ACKNOWLEDGED': return 'Đã xác nhận / rà soát'
+    case 'RESOLVED': return 'Đã đóng'
+    case 'RETRACTED': return 'Đã thu hồi'
+    case 'SUPERSEDED': return 'Đã thay thế'
+    case 'EXPIRED': return 'Đã hết hiệu lực'
+    default: return 'Đang theo dõi'
+  }
+}
+
+export function formatWeatherPriorityVi(priority: string): string {
+  switch (priority.trim().toUpperCase()) {
+    case 'CRITICAL': return 'Khẩn cấp'
+    case 'HIGH': return 'Cao'
+    case 'MEDIUM': return 'Trung bình'
+    case 'LOW': return 'Thấp'
+    case 'INFO': return 'Thông tin dữ liệu'
+    default: return 'Đang đánh giá'
+  }
+}
+
+export function formatWeatherHazardTypeVi(hazard: string): string {
+  switch (hazard.trim().toUpperCase()) {
+    case 'STORM': return 'Bão / Áp thấp nhiệt đới'
+    case 'STRONG_WIND':
+    case 'HIGH_WIND':
+    case 'GALE_WIND': return 'Gió giật mạnh'
+    case 'HIGH_WAVE': return 'Sóng lớn / Biển động'
+    case 'THUNDERSTORM': return 'Dông lốc'
+    case 'FOG':
+    case 'LOW_VISIBILITY': return 'Sương mù / Tầm nhìn hạn chế'
+    case 'HEAVY_RAIN': return 'Mưa lớn'
+    case 'PORT_CLOSURE': return 'Lệnh cấm biển / Đóng cảng'
+    case 'MODEL_THUNDERSTORM_INDICATED': return 'Dông sét (mô hình dự báo)'
+    case 'MODEL_HIGH_WAVE_INDICATED': return 'Sóng lớn (mô hình dự báo)'
+    case 'MODEL_STRONG_WIND_INDICATED': return 'Gió giật mạnh (mô hình dự báo)'
+    case 'MODEL_HEAVY_PRECIPITATION_INDICATED': return 'Mưa lớn (mô hình dự báo)'
+    case 'FORECAST_DATA_GAP': return 'Thiếu hoặc cũ dữ liệu dự báo'
+    default: return 'Cảnh báo thời tiết'
+  }
+}
+
+/**
+ * Sanitizes weather narrative/conflict/history/advisory strings returned by BE so raw enum codes,
+ * API routes, HTTP headers, or internal tags never leak directly into standard UI copy (P01–P07).
+ */
+export function sanitizeWeatherTextVi(raw: string | null | undefined): string {
+  if (!raw) return ''
+  let text = raw.trim()
+  if (!text) return ''
+
+  text = text.replace(/;\s*ghi nhận thủ công\s+MANUAL_INGESTION/gi, '; ghi nhận nhập thủ công')
+  text = text.replace(/\bMANUAL_INGESTION\b/g, 'nhập thủ công')
+  text = text.replace(/\[RETRACTED:\s*([^\]]+)\]/gi, '(Đã thu hồi: $1)')
+  text = text.replace(/\[RETRACTED\]/gi, '(Đã thu hồi)')
+  text = text.replace(/\(PUT\s+\/api\/cruises\/\{id\}\/itinerary\)/gi, '(cập nhật lịch trình trong không gian chuyến)')
+  text = text.replace(/PUT\s+\/api\/cruises\/\{id\}\/itinerary/gi, 'cập nhật lịch trình trong không gian chuyến')
+  text = text.replace(/với\s+If-Match\/revision/gi, 'có kiểm soát phiên bản')
+  text = text.replace(/If-Match\/revision/gi, 'kiểm soát phiên bản')
+  text = text.replace(/\(POST_APPROVAL_RESCHEDULE_DECISION_REQUIRED\)/gi, '(yêu cầu quyết định điều chỉnh sau phê duyệt)')
+  text = text.replace(/\bPOST_APPROVAL_RESCHEDULE_DECISION_REQUIRED\b/g, 'yêu cầu quyết định điều chỉnh sau phê duyệt')
+  text = text.replace(/\(NEEDS_RE_REVIEW\)/gi, '(cần rà soát lại)')
+  text = text.replace(/\bNEEDS_RE_REVIEW\b/g, 'cần rà soát lại')
+  text = text.replace(/không tự kết luận\s+SAFE\/UNSAFE/gi, 'không tự kết luận an toàn hay không an toàn')
+  text = text.replace(/\bSAFE\/UNSAFE\b/g, 'an toàn hay không an toàn')
+  text = text.replace(/\(UNAVAILABLE\)/g, '(chưa sẵn sàng)')
+  text = text.replace(/\(STALE\)/g, '(dữ liệu cũ)')
+  text = text.replace(/trạng thái\s+DRAFT\b/g, 'trạng thái Bản nháp')
+  text = text.replace(/ép về\s+DRAFT\b/g, 'chuyển về Bản nháp')
+  text = text.replace(/từ\s+Product Owner/gi, 'từ cấp phê duyệt sản phẩm')
+
+  const prefixMatch = /^([A-Z][A-Z0-9_]{2,}):\s*(.*)$/s.exec(text)
+  if (prefixMatch) {
+    const code = prefixMatch[1]
+    const rest = prefixMatch[2].trim()
+    const mapped = WEATHER_TEXT_PREFIX_LABELS_VI[code]
+    if (mapped) {
+      text = rest ? `${mapped}: ${rest}` : mapped
+    } else if (rest) {
+      text = rest
+    }
+  }
+
+  text = text.replace(/\bOPS\b/g, 'Quản lý vận hành')
+  return text.trim()
 }

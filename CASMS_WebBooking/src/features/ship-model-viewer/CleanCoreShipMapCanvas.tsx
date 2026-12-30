@@ -29,10 +29,21 @@ export function CleanCoreShipMapCanvas({
   const [settledKey, setSettledKey] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [emptyGeometry, setEmptyGeometry] = useState(false)
-  const [wireframe, setWireframe] = useState(false)
+  const [wireframeState, setWireframeState] = useState<{ key: string; enabled: boolean }>({ key: cacheKey, enabled: false })
+  const [unmappedSelection, setUnmappedSelection] = useState<{ key: string; node: string } | null>(null)
 
   const requestKey = `${cacheKey}|${attempt}`
   const loading = settledKey !== requestKey
+  const wireframe = wireframeState.key === cacheKey && wireframeState.enabled
+  const showUnmappedNotice = Boolean(
+    selectedNode
+      && !loading
+      && !error
+      && !emptyGeometry
+      && unmappedSelection
+      && unmappedSelection.key === requestKey
+      && unmappedSelection.node === selectedNode,
+  )
 
   useEffect(() => {
     pickRef.current = onPickNode
@@ -91,10 +102,22 @@ export function CleanCoreShipMapCanvas({
   }, [requestKey])
 
   useEffect(() => {
+    let cancelled = false
     if (!loading && !error) {
-      sceneRef.current?.select(selectedNode || '', Boolean(selectedNode))
+      const found = sceneRef.current?.select(selectedNode || '', Boolean(selectedNode))
+      queueMicrotask(() => {
+        if (cancelled) return
+        if (selectedNode && found === false) {
+          setUnmappedSelection({ key: requestKey, node: selectedNode })
+        } else {
+          setUnmappedSelection(null)
+        }
+      })
     }
-  }, [error, loading, selectedNode])
+    return () => {
+      cancelled = true
+    }
+  }, [error, loading, requestKey, selectedNode])
 
   const setView = (view: CameraView) => sceneRef.current?.view(view)
 
@@ -141,7 +164,8 @@ export function CleanCoreShipMapCanvas({
             size="compact"
             autoWidth
             onClick={() => {
-              setWireframe(false)
+              setWireframeState({ key: cacheKey, enabled: false })
+              setUnmappedSelection(null)
               setError(null)
               setAttempt(n => n + 1)
             }}
@@ -160,8 +184,8 @@ export function CleanCoreShipMapCanvas({
 
       <div className={viewerStyles.canvasBottom}>
         <div>
-          <button type="button" aria-label="Phóng to" disabled={loading || Boolean(error)} onClick={() => sceneRef.current?.zoom(0.8)}>＋</button>
-          <button type="button" aria-label="Thu nhỏ" disabled={loading || Boolean(error)} onClick={() => sceneRef.current?.zoom(1.25)}>−</button>
+          <button type="button" title="Phóng to" aria-label="Phóng to" disabled={loading || Boolean(error)} onClick={() => sceneRef.current?.zoom(0.8)}>＋</button>
+          <button type="button" title="Thu nhỏ" aria-label="Thu nhỏ" disabled={loading || Boolean(error)} onClick={() => sceneRef.current?.zoom(1.25)}>−</button>
           <button type="button" disabled={loading || Boolean(error)} onClick={() => setView('perspective')}>Đặt lại góc nhìn</button>
           <button
             type="button"
@@ -169,13 +193,18 @@ export function CleanCoreShipMapCanvas({
             disabled={loading || Boolean(error)}
             onClick={() => {
               const next = !wireframe
-              setWireframe(next)
+              setWireframeState({ key: cacheKey, enabled: next })
               sceneRef.current?.wireframe(next)
             }}
           >
             Khung lưới
           </button>
         </div>
+        {showUnmappedNotice && (
+          <span className={viewerStyles.canvasSelectionHint} role="status" aria-live="polite">
+            Vị trí đang chọn chưa có khung định vị riêng trên mô hình 3D này — xem chi tiết ở danh sách boong bên dưới.
+          </span>
+        )}
       </div>
     </section>
   )

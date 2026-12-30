@@ -21,6 +21,7 @@ import {
 import {
   formatDateIct,
   formatDateTimeIct,
+  formatDeckLabelVi,
   formatDurationLabel,
   formatSaleOpenScheduleLabel,
   formatTimeIct,
@@ -66,7 +67,7 @@ function BenefitCardList({
           <li key={item.cruiseOfferingId || item.name}>
             <strong>{item.name}</strong>{' '}
             <span className={styles.mutedText}>
-              ({BENEFIT_CATEGORY_LABELS[item.benefitCategory] ?? item.benefitCategory}
+              ({BENEFIT_CATEGORY_LABELS[item.benefitCategory] ?? 'Quyền lợi khác'}
               {cleanLocation ? ` · ${cleanLocation}` : ''})
             </span>
             {(cleanDesc || cleanCond || item.scheduledWindows.length > 0 || item.coverageMode) && (
@@ -74,7 +75,7 @@ function BenefitCardList({
                 <summary>Xem điều kiện &amp; khung giờ</summary>
                 <div style={{ display: 'grid', gap: 4, paddingTop: 4 }}>
                   {item.coverageMode && (
-                    <div>Hình thức: {COVERAGE_MODE_LABELS[item.coverageMode] ?? item.coverageMode}</div>
+                    <div>Hình thức: {COVERAGE_MODE_LABELS[item.coverageMode] ?? 'Theo chương trình chuyến'}</div>
                   )}
                   {cleanDesc && <div>{cleanDesc}</div>}
                   {cleanCond && <div>Điều kiện áp dụng: {cleanCond}</div>}
@@ -186,31 +187,45 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
     return () => controller.abort()
   }, [cruiseId, detailRequestKey, validCruiseId])
 
-  const cabinsRequestKey = `${detail?.id ?? ''}|${detail?.sellable ? '1' : '0'}|${filterCabinTypeId}|${filterRoomOccupancy}|${reloadTick}`
-  const cabinsLoading = Boolean(detail?.sellable) && cabinsSettledKey !== cabinsRequestKey
+  const [unfilteredCabins, setUnfilteredCabins] = useState<readonly PublicAvailableCabin[] | null>(null)
+  const [suggestionBlockedByFilter, setSuggestionBlockedByFilter] = useState(false)
+
+  const trimmedRoomOcc = filterRoomOccupancy.trim()
+  const parsedRoomOccupancy = trimmedRoomOcc ? Number(trimmedRoomOcc) : undefined
+  const roomOccupancyError =
+    trimmedRoomOcc
+      && (parsedRoomOccupancy === undefined
+        || !Number.isInteger(parsedRoomOccupancy)
+        || parsedRoomOccupancy < 1
+        || parsedRoomOccupancy > 20)
+      ? 'Số khách trong 1 phòng phải là số nguyên từ 1 đến 20.'
+      : undefined
+
+  const cabinsRequestKey = `${detail?.id ?? ''}|${detail?.sellable ? '1' : '0'}|${filterCabinTypeId}|${roomOccupancyError ? 'invalid' : trimmedRoomOcc}|${reloadTick}`
+  const cabinsLoading = Boolean(detail?.sellable && !roomOccupancyError) && cabinsSettledKey !== cabinsRequestKey
 
   // Load available cabins when sellable
   useEffect(() => {
-    if (!validCruiseId || !detail?.sellable) return
+    if (!validCruiseId || !detail?.sellable || roomOccupancyError) return
     const controller = new AbortController()
-    const parsedRoomOcc = filterRoomOccupancy.trim() ? Number(filterRoomOccupancy) : undefined
     getPublicCruiseAvailableCabins({
       cruiseId,
       cabinTypeId: filterCabinTypeId || undefined,
-      requestedOccupancy: parsedRoomOcc && Number.isInteger(parsedRoomOcc) && parsedRoomOcc >= 1 ? parsedRoomOcc : undefined,
+      requestedOccupancy: parsedRoomOccupancy,
       signal: controller.signal,
     })
       .then(res => {
         if (controller.signal.aborted) return
         setAvailability(res)
         setCabinsError(null)
-        if (!filterCabinTypeId && !filterRoomOccupancy.trim()) {
+        if (!filterCabinTypeId && !trimmedRoomOcc) {
+          setUnfilteredCabins(res.cabins)
           setTotalAvailableCabinsCount(res.cabins.filter(c => c.available).length)
           const deckMap = new Map<string, string>()
           for (const c of res.cabins) {
             const key = (c.deckCode ?? c.deckName ?? '').trim()
             if (!key || deckMap.has(key)) continue
-            deckMap.set(key, c.deckName?.trim() || c.deckCode?.trim() || key)
+            deckMap.set(key, formatDeckLabelVi(c.deckName, c.deckCode) ?? c.deckName?.trim() ?? c.deckCode?.trim() ?? key)
           }
           setKnownDecks(
             [...deckMap.entries()]
@@ -249,7 +264,7 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
         setCabinsSettledKey(cabinsRequestKey)
       })
     return () => controller.abort()
-  }, [cabinsRequestKey, cruiseId, detail?.sellable, dispatch, filterCabinTypeId, filterRoomOccupancy, validCruiseId])
+  }, [cabinsRequestKey, cruiseId, detail?.sellable, dispatch, filterCabinTypeId, parsedRoomOccupancy, roomOccupancyError, trimmedRoomOcc, validCruiseId])
 
   async function handleRequestQuoteClick() {
     const res = await requestQuote()
@@ -271,7 +286,7 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
       const key = (c.deckCode ?? c.deckName ?? '').trim()
       if (!key) continue
       if (!map.has(key)) {
-        map.set(key, c.deckName?.trim() || c.deckCode?.trim() || key)
+        map.set(key, formatDeckLabelVi(c.deckName, c.deckCode) ?? c.deckName?.trim() ?? c.deckCode?.trim() ?? key)
       }
     }
     return [...map.entries()]
@@ -281,12 +296,12 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
 
   const deckOptions = useMemo(() => {
     const map = new Map<string, string>()
-    for (const d of knownDecks) map.set(d.code, d.label)
+    for (const d of knownDecks) map.set(d.code, formatDeckLabelVi(d.label, d.code) ?? d.label)
     for (const d of availableDecks) {
-      if (!map.has(d.code)) map.set(d.code, d.label)
+      if (!map.has(d.code)) map.set(d.code, formatDeckLabelVi(d.label, d.code) ?? d.label)
     }
     if (filterDeckCode && !map.has(filterDeckCode)) {
-      map.set(filterDeckCode, filterDeckCode)
+      map.set(filterDeckCode, formatDeckLabelVi(null, filterDeckCode) ?? filterDeckCode)
     }
     return [...map.entries()]
       .map(([code, label]) => ({ code, label }))
@@ -364,22 +379,46 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
   const estimatedPackageSubtotal = selectedPackage ? selectedPackage.unitPriceVnd * state.totalPassengers : 0
   const estimatedTotal = estimatedRoomsSubtotal + estimatedPackageSubtotal
 
-  function handleBuildSuggestion() {
+  function handleBuildSuggestion(sourceCabins?: readonly PublicAvailableCabin[], activeFiltersOverride?: boolean) {
     setSuggestionError(null)
-    if (!availability) {
+    setSuggestionBlockedByFilter(false)
+    const activeFilter = activeFiltersOverride ?? Boolean(filterCabinTypeId || filterDeckCode || filterRoomOccupancy.trim())
+    const pool = sourceCabins
+      ?? (availability
+        ? (filterDeckCode
+            ? availability.cabins.filter(c => (c.deckCode ?? c.deckName ?? '').trim() === filterDeckCode)
+            : availability.cabins)
+        : null)
+    if (!pool) {
       setSuggestionError('Chưa có danh sách phòng trống để đề xuất.')
       return
     }
-    const candidateCabins = filterDeckCode
-      ? availability.cabins.filter(c => (c.deckCode ?? c.deckName ?? '').trim() === filterDeckCode)
-      : availability.cabins
-    const proposal = suggestCabinAllocation(candidateCabins, state.totalPassengers, remainingCapacity)
+    const proposal = suggestCabinAllocation(pool, state.totalPassengers, remainingCapacity)
     if (!proposal) {
-      setSuggestionError(`Chưa tìm được tổ hợp phòng phù hợp cho ${state.totalPassengers} khách với số phòng hiện có.`)
+      if (activeFilter) {
+        setSuggestionError(
+          `Chưa tìm được tổ hợp phòng phù hợp cho ${state.totalPassengers} khách trong danh sách đang lọc. Bộ lọc hạng phòng, boong hoặc sức chứa hiện đang thu hẹp kết quả.`,
+        )
+        setSuggestionBlockedByFilter(true)
+      } else {
+        setSuggestionError(`Chưa tìm được tổ hợp phòng phù hợp cho ${state.totalPassengers} khách với số phòng hiện có.`)
+      }
       setPendingSuggestion(null)
       return
     }
     setPendingSuggestion(proposal)
+  }
+
+  function handleClearCabinFiltersAndSuggest() {
+    setFilterCabinTypeId('')
+    setFilterDeckCode('')
+    setFilterRoomOccupancy('')
+    setSuggestionBlockedByFilter(false)
+    if (unfilteredCabins) {
+      handleBuildSuggestion(unfilteredCabins, false)
+    } else {
+      setSuggestionError(null)
+    }
   }
 
   function handleApplySuggestion() {
@@ -486,7 +525,7 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
               <button
                 type="button"
                 className={styles.detailHeroBackBtn}
-                onClick={() => navigate(-1)}
+                onClick={() => (window.history.length > 1 ? navigate(-1) : navigate('/cruises'))}
               >
                 ← Quay lại
               </button>
@@ -551,7 +590,7 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
         </Notice>
       )}
 
-      <div className={styles.twoColLayout}>
+      <div className={availView.canRequestQuote ? styles.twoColLayout : styles.singleColLayout}>
         <div className={styles.mainStack}>
           {/* 1. Itinerary */}
           <div id="sec-itinerary" className={styles.anchorSection}>
@@ -813,7 +852,22 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
               ) : (
                 <div style={{ display: 'grid', gap: 16 }}>
                   <div className={styles.filterPrimaryRow}>
-                    <Field htmlFor="cc-detail-pax" label="Tổng số hành khách của nhóm *">
+                    <Field
+                      htmlFor="cc-detail-pax"
+                      label="Tổng số hành khách của nhóm *"
+                      error={
+                        paxDraft !== null && paxDraft !== '' && Number(paxDraft) === 0
+                          ? 'Số hành khách tối thiểu là 1.'
+                          : remainingCapacity > 0 && state.totalPassengers > remainingCapacity
+                            ? `Số hành khách (${state.totalPassengers}) vượt quá sức chứa còn lại của chuyến (${remainingCapacity} khách).`
+                            : undefined
+                      }
+                      hint={
+                        paxDraft !== null && Number(paxDraft) > Math.max(1, remainingCapacity)
+                          ? `Sức chứa còn lại tối đa của chuyến là ${remainingCapacity} khách — hệ thống đang áp dụng ${remainingCapacity} khách.`
+                          : `Tối đa ${remainingCapacity} khách còn trống trên chuyến.`
+                      }
+                    >
                       <input
                         id="cc-detail-pax"
                         type="text"
@@ -866,26 +920,42 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
                       </Field>
                     )}
 
-                    <Field htmlFor="cc-room-occ-filter" label="Số khách trong 1 phòng (tùy chọn)">
+                    <Field
+                      htmlFor="cc-room-occ-filter"
+                      label="Số khách trong 1 phòng (tùy chọn)"
+                      error={roomOccupancyError}
+                    >
                       <input
                         id="cc-room-occ-filter"
                         type="number"
                         min={1}
-                        max={10}
+                        max={20}
+                        step={1}
                         placeholder="Ví dụ: 2"
                         value={filterRoomOccupancy}
                         onChange={e => setFilterRoomOccupancy(e.target.value)}
                       />
                     </Field>
 
-                    <Button type="button" tone="secondary" autoWidth onClick={handleBuildSuggestion}>
+                    <Button type="button" tone="secondary" autoWidth onClick={() => handleBuildSuggestion()}>
                       Đề xuất chia phòng
                     </Button>
                   </div>
 
                   {suggestionError && (
                     <Notice tone="warning" title="Chưa có đề xuất tự động">
-                      {suggestionError}
+                      <p style={{ margin: suggestionBlockedByFilter ? '0 0 8px' : 0 }}>{suggestionError}</p>
+                      {suggestionBlockedByFilter && (
+                        <Button
+                          type="button"
+                          tone="secondary"
+                          size="compact"
+                          autoWidth
+                          onClick={handleClearCabinFiltersAndSuggest}
+                        >
+                          Xóa bộ lọc &amp; đề xuất lại
+                        </Button>
+                      )}
                     </Notice>
                   )}
 
@@ -894,7 +964,7 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
                       <p style={{ margin: '0 0 8px' }}>
                         Đề xuất cho {state.totalPassengers} khách:{' '}
                         {pendingSuggestion.map(r => {
-                          const deckLabel = r.deckName || r.deckCode
+                          const deckLabel = formatDeckLabelVi(r.deckName, r.deckCode)
                           return `Phòng ${r.cabinCode} (${r.cabinTypeName}${deckLabel ? ` · ${deckLabel}` : ''}, ${r.passengerCount} khách)`
                         }).join(' · ')}.
                         Tình trạng phòng thực tế được kiểm tra lại khi xem báo giá và tạo đơn.
@@ -1032,7 +1102,7 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
                                       </div>
                                       <div className={styles.mutedText}>
                                         Sức chứa: {cabin.minOccupancy}–{cabin.maxOccupancy} khách
-                                        {(cabin.deckName || cabin.deckCode) ? ` · ${localizeVenueSummary(cabin.deckName) ?? cabin.deckCode}` : ''}
+                                        {(cabin.deckName || cabin.deckCode) ? ` · ${formatDeckLabelVi(cabin.deckName, cabin.deckCode) ?? cabin.deckCode}` : ''}
                                       </div>
                                       <div className={styles.priceValue}>{formatVnd(cabin.approvedRoomPriceVnd)} / phòng</div>
 
@@ -1127,7 +1197,7 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
           <Panel title="Quy định hành trình" subtitle="Áp dụng cho hành khách tham gia chuyến du thuyền.">
             {detail.regulations.length === 0 ? (
               <p className={styles.mutedText}>Chưa có quy định bổ sung công bố cho chuyến này.</p>
-            ) : (
+            ) : detail.regulations.length <= 2 ? (
               <div style={{ display: 'grid', gap: 12 }}>
                 {detail.regulations.map(reg => (
                   <article key={`${reg.code}-${reg.version}`}>
@@ -1136,11 +1206,32 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
                   </article>
                 ))}
               </div>
+            ) : (
+              <div style={{ display: 'grid', gap: 8 }}>
+                {detail.regulations.map((reg, idx) => (
+                  <details
+                    key={`${reg.code}-${reg.version}`}
+                    open={idx === 0}
+                    style={{
+                      border: '1px solid var(--border-soft, #d5e0e4)',
+                      borderRadius: 10,
+                      padding: '10px 14px',
+                      background: 'var(--surface, #ffffff)',
+                    }}
+                  >
+                    <summary style={{ cursor: 'pointer', fontWeight: 600 }}>
+                      {reg.title}
+                    </summary>
+                    <p className={styles.mutedText} style={{ margin: '8px 0 0' }}>{reg.body}</p>
+                  </details>
+                ))}
+              </div>
             )}
           </Panel>
         </div>
 
-        {/* Sticky summary & Quote sidebar */}
+        {/* Sticky summary & Quote sidebar — only shown when cruise allows room/package selection & quoting */}
+        {availView.canRequestQuote && (
         <aside id="sec-quote" className={`${styles.stickyAside} ${styles.anchorSection}`} aria-label="Tóm tắt lựa chọn và báo giá">
           <Panel title="Tóm tắt lựa chọn">
             <ul className={styles.summaryList}>
@@ -1163,7 +1254,7 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
                 </li>
               )}
               {!(quote && isQuoteFresh) && state.rooms.map(r => {
-                const deckLabel = r.deckName || r.deckCode
+                const deckLabel = formatDeckLabelVi(r.deckName, r.deckCode)
                 return (
                   <li key={r.cruiseCabinId} className={styles.summaryRow} style={{ fontSize: '0.85rem' }}>
                     <span>Phòng {r.cabinCode} ({r.cabinTypeName}{deckLabel ? ` · ${deckLabel}` : ''}, {r.passengerCount} khách)</span>
@@ -1241,9 +1332,16 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
                         </Button>
                       </Notice>
                     ) : canProceedToBooking ? (
-                      <Button type="button" tone="primary" onClick={handleProceedToCheckout}>
-                        Tiếp tục đặt chỗ
-                      </Button>
+                      <div style={{ display: 'grid', gap: 6 }}>
+                        <Button type="button" tone="primary" onClick={handleProceedToCheckout}>
+                          Tiếp tục đặt chỗ
+                        </Button>
+                        {!isAuthenticated && (
+                          <p className={styles.priceNote}>
+                            Bạn sẽ đăng nhập ở bước kế tiếp — toàn bộ phòng, gói dịch vụ và báo giá đã chọn sẽ được giữ nguyên.
+                          </p>
+                        )}
+                      </div>
                     ) : (
                       <Notice tone="info" title="Chỉ xem giá · Chưa nhận đặt chỗ">
                         Bạn có thể chọn thử và xem giá. Chuyến này hiện chưa nhận đặt chỗ.
@@ -1255,6 +1353,7 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
             )}
           </Panel>
         </aside>
+        )}
       </div>
 
       {/* Mobile expandable summary sheet + single sticky bar */}
@@ -1301,12 +1400,25 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
               Bạn có thể chọn thử và xem giá. Chuyến này hiện chưa nhận đặt chỗ.
             </Notice>
           )}
+          {isQuoteFresh && quote && !quoteFlagMismatch && canProceedToBooking && !isAuthenticated && (
+            <p className={styles.priceNote} style={{ margin: 0 }}>
+              Bạn sẽ đăng nhập ở bước kế tiếp — toàn bộ phòng, gói dịch vụ và báo giá đã chọn sẽ được giữ nguyên.
+            </p>
+          )}
           {quote && isQuoteFresh ? (
             <ul className={styles.summaryList}>
-              <li className={styles.summaryRow}>
-                <span>Tổng tiền phòng</span>
-                <span className={styles.priceValue}>{formatVnd(quote.roomTotalVnd)}</span>
-              </li>
+              {quote.rooms.map(r => (
+                <li key={r.cruiseCabinId} className={styles.summaryRow}>
+                  <span>Phòng {r.cabinCode} ({r.cabinTypeName}, {r.passengerCount} khách)</span>
+                  <span className={styles.priceValue}>{formatVnd(r.roomPriceVnd)}</span>
+                </li>
+              ))}
+              {quote.rooms.length > 1 && (
+                <li className={styles.summaryRow}>
+                  <span>Tổng tiền phòng ({quote.rooms.length} phòng)</span>
+                  <span className={styles.priceValue}>{formatVnd(quote.roomTotalVnd)}</span>
+                </li>
+              )}
               <li className={styles.summaryRow}>
                 <span>Gói ({formatVnd(quote.packageUnitPriceVnd)} × {quote.passengerCount} khách)</span>
                 <span className={styles.priceValue}>{formatVnd(quote.packageTotalVnd)}</span>
@@ -1317,9 +1429,21 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
               </li>
             </ul>
           ) : (
-            <p className={styles.mutedText}>
-              {validation.message ?? `Đã chọn ${state.rooms.length} phòng cho ${state.totalPassengers} khách.`}
-            </p>
+            <div style={{ display: 'grid', gap: 8 }}>
+              <p className={styles.mutedText} style={{ margin: 0 }}>
+                {validation.message ?? `Đã chọn ${state.rooms.length} phòng cho ${state.totalPassengers} khách.`}
+              </p>
+              {state.rooms.length > 0 && (
+                <ul className={styles.summaryList}>
+                  {state.rooms.map(r => (
+                    <li key={r.cruiseCabinId} className={styles.summaryRow} style={{ fontSize: '0.85rem' }}>
+                      <span>Phòng {r.cabinCode} ({r.cabinTypeName}, {r.passengerCount} khách)</span>
+                      <span className={styles.priceValue}>{formatVnd(r.approvedRoomPriceVnd)}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
           )}
         </div>
       )}
@@ -1333,15 +1457,35 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
             aria-expanded={mobileSheetOpen}
           >
             <div className={styles.mutedText}>
-              {isQuoteFresh && quote ? 'Báo giá (chưa giữ phòng) ▴' : 'Tạm tính lựa chọn ▴'}
+              {isQuoteFresh && quote
+                ? 'Báo giá (chưa giữ phòng) ▴'
+                : state.rooms.length === 0
+                  ? 'Chưa chọn phòng ▴'
+                  : 'Tạm tính lựa chọn ▴'}
             </div>
             <strong className={styles.priceHighlight}>
-              {isQuoteFresh && quote ? formatVnd(quote.totalAmountVnd) : formatVnd(estimatedTotal)}
+              {isQuoteFresh && quote
+                ? formatVnd(quote.totalAmountVnd)
+                : state.rooms.length > 0
+                  ? formatVnd(estimatedTotal)
+                  : `${state.totalPassengers} khách`}
             </strong>
           </button>
           {canProceedToBooking ? (
             <Button type="button" tone="primary" autoWidth onClick={handleProceedToCheckout}>
               Tiếp tục đặt chỗ
+            </Button>
+          ) : !validation.valid && missingStepTarget ? (
+            <Button
+              type="button"
+              tone="primary"
+              autoWidth
+              onClick={() => {
+                const targetId = missingStepTarget.href.replace(/^#/, '')
+                document.getElementById(targetId)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+              }}
+            >
+              {!state.servicePackageId ? 'Chọn gói dịch vụ' : 'Chọn phòng'}
             </Button>
           ) : (
             <Button
@@ -1352,7 +1496,7 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
               disabled={!validation.valid || quoting}
               onClick={() => void handleRequestQuoteClick()}
             >
-              {quoting ? 'Đang tính…' : 'Xem báo giá'}
+              {quoting ? 'Đang tính…' : isQuoteFresh ? 'Cập nhật báo giá' : 'Xem báo giá'}
             </Button>
           )}
         </div>

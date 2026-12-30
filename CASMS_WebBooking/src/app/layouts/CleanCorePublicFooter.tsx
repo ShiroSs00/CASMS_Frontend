@@ -45,8 +45,14 @@ export function CleanCorePublicFooter({ isAuthenticated }: { isAuthenticated: bo
 
         <nav aria-label="Hỗ trợ">
           <span>HỖ TRỢ</span>
-          <Link to="/forgot-password">Khôi phục mật khẩu</Link>
-          <Link to="/reset-password">Đặt lại mật khẩu</Link>
+          {isAuthenticated ? (
+            <Link to="/profile">Hồ sơ &amp; đổi mật khẩu</Link>
+          ) : (
+            <>
+              <Link to="/forgot-password">Khôi phục mật khẩu</Link>
+              <Link to="/reset-password">Đặt lại mật khẩu</Link>
+            </>
+          )}
         </nav>
 
         <small>

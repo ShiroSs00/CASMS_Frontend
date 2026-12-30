@@ -16,10 +16,39 @@ export function CleanCoreBookingLayout() {
   const desktopNav = useRef<HTMLElement>(null)
 
   const isAuthenticated = status === 'authenticated' && session !== null
+  const authNextQuery =
+    location.pathname
+    && location.pathname !== '/login'
+    && location.pathname !== '/register'
+    && location.pathname !== '/'
+      ? `?next=${encodeURIComponent(`${location.pathname}${location.search}`)}`
+      : ''
 
   useEffect(() => {
     if (!location.hash) window.scrollTo({ top: 0, left: 0, behavior: 'auto' })
   }, [location.pathname, location.hash])
+
+  useEffect(() => {
+    const path = location.pathname
+    if (path === '/profile') return
+    if (path === '/') {
+      document.title = 'OceVie — Khám phá và đặt chuyến du thuyền'
+    } else if (path === '/cruises') {
+      document.title = 'Khám phá chuyến du thuyền — OceVie'
+    } else if (/^\/cruises\/[^/]+\/checkout$/i.test(path)) {
+      document.title = 'Đặt chỗ & thanh toán — OceVie'
+    } else if (path.startsWith('/cruises/')) {
+      document.title = 'Chi tiết chuyến du thuyền — OceVie'
+    } else if (path === '/my-bookings') {
+      document.title = 'Đơn tôi đặt — OceVie'
+    } else if (path.startsWith('/my-bookings/')) {
+      document.title = 'Chi tiết đơn đặt chỗ — OceVie'
+    } else if (path === '/my-trips') {
+      document.title = 'Chuyến tôi tham gia — OceVie'
+    } else if (path.startsWith('/my-trips/')) {
+      document.title = 'Hành trình cá nhân — OceVie'
+    }
+  }, [location.pathname])
 
   useEffect(() => {
     if (!menuOpen) return
@@ -57,7 +86,6 @@ export function CleanCoreBookingLayout() {
 
   return (
     <div className={`${styles.pageShell} ${experience.booking}`}>
-      <title>OceVie — Khám phá và đặt chuyến du thuyền</title>
       <a className={styles.skipLink} href="#main-content">Chuyển đến nội dung chính</a>
       <header className={styles.header}>
         <div className={styles.brandNav}>
@@ -94,16 +122,14 @@ export function CleanCoreBookingLayout() {
               Đăng xuất
             </Button>
           ) : (
-            <NavLink
-              to={
-                location.pathname && location.pathname !== '/login' && location.pathname !== '/register' && location.pathname !== '/'
-                  ? `/login?next=${encodeURIComponent(`${location.pathname}${location.search}`)}`
-                  : '/login'
-              }
-              className={styles.loginLink}
-            >
-              Đăng nhập
-            </NavLink>
+            <>
+              <NavLink to={`/login${authNextQuery}`} className={styles.loginLink}>
+                Đăng nhập
+              </NavLink>
+              <NavLink to={`/register${authNextQuery}`} className={styles.registerLink}>
+                Đăng ký
+              </NavLink>
+            </>
           )}
           <Button
             tone="secondary"
@@ -143,17 +169,12 @@ export function CleanCoreBookingLayout() {
               </>
             ) : (
               <>
-                <NavLink
-                  to={
-                    location.pathname && location.pathname !== '/login' && location.pathname !== '/register' && location.pathname !== '/'
-                      ? `/login?next=${encodeURIComponent(`${location.pathname}${location.search}`)}`
-                      : '/login'
-                  }
-                  onClick={() => setMenuLocation(null)}
-                >
+                <NavLink to={`/login${authNextQuery}`} onClick={() => setMenuLocation(null)}>
                   Đăng nhập
                 </NavLink>
-                <NavLink to="/register" onClick={() => setMenuLocation(null)}>Đăng ký tài khoản</NavLink>
+                <NavLink to={`/register${authNextQuery}`} onClick={() => setMenuLocation(null)}>
+                  Đăng ký tài khoản
+                </NavLink>
               </>
             )}
           </nav>

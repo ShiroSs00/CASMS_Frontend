@@ -1,4 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import { useSearchParams } from 'react-router'
 import {
   ActionOverflowMenu,
   Badge,
@@ -16,6 +17,7 @@ import {
   Panel,
   type OverflowMenuItem,
 } from '@/shared/ui'
+import { copyTextToClipboard } from '@/shared/lib/copy-to-clipboard'
 import {
   CleanCoreApiError,
   type CleanCoreOperationalBlocker,
@@ -68,16 +70,36 @@ function formatDateTime(iso: string): string {
 }
 
 function blockerEntityLabel(entityType: string): string {
-  if (entityType === 'SHIP') return 'Tàu'
-  if (entityType === 'CRUISE') return 'Chuyến đi'
-  return entityType
+  switch (entityType) {
+    case 'SHIP':
+      return 'Tàu'
+    case 'CRUISE':
+      return 'Chuyến đi'
+    case 'SUPPLIER':
+      return 'Đối tác cung ứng'
+    case 'OFFERING':
+      return 'Dịch vụ / hoạt động'
+    case 'POS_DEVICE':
+      return 'Thiết bị POS'
+    default:
+      return 'Đối tượng vận hành'
+  }
 }
 
 function blockerAssignmentLabel(assignmentType: string): string {
   if ((CLEAN_CORE_HUMAN_ROLES as readonly string[]).includes(assignmentType)) {
     return CLEAN_CORE_ROLE_LABELS[assignmentType as CleanCoreHumanRole]
   }
-  return assignmentType
+  switch (assignmentType) {
+    case 'OFFERING_WINDOW':
+      return 'Khung giờ phục vụ'
+    case 'OFFERING':
+      return 'Dịch vụ trên chuyến'
+    case 'SHIP_MANAGER':
+      return 'Quản lý tàu'
+    default:
+      return 'Phân công vận hành'
+  }
 }
 
 function blockerStatusLabel(status: string): string {
@@ -128,28 +150,30 @@ function OperationalBlockersTable({ blockers }: { blockers: readonly CleanCoreOp
       <p style={{ margin: 0, fontSize: '0.875rem' }}>
         Quản trị hệ thống có thể xem danh sách công việc đang phụ thuộc bên dưới; việc bàn giao do Quản lý vận hành thực hiện.
       </p>
-      <table className={styles.blockerList}>
-        <thead>
-          <tr>
-            <th scope="col">Đối tượng</th>
-            <th scope="col">Mã</th>
-            <th scope="col">Vai trò phân công</th>
-            <th scope="col">Trạng thái</th>
-            <th scope="col">Hướng xử lý</th>
-          </tr>
-        </thead>
-        <tbody>
-          {blockers.map(item => (
-            <tr key={`${item.entityType}-${item.entityId}-${item.assignmentType}`}>
-              <td>{blockerEntityLabel(item.entityType)}</td>
-              <td><code>{item.entityCode}</code></td>
-              <td>{blockerAssignmentLabel(item.assignmentType)}</td>
-              <td>{blockerStatusLabel(item.entityStatus)}</td>
-              <td>{blockerHandoffHint(item.entityType, item.assignmentType)}</td>
+      <div style={{ overflowX: 'auto', width: '100%' }}>
+        <table className={styles.blockerList}>
+          <thead>
+            <tr>
+              <th scope="col">Đối tượng</th>
+              <th scope="col">Mã</th>
+              <th scope="col">Vai trò phân công</th>
+              <th scope="col">Trạng thái</th>
+              <th scope="col">Hướng xử lý</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {blockers.map(item => (
+              <tr key={`${item.entityType}-${item.entityId}-${item.assignmentType}`}>
+                <td>{blockerEntityLabel(item.entityType)}</td>
+                <td><code>{item.entityCode}</code></td>
+                <td>{blockerAssignmentLabel(item.assignmentType)}</td>
+                <td>{blockerStatusLabel(item.entityStatus)}</td>
+                <td>{blockerHandoffHint(item.entityType, item.assignmentType)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </div>
   )
 }
@@ -164,17 +188,20 @@ function OneTimeInvitationView({
   invitation: AdminUserInvitation
 }) {
   const [copiedField, setCopiedField] = useState<'token' | 'link' | null>(null)
+  const [copyError, setCopyError] = useState<string | null>(null)
   const activationLink =
     typeof window !== 'undefined'
       ? `${window.location.origin}/activate#token=${encodeURIComponent(invitation.token)}`
       : `/activate#token=${encodeURIComponent(invitation.token)}`
 
   async function copyText(value: string, field: 'token' | 'link') {
-    try {
-      await navigator.clipboard.writeText(value)
+    setCopyError(null)
+    const ok = await copyTextToClipboard(value)
+    if (ok) {
       setCopiedField(field)
-    } catch {
+    } else {
       setCopiedField(null)
+      setCopyError('Trình duyệt không cho phép sao chép tự động. Vui lòng bôi đen mã kích hoạt phía trên và sao chép thủ công (Ctrl+C).')
     }
   }
 
@@ -209,13 +236,18 @@ function OneTimeInvitationView({
           Hết hạn lúc: {formatDateTime(invitation.expiresAt)}
         </span>
         <div className={styles.tokenActions}>
-          <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => copyText(invitation.token, 'token')}>
+          <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => void copyText(invitation.token, 'token')}>
             {copiedField === 'token' ? 'Đã sao chép mã' : 'Sao chép mã kích hoạt'}
           </Button>
-          <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => copyText(activationLink, 'link')}>
+          <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => void copyText(activationLink, 'link')}>
             {copiedField === 'link' ? 'Đã sao chép liên kết' : 'Sao chép liên kết kích hoạt'}
           </Button>
         </div>
+        {copyError && (
+          <Notice tone="warning" title="Chưa sao chép được tự động">
+            {copyError}
+          </Notice>
+        )}
       </div>
 
       <Notice tone="warning" title="Lưu ý bảo mật">
@@ -234,19 +266,65 @@ type ActiveModal =
   | { kind: 'enable'; user: AdminUserSummary }
   | null
 
+function parseAdminUserFilters(params: URLSearchParams): {
+  q: string
+  role: CleanCoreHumanRole | ''
+  status: AdminUserStatus | ''
+} {
+  const q = (params.get('q') ?? '').trim()
+  const rawRole = (params.get('role') ?? '').trim().toUpperCase()
+  const role = (CLEAN_CORE_HUMAN_ROLES as readonly string[]).includes(rawRole)
+    ? (rawRole as CleanCoreHumanRole)
+    : ''
+  const rawStatus = (params.get('status') ?? '').trim().toUpperCase()
+  const status = (ADMIN_USER_STATUSES as readonly string[]).includes(rawStatus)
+    ? (rawStatus as AdminUserStatus)
+    : ''
+  return { q, role, status }
+}
+
+async function fetchAllAdminSuppliers(params: { status?: 'ACTIVE'; signal: AbortSignal }): Promise<readonly AdminSupplierLookupItem[]> {
+  const all: AdminSupplierLookupItem[] = []
+  let pageIdx = 0
+  const maxPages = 20
+  while (pageIdx < maxPages) {
+    const res = await lookupAdminSuppliers({ status: params.status, page: pageIdx, size: 100, signal: params.signal })
+    all.push(...res.items)
+    if (res.items.length === 0 || all.length >= res.total) break
+    pageIdx += 1
+  }
+  return all
+}
+
 export function AdminUsersPage({ currentUserId = null }: { currentUserId?: string | null }) {
+  const [searchParams] = useSearchParams()
+  const urlSearchKey = searchParams.toString()
+  const initialFilters = parseAdminUserFilters(searchParams)
+  const [syncedSearchKey, setSyncedSearchKey] = useState(urlSearchKey)
   // Filter draft & committed query state
-  const [draftQuery, setDraftQuery] = useState('')
-  const [draftRole, setDraftRole] = useState<CleanCoreHumanRole | ''>('')
-  const [draftStatus, setDraftStatus] = useState<AdminUserStatus | ''>('')
+  const [draftQuery, setDraftQuery] = useState(initialFilters.q)
+  const [draftRole, setDraftRole] = useState<CleanCoreHumanRole | ''>(initialFilters.role)
+  const [draftStatus, setDraftStatus] = useState<AdminUserStatus | ''>(initialFilters.status)
   const [draftSort, setDraftSort] = useState<AdminUserSort>('role,asc')
 
-  const [appliedQuery, setAppliedQuery] = useState('')
-  const [appliedRole, setAppliedRole] = useState<CleanCoreHumanRole | ''>('')
-  const [appliedStatus, setAppliedStatus] = useState<AdminUserStatus | ''>('')
+  const [appliedQuery, setAppliedQuery] = useState(initialFilters.q)
+  const [appliedRole, setAppliedRole] = useState<CleanCoreHumanRole | ''>(initialFilters.role)
+  const [appliedStatus, setAppliedStatus] = useState<AdminUserStatus | ''>(initialFilters.status)
   const [appliedSort, setAppliedSort] = useState<AdminUserSort>('role,asc')
   const [page, setPage] = useState(0)
   const [reloadTick, setReloadTick] = useState(0)
+
+  if (syncedSearchKey !== urlSearchKey) {
+    setSyncedSearchKey(urlSearchKey)
+    const parsed = parseAdminUserFilters(searchParams)
+    setDraftQuery(parsed.q)
+    setDraftRole(parsed.role)
+    setDraftStatus(parsed.status)
+    setAppliedQuery(parsed.q)
+    setAppliedRole(parsed.role)
+    setAppliedStatus(parsed.status)
+    setPage(0)
+  }
 
   const requestKey = `${appliedQuery}|${appliedRole}|${appliedStatus}|${page}|${appliedSort}|${reloadTick}`
 
@@ -283,22 +361,25 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
   const [supplierOptions, setSupplierOptions] = useState<readonly AdminSupplierLookupItem[]>([])
   const [supplierNameById, setSupplierNameById] = useState<Readonly<Record<string, string>>>({})
   const [supplierSettledKey, setSupplierSettledKey] = useState('')
+  const [supplierLoadError, setSupplierLoadError] = useState<string | null>(null)
+  const [supplierReloadTick, setSupplierReloadTick] = useState(0)
+  const [selfDisableConfirmed, setSelfDisableConfirmed] = useState(false)
   const hasSupplierRows = Boolean(data?.items.some(u => Boolean(u.supplierId)))
   const needsSuppliers =
     (modal?.kind === 'invite' && inviteRole === 'SUPPLIER')
     || (modal?.kind === 'change-role' && targetRole === 'SUPPLIER')
-  const supplierReqKey = needsSuppliers ? 'ACTIVE:100' : ''
+  const supplierReqKey = needsSuppliers ? `ACTIVE:100:${supplierReloadTick}` : ''
   const supplierOptionsLoading = Boolean(supplierReqKey) && supplierSettledKey !== supplierReqKey
 
   useEffect(() => {
     if (!hasSupplierRows) return
     const controller = new AbortController()
-    lookupAdminSuppliers({ page: 0, size: 100, signal: controller.signal })
-      .then(res => {
+    fetchAllAdminSuppliers({ signal: controller.signal })
+      .then(items => {
         if (controller.signal.aborted) return
         setSupplierNameById(prev => {
           const next = { ...prev }
-          for (const item of res.items) next[item.id] = item.name
+          for (const item of items) next[item.id] = item.name
           return next
         })
       })
@@ -311,17 +392,21 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
   useEffect(() => {
     if (!supplierReqKey) return
     const controller = new AbortController()
-    lookupAdminSuppliers({ status: 'ACTIVE', page: 0, size: 100, signal: controller.signal })
-      .then(res => {
+    fetchAllAdminSuppliers({ status: 'ACTIVE', signal: controller.signal })
+      .then(items => {
         if (!controller.signal.aborted) {
-          setSupplierOptions(res.items)
+          setSupplierOptions(items)
+          setSupplierLoadError(null)
           setSupplierSettledKey(supplierReqKey)
         }
       })
-      .catch(() => {
-        if (!controller.signal.aborted) {
-          setSupplierSettledKey(supplierReqKey)
-        }
+      .catch(err => {
+        if (controller.signal.aborted) return
+        if (err instanceof CleanCoreApiError && err.kind === 'abort') return
+        setSupplierLoadError(
+          err instanceof CleanCoreApiError ? err.message : 'Chưa tải được danh sách đối tác cung ứng đang hoạt động.',
+        )
+        setSupplierSettledKey(supplierReqKey)
       })
     return () => controller.abort()
   }, [supplierReqKey])
@@ -382,7 +467,7 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
   }
 
   function openResetModal(user: AdminUserSummary) {
-    if (user.status === 'DISABLED' || user.role === 'PASSENGER') return
+    if (user.role === 'PASSENGER') return
     setResetEmail(user.email ?? '')
     setResetEmailError(undefined)
     setResetInvitation(null)
@@ -401,6 +486,7 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
 
   function openDisableModal(user: AdminUserSummary) {
     setModalError(null)
+    setSelfDisableConfirmed(false)
     setModal({ kind: 'disable', user })
   }
 
@@ -519,7 +605,19 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
         err instanceof CleanCoreApiError
           ? err
           : new CleanCoreApiError({ message: 'Không thể cấp lại mã kích hoạt.', status: 500, kind: 'network' })
-      setModalError(apiErr)
+      if (user.status === 'DISABLED' && apiErr.status === 404) {
+        setModalError(
+          new CleanCoreApiError({
+            message:
+              'Tài khoản này đã từng được kích hoạt trước khi bị vô hiệu hóa nên không thể cấp lại mã mời trực tiếp. Vui lòng dùng thao tác "Kích hoạt lại tài khoản" trước, sau đó cấp lại mã kích hoạt nếu cần.',
+            status: 404,
+            kind: 'http',
+            code: apiErr.code,
+          }),
+        )
+      } else {
+        setModalError(apiErr)
+      }
       if (apiErr.code === 'INVALID_EMAIL' || apiErr.field === 'email') {
         setResetEmailError(apiErr.message)
         requestAnimationFrame(() => document.getElementById('reset-email')?.focus())
@@ -615,11 +713,18 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
   }
 
   function buildRowMenuItems(user: AdminUserSummary): OverflowMenuItem[] {
+    const resetDisabled = user.role === 'PASSENGER'
+    const resetLabel =
+      user.role === 'PASSENGER'
+        ? 'Cấp lại mã kích hoạt (tự phục vụ với Hành khách)'
+        : user.status === 'DISABLED'
+          ? 'Cấp lại mã kích hoạt (chưa kích hoạt lần đầu)'
+          : 'Cấp lại mã kích hoạt'
     const items: OverflowMenuItem[] = [
       {
         id: 'reset',
-        label: user.role === 'PASSENGER' ? 'Cấp lại mã kích hoạt (tự phục vụ với Hành khách)' : 'Cấp lại mã kích hoạt',
-        disabled: user.role === 'PASSENGER',
+        label: resetLabel,
+        disabled: resetDisabled,
         onSelect: () => openResetModal(user),
       },
       {
@@ -767,7 +872,6 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
           </Field>
         </ListFilters>
 
-        {pendingFilters && <p role="status">Bộ lọc đã thay đổi. Chọn “Áp dụng” để cập nhật kết quả.</p>}
         {!loading && listError && (
           <div style={{ marginTop: '12px' }}>
             <Notice tone="error" title="Không thể tải danh sách tài khoản">
@@ -806,6 +910,8 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
               label="Danh sách tài khoản hệ thống"
               headers={['Tài khoản', 'Vai trò', 'Trạng thái', 'Tàu phụ trách', 'Chuyến phụ trách', '']}
               numericColumns={[3, 4]}
+              compact
+              stickyLastColumn
             >
               {data.items.map(user => {
                 const isSelf = currentUserId === user.id
@@ -957,7 +1063,10 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
                   type="text"
                   autoComplete="off"
                   value={inviteUsername}
-                  onChange={e => setInviteUsername(e.target.value)}
+                  onChange={e => {
+                    setInviteUsername(e.target.value)
+                    if (inviteFieldErrors.username) setInviteFieldErrors(prev => ({ ...prev, username: undefined }))
+                  }}
                   disabled={mutating}
                 />
               </Field>
@@ -989,7 +1098,11 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
                   onChange={e => {
                     const nextRole = e.target.value as CleanCoreHumanRole | ''
                     setInviteRole(nextRole)
-                    if (nextRole !== 'SUPPLIER') setInviteSupplierId('')
+                    if (inviteFieldErrors.role) setInviteFieldErrors(prev => ({ ...prev, role: undefined }))
+                    if (nextRole !== 'SUPPLIER') {
+                      setInviteSupplierId('')
+                      if (inviteFieldErrors.supplierId) setInviteFieldErrors(prev => ({ ...prev, supplierId: undefined }))
+                    }
                   }}
                   disabled={mutating}
                 >
@@ -1008,11 +1121,18 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
                   hint={supplierOptionsLoading ? 'Đang tải danh sách đối tác cung ứng đang hoạt động…' : 'Chọn đơn vị cung ứng đang hoạt động cần liên kết với tài khoản này.'}
                   error={inviteFieldErrors.supplierId}
                 >
-                  {supplierOptions.length > 0 ? (
+                  {supplierOptionsLoading ? (
+                    <select id="invite-supplier-id" value="" disabled>
+                      <option value="">Đang tải danh sách đơn vị cung ứng…</option>
+                    </select>
+                  ) : supplierOptions.length > 0 ? (
                     <select
                       id="invite-supplier-id"
                       value={inviteSupplierId}
-                      onChange={e => setInviteSupplierId(e.target.value)}
+                      onChange={e => {
+                        setInviteSupplierId(e.target.value)
+                        if (inviteFieldErrors.supplierId) setInviteFieldErrors(prev => ({ ...prev, supplierId: undefined }))
+                      }}
                       disabled={mutating}
                     >
                       <option value="">Chọn đơn vị cung ứng…</option>
@@ -1023,14 +1143,28 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
                       ))}
                     </select>
                   ) : (
-                    <input
-                      id="invite-supplier-id"
-                      type="text"
-                      placeholder="Nhập mã định danh đơn vị cung ứng"
-                      value={inviteSupplierId}
-                      onChange={e => setInviteSupplierId(e.target.value)}
-                      disabled={mutating}
-                    />
+                    <Notice
+                      tone={supplierLoadError ? 'error' : 'warning'}
+                      title={supplierLoadError ? 'Chưa tải được danh sách đối tác cung ứng' : 'Chưa có đối tác cung ứng đang hoạt động'}
+                    >
+                      <p style={{ margin: 0 }}>
+                        {supplierLoadError
+                          ? supplierLoadError
+                          : 'Hệ thống chưa ghi nhận đối tác cung ứng nào ở trạng thái đang hoạt động. Cần tạo và kích hoạt đối tác cung ứng trước khi cấp tài khoản Nhà cung ứng.'}
+                      </p>
+                      <div style={{ marginTop: 8 }}>
+                        <Button
+                          type="button"
+                          tone="secondary"
+                          size="compact"
+                          autoWidth
+                          disabled={mutating}
+                          onClick={() => setSupplierReloadTick(t => t + 1)}
+                        >
+                          Tải lại danh sách đối tác
+                        </Button>
+                      </div>
+                    </Notice>
                   )}
                 </Field>
               )}
@@ -1094,10 +1228,14 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
                 Hệ thống sẽ tạo mã kích hoạt mới có thời hạn sử dụng giới hạn cho tài khoản{' '}
                 <strong>{modal.user.username}</strong> ({ADMIN_USER_STATUS_LABELS[modal.user.status]}) và
                 vô hiệu hóa mã kích hoạt cũ (nếu có).
-                {modal.user.status === 'DISABLED' && (
-                  <> Nếu tài khoản này chưa từng đặt mật khẩu, hệ thống sẽ khôi phục về trạng thái Chờ kích hoạt kèm mã mời mới; nếu đã từng kích hoạt, vui lòng dùng thao tác Kích hoạt lại tài khoản trước.</>
-                )}
               </Notice>
+              {modal.user.status === 'DISABLED' && (
+                <Notice tone="warning" title="Lưu ý với tài khoản đang bị vô hiệu hóa">
+                  Thao tác này chỉ áp dụng cho tài khoản bị vô hiệu hóa <strong>trước khi kích hoạt lần đầu</strong>{' '}
+                  (hệ thống sẽ chuyển sang trạng thái Chờ kích hoạt). Nếu tài khoản đã từng đặt mật khẩu, hãy dùng
+                  thao tác <strong>Kích hoạt lại tài khoản</strong> trước.
+                </Notice>
+              )}
               {currentUserId === modal.user.id && (
                 <Notice tone="warning" title="Thao tác trên tài khoản của chính bạn">
                   Cấp lại mã kích hoạt cho chính tài khoản đang đăng nhập có thể làm vô hiệu phiên hiện tại trên máy chủ.
@@ -1211,6 +1349,7 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
                   const nextRole = e.target.value as CleanCoreHumanRole | ''
                   setTargetRole(nextRole)
                   setModalError(null)
+                  setRoleFieldErrors(prev => ({ ...prev, role: undefined, supplierId: nextRole !== 'SUPPLIER' ? undefined : prev.supplierId }))
                   if (nextRole !== 'SUPPLIER') setTargetSupplierId('')
                 }}
                 disabled={mutating}
@@ -1230,11 +1369,18 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
                 hint={supplierOptionsLoading ? 'Đang tải danh sách đối tác cung ứng…' : 'Chọn đơn vị cung ứng đang hoạt động.'}
                 error={roleFieldErrors.supplierId}
               >
-                {supplierOptions.length > 0 ? (
+                {supplierOptionsLoading ? (
+                  <select id="change-role-supplier-id" value="" disabled>
+                    <option value="">Đang tải danh sách đơn vị cung ứng…</option>
+                  </select>
+                ) : supplierOptions.length > 0 || targetSupplierId ? (
                   <select
                     id="change-role-supplier-id"
                     value={targetSupplierId}
-                    onChange={e => setTargetSupplierId(e.target.value)}
+                    onChange={e => {
+                      setTargetSupplierId(e.target.value)
+                      if (roleFieldErrors.supplierId) setRoleFieldErrors(prev => ({ ...prev, supplierId: undefined }))
+                    }}
                     disabled={mutating}
                   >
                     <option value="">Chọn đơn vị cung ứng…</option>
@@ -1244,18 +1390,36 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
                       </option>
                     ))}
                     {targetSupplierId && !supplierOptions.some(s => s.id === targetSupplierId) && (
-                      <option value={targetSupplierId}>{targetSupplierId}</option>
+                      <option value={targetSupplierId}>
+                        {supplierNameById[targetSupplierId]
+                          ? `${supplierNameById[targetSupplierId]} (không hoạt động)`
+                          : 'Đơn vị cung ứng hiện tại (không hoạt động)'}
+                      </option>
                     )}
                   </select>
                 ) : (
-                  <input
-                    id="change-role-supplier-id"
-                    type="text"
-                    placeholder="Nhập mã định danh đơn vị cung ứng"
-                    value={targetSupplierId}
-                    onChange={e => setTargetSupplierId(e.target.value)}
-                    disabled={mutating}
-                  />
+                  <Notice
+                    tone={supplierLoadError ? 'error' : 'warning'}
+                    title={supplierLoadError ? 'Chưa tải được danh sách đối tác cung ứng' : 'Chưa có đối tác cung ứng đang hoạt động'}
+                  >
+                    <p style={{ margin: 0 }}>
+                      {supplierLoadError
+                        ? supplierLoadError
+                        : 'Chưa có đối tác cung ứng nào đang hoạt động để liên kết với vai trò Nhà cung ứng.'}
+                    </p>
+                    <div style={{ marginTop: 8 }}>
+                      <Button
+                        type="button"
+                        tone="secondary"
+                        size="compact"
+                        autoWidth
+                        disabled={mutating}
+                        onClick={() => setSupplierReloadTick(t => t + 1)}
+                      >
+                        Tải lại danh sách đối tác
+                      </Button>
+                    </div>
+                  </Notice>
                 )}
               </Field>
             )}
@@ -1300,6 +1464,7 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
                   tone="danger"
                   autoWidth
                   busy={mutating}
+                  disabled={mutating || (currentUserId === modal.user.id && !selfDisableConfirmed)}
                   onClick={() => handleDisableConfirm(modal.user)}
                 >
                   {mutating ? 'Đang vô hiệu hóa…' : 'Xác nhận vô hiệu hóa'}
@@ -1309,6 +1474,23 @@ export function AdminUsersPage({ currentUserId = null }: { currentUserId?: strin
           }
         >
           <div className={styles.formStack}>
+            {currentUserId === modal.user.id && (
+              <Notice tone="warning" title="Thao tác trên tài khoản của chính bạn">
+                <p style={{ margin: '0 0 8px' }}>
+                  Bạn đang chuẩn bị vô hiệu hóa <strong>chính tài khoản đang đăng nhập</strong>. Nếu hệ thống có quản trị viên khác đang hoạt động, phiên làm việc hiện tại của bạn sẽ bị thu hồi ngay lập tức và bạn không thể tự đăng nhập lại.
+                </p>
+                <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontWeight: 500 }}>
+                  <input
+                    type="checkbox"
+                    checked={selfDisableConfirmed}
+                    onChange={e => setSelfDisableConfirmed(e.target.checked)}
+                    disabled={mutating}
+                  />
+                  <span>Tôi hiểu tác động và vẫn muốn vô hiệu hóa chính tài khoản của mình</span>
+                </label>
+              </Notice>
+            )}
+
             {modalError && (
               <Notice tone="error" title="Không thể vô hiệu hóa tài khoản">
                 <p style={{ margin: 0 }}>{modalError.message}</p>

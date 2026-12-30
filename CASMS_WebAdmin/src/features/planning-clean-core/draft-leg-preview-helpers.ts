@@ -12,6 +12,7 @@ import {
 } from './planning-api'
 
 export type EditablePreviewStop = {
+  id?: string
   seq: number
   portId: string
   arrivalLocal: string
@@ -74,13 +75,18 @@ export function formatIctArrivalReference(arrivalIso: string | null | undefined,
       month: '2-digit',
       year: 'numeric',
     }).format(d)
-  const fmtTime = (d: Date) =>
-    new Intl.DateTimeFormat('en-GB', {
+  const fmtTime = (d: Date) => {
+    const parts = new Intl.DateTimeFormat('en-GB', {
       timeZone: 'Asia/Ho_Chi_Minh',
       hour: '2-digit',
       minute: '2-digit',
       hourCycle: 'h23',
-    }).format(d)
+    }).formatToParts(d)
+    const rawHour = parts.find(p => p.type === 'hour')?.value ?? '00'
+    const hour = rawHour === '24' ? '00' : rawHour
+    const minute = parts.find(p => p.type === 'minute')?.value ?? '00'
+    return `${hour}:${minute}`
+  }
   const arrTime = fmtTime(a)
   const arrDate = fmtDate(a)
   if (departureIso) {

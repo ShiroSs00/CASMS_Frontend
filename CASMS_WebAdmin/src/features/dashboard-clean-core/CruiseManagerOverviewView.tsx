@@ -101,6 +101,12 @@ export function CruiseManagerOverviewView({ actorId }: { actorId: string }) {
     })
   }, [onlyMissing, preDepartureList, tableSearch, tableStatus])
 
+  const jumpToPreDepartureFilter = (statusVal: string) => {
+    setTableStatus(statusVal)
+    setTablePage(0)
+    document.getElementById('cm-predeparture-table')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
   const kpiEntries: readonly KpiTileEntry[] = useMemo(() => {
     if (!data) return []
     return [
@@ -109,16 +115,18 @@ export function CruiseManagerOverviewView({ actorId }: { actorId: string }) {
         icon: 'triangleAlert',
         label: 'Hồ sơ bị trả lại',
         value: String(data.returnedCount),
-        caption: data.returnedCount > 0 ? 'Ưu tiên chỉnh sửa theo lý do trả lại' : 'Không có hồ sơ bị trả lại',
+        caption: data.returnedCount > 0 ? 'Bấm để lọc các hồ sơ cần sửa theo lý do trả lại' : 'Không có hồ sơ bị trả lại',
         tone: data.returnedCount > 0 ? 'warning' : 'success',
+        onClick: () => jumpToPreDepartureFilter('RETURNED'),
       },
       {
         id: 'drafts',
         icon: 'clipboardList',
         label: 'Bản nháp đang soạn',
         value: String(data.draftCount),
-        caption: 'Bổ sung hải trình, giá phòng và đội trước khi gửi',
+        caption: 'Bấm để lọc bản nháp đang bổ sung trước khi gửi',
         tone: data.draftCount > 0 ? 'info' : 'neutral',
+        onClick: () => jumpToPreDepartureFilter('DRAFT'),
       },
       {
         id: 'pending',
@@ -127,6 +135,7 @@ export function CruiseManagerOverviewView({ actorId }: { actorId: string }) {
         value: String(data.pendingApprovalCount),
         caption: `${data.approvedCount} đã duyệt · ${data.openSaleCount} đã bật bán`,
         tone: 'info',
+        onClick: () => jumpToPreDepartureFilter('PENDING_APPROVAL'),
       },
       {
         id: 'upcoming',
@@ -373,7 +382,7 @@ export function CruiseManagerOverviewView({ actorId }: { actorId: string }) {
             </section>
           </div>
 
-          <section className={styles.card} aria-label="Bảng hồ sơ trước chuyến">
+          <section id="cm-predeparture-table" className={styles.card} aria-label="Bảng hồ sơ trước chuyến">
             <div className={styles.cardHeader}>
               <div className={styles.cardTitleGroup}>
                 <h2 className={styles.cardTitle}>Hồ sơ trước chuyến theo phân công</h2>
@@ -468,6 +477,7 @@ export function CruiseManagerOverviewView({ actorId }: { actorId: string }) {
                 label="Danh sách hồ sơ trước chuyến"
                 numericColumns={[6]}
                 compact
+                stickyLastColumn
                 headers={['Chuyến & tàu', 'Trạng thái', 'Khởi hành', 'Hải trình', 'Giá phòng', 'Đội nhân sự', 'Dự toán chi phí', 'Thao tác']}
               >
                 {pagedItems.map(item => (
@@ -545,6 +555,28 @@ export function CruiseManagerOverviewView({ actorId }: { actorId: string }) {
                 {selectedCruise.latestReviewReason ?? 'Quản lý vận hành đã trả lại hồ sơ để chỉnh sửa; mở chi tiết chuyến để xem nhật ký duyệt.'}
               </Notice>
             )}
+            {selectedCruise.status === 'DRAFT' && (selectedCruise.missingItinerary || selectedCruise.missingPricing || selectedCruise.missingTeams) && (
+              <Notice tone="info" title="Hạng mục cần bổ sung trước khi gửi duyệt">
+                <p style={{ margin: '0 0 8px' }}>{missingSummary(selectedCruise)}</p>
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                  {selectedCruise.missingItinerary && (
+                    <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate(`/cm/cruises/${selectedCruise.cruiseId}?section=itinerary`)}>
+                      Bổ sung hải trình
+                    </Button>
+                  )}
+                  {selectedCruise.missingPricing && (
+                    <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate(`/cm/cruises/${selectedCruise.cruiseId}?section=pricing-economics`)}>
+                      Bổ sung giá phòng
+                    </Button>
+                  )}
+                  {selectedCruise.missingTeams && (
+                    <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate(`/cm/cruises/${selectedCruise.cruiseId}?section=resources`)}>
+                      Bổ sung đội nhân sự
+                    </Button>
+                  )}
+                </div>
+              </Notice>
+            )}
             <FactList
               items={[
                 { term: 'Khởi hành (giờ VN)', value: formatVnDateTime(selectedCruise.departureAt) },
@@ -555,8 +587,12 @@ export function CruiseManagerOverviewView({ actorId }: { actorId: string }) {
                 { term: 'Khách đã xác nhận / giới hạn', value: `${selectedCruise.confirmedPassengers} / ${selectedCruise.maxPassengers}` },
                 { term: 'Chi phí dự toán', value: formatVnd(selectedCruise.estimatedCostVnd) },
                 { term: 'Doanh thu phòng dự kiến', value: formatVnd(selectedCruise.estimatedRoomRevenueVnd) },
-                { term: 'Doanh thu phòng đã xác nhận', value: formatVnd(selectedCruise.confirmedRoomRevenueVnd) },
-                { term: 'Hoa hồng đã xác nhận', value: formatVnd(selectedCruise.confirmedCommissionVnd) },
+                ...(selectedCruise.status !== 'DRAFT' || selectedCruise.confirmedPassengers > 0
+                  ? [
+                      { term: 'Doanh thu phòng đã xác nhận', value: formatVnd(selectedCruise.confirmedRoomRevenueVnd) },
+                      { term: 'Hoa hồng đã xác nhận', value: formatVnd(selectedCruise.confirmedCommissionVnd) },
+                    ]
+                  : []),
               ]}
             />
           </div>

@@ -46,11 +46,24 @@ export const CLEAN_CORE_ROLE_HOME: Readonly<Record<WebAdminCleanCoreRole, string
 export const CLEAN_CORE_ROLE_ALLOWED_PATHS: Readonly<Record<WebAdminCleanCoreRole, readonly string[]>> = {
   ADMIN: ['/overview', '/admin', '/admin/users', '/admin/models', '/admin/cabin-types'],
   CRUISE_MANAGER: ['/overview', '/cruise-manager', '/cm/cruises', '/cm/cruises/new', '/cm/templates', '/cm/route-legs', '/assignments/candidates'],
-  OPERATIONS_MANAGER: ['/overview', '/ops', '/ops/fleet', '/ops/cabin-types', '/ops/ports', '/ops/route-legs', '/ops/cruises', '/assignments/candidates'],
+  OPERATIONS_MANAGER: [
+    '/overview',
+    '/ops',
+    '/ops/fleet',
+    '/ops/cabin-types',
+    '/ops/ports',
+    '/ops/route-legs',
+    '/ops/templates',
+    '/ops/governance',
+    '/ops/weather',
+    '/ops/port-operations',
+    '/ops/cruises',
+    '/assignments/candidates',
+  ],
   ACTIVITY_SERVICE_MANAGER: ['/overview', '/asm', '/asm/suppliers', '/asm/ship-activities', '/asm/placements', '/asm/ports', '/asm/cruises'],
   SHIP_MANAGER: ['/overview', '/ship', '/ship/fleet', '/ship/cabin-types'],
   STAFF_MANAGER: ['/overview', '/staff'],
-  FINANCE_OFFICER: ['/overview', '/finance', '/finance/contracts'],
+  FINANCE_OFFICER: ['/overview', '/finance', '/finance/contracts', '/finance/operations'],
   SUPPLIER: [
     '/overview',
     '/supplier',
@@ -60,6 +73,7 @@ export const CLEAN_CORE_ROLE_ALLOWED_PATHS: Readonly<Record<WebAdminCleanCoreRol
     '/supplier/menus',
     '/supplier/contracts',
     '/supplier/teams',
+    '/supplier/shore-confirmations',
   ],
 }
 

@@ -42,6 +42,8 @@ function malformed(code: string, message: string): never {
 export type FinanceCostVerificationView = {
   id: string
   cruiseId: string
+  cruiseCode: string | null
+  cruiseTitle: string | null
   costGroup: string
   costType: string
   description: string
@@ -111,7 +113,9 @@ export type SupplierSettlementView = {
   id: string
   settlementCode: string
   cruiseId: string
+  cruiseCode: string | null
   supplierId: string
+  supplierName: string | null
   settlementType: string
   status: string
   paymentProgressStatus: string
@@ -180,11 +184,13 @@ export type BankTransactionView = {
   transactionAt: string | null
 }
 
-function decodeCostRow(raw: unknown): FinanceCostVerificationView {
+export function decodeCostRow(raw: unknown): FinanceCostVerificationView {
   if (!isRecord(raw)) malformed('INVALID_FIN_COST', 'Dữ liệu khoản chi phí không hợp lệ.')
   return {
     id: str(raw, 'id'),
     cruiseId: str(raw, 'cruiseId'),
+    cruiseCode: optStr(raw, 'cruiseCode'),
+    cruiseTitle: optStr(raw, 'cruiseTitle'),
     costGroup: str(raw, 'costGroup'),
     costType: str(raw, 'costType'),
     description: str(raw, 'description'),
@@ -201,13 +207,15 @@ function decodeCostRow(raw: unknown): FinanceCostVerificationView {
   }
 }
 
-function decodeSettlement(raw: unknown): SupplierSettlementView {
+export function decodeSettlement(raw: unknown): SupplierSettlementView {
   if (!isRecord(raw)) malformed('INVALID_SETTLEMENT', 'Dữ liệu phiếu quyết toán không hợp lệ.')
   return {
     id: str(raw, 'id'),
     settlementCode: str(raw, 'settlementCode'),
     cruiseId: str(raw, 'cruiseId'),
+    cruiseCode: optStr(raw, 'cruiseCode'),
     supplierId: str(raw, 'supplierId'),
+    supplierName: optStr(raw, 'supplierName'),
     settlementType: str(raw, 'settlementType'),
     status: str(raw, 'status'),
     paymentProgressStatus: str(raw, 'paymentProgressStatus'),
@@ -588,6 +596,7 @@ export function getSupplierStatement(params: {
 export function listBankTransactions(params: {
   from?: string
   to?: string
+  cruiseId?: string
   q?: string
   signal?: AbortSignal
   fetchImpl?: typeof fetch
@@ -595,6 +604,7 @@ export function listBankTransactions(params: {
   const query: Record<string, string | undefined> = {}
   if (params.from) query.from = params.from
   if (params.to) query.to = params.to
+  if (params.cruiseId) query.cruiseId = params.cruiseId
   if (params.q?.trim()) query.q = params.q.trim()
   return cleanCoreRequest({
     method: 'GET',
@@ -650,6 +660,32 @@ export function listCompletedCruisesForSettlement(params: {
         }
       }
       return [...seen.values()]
+    },
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+export function listFinanceCruiseLookup(params: {
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+} = {}) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: '/internal/finance/dashboard',
+    auth: 'required',
+    signal: params.signal,
+    decode: (raw): ReadonlyMap<string, string> => {
+      const map = new Map<string, string>()
+      if (!isRecord(raw) || !Array.isArray(raw.revenueByCruise)) return map
+      for (const item of raw.revenueByCruise) {
+        if (!isRecord(item)) continue
+        const cruiseId = optStr(item, 'cruiseId')
+        const cruiseCode = optStr(item, 'cruiseCode')
+        if (cruiseId && cruiseCode) {
+          map.set(cruiseId, cruiseCode)
+        }
+      }
+      return map
     },
     fetchImpl: params.fetchImpl,
   })

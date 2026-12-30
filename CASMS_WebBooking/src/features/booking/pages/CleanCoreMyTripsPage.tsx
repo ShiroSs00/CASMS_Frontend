@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { Navigate, useNavigate } from 'react-router'
+import { Link, Navigate, useNavigate } from 'react-router'
 import { Badge, Button, Empty, Field, Loading, Modal, Notice } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import { getCleanCoreServerNowMs } from '@/shared/api/clean-core-session'
@@ -15,7 +15,7 @@ import {
   type PersonalTripPhase,
   type PersonalTripView,
 } from '../api/clean-core-passenger-api'
-import { formatDateTimeIct } from '../lib/clean-core-format'
+import { formatDateTimeIct, formatDeckLabelVi } from '../lib/clean-core-format'
 import {
   extractScheduledEntitlementHighlights,
   formatPassengerCount,
@@ -90,6 +90,7 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
   const homeSeqRef = useRef(0)
   const listSeqRef = useRef(0)
   const detailSeqRef = useRef(0)
+  const loadMoreControllerRef = useRef<AbortController | null>(null)
   const [nowMs, setNowMs] = useState(() => getCleanCoreServerNowMs())
   useEffect(() => {
     const update = () => setNowMs(getCleanCoreServerNowMs())
@@ -104,14 +105,6 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
     return () => {
       window.clearInterval(timer)
       document.removeEventListener('visibilitychange', resume)
-    }
-  }, [])
-
-  useEffect(() => {
-    const prev = document.title
-    document.title = 'Chuyến đi của tôi — OceVie'
-    return () => {
-      document.title = prev || 'OceVie — Đặt chuyến du thuyền'
     }
   }, [])
 
@@ -200,6 +193,8 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
 
   useEffect(() => {
     if (!requestKey) return
+    loadMoreControllerRef.current?.abort()
+    loadMoreControllerRef.current = null
     const controller = new AbortController()
     const seq = ++listSeqRef.current
 
@@ -212,6 +207,7 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
     })
       .then(tripList => {
         if (controller.signal.aborted || seq !== listSeqRef.current) return
+        setLoadingMore(false)
         setListSnap({
           key: requestKey,
           items: tripList,
@@ -223,6 +219,7 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
       .catch(err => {
         if (controller.signal.aborted || seq !== listSeqRef.current) return
         if (err instanceof CleanCoreApiError && err.kind === 'abort') return
+        setLoadingMore(false)
         setListSnap({
           key: requestKey,
           items: [],
@@ -232,7 +229,11 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
         })
       })
 
-    return () => controller.abort()
+    return () => {
+      controller.abort()
+      loadMoreControllerRef.current?.abort()
+      loadMoreControllerRef.current = null
+    }
   }, [debouncedQ, phase, requestKey])
 
   const focus = useMemo(() => (home ? resolvePassengerOverviewFocus(home) : null), [home])
@@ -251,8 +252,13 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
   }
 
   async function handleLoadMore() {
-    if (loadingMore || !hasMore) return
+    if (loadingMore || listLoading || !hasMore) return
     const nextPage = page + 1
+    const seq = listSeqRef.current
+    const activeKey = requestKey
+    loadMoreControllerRef.current?.abort()
+    const controller = new AbortController()
+    loadMoreControllerRef.current = controller
     setLoadingMore(true)
     try {
       const nextTrips = await listMyPersonalTrips({
@@ -260,9 +266,11 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
         q: debouncedQ.trim() || undefined,
         page: nextPage,
         size: PAGE_SIZE,
+        signal: controller.signal,
       })
+      if (controller.signal.aborted || seq !== listSeqRef.current) return
       setListSnap(prev => {
-        if (!prev || prev.key !== requestKey) return prev
+        if (!prev || prev.key !== activeKey) return prev
         const seen = new Set(prev.items.map(t => `${t.bookingId}:${t.myBookingPassengerId ?? ''}`))
         const merged = [...prev.items]
         for (const item of nextTrips) {
@@ -280,13 +288,21 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
         }
       })
     } catch (err) {
+      if (controller.signal.aborted || seq !== listSeqRef.current) return
       if (err instanceof CleanCoreApiError && err.kind !== 'abort') {
-        setListSnap(prev => (prev && prev.key === requestKey ? { ...prev, error: err.message } : prev))
+        setListSnap(prev => (prev && prev.key === activeKey ? { ...prev, error: err.message } : prev))
       }
     } finally {
-      setLoadingMore(false)
+      if (loadMoreControllerRef.current === controller) {
+        loadMoreControllerRef.current = null
+      }
+      if (!controller.signal.aborted && seq === listSeqRef.current) {
+        setLoadingMore(false)
+      }
     }
   }
+
+  const accountMissingPhone = Boolean(home?.profile && !home.profile.normalizedPhone?.trim())
 
   function closeClaim() {
     setClaimTarget(null)
@@ -297,6 +313,10 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
   }
 
   async function handleRequestClaimOtp() {
+    if (accountMissingPhone) {
+      setClaimError('Tài khoản hiện chưa gắn số điện thoại nên không thể xác minh nhận chuyến qua OTP.')
+      return
+    }
     if (!claimTarget?.bookingCode.trim() || claimRequest.current || claimResendCooldownSec > 0 || (!claimByCode && !claimTarget.bookingPassengerId)) return
     const controller = new AbortController()
     claimRequest.current = controller
@@ -346,6 +366,7 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
     if (!claimTarget || !claimChallenge || !claimOtp.trim() || claimRequest.current) return
     if (getCleanCoreServerNowMs() >= Date.parse(claimChallenge.expiresAt)) {
       setClaimOtp('')
+      setClaimError('Mã OTP đã hết hạn. Vui lòng bấm "Gửi lại mã mới" để tiếp tục xác minh.')
       setNowMs(getCleanCoreServerNowMs())
       return
     }
@@ -381,11 +402,20 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
 
   const claimExpired = claimChallenge !== null && nowMs >= Date.parse(claimChallenge.expiresAt)
 
+  function openClaimModal(target: { bookingCode: string; bookingPassengerId: string | null; title: string }) {
+    setClaimSuccess(null)
+    setClaimError(null)
+    setClaimChallenge(null)
+    setClaimOtp('')
+    setClaimResendCooldownSec(0)
+    setClaimTarget(target)
+  }
+
   return (
     <div className={styles.container}>
       <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
         <div>
-          <h1 style={{ margin: 0, fontFamily: 'var(--font-display)' }}>Chuyến đi của tôi</h1>
+          <h1 className={styles.pageHeading}>Chuyến tôi tham gia</h1>
           <p className={styles.mutedText} style={{ marginTop: 6 }}>
             Theo dõi chuyến đang diễn ra, lịch khởi hành sắp tới, phòng nghỉ, quyền lợi cá nhân và các đơn đặt chỗ liên quan đến bạn.
           </p>
@@ -396,14 +426,7 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
               type="button"
               tone="secondary"
               autoWidth
-              onClick={() => {
-                setClaimSuccess(null)
-                setClaimError(null)
-                setClaimChallenge(null)
-                setClaimOtp('')
-                setClaimResendCooldownSec(0)
-                setClaimTarget({ bookingCode: '', bookingPassengerId: null, title: '' })
-              }}
+              onClick={() => openClaimModal({ bookingCode: '', bookingPassengerId: null, title: '' })}
             >
               Liên kết chuyến bằng mã đơn
             </Button>
@@ -451,7 +474,7 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
                       autoWidth
                       onClick={() => navigate(`/my-trips/${t.bookingId}`)}
                     >
-                      Chọn {t.cruiseCode} · {t.cruiseTitle}
+                      Chọn {t.cruiseTitle} (Mã đơn {t.bookingCode})
                     </Button>
                   ))
                 ) : (
@@ -474,10 +497,24 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
               <article className={overviewStyles.boardingHero} aria-label="Chuyến đi đang diễn ra">
                 <div style={{ display: 'grid', gap: 8 }}>
                   <div className={overviewStyles.boardingEyebrow}>
-                    Đang diễn ra · {home.currentTrip.cruiseCode} · Tàu {home.currentTrip.shipName}
+                    Đang diễn ra · Tàu {home.currentTrip.shipName}
                   </div>
                   <h2 className={overviewStyles.boardingTitle}>{home.currentTrip.cruiseTitle}</h2>
-                  {relevantStop?.allAboardDeadlineAt ? (
+                  {relevantStop?.overdueAllAboardDeadlineAt ? (
+                    <>
+                      <p className={overviewStyles.boardingSub} role="alert" style={{ fontWeight: 700, color: '#FFD6D6' }}>
+                        Đã quá hạn có mặt lại trên tàu tại {relevantStop.stop.portName ?? relevantStop.stop.portCode} — vui lòng quay lại tàu ngay
+                      </p>
+                      <div className={overviewStyles.boardingBigTime}>
+                        {formatDateTimeIct(relevantStop.overdueAllAboardDeadlineAt)}
+                      </div>
+                      {relevantStop.departureAt && (
+                        <p className={overviewStyles.boardingSub}>
+                          Dự kiến rời cảng: {formatDateTimeIct(relevantStop.departureAt)}
+                        </p>
+                      )}
+                    </>
+                  ) : relevantStop?.allAboardDeadlineAt ? (
                     <>
                       <p className={overviewStyles.boardingSub}>
                         Hạn có mặt lại trên tàu tại {relevantStop.stop.portName ?? relevantStop.stop.portCode}
@@ -567,7 +604,10 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
                         <dt className={overviewStyles.factTerm}>Phòng nghỉ của bạn</dt>
                         <dd className={overviewStyles.factValue}>
                           {currentDetail?.myCabinCode ?? home.currentTrip.myCabinCode ?? 'Chưa phân phòng'}
-                          {currentDetail?.myDeckCode ? ` · Tầng ${currentDetail.myDeckCode}` : ''}
+                          {(() => {
+                            const deckLabel = formatDeckLabelVi(null, currentDetail?.myDeckCode)
+                            return deckLabel ? ` · ${deckLabel}` : ''
+                          })()}
                         </dd>
                       </div>
                       <div className={overviewStyles.factRow}>
@@ -634,12 +674,12 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
                   </div>
                 </div>
                 <div>
-                  <div className={styles.mutedText}>
-                    {home.nearestUpcomingTrip.cruiseCode} · Mã đơn {home.nearestUpcomingTrip.bookingCode}
-                  </div>
-                  <h3 style={{ margin: '4px 0 0', fontFamily: 'var(--font-display)' }}>
+                  <h3 style={{ margin: '0 0 4px', fontFamily: 'var(--font-display)' }}>
                     {home.nearestUpcomingTrip.cruiseTitle}
                   </h3>
+                  <div className={styles.mutedText}>
+                    Mã đơn {home.nearestUpcomingTrip.bookingCode}
+                  </div>
                 </div>
                 <dl className={overviewStyles.factList}>
                   <div className={overviewStyles.factRow}>
@@ -701,20 +741,24 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
                 <h2 className={overviewStyles.summaryCardTitle}>Chuẩn bị trước khi lên tàu</h2>
                 <dl className={overviewStyles.factList}>
                   <div className={overviewStyles.factRow}>
-                    <dt className={overviewStyles.factTerm}>Chuyến sắp khởi hành</dt>
-                    <dd className={overviewStyles.factValue}>{formatPassengerCount(home.upcomingTripCount, 'chuyến')}</dd>
+                    <dt className={overviewStyles.factTerm}>Mã QR lên tàu</dt>
+                    <dd className={overviewStyles.factValue}>
+                      {home.nearestUpcomingTrip.isParticipant
+                        ? home.nearestUpcomingTrip.qrEligible
+                          ? 'Sẵn sàng mở trong chi tiết chuyến'
+                          : 'Mở khi đến thời điểm làm thủ tục'
+                        : 'Cấp cho hành khách tham gia'}
+                    </dd>
                   </div>
                   <div className={overviewStyles.factRow}>
                     <dt className={overviewStyles.factTerm}>Người đi cùng được quản lý</dt>
                     <dd className={overviewStyles.factValue}>{formatPassengerCount(home.managedCompanionCount, 'người')}</dd>
                   </div>
                   <div className={overviewStyles.factRow}>
-                    <dt className={overviewStyles.factTerm}>Chuyến chờ xác minh liên kết</dt>
-                    <dd className={overviewStyles.factValue}>{formatPassengerCount(home.pendingClaimCount, 'chuyến')}</dd>
-                  </div>
-                  <div className={overviewStyles.factRow}>
-                    <dt className={overviewStyles.factTerm}>Đơn bạn đặt hộ</dt>
-                    <dd className={overviewStyles.factValue}>{formatPassengerCount(home.bookerOnlyBookingCount, 'đơn')}</dd>
+                    <dt className={overviewStyles.factTerm}>Phân bổ phòng</dt>
+                    <dd className={overviewStyles.factValue}>
+                      {home.nearestUpcomingTrip.myCabinCode ? `Phòng ${home.nearestUpcomingTrip.myCabinCode}` : 'Xem trong chi tiết đơn'}
+                    </dd>
                   </div>
                 </dl>
                 <Notice tone="info" title="Lưu ý mã QR cá nhân">
@@ -767,10 +811,14 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
               </p>
               <div className={styles.actionRow}>
                 {claimByCode && (
-                  <Button autoWidth size="compact" onClick={() => {
-                    setClaimSuccess(null)
-                    setClaimTarget({ bookingCode: '', bookingPassengerId: null, title: '' })
-                  }}>Nhập mã đặt chỗ</Button>
+                  <Button
+                    type="button"
+                    autoWidth
+                    size="compact"
+                    onClick={() => openClaimModal({ bookingCode: '', bookingPassengerId: null, title: '' })}
+                  >
+                    Nhập mã đặt chỗ
+                  </Button>
                 )}
                 <Button
                   type="button"
@@ -792,11 +840,12 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
 
       {/* Search & Phase Filter (operates strictly on listMyPersonalTrips without reloading overview) */}
       <div className={styles.filterPanel}>
-        <div className={styles.filterPrimaryRow}>
+        <div className={styles.filterTwoColRow}>
           <Field htmlFor="cc-mt-q" label="Tìm theo tên chuyến hoặc mã đơn">
             <input
               id="cc-mt-q"
               type="search"
+              maxLength={120}
               placeholder="Tên chuyến, mã đơn…"
               value={q}
               onChange={e => setQ(e.target.value)}
@@ -818,7 +867,7 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
             <span className={styles.mutedText}>
               Đang lọc danh sách chuyến đi
               {q.trim() ? ` · Từ khóa "${q.trim()}"` : ''}
-              {phase ? ` · ${PERSONAL_TRIP_PHASE_LABELS[phase as PersonalTripPhase] ?? phase}` : ''}
+              {phase ? ` · ${PERSONAL_TRIP_PHASE_LABELS[phase as PersonalTripPhase] ?? 'Giai đoạn chuyến'}` : ''}
             </span>
             <Button
               type="button"
@@ -935,7 +984,7 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
                 <div className={styles.actionRow} style={{ marginTop: 'auto' }}>
                   {isParticipant ? (
                     <Button type="button" tone="primary" onClick={() => navigate(`/my-trips/${trip.bookingId}`)}>
-                      Xem chuyến tôi tham gia
+                      Xem chi tiết chuyến đi
                     </Button>
                   ) : trip.isBooker ? (
                     <Button type="button" tone="secondary" onClick={() => navigate(`/my-bookings/${trip.bookingId}`)}>
@@ -946,16 +995,11 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
                     <Button
                       type="button"
                       tone="secondary"
-                      onClick={() => {
-                        setClaimTarget({
-                          bookingCode: trip.bookingCode,
-                          bookingPassengerId: trip.myBookingPassengerId!,
-                          title: trip.cruiseTitle,
-                        })
-                        setClaimChallenge(null)
-                        setClaimOtp('')
-                        setClaimError(null)
-                      }}
+                      onClick={() => openClaimModal({
+                        bookingCode: trip.bookingCode,
+                        bookingPassengerId: trip.myBookingPassengerId!,
+                        title: trip.cruiseTitle,
+                      })}
                     >
                       Xác minh liên kết OTP
                     </Button>
@@ -979,13 +1023,70 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
         <Modal
           title="Xác minh liên kết chuyến"
           busy={claimBusy}
+          dirty={!accountMissingPhone && Boolean(!claimChallenge ? claimTarget.bookingCode.trim() : claimOtp.trim())}
           onClose={closeClaim}
+          footer={
+            <div className={styles.actionRow} style={{ justifyContent: 'flex-end', width: '100%' }}>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={claimBusy} onClick={closeClaim}>
+                {accountMissingPhone ? 'Đóng' : 'Hủy'}
+              </Button>
+              {accountMissingPhone ? null : !claimChallenge ? (
+                <Button
+                  type="submit"
+                  form="cc-claim-trip-form"
+                  tone="primary"
+                  autoWidth
+                  busy={claimBusy}
+                  disabled={!claimTarget.bookingCode.trim()}
+                >
+                  Gửi mã OTP xác minh
+                </Button>
+              ) : !claimExpired ? (
+                <Button
+                  type="submit"
+                  form="cc-claim-trip-form"
+                  tone="primary"
+                  autoWidth
+                  busy={claimBusy}
+                  disabled={!claimOtp.trim()}
+                >
+                  Xác nhận liên kết
+                </Button>
+              ) : (
+                <Button
+                  type="button"
+                  tone="primary"
+                  autoWidth
+                  disabled={claimBusy || claimResendCooldownSec > 0}
+                  onClick={() => void handleRequestClaimOtp()}
+                >
+                  {claimResendCooldownSec > 0 ? `Gửi lại mã sau ${claimResendCooldownSec}s` : 'Gửi lại mã mới'}
+                </Button>
+              )}
+            </div>
+          }
         >
-          <form className={styles.metaList} onSubmit={e => {
-            e.preventDefault()
-            if (claimChallenge) void handleVerifyClaimOtp()
-            else void handleRequestClaimOtp()
-          }}>
+          {accountMissingPhone ? (
+            <Notice tone="info" title="Tài khoản chưa gắn số điện thoại">
+              <p style={{ margin: '0 0 8px' }}>
+                Tính năng liên kết chuyến bằng mã đơn yêu cầu xác minh mã OTP qua số điện thoại gắn với tài khoản hành khách. Tài khoản đăng nhập bằng tên người dùng hiện chưa có số điện thoại nên không thể tự nhận chuyến đặt hộ qua OTP.
+              </p>
+              <p style={{ margin: 0 }}>
+                Nếu người đặt đã nhập số điện thoại của bạn trong đơn, hãy sử dụng trang{' '}
+                <Link to="/activate">Kích hoạt tài khoản bằng OTP</Link> hoặc{' '}
+                <Link to="/register">Đăng ký bằng số điện thoại</Link>, hoặc liên hệ bộ phận hỗ trợ OceVie để được hỗ trợ.
+              </p>
+            </Notice>
+          ) : (
+            <form
+              id="cc-claim-trip-form"
+              className={styles.metaList}
+              onSubmit={e => {
+                e.preventDefault()
+                if (claimChallenge) void handleVerifyClaimOtp()
+                else void handleRequestClaimOtp()
+              }}
+            >
             {!claimTarget.bookingPassengerId && !claimChallenge ? (
               <Field htmlFor="claim-code" label="Mã đặt chỗ" hint="Dùng mã trên xác nhận đặt chỗ của người đặt hộ.">
                 <input id="claim-code" value={claimTarget.bookingCode} disabled={claimBusy} required
@@ -998,35 +1099,60 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
               <p className={styles.mutedText}>{claimTarget.title && `${claimTarget.title} · `}Mã đặt chỗ <strong>{claimTarget.bookingCode}</strong></p>
             )}
             {claimError && <Notice tone="error" title="Chưa thể xác minh">{claimError}</Notice>}
-            {!claimChallenge ? (
-              <Button type="submit" busy={claimBusy} disabled={!claimTarget.bookingCode.trim()}>Gửi mã OTP xác minh</Button>
-            ) : (
+            {claimChallenge && (
               <>
                 {claimExpired ? <Notice tone="warning" title="Mã OTP đã hết hạn">Yêu cầu mã mới để tiếp tục.</Notice> : (
                   <Field htmlFor="cc-claim-otp" label="Mã OTP" hint={`Đã gửi tới ${claimChallenge.destinationMasked}. Có hiệu lực đến ${formatDateTimeIct(claimChallenge.expiresAt)}.`}>
-                    <input id="cc-claim-otp" inputMode="numeric" autoComplete="one-time-code" required maxLength={16}
-                      value={claimOtp} onChange={e => setClaimOtp(e.target.value)} disabled={claimBusy} />
+                    <input
+                      id="cc-claim-otp"
+                      inputMode="numeric"
+                      autoComplete="one-time-code"
+                      required
+                      maxLength={16}
+                      value={claimOtp}
+                      onChange={e => {
+                        setClaimOtp(e.target.value)
+                        if (claimError) setClaimError(null)
+                      }}
+                      disabled={claimBusy}
+                    />
                   </Field>
                 )}
                 <div className={styles.actionRow}>
-                  {!claimExpired && <Button type="submit" autoWidth busy={claimBusy} disabled={!claimOtp.trim()}>Xác nhận liên kết</Button>}
-                  <Button type="button" tone={claimExpired ? 'primary' : 'secondary'} autoWidth disabled={claimBusy || claimResendCooldownSec > 0}
-                    onClick={() => void handleRequestClaimOtp()}>
-                    {claimResendCooldownSec > 0 ? `Gửi lại mã sau ${claimResendCooldownSec}s` : 'Gửi lại mã'}
-                  </Button>
+                  {!claimExpired && (
+                    <Button
+                      type="button"
+                      tone="secondary"
+                      size="compact"
+                      autoWidth
+                      disabled={claimBusy || claimResendCooldownSec > 0}
+                      onClick={() => void handleRequestClaimOtp()}
+                    >
+                      {claimResendCooldownSec > 0 ? `Gửi lại mã sau ${claimResendCooldownSec}s` : 'Gửi lại mã'}
+                    </Button>
+                  )}
                   {!claimTarget.bookingPassengerId && (
-                    <Button type="button" tone="secondary" autoWidth disabled={claimBusy}
+                    <Button
+                      type="button"
+                      tone="secondary"
+                      size="compact"
+                      autoWidth
+                      disabled={claimBusy}
                       onClick={() => {
                         setClaimChallenge(null)
                         setClaimOtp('')
                         setClaimError(null)
                         setClaimResendCooldownSec(0)
-                      }}>Đổi mã đặt chỗ</Button>
+                      }}
+                    >
+                      Đổi mã đặt chỗ
+                    </Button>
                   )}
                 </div>
               </>
             )}
           </form>
+          )}
         </Modal>
       )}
     </div>

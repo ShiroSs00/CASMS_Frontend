@@ -375,7 +375,15 @@ export async function changeCleanCorePassword(params: {
       code: 'CURRENT_PASSWORD_TOO_LONG',
     })
   }
-  if (!params.newPassword || params.newPassword.length < 12) {
+  if (!params.newPassword || !params.newPassword.trim()) {
+    throw new CleanCoreApiError({
+      message: 'Mật khẩu mới không được để trống hoặc chỉ gồm khoảng trắng.',
+      status: 400,
+      kind: 'config',
+      code: 'NEW_PASSWORD_BLANK',
+    })
+  }
+  if (params.newPassword.length < 12) {
     throw new CleanCoreApiError({
       message: 'Mật khẩu mới phải có ít nhất 12 ký tự.',
       status: 400,

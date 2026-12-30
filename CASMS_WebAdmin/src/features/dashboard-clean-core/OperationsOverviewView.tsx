@@ -36,7 +36,6 @@ import {
   computeVnScheduleWindow,
   detectOperationsReadinessDiscrepancy,
   isScheduleWindowOverlapConfirmed,
-  windowCoversNext24Hours,
 } from './dashboard-logic'
 import {
   ActionRow,
@@ -55,7 +54,7 @@ import styles from './Dashboard.module.css'
 
 type OpsPhaseTab = 'UPCOMING' | 'IN_PROGRESS' | 'COMPLETED'
 type OpsQueueTab = 'ACTIONABLE' | 'COORDINATION'
-type OpsMetricDrawerKind = 'IN_PROGRESS' | 'UPCOMING' | 'APPROVAL' | 'OPEN_SALE' | 'OPEN_SALE_NOT_READY' | null
+type OpsMetricDrawerKind = 'IN_PROGRESS' | 'APPROVAL' | 'OPEN_SALE' | 'OPEN_SALE_NOT_READY' | null
 
 const STRICT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 
@@ -152,6 +151,28 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
 
   const reqSeqRef = useRef(0)
   const detailSeqRef = useRef(0)
+  const boardSectionRef = useRef<HTMLElement>(null)
+
+  useEffect(() => {
+    const loadShips = ports.loadAuthorizedShips
+    if (!loadShips) return
+    const controller = new AbortController()
+    loadShips(controller.signal)
+      .then(ships => {
+        if (controller.signal.aborted) return
+        setKnownShips(prev => {
+          const map = new Map(prev.map(s => [s.shipId, s]))
+          for (const s of ships) {
+            map.set(s.id, { shipId: s.id, shipCode: s.code, shipName: s.name })
+          }
+          return [...map.values()].sort((a, b) => a.shipName.localeCompare(b.shipName, 'vi'))
+        })
+      })
+      .catch(() => {
+        // Non-blocking fallback: ship selector still populates from dashboard response
+      })
+    return () => controller.abort()
+  }, [actorId, ports])
 
   useEffect(() => {
     try {
@@ -296,7 +317,6 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
   }, [asOfIso, fallbackNowMs])
 
   const overlapConfirmed = isScheduleWindowOverlapConfirmed(data?.meta)
-  const covers24h = windowCoversNext24Hours(windowSpec.windowFromMs, windowSpec.windowToExclusiveMs, nowMs)
 
   const cruisesList = useMemo(() => data?.cruises ?? [], [data])
 
@@ -415,15 +435,10 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
           title: 'Chuyến trong giờ bán chưa nhận đặt chỗ',
           list: cruisesList.filter(needsSaleReview),
         }
-      case 'UPCOMING':
-        return {
-          title: covers24h ? 'Chuyến khởi hành trong 24 giờ tới' : 'Chuyến sắp khởi hành trong cửa sổ lọc',
-          list: covers24h ? classified.upcomingNext24h : phaseBuckets.upcoming,
-        }
       default:
         return null
     }
-  }, [classified.upcomingNext24h, covers24h, cruisesList, metricDrawer, phaseBuckets.upcoming])
+  }, [cruisesList, metricDrawer])
 
   return (
     <div className={styles.dashboardRoot}>
@@ -436,8 +451,14 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
         </div>
 
         <div className={styles.headerControls}>
+          <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/ops/port-operations')}>
+            Vận hành cảng
+          </Button>
+          <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/ops/weather')}>
+            Thời tiết
+          </Button>
           <Button type="button" tone="primary" autoWidth onClick={() => navigate('/ops/cruises')}>
-            <span>Phê duyệt & mở bán</span>
+            <span>Phê duyệt &amp; mở bán</span>
             <Icon name="chevronRight" size={16} />
           </Button>
         </div>
@@ -712,23 +733,24 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
                     value: seg.count,
                     formattedValue: `${seg.count} chuyến`,
                     tone: toneMap[seg.status] ?? 'muted',
-                    detail: seg.status === 'IN_PROGRESS'
-                      ? 'Mở tab Đang vận hành'
-                      : seg.status === 'COMPLETED' || seg.status === 'CANCELLED'
-                        ? 'Mở tab Đã hoàn thành / hủy'
-                        : 'Mở tab Chuẩn bị & sắp đi',
+                    detail: `Lọc theo trạng thái "${formatCruiseStatusLabel(seg.status)}" và cuộn tới bảng chuyến`,
                   }
                 })}
                 onSelectSegment={seg => {
+                  setStatusFilter(prev => (prev === seg.id ? '' : seg.id))
                   if (seg.id === 'IN_PROGRESS') setPhaseTab('IN_PROGRESS')
                   else if (seg.id === 'COMPLETED' || seg.id === 'CANCELLED') setPhaseTab('COMPLETED')
                   else setPhaseTab('UPCOMING')
+                  setBoardPage(0)
+                  requestAnimationFrame(() => {
+                    boardSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+                  })
                 }}
               />
             </div>
           </section>
 
-          <section className={styles.card} aria-label="Bảng theo dõi chuyến trong phạm vi">
+          <section ref={boardSectionRef} className={styles.card} aria-label="Bảng theo dõi chuyến trong phạm vi">
             <div className={styles.cardHeader}>
               <div className={styles.cardTitleGroup}>
                 <h2 className={styles.cardTitle}>Theo dõi chuyến</h2>
@@ -913,15 +935,45 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
               <Button type="button" tone="secondary" autoWidth onClick={() => setSelectedCruise(null)}>
                 Về tổng quan
               </Button>
-              <Button
-                type="button"
-                tone="primary"
-                autoWidth
-                disabled={Boolean(staleNotice)}
-                onClick={() => handleOpenStudio(selectedCruise.cruiseId)}
-              >
-                Mở hồ sơ chuyến
-              </Button>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                {selectedCruise.openOfflineReviews > 0 && (
+                  <Button
+                    type="button"
+                    tone="secondary"
+                    autoWidth
+                    onClick={() => {
+                      const cid = selectedCruise.cruiseId
+                      setSelectedCruise(null)
+                      navigate(`/ops/cruises/${cid}?section=review`)
+                    }}
+                  >
+                    {`Rà soát bản ghi ngoại tuyến (${selectedCruise.openOfflineReviews})`}
+                  </Button>
+                )}
+                {selectedCruise.status === 'IN_PROGRESS' && (
+                  <Button
+                    type="button"
+                    tone="secondary"
+                    autoWidth
+                    onClick={() => {
+                      const cid = selectedCruise.cruiseId
+                      setSelectedCruise(null)
+                      navigate('/ops/port-operations', { state: { selectedCruiseId: cid } })
+                    }}
+                  >
+                    Nhật ký cập/rời cảng
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  tone="primary"
+                  autoWidth
+                  disabled={Boolean(staleNotice)}
+                  onClick={() => handleOpenStudio(selectedCruise.cruiseId)}
+                >
+                  Mở hồ sơ chuyến
+                </Button>
+              </div>
             </div>
           }
         >

@@ -343,6 +343,12 @@ export type FleetPort = {
   code: string
   name: string
   countryCode: string
+  status?: 'ACTIVE' | 'RETIRED' | string
+  pointKind?: 'PORT' | 'ANCHORAGE' | 'WAYPOINT' | string
+  shoreAccessConfirmed?: boolean
+  hasCoordinates?: boolean
+  latitude?: number | null
+  longitude?: number | null
 }
 
 export type FleetDestination = {
@@ -847,11 +853,27 @@ export function decodeManagerAssignment(raw: unknown): FleetManagerAssignment {
 
 export function decodePort(raw: unknown): FleetPort {
   if (!isRecord(raw)) malformed('INVALID_PORT', 'Dữ liệu cảng không hợp lệ.')
+  const status = optStr(raw, 'status')
+  const pointKind = optStr(raw, 'pointKind')
+  const latitude = optNum(raw, 'latitude')
+  const longitude = optNum(raw, 'longitude')
+  const hasCoordinates =
+    typeof raw.hasCoordinates === 'boolean'
+      ? raw.hasCoordinates
+      : latitude !== null && longitude !== null
+        ? true
+        : undefined
   return {
     id: reqUuid(raw, 'id', 'INVALID_PORT_ID'),
     code: reqStr(raw, 'code', 'INVALID_PORT_CODE'),
     name: reqStr(raw, 'name', 'INVALID_PORT_NAME'),
     countryCode: reqStr(raw, 'countryCode', 'INVALID_PORT_COUNTRY'),
+    ...(status ? { status } : {}),
+    ...(pointKind ? { pointKind } : {}),
+    ...(typeof raw.shoreAccessConfirmed === 'boolean' ? { shoreAccessConfirmed: raw.shoreAccessConfirmed } : {}),
+    ...(typeof hasCoordinates === 'boolean' ? { hasCoordinates } : {}),
+    ...(raw.latitude !== undefined ? { latitude } : {}),
+    ...(raw.longitude !== undefined ? { longitude } : {}),
   }
 }
 
@@ -1799,9 +1821,17 @@ export function decommissionShip(params: {
 
 // --- C1: Ports & Destinations ---
 
-export function listPorts(params: { q?: string; page?: number; size?: number; signal?: AbortSignal; fetchImpl?: typeof fetch } = {}) {
+export function listPorts(params: {
+  q?: string
+  status?: 'ACTIVE' | 'RETIRED' | ''
+  page?: number
+  size?: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+} = {}) {
   const query: Record<string, string | number | undefined> = { page: params.page ?? 0, size: params.size ?? 50 }
   if (params.q?.trim()) query.q = params.q.trim()
+  if (params.status === 'ACTIVE' || params.status === 'RETIRED') query.status = params.status
   return cleanCoreRequest({
     method: 'GET',
     path: '/ports',

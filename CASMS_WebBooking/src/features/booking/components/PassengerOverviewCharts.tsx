@@ -7,9 +7,16 @@
 import { useState } from 'react'
 import { Badge } from '@/shared/ui'
 import type { PersonalTripDetailView } from '../api/clean-core-passenger-api'
-import { formatDateTimeIct } from '../lib/clean-core-format'
+import {
+  formatDateTimeIct,
+  formatDeckLabelVi,
+  formatEntitlementSourceLabel,
+  localizeVenueSummary,
+  sanitizeCustomerFacingCopy,
+} from '../lib/clean-core-format'
 import {
   buildPassengerEntitlementSummary,
+  isPassengerEntitlementRevoked,
   resolveJourneyStopPhase,
   passengerBenefitState,
   selectRelevantTripStop,
@@ -42,12 +49,24 @@ export function PassengerJourneyTimeline({
   nowMs: number
 }) {
   const ordered = [...detail.itinerary].sort((a, b) => a.seq - b.seq)
-  const [selectedSeq, setSelectedSeq] = useState<number | null>(null)
+  const [selectedStopState, setSelectedStopState] = useState<{ bookingId: string; seq: number } | null>(null)
+  const selectedSeq = selectedStopState?.bookingId === detail.bookingId ? selectedStopState.seq : null
 
   if (ordered.length === 0) return null
 
   const activeStop = ordered.find(s => s.seq === selectedSeq)
     ?? selectRelevantTripStop(detail, nowMs)?.stop
+  const activeStopPhase = activeStop ? resolveJourneyStopPhase(activeStop, nowMs) : null
+  const activeStopAllAboardMs = activeStop?.allAboardDeadlineAt ? Date.parse(activeStop.allAboardDeadlineAt) : Number.NaN
+  const activeStopAllAboardFuture = Boolean(activeStop && !activeStop.actualDepartedAt && Number.isFinite(activeStopAllAboardMs) && activeStopAllAboardMs > nowMs)
+  const activeStopAllAboardOverdue = Boolean(
+    activeStop
+      && activeStopPhase === 'ARRIVED'
+      && !activeStop.actualDepartedAt
+      && Number.isFinite(activeStopAllAboardMs)
+      && activeStopAllAboardMs <= nowMs,
+  )
+  const activeStopSafeMessage = activeStop ? sanitizeCustomerFacingCopy(activeStop.publicSafeMessage) : null
 
   return (
     <section className={overviewStyles.vizCard} aria-label="Dòng thời gian hành trình chuyến đi">
@@ -78,8 +97,8 @@ export function PassengerJourneyTimeline({
                 type="button"
                 className={`${overviewStyles.journeyStepBtn} ${isSelected ? overviewStyles.journeyStepBtnActive : ''}`.trim()}
                 aria-pressed={isSelected}
-                onClick={() => setSelectedSeq(stop.seq)}
-                onFocus={() => setSelectedSeq(stop.seq)}
+                onClick={() => setSelectedStopState({ bookingId: detail.bookingId, seq: stop.seq })}
+                onFocus={() => setSelectedStopState({ bookingId: detail.bookingId, seq: stop.seq })}
               >
                 <span
                   className={`${overviewStyles.journeyDot} ${
@@ -115,8 +134,11 @@ export function PassengerJourneyTimeline({
         <div className={overviewStyles.journeyDetailBox} role="status" aria-live="polite">
           <div className={overviewStyles.journeyDetailTop}>
             <strong>Chặng {activeStop.seq}: {activeStop.portName ?? activeStop.portCode}</strong>
-            {activeStop.allAboardDeadlineAt && !activeStop.actualDepartedAt && Date.parse(activeStop.allAboardDeadlineAt) > nowMs && (
+            {activeStopAllAboardFuture && activeStop.allAboardDeadlineAt && (
               <Badge label={`Hạn lên tàu lại: ${formatDateTimeIct(activeStop.allAboardDeadlineAt)}`} tone="info" />
+            )}
+            {activeStopAllAboardOverdue && activeStop.allAboardDeadlineAt && (
+              <Badge label={`Đã quá hạn lên tàu lại (${formatDateTimeIct(activeStop.allAboardDeadlineAt)}) — quay lại tàu ngay`} tone="error" />
             )}
           </div>
           <div className={overviewStyles.journeyDetailFacts}>
@@ -138,12 +160,12 @@ export function PassengerJourneyTimeline({
             </span>
             {activeStop.earliestDisembarkAt && (
               <span>
-                Lên bờ sớm nhất: <strong>{formatDateTimeIct(activeStop.earliestDisembarkAt)}</strong>
+                Rời tàu sớm nhất: <strong>{formatDateTimeIct(activeStop.earliestDisembarkAt)}</strong>
               </span>
             )}
           </div>
-          {activeStop.publicSafeMessage && (
-            <p className={overviewStyles.vizNote}>{activeStop.publicSafeMessage}</p>
+          {activeStopSafeMessage && (
+            <p className={overviewStyles.vizNote}>{activeStopSafeMessage}</p>
           )}
         </div>
       )}
@@ -169,12 +191,16 @@ export function PassengerEntitlementProgress({
     { key: 'available', label: 'Còn hiệu lực', count: summary.availableCount, color: 'var(--fg, #0B2A4A)' },
     { key: 'future', label: 'Chưa đến hạn', count: summary.futureCount, color: 'var(--ocevie-gold-text, #8A6900)' },
     { key: 'expired', label: 'Hết hiệu lực', count: summary.expiredCount, color: 'var(--muted, #506777)' },
+    { key: 'revoked', label: 'Đã thu hồi', count: summary.revokedCount, color: 'var(--danger, #B42318)' },
     { key: 'other', label: 'Chưa xác định', count: summary.otherCount, color: 'var(--border, #718391)' },
   ].filter(s => s.count > 0)
 
   const focused = segments.find(s => s.key === focusedKey) ?? null
 
   const stateBadgeFor = (ent: PersonalTripDetailView['entitlements'][number]) => {
+    if (isPassengerEntitlementRevoked(ent)) {
+      return { label: 'Đã thu hồi', tone: 'error' as const }
+    }
     switch (passengerBenefitState(ent, nowMs)) {
       case 'used': return { label: 'Đã sử dụng', tone: 'success' as const }
       case 'scheduled': return { label: 'Đang có khung giờ', tone: 'info' as const }
@@ -212,6 +238,8 @@ export function PassengerEntitlementProgress({
                 className={overviewStyles.entitlementSeg}
                 style={{ flex: 1, height: '100%', background: seg.color }}
                 aria-label={`${seg.label}: ${seg.count} / ${summary.totalCount} quyền lợi`}
+                aria-pressed={focusedKey === seg.key}
+                onClick={() => setFocusedKey(prev => (prev === seg.key ? null : seg.key))}
                 onMouseEnter={() => setFocusedKey(seg.key)}
                 onMouseLeave={() => setFocusedKey(null)}
                 onFocus={() => setFocusedKey(seg.key)}
@@ -228,13 +256,17 @@ export function PassengerEntitlementProgress({
         {detail.entitlements.map(ent => {
           const badge = stateBadgeFor(ent)
           const catLabel = CATEGORY_LABELS[(ent.benefitCategory || 'OTHER').toUpperCase()] ?? 'Dịch vụ khác'
+          const sourceLabel = formatEntitlementSourceLabel(ent.entitlementSource)
+          const deckLabel = formatDeckLabelVi(null, ent.deckCode)
           return (
             <div key={ent.entitlementId} className={overviewStyles.entitlementCheckItem}>
               <div style={{ minWidth: 0 }}>
                 <strong style={{ display: 'block', fontSize: 13.5, color: 'var(--fg, #0b2a4a)' }}>{ent.offeringName}</strong>
                 <span style={{ fontSize: 12, color: 'var(--muted, #506777)' }}>
                   {catLabel}
-                  {ent.locationSummary ? ` · ${ent.locationSummary}` : ''}
+                  {sourceLabel ? ` · ${sourceLabel}` : ''}
+                  {ent.locationSummary ? ` · ${localizeVenueSummary(ent.locationSummary) ?? ent.locationSummary}` : ''}
+                  {deckLabel ? ` · ${deckLabel}` : ''}
                 </span>
               </div>
               <Badge label={badge.label} tone={badge.tone} />

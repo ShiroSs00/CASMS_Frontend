@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { useLocation } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import {
   Badge,
   Button,
@@ -33,6 +33,7 @@ import {
   previewOperationalEstimate,
   recordActualStopEvent,
   reportTimingIncident,
+  sanitizeOpsNarrativeVi,
   TIMING_INCIDENT_CATEGORY_LABELS,
   type ActualStopEventType,
   type ActualStopEventView,
@@ -51,6 +52,7 @@ export function PortOperationsWorkspacePage({
   actorRole: 'STAFF_MANAGER' | 'ACTIVITY_SERVICE_MANAGER' | 'OPERATIONS_MANAGER'
 }) {
   const location = useLocation()
+  const navigate = useNavigate()
   const requestedCruiseId = (() => {
     const st = location.state as { selectedCruiseId?: unknown } | null
     if (st && typeof st.selectedCruiseId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(st.selectedCruiseId)) {
@@ -95,6 +97,7 @@ export function PortOperationsWorkspacePage({
 
   // Estimate form (mutually exclusive: delayDeltaMinutes vs absolute timestamps; never sends shiftActivities)
   const [estStopId, setEstStopId] = useState('')
+  const [estIncidentId, setEstIncidentId] = useState('')
   const [estMode, setEstMode] = useState<'DELTA' | 'ABSOLUTE'>('DELTA')
   const [estDeltaMin, setEstDeltaMin] = useState('')
   const [estArrLocal, setEstArrLocal] = useState('')
@@ -127,6 +130,7 @@ export function PortOperationsWorkspacePage({
   const [actInternalNote, setActInternalNote] = useState('')
   const actualAttemptRef = useRef(createIdempotencyAttempt())
   const [actualEvents, setActualEvents] = useState<readonly ActualStopEventView[]>([])
+  const [actualEventsError, setActualEventsError] = useState<string | null>(null)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -159,12 +163,28 @@ export function PortOperationsWorkspacePage({
     const controller = new AbortController()
     Promise.all([
       getOperationalTimeline({ cruiseId: selectedCruiseId, signal: controller.signal }),
-      listActualStopEvents({ cruiseId: selectedCruiseId, signal: controller.signal }).catch(() => [] as ActualStopEventView[]),
+      listActualStopEvents({ cruiseId: selectedCruiseId, signal: controller.signal })
+        .then(items => ({ ok: true as const, items }))
+        .catch(err => {
+          if (controller.signal.aborted || (err instanceof CleanCoreApiError && err.kind === 'abort')) {
+            return { ok: true as const, items: [] as ActualStopEventView[] }
+          }
+          return {
+            ok: false as const,
+            error: err instanceof CleanCoreApiError ? err.message : 'Không thể tải đầy đủ lịch sử sự kiện thực tế tại cảng.',
+          }
+        }),
     ])
-      .then(([res, events]) => {
+      .then(([res, eventsRes]) => {
         if (!controller.signal.aborted) {
           setTimeline(res)
-          setActualEvents(events.length > 0 ? events : res.actualEvents)
+          if (eventsRes.ok) {
+            setActualEvents(eventsRes.items.length > 0 ? eventsRes.items : res.actualEvents)
+            setActualEventsError(null)
+          } else {
+            setActualEvents(res.actualEvents)
+            setActualEventsError(eventsRes.error)
+          }
           setError(null)
           setSettledTimelineKey(timelineKey)
         }
@@ -174,6 +194,7 @@ export function PortOperationsWorkspacePage({
         if (err instanceof CleanCoreApiError && err.kind === 'abort') return
         setTimeline(null)
         setActualEvents([])
+        setActualEventsError(null)
         setError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải dòng thời gian vận hành tại cảng.')
         setSettledTimelineKey(timelineKey)
       })
@@ -195,6 +216,11 @@ export function PortOperationsWorkspacePage({
     const occurredAt = toIctOffsetTimestamp(incOccurredLocal)
     if (!occurredAt) {
       setModalError('Vui lòng nhập thời điểm xảy ra sự cố hợp lệ.')
+      document.getElementById('inc-occurred')?.focus()
+      return
+    }
+    if (Date.parse(occurredAt) > Date.now() + 5 * 60_000) {
+      setModalError('Thời điểm phát sinh sự cố không được ở tương lai (cho phép sai lệch đồng hồ tối đa 5 phút).')
       document.getElementById('inc-occurred')?.focus()
       return
     }
@@ -244,7 +270,13 @@ export function PortOperationsWorkspacePage({
     } catch (err) {
       // FE-OPS-03: Preserve Idempotency-Key across timeout/network/5xx retries to avoid duplicates
       if (isDefinitiveNonCreatedError(err)) incidentAttemptRef.current.reset()
-      setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể ghi nhận sự cố thời gian.')
+      if (err instanceof CleanCoreApiError && err.status === 409) {
+        setModalError('Không thể ghi nhận sự cố vì chuyến không còn ở trạng thái Đang vận hành hoặc kỳ đồng bộ ngoại tuyến đã đóng (Quản lý vận hành có thể mở lại kỳ đồng bộ trong không gian chuyến nếu cần hiệu chỉnh).')
+      } else if (err instanceof CleanCoreApiError && err.status === 422) {
+        setModalError('Thời điểm phát sinh sự cố không được ở tương lai (cho phép sai lệch đồng hồ tối đa 5 phút).')
+      } else {
+        setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể ghi nhận sự cố thời gian.')
+      }
     } finally {
       setBusy(false)
     }
@@ -281,7 +313,7 @@ export function PortOperationsWorkspacePage({
       setReloadTick(t => t + 1)
     } catch (err) {
       if (err instanceof CleanCoreApiError && err.status === 409) {
-        setModalError('Sự cố đã thay đổi phiên bản. Đang tải lại dữ liệu mới nhất.')
+        setModalError('Sự cố đã thay đổi phiên bản hoặc kỳ đồng bộ ngoại tuyến của chuyến đã đóng. Đang tải lại dữ liệu mới nhất.')
         setReloadTick(t => t + 1)
       } else {
         setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể cập nhật sự cố thời gian.')
@@ -319,6 +351,18 @@ export function PortOperationsWorkspacePage({
         document.getElementById('est-dep')?.focus()
         return
       }
+      const arrIso = estArrLocal ? toIctOffsetTimestamp(estArrLocal) : undefined
+      const depIso = estDepLocal ? toIctOffsetTimestamp(estDepLocal) : undefined
+      if (!arrIso && !depIso) {
+        setModalError('Vui lòng nhập ít nhất một mốc giờ đến hoặc giờ rời dự kiến mới.')
+        document.getElementById('est-arr')?.focus()
+        return
+      }
+      if (arrIso && depIso && Date.parse(depIso) <= Date.parse(arrIso)) {
+        setModalError('Giờ rời dự kiến mới phải sau giờ đến dự kiến mới.')
+        document.getElementById('est-dep')?.focus()
+        return
+      }
     }
     const seq = ++previewSeq.current
     setBusy(true)
@@ -328,6 +372,7 @@ export function PortOperationsWorkspacePage({
       const input: OperationalEstimatePayloadInput = {
         baseRevision: targetStop.estimateRevision,
         stopId: estStopId,
+        incidentId: estIncidentId || null,
         mode: estMode,
         delayDeltaMinutes: estMode === 'DELTA' ? Number(estDeltaMin) : undefined,
         estimatedArrivalAt: estMode === 'ABSOLUTE' ? toIctOffsetTimestamp(estArrLocal) : undefined,
@@ -388,7 +433,7 @@ export function PortOperationsWorkspacePage({
       if (err instanceof CleanCoreApiError && err.status === 409) {
         estimateAttemptRef.current.reset()
         setEstPreview(null)
-        setModalError('Phiên bản dòng thời gian đã thay đổi. Vui lòng tải lại và xem trước lại trước khi lưu.')
+        setModalError('Phiên bản dòng thời gian đã thay đổi hoặc kỳ đồng bộ ngoại tuyến của chuyến đã đóng. Đang tải lại dữ liệu mới nhất để đối chiếu trước khi lưu.')
         setReloadTick(t => t + 1)
       } else if (isDefinitiveNonCreatedError(err)) {
         estimateAttemptRef.current.reset()
@@ -456,9 +501,11 @@ export function PortOperationsWorkspacePage({
       setModalError(
         err instanceof CleanCoreApiError && err.status === 422
           ? 'Mốc thời gian thực tế không hợp lệ theo trình tự chuyến (rời cảng trước ≤ đến cảng ≤ xuống bờ < trở lại tàu ≤ rời cảng ≤ đến cảng sau).'
-          : err instanceof CleanCoreApiError
-            ? err.message
-            : 'Không thể ghi nhận sự kiện thực tế.',
+          : err instanceof CleanCoreApiError && err.status === 409
+            ? 'Không thể ghi nhận sự kiện vì chuyến không còn Đang vận hành hoặc kỳ đồng bộ ngoại tuyến đã đóng (Quản lý vận hành có thể mở lại kỳ đồng bộ trong không gian chuyến nếu cần hiệu chỉnh).'
+            : err instanceof CleanCoreApiError
+              ? err.message
+              : 'Không thể ghi nhận sự kiện thực tế.',
       )
     } finally {
       setBusy(false)
@@ -473,6 +520,13 @@ export function PortOperationsWorkspacePage({
           actorRole === 'STAFF_MANAGER' || actorRole === 'OPERATIONS_MANAGER'
             ? 'Theo dõi kế hoạch đã duyệt, báo sự cố trễ, cập nhật dự kiến sau khi xem trước và ghi nhận mốc thực tế cho chuyến đang vận hành.'
             : 'Theo dõi dòng thời gian vận hành và cảnh báo hoạt động bị ảnh hưởng (chỉ xem; không tự thay đổi giờ hoạt động hay quyền lợi hành khách).'
+        }
+        actions={
+          actorRole === 'STAFF_MANAGER' ? (
+            <Button type="button" tone="secondary" autoWidth onClick={() => navigate('/overview')}>
+              Rà soát bản ghi ngoại tuyến
+            </Button>
+          ) : undefined
         }
       />
 
@@ -491,13 +545,41 @@ export function PortOperationsWorkspacePage({
                 <select
                   id="ops-cruise-select"
                   value={selectedCruiseId}
-                  onChange={e => setSelectedCruiseId(e.target.value)}
+                  onChange={e => {
+                    setSelectedCruiseId(e.target.value)
+                    setFeedback(null)
+                    setError(null)
+                  }}
                 >
-                  {cruises.map(c => (
-                    <option key={c.id} value={c.id}>
-                      {c.code} — {c.title} ({CRUISE_STATUS_LABELS[c.status] ?? 'Đang cập nhật'})
-                    </option>
-                  ))}
+                  {(() => {
+                    const inProgress = cruises.filter(c => c.status === 'IN_PROGRESS')
+                    const others = cruises.filter(c => c.status !== 'IN_PROGRESS')
+                    if (inProgress.length > 0 && others.length > 0) {
+                      return (
+                        <>
+                          <optgroup label={`Đang vận hành — cho phép ghi nhận (${inProgress.length})`}>
+                            {inProgress.map(c => (
+                              <option key={c.id} value={c.id}>
+                                {c.code} — {c.title} ({CRUISE_STATUS_LABELS[c.status] ?? 'Đang vận hành'})
+                              </option>
+                            ))}
+                          </optgroup>
+                          <optgroup label={`Các chuyến khác — chỉ xem (${others.length})`}>
+                            {others.map(c => (
+                              <option key={c.id} value={c.id}>
+                                {c.code} — {c.title} ({CRUISE_STATUS_LABELS[c.status] ?? 'Đang cập nhật'})
+                              </option>
+                            ))}
+                          </optgroup>
+                        </>
+                      )
+                    }
+                    return cruises.map(c => (
+                      <option key={c.id} value={c.id}>
+                        {c.code} — {c.title} ({CRUISE_STATUS_LABELS[c.status] ?? 'Đang cập nhật'})
+                      </option>
+                    ))
+                  })()}
                 </select>
               </Field>
             </div>
@@ -525,12 +607,13 @@ export function PortOperationsWorkspacePage({
                 </Button>
                 <Button
                   type="button"
-                  tone="primary"
+                  tone="secondary"
                   size="compact"
                   autoWidth
                   onClick={() => {
                     estimateAttemptRef.current.reset()
                     setEstStopId(timeline.stops[0]?.stopId ?? '')
+                    setEstIncidentId('')
                     setEstMode('DELTA')
                     setEstDeltaMin('')
                     setEstArrLocal('')
@@ -547,14 +630,14 @@ export function PortOperationsWorkspacePage({
                 </Button>
                 <Button
                   type="button"
-                  tone="secondary"
+                  tone="primary"
                   size="compact"
                   autoWidth
                   onClick={() => {
                     actualAttemptRef.current.reset()
                     setActStopId(timeline.stops[0]?.stopId ?? '')
                     setActEventType('ACTUAL_ARRIVAL')
-                    setActOccurredLocal('')
+                    setActOccurredLocal(toIctDateTimeLocal(new Date().toISOString()))
                     setActSupersedesEvent(null)
                     setActCorrectionReason('')
                     setActInternalNote('')
@@ -584,7 +667,7 @@ export function PortOperationsWorkspacePage({
             <Notice tone="warning" title={`Cảnh báo xung đột các chặng kế tiếp (${timeline.downstreamConflicts.length})`}>
               <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
                 {timeline.downstreamConflicts.map((c, idx) => (
-                  <li key={`${c.code}-${idx}`}>{c.message}</li>
+                  <li key={`${c.code}-${idx}`}>{sanitizeOpsNarrativeVi(c.message)}</li>
                 ))}
               </ul>
             </Notice>
@@ -593,10 +676,13 @@ export function PortOperationsWorkspacePage({
           <Panel title={`Dòng thời gian vận hành (${timeline.stops.length} điểm dừng${timeline.revision > 0 ? ` · Phiên bản #${timeline.revision}` : ''})`}>
             <DataTable
               label="So sánh Kế hoạch đã duyệt, Dự kiến cập nhật và Thực tế"
-              headers={['Điểm dừng', 'Kế hoạch đã duyệt', 'Dự kiến cập nhật', 'Thực tế', 'Độ trễ']}
+              headers={canWrite ? ['Điểm dừng', 'Kế hoạch đã duyệt', 'Dự kiến cập nhật', 'Thực tế', 'Độ trễ', 'Thao tác nhanh'] : ['Điểm dừng', 'Kế hoạch đã duyệt', 'Dự kiến cập nhật', 'Thực tế', 'Độ trễ']}
               compact
+              stickyLastColumn={canWrite}
             >
-              {timeline.stops.map(s => (
+              {timeline.stops.map(s => {
+                const nextRecommendedEvent: ActualStopEventType = !s.actualArrivalAt ? 'ACTUAL_ARRIVAL' : 'ACTUAL_DEPARTURE'
+                return (
                 <tr key={s.stopId}>
                   <td style={{ minWidth: 150, maxWidth: 210 }}>
                     <strong>#{s.seq} {s.portName ?? s.portCode}</strong>
@@ -608,7 +694,7 @@ export function PortOperationsWorkspacePage({
                       <div style={{ marginTop: 4 }}><Badge label="Cảnh báo tốc độ thực tế" tone="error" /></div>
                     )}
                     {s.arrivalDiscrepancyNote && (
-                      <div className={styles.metaText}>{s.arrivalDiscrepancyNote}</div>
+                      <div className={styles.metaText}>{sanitizeOpsNarrativeVi(s.arrivalDiscrepancyNote)}</div>
                     )}
                   </td>
                   <td style={{ fontSize: '0.8125rem' }}>
@@ -621,6 +707,12 @@ export function PortOperationsWorkspacePage({
                   </td>
                   <td style={{ fontSize: '0.8125rem' }}>
                     <div className={styles.nowrap}>Đến: <strong>{formatVnDateTime(s.actualArrivalAt)}</strong></div>
+                    {s.actualDisembarkAt && (
+                      <div className={styles.nowrap}>Xuống bờ: <strong>{formatVnDateTime(s.actualDisembarkAt)}</strong></div>
+                    )}
+                    {s.actualReturnToShipAt && (
+                      <div className={styles.nowrap}>Lên lại tàu: <strong>{formatVnDateTime(s.actualReturnToShipAt)}</strong></div>
+                    )}
                     <div className={styles.nowrap}>Rời: <strong>{formatVnDateTime(s.actualDepartureAt)}</strong></div>
                   </td>
                   <td style={{ minWidth: 140 }}>
@@ -641,8 +733,57 @@ export function PortOperationsWorkspacePage({
                       </div>
                     )}
                   </td>
+                  {canWrite && (
+                    <td className={styles.nowrap}>
+                      <div className={styles.actionRow}>
+                        <Button
+                          type="button"
+                          tone="secondary"
+                          size="compact"
+                          autoWidth
+                          onClick={() => {
+                            actualAttemptRef.current.reset()
+                            setActStopId(s.stopId)
+                            setActEventType(nextRecommendedEvent)
+                            setActOccurredLocal(toIctDateTimeLocal(new Date().toISOString()))
+                            setActSupersedesEvent(null)
+                            setActCorrectionReason('')
+                            setActInternalNote('')
+                            setModalError(null)
+                            setModal('actual')
+                          }}
+                        >
+                          {!s.actualArrivalAt ? 'Ghi đến' : !s.actualDepartureAt ? 'Ghi rời' : 'Ghi thực tế'}
+                        </Button>
+                        <Button
+                          type="button"
+                          tone="text"
+                          size="compact"
+                          autoWidth
+                          onClick={() => {
+                            estimateAttemptRef.current.reset()
+                            setEstStopId(s.stopId)
+                            setEstIncidentId('')
+                            setEstMode('DELTA')
+                            setEstDeltaMin('')
+                            setEstArrLocal('')
+                            setEstDepLocal('')
+                            setEstInternalNote('')
+                            setEstPublicNotice('')
+                            setEstConfirmStopIds([])
+                            setEstPreview(null)
+                            setModalError(null)
+                            setModal('estimate')
+                          }}
+                        >
+                          Dự kiến
+                        </Button>
+                      </div>
+                    </td>
+                  )}
                 </tr>
-              ))}
+                )
+              })}
             </DataTable>
           </Panel>
 
@@ -654,12 +795,12 @@ export function PortOperationsWorkspacePage({
                 <Notice tone="warning" title="Không tự động đổi giờ hoạt động hoặc quyền lợi hành khách">
                   Các hoạt động dưới đây cần Quản lý hoạt động & dịch vụ rà soát và phối hợp xử lý thủ công theo quy định.
                 </Notice>
-                <DataTable label="Hoạt động bị ảnh hưởng" headers={['Hoạt động', 'Khung giờ gốc', 'Lý do ảnh hưởng']}>
+                <DataTable label="Hoạt động bị ảnh hưởng" headers={['Hoạt động', 'Khung giờ gốc', 'Lý do ảnh hưởng']} compact>
                   {activeAffected.map((act, idx) => (
                     <tr key={`${act.windowId ?? 'w'}-${idx}`}>
                       <td><strong>{act.offeringName}</strong></td>
                       <td className={styles.nowrap}>{formatVnDateTime(act.plannedStartsAt)} → {formatVnDateTime(act.plannedEndsAt)}</td>
-                      <td>{act.impactReason.replace(/ASM\s*\/\s*Staff Manager/gi, 'Quản lý hoạt động & dịch vụ và Quản lý nhân sự chuyến')}</td>
+                      <td>{sanitizeOpsNarrativeVi(act.impactReason)}</td>
                     </tr>
                   ))}
                 </DataTable>
@@ -687,7 +828,22 @@ export function PortOperationsWorkspacePage({
                     <td>{inc.publicSafeSummary ?? '—'}</td>
                     <td>{inc.internalNote ?? '—'}</td>
                     <td className={styles.nowrap}>
-                      <Badge label={inc.status === 'RESOLVED' ? 'Đã xử lý' : 'Đang theo dõi'} tone={inc.status === 'RESOLVED' ? 'success' : 'warning'} />
+                      <Badge
+                        label={
+                          inc.status === 'RESOLVED'
+                            ? 'Đã xử lý'
+                            : inc.status === 'MONITORING'
+                              ? 'Đang theo dõi'
+                              : 'Đang mở'
+                        }
+                        tone={
+                          inc.status === 'RESOLVED'
+                            ? 'success'
+                            : inc.status === 'MONITORING'
+                              ? 'warning'
+                              : 'error'
+                        }
+                      />
                     </td>
                     <td className={styles.nowrap}>
                       {canWrite && inc.status !== 'RESOLVED' ? (
@@ -720,12 +876,23 @@ export function PortOperationsWorkspacePage({
             )
           })()}
 
+          {actualEventsError && (
+            <Notice tone="warning" title="Chưa tải được đầy đủ danh sách sự kiện thực tế tại cảng">
+              <div className={styles.actionRow} style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                <span>{actualEventsError} Vui lòng tải lại để đối chiếu trước khi ghi nhận mốc mới tránh trùng lặp.</span>
+                <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setReloadTick(t => t + 1)}>
+                  Thử tải lại
+                </Button>
+              </div>
+            </Notice>
+          )}
+
           {actualEvents.length > 0 && (() => {
             const stopLabelById = new Map(timeline.stops.map(s => [s.stopId, `#${s.seq} ${s.portName ?? s.portCode}`]))
             const supersededIds = new Set(actualEvents.map(ev => ev.supersedesEventId).filter((id): id is string => Boolean(id)))
             return (
             <Panel title={`Sự kiện thực tế đã ghi nhận (${actualEvents.length})`}>
-              <DataTable label="Sự kiện thực tế tại cảng" headers={['Điểm dừng', 'Loại', 'Thời điểm thực tế', 'Đính chính', 'Ghi chú vận hành', 'Thao tác']}>
+              <DataTable label="Sự kiện thực tế tại cảng" headers={['Điểm dừng', 'Loại', 'Thời điểm thực tế', 'Đính chính', 'Ghi chú vận hành', 'Thao tác']} compact stickyLastColumn>
                 {actualEvents.map(ev => {
                   const normalizedType = normalizeActualEventType(ev.eventType)
                   const isSuperseded = supersededIds.has(ev.id)
@@ -743,7 +910,19 @@ export function PortOperationsWorkspacePage({
                             ? `Đính chính (${ev.correctionReason ?? '—'})`
                             : 'Bản gốc'}
                       </td>
-                      <td>{ev.internalNote ?? '—'}</td>
+                      <td>
+                        <div>{ev.internalNote ?? '—'}</div>
+                        {ev.exceedsMaxSpeed && (
+                          <div style={{ marginTop: 4 }}>
+                            <Badge label="Cảnh báo tốc độ tối đa" tone="error" />
+                          </div>
+                        )}
+                        {ev.discrepancyNote && (
+                          <div className={styles.metaText} style={{ marginTop: 4 }}>
+                            {sanitizeOpsNarrativeVi(ev.discrepancyNote)}
+                          </div>
+                        )}
+                      </td>
                       <td>
                         {canWrite && !isSuperseded ? (
                           <Button
@@ -785,6 +964,7 @@ export function PortOperationsWorkspacePage({
           title="Báo sự cố thời gian tại cảng"
           onClose={() => { if (!busy) setModal(null) }}
           busy={busy}
+          dirty={Boolean(incDelayKnown || incReportedDelayMin.trim() || incInternalNote.trim() || incPublicSummary.trim())}
           footer={
             <div className={styles.modalFooter}>
               <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={busy} onClick={() => setModal(null)}>Hủy</Button>
@@ -841,23 +1021,33 @@ export function PortOperationsWorkspacePage({
                 />
               </Field>
             )}
-            <Field htmlFor="inc-internal" label="Ghi chú nội bộ (chỉ nhân sự vận hành thấy) *">
-              <input id="inc-internal" type="text" value={incInternalNote} onChange={e => { incidentAttemptRef.current.reset(); setIncInternalNote(e.target.value) }} />
+            <Field htmlFor="inc-internal" label="Ghi chú nội bộ (chỉ nhân sự vận hành thấy) *" hint={`${incInternalNote.length} / 1.000 ký tự`}>
+              <input id="inc-internal" type="text" maxLength={1000} value={incInternalNote} onChange={e => { incidentAttemptRef.current.reset(); setIncInternalNote(e.target.value) }} />
             </Field>
-            <Field htmlFor="inc-public" label="Tóm tắt an toàn được phép công khai cho hành khách (tùy chọn)">
-              <input id="inc-public" type="text" value={incPublicSummary} onChange={e => { incidentAttemptRef.current.reset(); setIncPublicSummary(e.target.value) }} />
+            <Field htmlFor="inc-public" label="Tóm tắt an toàn được phép công khai cho hành khách (tùy chọn)" hint={`${incPublicSummary.length} / 500 ký tự`}>
+              <input id="inc-public" type="text" maxLength={500} value={incPublicSummary} onChange={e => { incidentAttemptRef.current.reset(); setIncPublicSummary(e.target.value) }} />
             </Field>
           </form>
         </Modal>
       )}
 
       {/* Edit / Resolve Incident Modal (FE-OPS-04) */}
-      {modal === 'edit-incident' && editIncidentTarget && timeline && (
+      {modal === 'edit-incident' && editIncidentTarget && timeline && (() => {
+        const origStatus = editIncidentTarget.status === 'RESOLVED' ? 'RESOLVED' : editIncidentTarget.status === 'MONITORING' ? 'MONITORING' : 'OPEN'
+        const origDelay = editIncidentTarget.reportedDelayMinutes !== null ? String(editIncidentTarget.reportedDelayMinutes) : ''
+        const editIncDirty =
+          editIncStatus !== origStatus
+          || editIncDelayKnown !== editIncidentTarget.delayKnown
+          || editIncDelayMin !== origDelay
+          || editIncInternalNote !== (editIncidentTarget.internalNote ?? '')
+          || editIncPublicSummary !== (editIncidentTarget.publicSafeSummary ?? '')
+        return (
         <Modal
           title="Cập nhật / Đóng sự cố thời gian"
           description={`Nguyên nhân: ${TIMING_INCIDENT_CATEGORY_LABELS[editIncidentTarget.category]} · Phiên bản #${editIncidentTarget.revision}`}
           onClose={() => { if (!busy) setModal(null) }}
           busy={busy}
+          dirty={editIncDirty}
           footer={
             <div className={styles.modalFooter}>
               <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={busy} onClick={() => setModal(null)}>Hủy</Button>
@@ -896,23 +1086,36 @@ export function PortOperationsWorkspacePage({
                 />
               </Field>
             )}
-            <Field htmlFor="edit-inc-internal" label="Ghi chú nội bộ (chỉ nhân sự vận hành thấy)">
-              <input id="edit-inc-internal" type="text" value={editIncInternalNote} onChange={e => setEditIncInternalNote(e.target.value)} disabled={busy} />
+            <Field htmlFor="edit-inc-internal" label="Ghi chú nội bộ (chỉ nhân sự vận hành thấy)" hint={`${editIncInternalNote.length} / 1.000 ký tự`}>
+              <input id="edit-inc-internal" type="text" maxLength={1000} value={editIncInternalNote} onChange={e => setEditIncInternalNote(e.target.value)} disabled={busy} />
             </Field>
-            <Field htmlFor="edit-inc-public" label="Tóm tắt an toàn công khai cho hành khách (tùy chọn)">
-              <input id="edit-inc-public" type="text" value={editIncPublicSummary} onChange={e => setEditIncPublicSummary(e.target.value)} disabled={busy} />
+            <Field htmlFor="edit-inc-public" label="Tóm tắt an toàn công khai cho hành khách (tùy chọn)" hint={`${editIncPublicSummary.length} / 500 ký tự`}>
+              <input id="edit-inc-public" type="text" maxLength={500} value={editIncPublicSummary} onChange={e => setEditIncPublicSummary(e.target.value)} disabled={busy} />
             </Field>
           </form>
         </Modal>
-      )}
+        )
+      })()}
 
       {/* Estimate Modal (Preview -> Commit) */}
-      {modal === 'estimate' && timeline && (
+      {modal === 'estimate' && timeline && (() => {
+        const openIncidents = timeline.incidents.filter(i => i.status !== 'RESOLVED')
+        const estDirty = Boolean(
+          estDeltaMin.trim()
+          || estArrLocal.trim()
+          || estDepLocal.trim()
+          || estInternalNote.trim()
+          || estPublicNotice.trim()
+          || estIncidentId
+          || estPreview,
+        )
+        return (
         <Modal
           title="Cập nhật dự kiến thời gian tại cảng"
           description="Chọn một trong hai cách nhập: số phút thay đổi hoặc mốc giờ tuyệt đối (không gửi cả hai). Luôn xem trước tác động trước khi lưu."
           onClose={() => { if (!busy) setModal(null) }}
           busy={busy}
+          dirty={estDirty}
           footer={
             <div className={styles.modalFooter}>
               <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={busy} onClick={() => setModal(null)}>Hủy</Button>
@@ -930,11 +1133,25 @@ export function PortOperationsWorkspacePage({
                 <Button type="button" tone="secondary" autoWidth onClick={() => setReloadTick(t => t + 1)}>Tải lại lịch cảng</Button>
               </Notice>
             )}
-            <Field htmlFor="est-stop" label="Điểm dừng *">
-              <select id="est-stop" value={estStopId} onChange={e => { invalidateEstimate(); setEstStopId(e.target.value) }}>
-                {timeline.stops.map(s => <option key={s.stopId} value={s.stopId}>#{s.seq} {s.portName ?? s.portCode}</option>)}
-              </select>
-            </Field>
+            <div className={styles.formGrid}>
+              <Field htmlFor="est-stop" label="Điểm dừng *">
+                <select id="est-stop" value={estStopId} onChange={e => { invalidateEstimate(); setEstStopId(e.target.value) }}>
+                  {timeline.stops.map(s => <option key={s.stopId} value={s.stopId}>#{s.seq} {s.portName ?? s.portCode}</option>)}
+                </select>
+              </Field>
+              {openIncidents.length > 0 && (
+                <Field htmlFor="est-incident" label="Sự cố liên kết (tùy chọn)">
+                  <select id="est-incident" value={estIncidentId} onChange={e => { invalidateEstimate(); setEstIncidentId(e.target.value) }}>
+                    <option value="">Không gắn sự cố cụ thể</option>
+                    {openIncidents.map(inc => (
+                      <option key={inc.id} value={inc.id}>
+                        {TIMING_INCIDENT_CATEGORY_LABELS[inc.category]} ({formatVnDateTime(inc.occurredAt)})
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              )}
+            </div>
             <Field htmlFor="est-mode" label="Phương thức cập nhật *">
               <select id="est-mode" value={estMode} onChange={e => { invalidateEstimate(); setEstMode(e.target.value as 'DELTA' | 'ABSOLUTE') }}>
                 <option value="DELTA">Dời theo số phút thay đổi (VD: +30 phút)</option>
@@ -956,11 +1173,11 @@ export function PortOperationsWorkspacePage({
               </div>
             )}
             <div className={styles.formGrid}>
-              <Field htmlFor="est-internal" label="Ghi chú nội bộ vận hành (chỉ nội bộ thấy)">
-                <input id="est-internal" type="text" value={estInternalNote} onChange={e => { invalidateEstimate(); setEstInternalNote(e.target.value) }} />
+              <Field htmlFor="est-internal" label="Ghi chú nội bộ vận hành (chỉ nội bộ thấy)" hint={`${estInternalNote.length} / 1.000 ký tự`}>
+                <input id="est-internal" type="text" maxLength={1000} value={estInternalNote} onChange={e => { invalidateEstimate(); setEstInternalNote(e.target.value) }} />
               </Field>
-              <Field htmlFor="est-public" label="Thông báo công khai cho hành khách (tùy chọn)">
-                <input id="est-public" type="text" value={estPublicNotice} onChange={e => { invalidateEstimate(); setEstPublicNotice(e.target.value) }} />
+              <Field htmlFor="est-public" label="Thông báo công khai cho hành khách (tùy chọn)" hint={`${estPublicNotice.length} / 500 ký tự`}>
+                <input id="est-public" type="text" maxLength={500} value={estPublicNotice} onChange={e => { invalidateEstimate(); setEstPublicNotice(e.target.value) }} />
               </Field>
             </div>
             {estPreview && (
@@ -973,10 +1190,10 @@ export function PortOperationsWorkspacePage({
                       : 'Mốc dự kiến không khả thi — không thể lưu'
                   }
                 >
-                  {estPreview.notice && <div>{estPreview.notice}</div>}
+                  {estPreview.notice && <div>{sanitizeOpsNarrativeVi(estPreview.notice)}</div>}
                   {estPreview.warnings.length > 0 && (
                     <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
-                      {estPreview.warnings.map((w, i) => <li key={i}>{w}</li>)}
+                      {estPreview.warnings.map((w, i) => <li key={i}>{sanitizeOpsNarrativeVi(w)}</li>)}
                     </ul>
                   )}
                   {estPreview.feasible && (
@@ -1032,15 +1249,20 @@ export function PortOperationsWorkspacePage({
             )}
           </form>
         </Modal>
-      )}
+        )
+      })()}
 
       {/* Actual Event / Correction Modal */}
       {modal === 'actual' && timeline && (
         <Modal
           title={actSupersedesEvent ? 'Đính chính sự kiện thực tế tại cảng' : 'Ghi nhận sự kiện thực tế tại cảng'}
-          description={actSupersedesEvent ? 'Bản đính chính liên kết với bản ghi gốc và không ghi đè dữ liệu lịch sử.' : 'Ghi nhận thời điểm cập cảng hoặc rời cảng thực tế.'}
+          description={actSupersedesEvent ? 'Bản đính chính liên kết với bản ghi gốc và không ghi đè dữ liệu lịch sử.' : 'Ghi nhận thời điểm cập cảng, xuống bờ, trở lại tàu hoặc rời cảng thực tế.'}
           onClose={() => { if (!busy) setModal(null) }}
           busy={busy}
+          dirty={Boolean(
+            actCorrectionReason.trim()
+            || (actSupersedesEvent ? actInternalNote !== (actSupersedesEvent.internalNote ?? '') : actInternalNote.trim()),
+          )}
           footer={
             <div className={styles.modalFooter}>
               <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={busy} onClick={() => setModal(null)}>Hủy</Button>
@@ -1070,12 +1292,12 @@ export function PortOperationsWorkspacePage({
               <CleanCoreDateTimeInput id="act-time" emitSentinels value={actOccurredLocal} onChangeLocal={next => { actualAttemptRef.current.reset(); setActOccurredLocal(next) }} />
             </Field>
             {actSupersedesEvent && (
-              <Field htmlFor="act-corr-reason" label="Lý do đính chính *">
-                <input id="act-corr-reason" type="text" value={actCorrectionReason} onChange={e => { actualAttemptRef.current.reset(); setActCorrectionReason(e.target.value) }} />
+              <Field htmlFor="act-corr-reason" label="Lý do đính chính *" hint={`${actCorrectionReason.length} / 500 ký tự`}>
+                <input id="act-corr-reason" type="text" maxLength={500} value={actCorrectionReason} onChange={e => { actualAttemptRef.current.reset(); setActCorrectionReason(e.target.value) }} />
               </Field>
             )}
-            <Field htmlFor="act-internal" label="Ghi chú vận hành nội bộ (tùy chọn)">
-              <input id="act-internal" type="text" value={actInternalNote} onChange={e => { actualAttemptRef.current.reset(); setActInternalNote(e.target.value) }} />
+            <Field htmlFor="act-internal" label="Ghi chú vận hành nội bộ (tùy chọn)" hint={`${actInternalNote.length} / 500 ký tự`}>
+              <input id="act-internal" type="text" maxLength={500} value={actInternalNote} onChange={e => { actualAttemptRef.current.reset(); setActInternalNote(e.target.value) }} />
             </Field>
           </form>
         </Modal>

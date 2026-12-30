@@ -149,7 +149,7 @@ export function mapCleanCoreHttpMessage(status: number, context: CleanCoreErrorC
     return 'Thông tin xác minh hoặc mã OTP chưa hợp lệ hoặc đã hết hạn. Vui lòng kiểm tra lại.'
   }
   if (context === 'phone-auth' && status === 409) {
-    return 'Số điện thoại này đã được đăng ký hoặc đang chờ xử lý. Vui lòng đăng nhập hoặc khôi phục mật khẩu.'
+    return 'Số điện thoại này đã được đăng ký hoặc đang chờ kích hoạt. Vui lòng đăng nhập, kích hoạt tài khoản bằng OTP hoặc khôi phục mật khẩu.'
   }
   if (context === 'booking' && status === 409) {
     return 'Tình trạng phòng, gói dịch vụ hoặc trạng thái chuyến vừa thay đổi. Vui lòng tải lại để kiểm tra trước khi xác nhận.'

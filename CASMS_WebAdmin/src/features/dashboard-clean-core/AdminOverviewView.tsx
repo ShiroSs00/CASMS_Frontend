@@ -382,6 +382,8 @@ export function AdminOverviewView({ actorId, ports }: { actorId: string; ports: 
                 <DataTable
                   label="Danh sách tài khoản cần chú ý (chỉ đọc)"
                   numericColumns={[2, 3]}
+                  compact
+                  stickyLastColumn
                   headers={['Tên đăng nhập', 'Vai trò', 'Phân công chuyến', 'Phân công tàu', 'Trạng thái', '']}
                 >
                   {usersPage.items.map(u => (
@@ -402,7 +404,17 @@ export function AdminOverviewView({ actorId, ports }: { actorId: string; ports: 
                         })()}
                       </td>
                       <td>
-                        <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/admin/users')}>
+                        <Button
+                          type="button"
+                          tone="secondary"
+                          size="compact"
+                          autoWidth
+                          onClick={() =>
+                            navigate(
+                              `/admin/users?status=${encodeURIComponent(u.status ?? statusTab)}&q=${encodeURIComponent(u.username)}`,
+                            )
+                          }
+                        >
                           Quản lý
                         </Button>
                       </td>
@@ -411,7 +423,17 @@ export function AdminOverviewView({ actorId, ports }: { actorId: string; ports: 
                 </DataTable>
                 <div className={styles.summaryFooter}>
                   <span>Hiển thị {usersPage.items.length} / {usersPage.total} tài khoản phù hợp</span>
-                  <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/admin/users')}>
+                  <Button
+                    type="button"
+                    tone="secondary"
+                    size="compact"
+                    autoWidth
+                    onClick={() =>
+                      navigate(
+                        `/admin/users?status=${encodeURIComponent(statusTab)}${roleFilter ? `&role=${encodeURIComponent(roleFilter)}` : ''}`,
+                      )
+                    }
+                  >
                     Mở danh sách đầy đủ
                   </Button>
                 </div>

@@ -51,6 +51,14 @@ export function createCleanCoreBookingRouter() {
         { path: '/login', Component: CleanCoreCustomerLoginPage },
         { path: '/register', Component: CleanCoreCustomerRegisterPage },
         { path: '/activate', Component: CleanCoreCustomerActivatePage },
+        {
+          path: '/activate-passenger',
+          loader: ({ request }) => {
+            const url = new URL(request.url)
+            const hash = typeof window !== 'undefined' ? window.location.hash : ''
+            return redirect(`/activate${url.search}${hash}`)
+          },
+        },
         { path: '/activate-booking-account', Component: CleanCoreCustomerActivatePage },
         { path: '/forgot-password', Component: CleanCoreCustomerForgotPasswordPage },
         { path: '/reset-password', Component: CleanCoreCustomerResetPasswordPage },

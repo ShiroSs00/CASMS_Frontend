@@ -403,11 +403,17 @@ export function evaluateCreateCruiseEligibility(
 
   const canOpenCreateStep = previewCurrent && Boolean(input.preview)
 
-  if (!input.code.trim()) {
+  const trimmedCode = input.code.trim()
+  if (!trimmedCode) {
     blockingReasons.push('Vui lòng nhập mã chuyến du thuyền.')
+  } else if (!isValidPlanningCode(trimmedCode)) {
+    blockingReasons.push('Mã chuyến chỉ gồm chữ hoa, số, dấu gạch ngang (-), gạch dưới (_) hoặc chấm (.), dài tối đa 60 ký tự.')
   }
-  if (!input.title.trim()) {
+  const trimmedTitle = input.title.trim()
+  if (!trimmedTitle) {
     blockingReasons.push('Vui lòng nhập tên chuyến du thuyền.')
+  } else if (trimmedTitle.length > 200) {
+    blockingReasons.push('Tên chuyến du thuyền không được vượt quá 200 ký tự.')
   }
 
   const trimmedMax = input.maxPassengersRaw.trim()
@@ -619,6 +625,8 @@ export function deriveStudioReadinessPresentation(input: {
   const r = input.readiness
   const mergedBlockers: FeasibilityIssue[] = []
   const seenBlockerKeys = new Set<string>()
+  const issueCodeMsgCounts = new Map<string, number>()
+  const issueMsgCounts = new Map<string, number>()
   const pushBlocker = (item: FeasibilityIssue) => {
     const key = `${item.code.toUpperCase()}|${item.entityId ?? ''}|${item.message.trim().toLowerCase()}`
     if (seenBlockerKeys.has(key)) return
@@ -628,7 +636,14 @@ export function deriveStudioReadinessPresentation(input: {
 
   for (const iss of r.issues ?? []) {
     if (iss.severity === 'BLOCKER') {
+      const before = mergedBlockers.length
       pushBlocker(iss)
+      if (mergedBlockers.length > before) {
+        const normMsg = iss.message.trim().toLowerCase()
+        const cmKey = `${iss.code.toUpperCase()}|${normMsg}`
+        issueCodeMsgCounts.set(cmKey, (issueCodeMsgCounts.get(cmKey) ?? 0) + 1)
+        issueMsgCounts.set(normMsg, (issueMsgCounts.get(normMsg) ?? 0) + 1)
+      }
     }
   }
   for (let i = 0; i < (r.blockers ?? []).length; i += 1) {
@@ -637,11 +652,25 @@ export function deriveStudioReadinessPresentation(input: {
     const code = typeof b === 'string' ? `BLOCKER_${i}` : (b.code ?? `BLOCKER_${i}`)
     const entityId = typeof b === 'string' ? null : (b.entityId ?? null)
     if (!msg.trim()) continue
-    // Avoid duplicating exact same message already captured from issues[]
-    const alreadyHasMsg = mergedBlockers.some(x => x.message.trim().toLowerCase() === msg.trim().toLowerCase() && (x.entityId ?? null) === entityId)
-    if (!alreadyHasMsg) {
-      pushBlocker({ code, severity: 'BLOCKER', entityId, message: msg })
+    const normMsg = msg.trim().toLowerCase()
+    const cmKey = `${code.toUpperCase()}|${normMsg}`
+    // GĐ4-R2-P0-09: BE CruisePlanningService emits mismatched entityId between issues[] (null / offeringId)
+    // and blockers[] (cruiseId / windowId) for the same blocker — consume 1-to-1 by (code, message) or message.
+    const cmCount = issueCodeMsgCounts.get(cmKey) ?? 0
+    if (cmCount > 0) {
+      issueCodeMsgCounts.set(cmKey, cmCount - 1)
+      const mCount = issueMsgCounts.get(normMsg) ?? 0
+      if (mCount > 0) issueMsgCounts.set(normMsg, mCount - 1)
+      continue
     }
+    if (typeof b === 'string') {
+      const mCount = issueMsgCounts.get(normMsg) ?? 0
+      if (mCount > 0) {
+        issueMsgCounts.set(normMsg, mCount - 1)
+        continue
+      }
+    }
+    pushBlocker({ code, severity: 'BLOCKER', entityId, message: msg })
   }
 
   const warnings: FeasibilityIssue[] = (r.issues ?? []).filter(iss => iss.severity === 'WARNING')
@@ -752,6 +781,9 @@ export type ItineraryCommitStopSnapshot = {
   readonly portId: string
   readonly arrivalAt: string
   readonly departureAt: string
+  readonly earliestDisembarkAt?: string | null
+  readonly allAboardDeadlineAt?: string | null
+  readonly shipPortFeeVnd?: number
 }
 
 export type ItineraryCommitSnapshot = {
@@ -774,6 +806,11 @@ function sameTimestampMs(a: string | null | undefined, b: string | null | undefi
   return Number.isFinite(msA) && Number.isFinite(msB) && msA === msB
 }
 
+function sameNullableTimestampMs(a: string | null | undefined, b: string | null | undefined): boolean {
+  if (!a && !b) return true
+  return sameTimestampMs(a, b)
+}
+
 /**
  * Verifies canonical GET /cruises/{id}/itinerary against the submitted snapshot.
  * GET 200 or revision increment alone is NEVER sufficient to confirm a write.
@@ -782,7 +819,14 @@ export function verifyCommittedItineraryMatchesSnapshot(
   canonical: {
     readonly cruiseId: string
     readonly revision: number
-    readonly stops: readonly { readonly portId: string; readonly arrivalAt: string; readonly departureAt: string }[]
+    readonly stops: readonly {
+      readonly portId: string
+      readonly arrivalAt: string
+      readonly departureAt: string
+      readonly earliestDisembarkAt?: string | null
+      readonly allAboardDeadlineAt?: string | null
+      readonly shipPortFeeVnd?: number
+    }[]
   },
   snapshot: ItineraryCommitSnapshot,
 ): ItinerarySyncVerificationOutcome {
@@ -791,10 +835,15 @@ export function verifyCommittedItineraryMatchesSnapshot(
     canonical.stops.length === snapshot.stops.length
     && canonical.stops.every((s, idx) => {
       const target = snapshot.stops[idx]
+      const shoreMatches =
+        (target.earliestDisembarkAt === undefined || sameNullableTimestampMs(s.earliestDisembarkAt, target.earliestDisembarkAt))
+        && (target.allAboardDeadlineAt === undefined || sameNullableTimestampMs(s.allAboardDeadlineAt, target.allAboardDeadlineAt))
+        && (target.shipPortFeeVnd === undefined || (s.shipPortFeeVnd ?? 0) === target.shipPortFeeVnd)
       return (
         s.portId === target.portId
         && sameTimestampMs(s.arrivalAt, target.arrivalAt)
         && sameTimestampMs(s.departureAt, target.departureAt)
+        && shoreMatches
       )
     })
   if (stopsMatch && canonical.revision > snapshot.submittedRevision) {
@@ -1267,5 +1316,202 @@ export function evaluateOnboardRateCoverageForCruise(params: {
     compatible: false,
     coversFullVoyage: false,
     reason: 'Biểu giá hoặc hợp đồng không giao với khoảng thời gian khai thác của chuyến.',
+  }
+}
+
+const PLANNING_CODE_RE = /^[A-Z0-9][A-Z0-9_.-]{0,59}$/
+
+/**
+ * GĐ4-P0-05 / GĐ4-P0-10: Matches BE CruisePlanningService / CatalogInput code() validation
+ * (trimmed, uppercased, 1..60 chars starting with A-Z/0-9).
+ */
+export function isValidPlanningCode(code: string): boolean {
+  const normalized = code.trim().toUpperCase()
+  return PLANNING_CODE_RE.test(normalized)
+}
+
+/**
+ * GĐ4-P0-09: Consistent semantic badge tone for CruiseStatus across list, Studio header & review tab.
+ */
+export function cruiseStatusTone(status: string): 'neutral' | 'info' | 'success' | 'warning' | 'error' {
+  switch (status) {
+    case 'PENDING_APPROVAL':
+      return 'warning'
+    case 'APPROVED':
+      return 'info'
+    case 'IN_PROGRESS':
+    case 'COMPLETED':
+      return 'success'
+    case 'CANCELLED':
+      return 'error'
+    default:
+      return 'neutral'
+  }
+}
+
+/**
+ * GĐ4-P0-06 / GĐ4-P0-10: Shared Vietnamese translation for BE-derived cruise cost descriptions.
+ */
+export function formatCruiseCostDescriptionVi(raw: string | null | undefined): string {
+  const trimmed = (raw ?? '').trim()
+  if (!trimmed) return '—'
+  const crewMatch = /^Derived\s+(SHIP_CREW|HOUSEKEEPING_CREW)\s+rental(?:\s*\((\d+)\s*days?\))?/i.exec(trimmed)
+  if (crewMatch) {
+    const roleLabel = crewMatch[1].toUpperCase() === 'SHIP_CREW' ? 'đội thuyền viên' : 'đội buồng phòng'
+    return crewMatch[2] ? `Thuê ${roleLabel} theo lịch (${crewMatch[2]} ngày)` : `Thuê ${roleLabel} theo lịch chuyến`
+  }
+  const fuelMatch = /^Estimated\s+fuel\s+allocation(?:\s+for\s+(.+))?$/i.exec(trimmed)
+  if (fuelMatch) {
+    return fuelMatch[1] ? `Dự toán nhiên liệu cho hải trình ${fuelMatch[1]}` : 'Dự toán nhiên liệu cho hải trình'
+  }
+  const portFeeMatch = /^Derived\s+(?:ship\s+)?port(?:[-\s]call)?\s+fee(?:s)?(?:\s+for\s+(.+))?$/i.exec(trimmed)
+  if (portFeeMatch) {
+    return portFeeMatch[1] ? `Phí cảng theo lịch dừng ${portFeeMatch[1]}` : 'Tổng phí cảng theo lịch trình'
+  }
+  return trimmed
+}
+
+/**
+ * GĐ4-P0-01: Mirrors BE ReportingSettlementService.submitActualCost() — evidenceRef is strictly
+ * required (1..255 chars) when submitting to Finance, while optional during draft updates.
+ */
+export function validateActualCostSubmitInput(params: {
+  mode: 'draft' | 'submit'
+  amountRaw: string
+  evidenceRef: string
+  note: string
+}):
+  | { ok: true; amountVnd: number; evidenceRef: string | null; note: string | null }
+  | { ok: false; field: 'amount' | 'evidenceRef' | 'note'; error: string } {
+  const trimmedAmt = params.amountRaw.trim()
+  if (!/^\d+$/.test(trimmedAmt)) {
+    return {
+      ok: false,
+      field: 'amount',
+      error: 'Chi phí thực tế phải là số nguyên không âm (VND), không chứa dấu phân cách.',
+    }
+  }
+  const amountVnd = Number(trimmedAmt)
+  if (!Number.isSafeInteger(amountVnd) || amountVnd < 0) {
+    return { ok: false, field: 'amount', error: 'Giá trị chi phí thực tế không hợp lệ.' }
+  }
+  const trimmedEvidence = params.evidenceRef.trim()
+  const trimmedNote = params.note.trim()
+  if (params.mode === 'submit') {
+    if (!trimmedEvidence) {
+      return {
+        ok: false,
+        field: 'evidenceRef',
+        error: 'Vui lòng nhập mã chứng từ / hóa đơn tham chiếu trước khi nộp Bộ phận tài chính.',
+      }
+    }
+    if (trimmedEvidence.length > 255) {
+      return {
+        ok: false,
+        field: 'evidenceRef',
+        error: 'Mã chứng từ / hóa đơn tham chiếu không được vượt quá 255 ký tự.',
+      }
+    }
+    if (trimmedNote.length > 500) {
+      return {
+        ok: false,
+        field: 'note',
+        error: 'Ghi chú giải trình không được vượt quá 500 ký tự.',
+      }
+    }
+    return { ok: true, amountVnd, evidenceRef: trimmedEvidence, note: trimmedNote || null }
+  }
+  return { ok: true, amountVnd, evidenceRef: null, note: null }
+}
+
+/**
+ * GĐ4-P0-02: Mirrors BE CruisePlanningService.assignManager():
+ * - ACTIVITY_SERVICE_MANAGER (by CM) and CRUISE_MANAGER (by OPS) use lockEditableCruise (DRAFT only).
+ * - STAFF_MANAGER (by OPS) uses lockCruiseAndShip (allowed on DRAFT, PENDING_APPROVAL, APPROVED, IN_PROGRESS).
+ */
+export function canAssignCruiseRoleForStatus(
+  actorMode: 'cm' | 'asm' | 'ops',
+  assignmentType: 'ACTIVITY_SERVICE_MANAGER' | 'CRUISE_MANAGER' | 'STAFF_MANAGER',
+  cruiseStatus: string,
+): boolean {
+  if (assignmentType === 'ACTIVITY_SERVICE_MANAGER') {
+    return actorMode === 'cm' && cruiseStatus === 'DRAFT'
+  }
+  if (assignmentType === 'CRUISE_MANAGER') {
+    return actorMode === 'ops' && cruiseStatus === 'DRAFT'
+  }
+  return (
+    actorMode === 'ops'
+    && (cruiseStatus === 'DRAFT'
+      || cruiseStatus === 'PENDING_APPROVAL'
+      || cruiseStatus === 'APPROVED'
+      || cruiseStatus === 'IN_PROGRESS')
+  )
+}
+
+/**
+ * GĐ4-P0-03: Translates BE CommercialCatalog planning_blocker_reason codes for crew team options.
+ */
+export function formatCrewTeamPlanningBlockerVi(reason: string | null | undefined): string {
+  switch ((reason ?? '').trim().toUpperCase()) {
+    case 'SUPPLIER_NOT_ACTIVE':
+      return 'Đối tác chưa ở trạng thái hoạt động'
+    case 'CONTRACT_NOT_ACTIVE':
+      return 'Hợp đồng chưa ở trạng thái đang hiệu lực'
+    case 'CONTRACT_DATE_OUT_OF_RANGE':
+      return 'Hợp đồng không bao phủ khung ngày chuyến'
+    case 'TEAM_NOT_APPROVED':
+      return 'Đội thuê ngoài chưa được phê duyệt'
+    case 'RATE_NOT_APPROVED':
+      return 'Đơn giá chưa được phê duyệt'
+    case 'RATE_DATE_OUT_OF_RANGE':
+      return 'Đơn giá nằm ngoài khung ngày chuyến'
+    case 'OFFERING_NOT_ACTIVE':
+      return 'Dịch vụ chưa ở trạng thái hoạt động'
+    default:
+      return 'Chưa đủ điều kiện áp dụng cho khung ngày chuyến'
+  }
+}
+
+/**
+ * GĐ4-R2-P1-05: Translates raw BE AffectedEntitySummary.detail strings (DTO fields, enums, English jargon)
+ * into clean Vietnamese for the Itinerary Impact Preview table.
+ */
+export function formatAffectedEntityDetailVi(detail: string | null | undefined): string {
+  const trimmed = (detail ?? '').trim()
+  if (!trimmed) return 'Cần rà soát lại ảnh hưởng sau khi thay đổi hải trình.'
+  const upper = trimmed.toUpperCase()
+  if (upper === 'SHIP_CREW') return 'Đội thuyền viên vận hành cần kiểm tra lại thời hạn hợp đồng theo lịch mới.'
+  if (upper === 'HOUSEKEEPING_CREW') return 'Đội buồng phòng & phục vụ cần kiểm tra lại thời hạn hợp đồng theo lịch mới.'
+  if (/saleCloseAt/i.test(trimmed)) {
+    return 'Thời điểm đóng bán hiện nằm sau giờ khởi hành mới. Cần điều chỉnh thời điểm đóng bán hoặc giờ khởi hành.'
+  }
+  let sanitized = trimmed
+    .replace(/\bSHIP_CREW\b/g, 'đội thuyền viên')
+    .replace(/\bHOUSEKEEPING_CREW\b/g, 'đội buồng phòng')
+    .replace(/\bremap\/gỡ\b/gi, 'gán lại điểm dừng hoặc gỡ bỏ')
+    .replace(/\bremap\b/gi, 'gán lại điểm dừng')
+    .replace(/\bsaleCloseAt\b/gi, 'thời điểm đóng bán')
+  if (/^[A-Z0-9_]+(?::[A-Z0-9_-]+)?$/.test(sanitized)) {
+    sanitized = 'Cần kiểm tra lại hạng mục chịu ảnh hưởng sau khi thay đổi hải trình.'
+  }
+  return sanitized
+}
+
+/**
+ * GĐ4-R2-P1-06: Exact BigInt HALF_UP commission calculation matching BE CruiseEconomicsEngine
+ * (BigDecimal.multiply().setScale(0, RoundingMode.HALF_UP)), eliminating IEEE-754 1 VND drift.
+ */
+export function computeHalfUpCommissionVnd(
+  priceVnd: number,
+  commissionRate: number,
+): { commissionVnd: number; supplierPayableVnd: number } {
+  const safePrice = Number.isFinite(priceVnd) && priceVnd > 0 ? Math.round(priceVnd) : 0
+  const safeRate = Number.isFinite(commissionRate) && commissionRate > 0 ? Math.min(1, commissionRate) : 0
+  const scaledRate = BigInt(Math.round(safeRate * 1_000_000))
+  const commissionVnd = Number((BigInt(safePrice) * scaledRate + 500_000n) / 1_000_000n)
+  return {
+    commissionVnd,
+    supplierPayableVnd: Math.max(0, safePrice - commissionVnd),
   }
 }

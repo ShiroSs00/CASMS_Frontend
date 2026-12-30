@@ -13,9 +13,9 @@
 .fullWidth { width:100%; }
 .buttonLink { text-decoration:none; }
 .header { margin-block-end:var(--space-5); padding-block-end:var(--space-2); }
-.headerBody { display:flex; align-items:center; justify-content:space-between; gap:var(--space-4); min-width:0; }
+.headerBody { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:var(--space-3) var(--space-4); min-width:0; }
 .headerBodyDetail { align-items:flex-start; }
-.headerCopy { min-width:0; flex:1; }
+.headerCopy { min-width:min(100%, 260px); flex:1 1 280px; }
 .headerMeta { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-2); margin-block-start:var(--space-2); }
 .header h1 { margin:0; color:var(--text-primary); font:600 var(--text-2xl)/var(--leading-tight) var(--font-family-heading); overflow-wrap:anywhere; text-wrap:balance; }
 .header p { max-width:75ch; margin:var(--space-2) 0 0; color:var(--text-secondary); font-size:var(--text-sm); line-height:var(--leading-body); }
@@ -27,7 +27,7 @@
 .breadcrumb [aria-current='page'] { color:var(--text-primary); }
 .actions { display:flex; align-items:center; flex-wrap:wrap; gap:var(--space-2); }
 .headerBody > .actions { flex:0 1 auto; justify-content:flex-end; max-width:50%; }
-.headerBody > .actionsDetail { max-width:none; flex-shrink:0; }
+.headerBody > .actionsDetail { max-width:100%; flex:0 1 auto; justify-content:flex-end; }
 .panel { display:flex; flex-direction:column; gap:var(--space-4); min-width:0; margin-block-end:var(--space-5); padding:var(--space-5); background:var(--surface-default); border:1px solid var(--border-default); border-radius:var(--radius-control); }
 .panelHeading { display:grid; gap:var(--space-1); }
 .panelHeadingRow { display:flex; flex-wrap:wrap; align-items:flex-start; justify-content:space-between; gap:var(--space-3); }
@@ -35,6 +35,7 @@
 .panelHeadingActions { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-2); flex-shrink:0; }
 .overflowWrap { position:relative; display:inline-flex; }
 .overflowMenu { position:absolute; right:0; top:calc(100% + var(--space-1)); z-index:30; min-width:196px; max-width:min(280px, calc(100vw - 32px)); padding:var(--space-1); background:var(--surface-default); border:1px solid var(--border-control); border-radius:var(--radius-control); box-shadow:var(--elev-raised); display:grid; gap:2px; }
+.overflowMenuPortal { position:fixed; right:auto; bottom:auto; z-index:1200; max-height:calc(100dvh - 16px); overflow-y:auto; }
 .overflowMenuStart { right:auto; left:0; }
 .overflowMenuUp { top:auto; bottom:calc(100% + var(--space-1)); }
 .overflowDivider { border:0; border-block-start:1px solid var(--border-default); margin:var(--space-1) 0; }

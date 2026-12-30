@@ -293,6 +293,43 @@ export function mapCleanCoreHttpMessage(
         return 'Sức chứa dịch vụ trong gói nhỏ hơn sức chứa tối thiểu của hạng phòng trên chuyến.'
       case 'LEGACY_V34_UNRECOVERABLE_PAYLOAD':
         return 'Bản ghi ngoại tuyến phiên bản cũ không đủ dữ liệu để xử lý lại tự động; chỉ có thể từ chối và đóng.'
+      case 'FINALIZED_SETTLEMENT_EXISTS':
+        return 'Chuyến đã có phiếu quyết toán ở trạng thái Đã chốt nên không thể xử lý lại bản ghi ngoại tuyến làm thay đổi số liệu.'
+      case 'SYNC_ALREADY_CLOSED':
+        return 'Kỳ đồng bộ ngoại tuyến của chuyến này đã được đóng trước đó.'
+      case 'EXPECTED_SOURCES_EXIST':
+        return 'Chuyến vẫn còn thiết bị hoặc nguồn dữ liệu dự kiến đồng bộ; không thể xác nhận đóng theo chế độ không phát sinh nguồn.'
+      case 'ZERO_SOURCES_NOT_CONFIRMED':
+        return 'Chưa có thiết bị đồng bộ nào cho chuyến này — vui lòng xác nhận rõ chuyến không phát sinh nguồn đồng bộ trước khi đóng.'
+      case 'MISSING_SYNC_STATE':
+        return 'Chưa có bản ghi trạng thái đồng bộ ngoại tuyến cho chuyến này. Vui lòng tải lại dữ liệu.'
+      // PR #156 (36cb6d51): BUG-BE-01, BUG-BE-02, BUG-BE-05, BE-OPT-04 structured error codes
+      case 'INVALID_ITINERARY_SNAPSHOT':
+        return 'Cấu trúc bản chụp lịch trình của khung chuyến không đúng định dạng danh sách hợp lệ.'
+      case 'TEMPLATE_CODE_EXISTS':
+        return 'Mã khung chuyến này đã tồn tại trong hệ thống. Vui lòng chọn mã khung khác.'
+      case 'EXTERNAL_EVENT_ID_REQUIRED':
+        return 'Vui lòng nhập mã sự kiện định danh từ cơ quan khí tượng.'
+      case 'ISSUER_REQUIRED':
+        return 'Vui lòng nhập tên cơ quan phát hành bản tin thời tiết.'
+      case 'HAZARD_TYPE_REQUIRED':
+        return 'Vui lòng chọn loại hình thái thời tiết nguy hiểm.'
+      case 'OFFICIAL_SEVERITY_REQUIRED':
+        return 'Vui lòng chọn mức cảnh báo chính thức của bản tin.'
+      case 'TITLE_REQUIRED':
+        return 'Vui lòng nhập tiêu đề bản tin thời tiết.'
+      case 'EFFECTIVE_FROM_REQUIRED':
+        return 'Vui lòng chọn thời điểm bản tin bắt đầu có hiệu lực.'
+      case 'EXPIRES_AT_REQUIRED':
+        return 'Vui lòng chọn thời điểm bản tin hết hiệu lực.'
+      case 'INVALID_BULLETIN_WINDOW':
+        return 'Thời điểm hết hiệu lực phải lớn hơn thời điểm bắt đầu hiệu lực của bản tin.'
+      case 'INVALID_PORT_STATUS':
+        return 'Trạng thái lọc danh mục cảng không hợp lệ (chỉ hỗ trợ Đang hoạt động hoặc Ngừng sử dụng).'
+      case 'INVALID_SUPPLIER_KIND':
+        return 'Nhóm đối tác cung ứng không hợp lệ.'
+      case 'INVALID_SUPPLIER_STATUS':
+        return 'Trạng thái lọc đối tác cung ứng không hợp lệ.'
       default:
         break
     }
