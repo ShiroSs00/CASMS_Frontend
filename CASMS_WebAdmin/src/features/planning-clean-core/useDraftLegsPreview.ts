@@ -44,6 +44,16 @@ export function useDraftLegsPreview(params: {
   })
 
   const activeKeyRef = useRef<string | null>(null)
+  const latestPayloadRef = useRef<{
+    shipId: string
+    cruiseId?: string | null
+    stops: readonly DraftLegPreviewStopInput[]
+    legs?: readonly DraftLegPreviewPinInput[]
+  }>({ shipId, cruiseId, stops, legs })
+
+  useEffect(() => {
+    latestPayloadRef.current = { shipId, cruiseId, stops, legs }
+  }, [shipId, cruiseId, stops, legs])
 
   const canRun = Boolean(enabled && shipId.trim() && stops.length >= 2)
   const requestKey = useMemo(
@@ -73,15 +83,19 @@ export function useDraftLegsPreview(params: {
 
     const timer = setTimeout(() => {
       setState({ key: requestKey, preview: null, loading: true, error: null })
-      previewDraftLegs({
-        request: {
-          shipId,
-          cruiseId: cruiseId || null,
-          stops,
-          legs,
-        },
-        signal: controller.signal,
-      })
+      const current = latestPayloadRef.current
+      Promise.resolve()
+        .then(() =>
+          previewDraftLegs({
+            request: {
+              shipId: current.shipId,
+              cruiseId: current.cruiseId || null,
+              stops: current.stops,
+              legs: current.legs,
+            },
+            signal: controller.signal,
+          }),
+        )
         .then(res => {
           if (controller.signal.aborted || activeKeyRef.current !== requestKey) return
           setState({ key: requestKey, preview: res, loading: false, error: null })
@@ -102,7 +116,7 @@ export function useDraftLegsPreview(params: {
       clearTimeout(timer)
       controller.abort()
     }
-  }, [requestKey, reloadNonce, shipId, cruiseId, stops, legs])
+  }, [requestKey, reloadNonce])
 
   const retry = useCallback(() => {
     setReloadNonce(n => n + 1)

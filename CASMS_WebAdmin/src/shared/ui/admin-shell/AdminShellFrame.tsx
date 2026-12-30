@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Link, useLocation } from 'react-router'
 import { BrandLogo } from '../BrandLogo'
 import { Icon, type IconName } from '../Icon'
@@ -76,6 +77,7 @@ export function AdminShellFrame({
   const { pathname, hash } = useLocation()
   const [menu, setMenu] = useState({ path: pathname, open: false })
   const [collapsedPref, setCollapsedPref] = useState<boolean>(readSidebarPreference)
+  const [navTooltip, setNavTooltip] = useState<{ label: string; top: number; left: number } | null>(null)
   const [isMobileViewport, setIsMobileViewport] = useState(() =>
     typeof window !== 'undefined' && typeof window.matchMedia === 'function'
       ? window.matchMedia('(max-width: 900px)').matches
@@ -112,11 +114,18 @@ export function AdminShellFrame({
   }, [isMobileViewport, menuOpen])
 
   function toggleCollapse() {
+    setNavTooltip(null)
     setCollapsedPref(prev => {
       const next = !prev
       writeSidebarPreference(next)
       return next
     })
+  }
+
+  function showCollapsedTooltip(el: HTMLElement, label: string) {
+    if (!desktopCollapsed) return
+    const rect = el.getBoundingClientRect()
+    setNavTooltip({ label, top: rect.top + rect.height / 2, left: rect.right + 12 })
   }
 
   // Route scroll restoration & hash navigation
@@ -259,7 +268,7 @@ export function AdminShellFrame({
           )}
         </div>
 
-        <div className={styles.sidebarBody}>
+        <div className={styles.sidebarBody} onScroll={() => { if (navTooltip) setNavTooltip(null) }}>
           {contextualSidebar ? (
             contextualSidebar({ closeMobileMenu: closeMenu })
           ) : (
@@ -276,9 +285,13 @@ export function AdminShellFrame({
                           aria-current={item.active ? 'page' : undefined}
                           aria-label={desktopCollapsed ? item.label : undefined}
                           title={desktopCollapsed ? item.label : undefined}
-                          data-tooltip={desktopCollapsed ? item.label : undefined}
                           className={`${styles.navItem} ${item.active ? styles.active : ''}`.trim()}
+                          onMouseEnter={e => showCollapsedTooltip(e.currentTarget, item.label)}
+                          onMouseLeave={() => setNavTooltip(null)}
+                          onFocus={e => showCollapsedTooltip(e.currentTarget, item.label)}
+                          onBlur={() => setNavTooltip(null)}
                           onClick={() => {
+                            setNavTooltip(null)
                             closeMenu()
                             if (menuOpen) requestAnimationFrame(() => document.getElementById('admin-shell-main')?.focus())
                           }}
@@ -317,6 +330,16 @@ export function AdminShellFrame({
           {children}
         </main>
       </div>
+      {desktopCollapsed && navTooltip && typeof document !== 'undefined' && createPortal(
+        <div
+          role="tooltip"
+          className={styles.floatingNavTooltip}
+          style={{ top: `${navTooltip.top}px`, left: `${navTooltip.left}px` }}
+        >
+          {navTooltip.label}
+        </div>,
+        document.body,
+      )}
     </div>
   )
 }

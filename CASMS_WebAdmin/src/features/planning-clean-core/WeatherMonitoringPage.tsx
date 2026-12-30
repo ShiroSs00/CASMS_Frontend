@@ -1,24 +1,34 @@
 import { useEffect, useState, type FormEvent } from 'react'
+import { useNavigate } from 'react-router'
 import {
+  ActionOverflowMenu,
   Badge,
   Button,
   CleanCoreDateTimeInput,
   DataTable,
   Empty,
   Field,
+  HrPagination,
   Loading,
   Modal,
   Notice,
   PageHeader,
   Panel,
+  Tabs,
+  type OverflowMenuItem,
 } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
+import { isIncompleteOrInvalidDateSentinel } from '@/shared/lib/clean-core-date-input'
 import { formatVnDateTime } from './planning-api'
 import { toIctOffsetTimestamp } from './draft-leg-preview-helpers'
 import type { PlanningPortOption } from './RouteLegsPage'
 import {
   acknowledgeWeatherAlert,
   createWeatherBulletin,
+  formatWeatherAlertStatusVi,
+  formatWeatherHazardTypeVi,
+  formatWeatherPriorityVi,
+  isWeatherAlertActionable,
   listWeatherAlertHistory,
   listWeatherAlerts,
   listWeatherBulletins,
@@ -26,6 +36,7 @@ import {
   retractWeatherBulletin,
   reviewWeatherAlert,
   runWeatherMonitoring,
+  sanitizeWeatherTextVi,
   type WeatherAlertHistoryItem,
   type WeatherAlertPage,
   type WeatherAlertView,
@@ -42,49 +53,41 @@ function priorityTone(priority: string): 'error' | 'warning' | 'info' | 'neutral
     case 'CRITICAL':
     case 'HIGH': return 'error'
     case 'MEDIUM': return 'warning'
-    case 'LOW': return 'info'
+    case 'LOW':
+    case 'INFO': return 'info'
     default: return 'neutral'
   }
 }
 
-function alertStatusLabel(status: string): string {
+function alertStatusTone(status: string): 'success' | 'warning' | 'info' | 'neutral' {
   switch (status.toUpperCase()) {
-    case 'OPEN': return 'Chưa xử lý'
-    case 'ACKNOWLEDGED': return 'Đã xác nhận xem'
-    case 'REVIEWED': return 'Đã rà soát'
-    case 'RESOLVED': return 'Đã đóng'
-    default: return 'Đang theo dõi'
+    case 'RESOLVED': return 'success'
+    case 'ACKNOWLEDGED': return 'info'
+    case 'OPEN':
+    case 'REVIEW_REQUIRED': return 'warning'
+    default: return 'neutral'
   }
 }
 
-function priorityLabel(priority: string): string {
-  switch (priority.toUpperCase()) {
-    case 'CRITICAL': return 'Khẩn cấp'
-    case 'HIGH': return 'Cao'
-    case 'MEDIUM': return 'Trung bình'
-    case 'LOW': return 'Thấp'
-    default: return 'Đang đánh giá'
-  }
+function sourceClassificationLabel(source: string): { label: string; tone: 'warning' | 'info' } {
+  return source.trim().toUpperCase() === 'OFFICIAL_BULLETIN'
+    ? { label: 'Bản tin chính thức', tone: 'warning' }
+    : { label: 'Mô hình dự báo', tone: 'info' }
 }
 
-function hazardTypeLabel(hazard: string): string {
-  switch (hazard.toUpperCase()) {
-    case 'STORM': return 'Bão / Áp thấp nhiệt đới'
-    case 'STRONG_WIND':
-    case 'HIGH_WIND': return 'Gió giật mạnh'
-    case 'HIGH_WAVE': return 'Sóng lớn / Biển động'
-    case 'THUNDERSTORM': return 'Dông lốc'
-    case 'FOG':
-    case 'LOW_VISIBILITY': return 'Sương mù / Tầm nhìn hạn chế'
-    case 'HEAVY_RAIN': return 'Mưa lớn'
-    case 'PORT_CLOSURE': return 'Lệnh cấm biển / Đóng cảng'
-    default: return 'Cảnh báo thời tiết'
+function forecastCoverageLabel(coverage: string | null): string {
+  switch ((coverage ?? '').trim().toUpperCase()) {
+    case 'OUTSIDE_HORIZON': return 'Vượt chân trời dự báo 7 ngày (chưa có dữ liệu mô hình)'
+    case 'WITHIN_FORECAST_HORIZON': return 'Trong phạm vi dự báo 7 ngày'
+    default: return 'Chưa xác định phạm vi dự báo'
   }
 }
 
 function reviewDecisionLabel(decision: string): string {
   switch (decision.toUpperCase()) {
-    case 'MONITOR': return 'Tiếp tục theo dõi'
+    case 'MONITOR':
+    case 'MONITOR_CLOSELY': return 'Tiếp tục theo dõi sát'
+    case 'KEEP_SCHEDULE': return 'Giữ nguyên lịch trình'
     case 'PROCEED_WITH_MITIGATION': return 'Vận hành kèm biện pháp giảm nhẹ'
     case 'ADJUST_ITINERARY': return 'Đề xuất điều chỉnh hải trình'
     case 'RESCHEDULE_CONSIDERED': return 'Xem xét dời lịch khởi hành'
@@ -103,6 +106,24 @@ function severityLabel(severity: string): string {
   }
 }
 
+function bulletinStatusLabel(status: string): string {
+  switch (status.toUpperCase()) {
+    case 'ACTIVE': return 'Đang hiệu lực'
+    case 'UNMAPPED_REGION_REQUIRES_OPS_MAPPING': return 'Chưa gán cảng'
+    case 'SUPERSEDED': return 'Đã có bản mới hơn'
+    case 'RETRACTED': return 'Đã thu hồi'
+    default: return 'Đang cập nhật'
+  }
+}
+
+function bulletinStatusTone(status: string): 'warning' | 'info' | 'neutral' {
+  switch (status.toUpperCase()) {
+    case 'ACTIVE': return 'warning'
+    case 'UNMAPPED_REGION_REQUIRES_OPS_MAPPING': return 'info'
+    default: return 'neutral'
+  }
+}
+
 function historyEventLabel(eventType: string): string {
   switch (eventType.toUpperCase()) {
     case 'CREATED':
@@ -111,10 +132,32 @@ function historyEventLabel(eventType: string): string {
     case 'REVIEWED': return 'Đã ghi quyết định'
     case 'UPDATED': return 'Cập nhật cảnh báo'
     case 'RESOLVED': return 'Đã đóng cảnh báo'
+    case 'RETRACTED': return 'Thu hồi bản tin'
     case 'REOPENED': return 'Mở lại cảnh báo'
     case 'ESCALATED': return 'Nâng mức ưu tiên'
     default: return 'Cập nhật trạng thái'
   }
+}
+
+type BulletinFieldKey =
+  | 'externalEventId'
+  | 'issuer'
+  | 'hazardType'
+  | 'officialSeverity'
+  | 'sourceUrl'
+  | 'title'
+  | 'effectiveFrom'
+  | 'expiresAt'
+
+const BULLETIN_FIELD_INPUT_IDS: Readonly<Record<BulletinFieldKey, string>> = {
+  externalEventId: 'bul-ext',
+  issuer: 'bul-issuer',
+  hazardType: 'bul-hazard',
+  officialSeverity: 'bul-sev',
+  sourceUrl: 'bul-source-url',
+  title: 'bul-title',
+  effectiveFrom: 'bul-from',
+  expiresAt: 'bul-to',
 }
 
 export function WeatherMonitoringPage({
@@ -122,28 +165,35 @@ export function WeatherMonitoringPage({
 }: {
   loadPorts: (signal?: AbortSignal) => Promise<readonly PlanningPortOption[]>
 }) {
+  const navigate = useNavigate()
+  const ALERTS_PAGE_SIZE = 30
   const [tab, setTab] = useState<WeatherTab>('alerts')
   const [reloadTick, setReloadTick] = useState(0)
   const [feedback, setFeedback] = useState<string | null>(null)
+  const [sweepError, setSweepError] = useState<string | null>(null)
   const [runSummary, setRunSummary] = useState<WeatherMonitoringRunResult | null>(null)
 
   // Alerts
   const [alertStatusFilter, setAlertStatusFilter] = useState('')
   const [alertPriorityFilter, setAlertPriorityFilter] = useState('')
+  const [alertsPageIdx, setAlertsPageIdx] = useState(0)
   const [alertsPage, setAlertsPage] = useState<WeatherAlertPage | null>(null)
   const [alertsErrorState, setAlertsErrorState] = useState<{ key: string; message: string } | null>(null)
 
   // Bulletins
+  const [bulletinStatusFilter, setBulletinStatusFilter] = useState('')
   const [bulletins, setBulletins] = useState<readonly WeatherBulletinView[]>([])
+  const [bulletinsLoaded, setBulletinsLoaded] = useState(false)
   const [bulletinsErrorState, setBulletinsErrorState] = useState<{ key: string; message: string } | null>(null)
   const [settledKey, setSettledKey] = useState('')
   const [ports, setPorts] = useState<readonly PlanningPortOption[]>([])
+  const [portsError, setPortsError] = useState<string | null>(null)
+  const [portsReloadTick, setPortsReloadTick] = useState(0)
 
-  const loadKey = `${tab}|${alertStatusFilter}|${alertPriorityFilter}|${reloadTick}`
+  const loadKey = `${tab}|${alertStatusFilter}|${alertPriorityFilter}|${alertsPageIdx}|${bulletinStatusFilter}|${reloadTick}`
   const alertsLoading = tab === 'alerts' && settledKey !== loadKey
   const bulletinsLoading = tab === 'bulletins' && settledKey !== loadKey
   const alertsError = alertsErrorState?.key === loadKey ? alertsErrorState.message : null
-  const setAlertsError = (message: string | null) => setAlertsErrorState(message ? { key: loadKey, message } : null)
   const bulletinsError = bulletinsErrorState?.key === loadKey ? bulletinsErrorState.message : null
 
   // Modals
@@ -155,8 +205,36 @@ export function WeatherMonitoringPage({
   const [reviewDecision, setReviewDecision] = useState('MONITOR')
   const [reviewRationale, setReviewRationale] = useState('')
   const [historyTarget, setHistoryTarget] = useState<WeatherAlertView | null>(null)
-  const [historyItems, setHistoryItems] = useState<readonly WeatherAlertHistoryItem[]>([])
-  const [historyLoading, setHistoryLoading] = useState(false)
+  const [historyReloadTick, setHistoryReloadTick] = useState(0)
+  const [historyState, setHistoryState] = useState<{
+    key: string
+    items: readonly WeatherAlertHistoryItem[]
+    error: string | null
+  }>({ key: '', items: [], error: null })
+  const historyReqKey = historyTarget ? `${historyTarget.id}|${historyReloadTick}` : ''
+  const historyLoading = Boolean(historyReqKey) && historyState.key !== historyReqKey
+  const historyItems = historyState.key === historyReqKey ? historyState.items : []
+  const historyError = historyState.key === historyReqKey ? historyState.error : null
+
+  useEffect(() => {
+    if (!historyTarget || !historyReqKey) return
+    const controller = new AbortController()
+    listWeatherAlertHistory({ alertId: historyTarget.id, signal: controller.signal })
+      .then(items => {
+        if (!controller.signal.aborted) {
+          setHistoryState({ key: historyReqKey, items, error: null })
+        }
+      })
+      .catch(err => {
+        if (controller.signal.aborted || (err instanceof CleanCoreApiError && err.kind === 'abort')) return
+        setHistoryState({
+          key: historyReqKey,
+          items: [],
+          error: err instanceof CleanCoreApiError ? err.message : 'Không thể tải lịch sử cảnh báo.',
+        })
+      })
+    return () => controller.abort()
+  }, [historyTarget, historyReqKey])
   const [rescheduleTarget, setRescheduleTarget] = useState<WeatherAlertView | null>(null)
   const [rescheduleDepLocal, setRescheduleDepLocal] = useState('')
   const [rescheduleReason, setRescheduleReason] = useState('')
@@ -165,6 +243,9 @@ export function WeatherMonitoringPage({
   const [bulletinCreateOpen, setBulletinCreateOpen] = useState(false)
   const [bulExtId, setBulExtId] = useState('')
   const [bulIssuer, setBulIssuer] = useState('Trung tâm Dự báo KTTV Quốc gia')
+  const [bulSourceRef, setBulSourceRef] = useState('')
+  const [bulSourceUrl, setBulSourceUrl] = useState('')
+  const [bulRegionCode, setBulRegionCode] = useState('VN-MARITIME')
   const [bulHazard, setBulHazard] = useState('STORM')
   const [bulSeverity, setBulSeverity] = useState('WARNING')
   const [bulTitle, setBulTitle] = useState('')
@@ -172,16 +253,27 @@ export function WeatherMonitoringPage({
   const [bulPortIds, setBulPortIds] = useState<readonly string[]>([])
   const [bulFromLocal, setBulFromLocal] = useState('')
   const [bulToLocal, setBulToLocal] = useState('')
+  const [bulFieldErrors, setBulFieldErrors] = useState<Partial<Record<BulletinFieldKey, string>>>({})
   const [retractTarget, setRetractTarget] = useState<WeatherBulletinView | null>(null)
   const [retractReason, setRetractReason] = useState('')
 
+  const activePorts = ports.filter(p => p.status !== 'RETIRED')
+
   useEffect(() => {
     const controller = new AbortController()
-    loadPorts(controller.signal).then(list => {
-      if (!controller.signal.aborted) setPorts(list)
-    }).catch(() => {})
+    loadPorts(controller.signal)
+      .then(list => {
+        if (!controller.signal.aborted) {
+          setPorts(list)
+          setPortsError(null)
+        }
+      })
+      .catch(err => {
+        if (controller.signal.aborted || (err instanceof CleanCoreApiError && err.kind === 'abort')) return
+        setPortsError(err instanceof CleanCoreApiError ? err.message : 'Chưa tải được danh sách cảng chịu ảnh hưởng.')
+      })
     return () => controller.abort()
-  }, [loadPorts])
+  }, [loadPorts, portsReloadTick])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -189,8 +281,8 @@ export function WeatherMonitoringPage({
       listWeatherAlerts({
         status: alertStatusFilter || undefined,
         priority: alertPriorityFilter || undefined,
-        page: 0,
-        size: 30,
+        page: alertsPageIdx,
+        size: ALERTS_PAGE_SIZE,
         signal: controller.signal,
       })
         .then(res => {
@@ -206,10 +298,14 @@ export function WeatherMonitoringPage({
           setSettledKey(loadKey)
         })
     } else {
-      listWeatherBulletins({ signal: controller.signal })
+      listWeatherBulletins({
+        status: bulletinStatusFilter || undefined,
+        signal: controller.signal,
+      })
         .then(items => {
           if (!controller.signal.aborted) {
             setBulletins(items)
+            setBulletinsLoaded(true)
             setBulletinsErrorState(null)
             setSettledKey(loadKey)
           }
@@ -221,19 +317,20 @@ export function WeatherMonitoringPage({
         })
     }
     return () => controller.abort()
-  }, [tab, alertStatusFilter, alertPriorityFilter, reloadTick, loadKey])
+  }, [tab, alertStatusFilter, alertPriorityFilter, alertsPageIdx, bulletinStatusFilter, reloadTick, loadKey])
 
   async function handleRunSweep() {
     if (busy) return
     setBusy(true)
     setFeedback(null)
+    setSweepError(null)
     try {
       const res = await runWeatherMonitoring()
       setRunSummary(res)
       setFeedback(`Đã hoàn tất quét thời tiết trên ${res.cruisesEvaluated} chuyến (tạo mới ${res.alertsCreated}, cập nhật ${res.alertsUpdatedOrReopened}, đóng ${res.alertsResolved} cảnh báo).`)
       setReloadTick(t => t + 1)
     } catch (err) {
-      setAlertsError(err instanceof CleanCoreApiError ? err.message : 'Không thể chạy quét giám sát thời tiết.')
+      setSweepError(err instanceof CleanCoreApiError ? err.message : 'Không thể chạy quét giám sát thời tiết.')
     } finally {
       setBusy(false)
     }
@@ -288,24 +385,23 @@ export function WeatherMonitoringPage({
     }
   }
 
-  async function handleOpenHistory(alert: WeatherAlertView) {
+  function closeHistoryModal() {
+    setHistoryTarget(null)
+  }
+
+  function handleOpenHistory(alert: WeatherAlertView) {
     setHistoryTarget(alert)
-    setHistoryItems([])
-    setHistoryLoading(true)
-    setModalError(null)
-    try {
-      const items = await listWeatherAlertHistory({ alertId: alert.id })
-      setHistoryItems(items)
-    } catch (err) {
-      setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải lịch sử cảnh báo.')
-    } finally {
-      setHistoryLoading(false)
-    }
+    setHistoryReloadTick(t => t + 1)
   }
 
   async function handlePreviewReschedule(e: FormEvent) {
     e.preventDefault()
     if (!rescheduleTarget || busy) return
+    if (isIncompleteOrInvalidDateSentinel(rescheduleDepLocal)) {
+      setModalError('Thời điểm khởi hành đề xuất chưa hợp lệ (định dạng dd/MM/yyyy HH:mm theo giờ VN).')
+      document.getElementById('wx-resch-dep')?.focus()
+      return
+    }
     const depIso = toIctOffsetTimestamp(rescheduleDepLocal)
     if (!depIso) {
       setModalError('Vui lòng nhập thời điểm khởi hành dự kiến mới hợp lệ (Giờ VN).')
@@ -328,39 +424,128 @@ export function WeatherMonitoringPage({
     }
   }
 
+  function clearBulFieldError(key: BulletinFieldKey) {
+    setBulFieldErrors(prev => (prev[key] ? { ...prev, [key]: undefined } : prev))
+  }
+
+  function focusFirstBulError(nextErrors: Partial<Record<BulletinFieldKey, string>>) {
+    const order: readonly BulletinFieldKey[] = [
+      'externalEventId',
+      'issuer',
+      'hazardType',
+      'officialSeverity',
+      'sourceUrl',
+      'title',
+      'effectiveFrom',
+      'expiresAt',
+    ]
+    for (const key of order) {
+      if (nextErrors[key]) {
+        document.getElementById(BULLETIN_FIELD_INPUT_IDS[key])?.focus()
+        return
+      }
+    }
+  }
+
   async function handleCreateBulletin(e: FormEvent) {
     e.preventDefault()
     if (busy) return
-    const fromIso = toIctOffsetTimestamp(bulFromLocal)
-    const toIso = toIctOffsetTimestamp(bulToLocal)
-    if (!bulExtId.trim() || !bulIssuer.trim() || !bulTitle.trim() || !bulSummary.trim() || !fromIso || !toIso || bulPortIds.length === 0) {
-      setModalError('Vui lòng nhập đầy đủ mã sự kiện, cơ quan ban hành, tiêu đề, tóm tắt, thời gian hiệu lực và chọn tối thiểu 1 cảng chịu ảnh hưởng.')
+    const nextErrors: Partial<Record<BulletinFieldKey, string>> = {}
+    if (!bulExtId.trim()) {
+      nextErrors.externalEventId = 'Vui lòng nhập mã bản tin / sự kiện.'
+    } else if (bulExtId.trim().length > 120) {
+      nextErrors.externalEventId = 'Mã bản tin / sự kiện không vượt quá 120 ký tự.'
+    }
+    if (!bulIssuer.trim()) {
+      nextErrors.issuer = 'Vui lòng nhập tên cơ quan ban hành.'
+    } else if (bulIssuer.trim().length > 200) {
+      nextErrors.issuer = 'Tên cơ quan ban hành không vượt quá 200 ký tự.'
+    }
+    if (!bulHazard.trim()) {
+      nextErrors.hazardType = 'Vui lòng chọn loại hình thời tiết.'
+    }
+    if (!bulSeverity.trim()) {
+      nextErrors.officialSeverity = 'Vui lòng chọn mức cảnh báo chính thức.'
+    }
+    if (bulSourceUrl.trim() && !/^https?:\/\/\S+$/i.test(bulSourceUrl.trim())) {
+      nextErrors.sourceUrl = 'Đường dẫn bản tin gốc phải bắt đầu bằng http:// hoặc https://.'
+    }
+    if (!bulTitle.trim()) {
+      nextErrors.title = 'Vui lòng nhập tiêu đề bản tin.'
+    } else if (bulTitle.trim().length > 300) {
+      nextErrors.title = 'Tiêu đề bản tin không vượt quá 300 ký tự.'
+    }
+    const fromIso = isIncompleteOrInvalidDateSentinel(bulFromLocal) ? null : toIctOffsetTimestamp(bulFromLocal)
+    if (!fromIso) {
+      nextErrors.effectiveFrom = 'Vui lòng nhập thời điểm hiệu lực từ hợp lệ (dd/MM/yyyy HH:mm).'
+    }
+    const toIso = isIncompleteOrInvalidDateSentinel(bulToLocal) ? null : toIctOffsetTimestamp(bulToLocal)
+    if (!toIso) {
+      nextErrors.expiresAt = 'Vui lòng nhập thời điểm hết hiệu lực hợp lệ (dd/MM/yyyy HH:mm).'
+    } else if (fromIso && Date.parse(toIso) <= Date.parse(fromIso)) {
+      nextErrors.expiresAt = 'Thời điểm hết hiệu lực phải sau thời điểm bắt đầu hiệu lực.'
+    }
+    if (Object.keys(nextErrors).length > 0) {
+      setBulFieldErrors(nextErrors)
+      setModalError('Vui lòng kiểm tra lại các trường đánh dấu lỗi trước khi lưu.')
+      focusFirstBulError(nextErrors)
       return
     }
-    if (Date.parse(toIso) <= Date.parse(fromIso)) {
-      setModalError('Thời điểm hết hiệu lực phải sau thời điểm bắt đầu hiệu lực.')
-      return
-    }
+    const effectiveRegionCode = bulRegionCode.trim().toUpperCase() || null
+    const effectiveSourceRef = bulSourceRef.trim() || null
+    const effectiveSummary = bulSummary.trim() || null
     setBusy(true)
+    setBulFieldErrors({})
     setModalError(null)
     try {
       const created = await createWeatherBulletin({
         externalEventId: bulExtId,
         issuer: bulIssuer,
+        sourceReference: effectiveSourceRef,
+        sourceUrl: bulSourceUrl.trim() || null,
+        regionCode: effectiveRegionCode,
         hazardType: bulHazard,
         officialSeverity: bulSeverity,
         affectedPortIds: bulPortIds,
         title: bulTitle,
-        summary: bulSummary,
+        summary: effectiveSummary,
         issuedAt: new Date().toISOString(),
-        effectiveFrom: fromIso,
-        expiresAt: toIso,
+        effectiveFrom: fromIso!,
+        expiresAt: toIso!,
       })
       setBulletinCreateOpen(false)
-      setFeedback(`Đã ghi nhận bản tin chính thức "${created.title}" (${created.impactedCruiseAlertCount} cảnh báo chuyến được cập nhật).`)
+      setFeedback(
+        created.status === 'UNMAPPED_REGION_REQUIRES_OPS_MAPPING'
+          ? `Đã lưu bản tin "${created.title}" ở trạng thái Chưa gán cảng (chưa phát cảnh báo tới chuyến nào).`
+          : `Đã ghi nhận bản tin chính thức "${created.title}" (${created.impactedCruiseAlertCount} cảnh báo chuyến được cập nhật).`,
+      )
       setReloadTick(t => t + 1)
     } catch (err) {
-      setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể tạo bản tin thời tiết chính thức.')
+      if (err instanceof CleanCoreApiError) {
+        const codeFieldMap: Readonly<Record<string, BulletinFieldKey>> = {
+          EXTERNAL_EVENT_ID_REQUIRED: 'externalEventId',
+          ISSUER_REQUIRED: 'issuer',
+          HAZARD_TYPE_REQUIRED: 'hazardType',
+          OFFICIAL_SEVERITY_REQUIRED: 'officialSeverity',
+          TITLE_REQUIRED: 'title',
+          EFFECTIVE_FROM_REQUIRED: 'effectiveFrom',
+          EXPIRES_AT_REQUIRED: 'expiresAt',
+          INVALID_BULLETIN_WINDOW: 'expiresAt',
+        }
+        const matchedKey =
+          (err.code && codeFieldMap[err.code])
+          || (err.field && Object.prototype.hasOwnProperty.call(BULLETIN_FIELD_INPUT_IDS, err.field)
+            ? (err.field as BulletinFieldKey)
+            : undefined)
+        if (matchedKey) {
+          const serverErrors: Partial<Record<BulletinFieldKey, string>> = { [matchedKey]: err.message }
+          setBulFieldErrors(serverErrors)
+          focusFirstBulError(serverErrors)
+        }
+        setModalError(err.message)
+      } else {
+        setModalError('Không thể tạo bản tin thời tiết chính thức.')
+      }
     } finally {
       setBusy(false)
     }
@@ -401,11 +586,15 @@ export function WeatherMonitoringPage({
                 autoWidth
                 onClick={() => {
                   setBulExtId('')
+                  setBulSourceRef('')
+                  setBulSourceUrl('')
+                  setBulRegionCode('VN-MARITIME')
                   setBulTitle('')
                   setBulSummary('')
                   setBulPortIds([])
                   setBulFromLocal('')
                   setBulToLocal('')
+                  setBulFieldErrors({})
                   setModalError(null)
                   setBulletinCreateOpen(true)
                 }}
@@ -422,38 +611,77 @@ export function WeatherMonitoringPage({
       </Notice>
 
       {feedback && <Notice tone="success" title="Đã cập nhật">{feedback}</Notice>}
-      {runSummary?.coverageNote && <Notice tone="info" title="Ghi chú phạm vi quét gần nhất">{runSummary.coverageNote}</Notice>}
+      {sweepError && (
+        <Notice tone="error" title="Chưa thể chạy quét thời tiết">
+          {sweepError}
+        </Notice>
+      )}
+      {runSummary?.coverageNote && <Notice tone="info" title="Ghi chú phạm vi quét gần nhất">{sanitizeWeatherTextVi(runSummary.coverageNote)}</Notice>}
 
-      <div className={styles.actionRow} role="tablist" aria-label="Nhóm giám sát thời tiết">
-        <Button type="button" tone={tab === 'alerts' ? 'primary' : 'secondary'} size="compact" autoWidth onClick={() => setTab('alerts')}>
-          Cảnh báo theo chuyến{alertsPage ? ` (${alertsPage.total})` : ''}
-        </Button>
-        <Button type="button" tone={tab === 'bulletins' ? 'primary' : 'secondary'} size="compact" autoWidth onClick={() => setTab('bulletins')}>
-          Bản tin chính thức ({bulletins.length})
-        </Button>
-      </div>
+      <Tabs<WeatherTab>
+        id="ops-weather"
+        label="Nhóm giám sát thời tiết"
+        value={tab}
+        onChange={setTab}
+        items={[
+          { key: 'alerts', label: `Cảnh báo theo chuyến${alertsPage ? ` (${alertsPage.total})` : ''}` },
+          { key: 'bulletins', label: `Bản tin chính thức${bulletinsLoaded ? ` (${bulletins.length})` : ''}` },
+        ]}
+      />
 
       {tab === 'alerts' && (
         <Panel title={`Hộp thư cảnh báo thời tiết (${alertsPage?.total ?? 0})`}>
           <div className={styles.actionRow} style={{ marginBottom: 12, alignItems: 'flex-end' }}>
             <Field htmlFor="wx-alert-status" label="Trạng thái xử lý">
-              <select id="wx-alert-status" value={alertStatusFilter} onChange={e => setAlertStatusFilter(e.target.value)}>
-                <option value="">Tất cả</option>
+              <select
+                id="wx-alert-status"
+                value={alertStatusFilter}
+                onChange={e => {
+                  setAlertStatusFilter(e.target.value)
+                  setAlertsPageIdx(0)
+                }}
+              >
+                <option value="">Tất cả trạng thái</option>
                 <option value="OPEN">Chưa xử lý</option>
-                <option value="ACKNOWLEDGED">Đã xác nhận xem</option>
-                <option value="REVIEWED">Đã rà soát</option>
+                <option value="REVIEW_REQUIRED">Cần rà soát lại</option>
+                <option value="ACKNOWLEDGED">Đã xác nhận / rà soát</option>
                 <option value="RESOLVED">Đã đóng</option>
+                <option value="RETRACTED">Đã thu hồi</option>
+                <option value="SUPERSEDED">Đã thay thế</option>
+                <option value="EXPIRED">Đã hết hiệu lực</option>
               </select>
             </Field>
             <Field htmlFor="wx-alert-prio" label="Mức ưu tiên">
-              <select id="wx-alert-prio" value={alertPriorityFilter} onChange={e => setAlertPriorityFilter(e.target.value)}>
-                <option value="">Tất cả</option>
+              <select
+                id="wx-alert-prio"
+                value={alertPriorityFilter}
+                onChange={e => {
+                  setAlertPriorityFilter(e.target.value)
+                  setAlertsPageIdx(0)
+                }}
+              >
+                <option value="">Tất cả mức</option>
                 <option value="CRITICAL">Khẩn cấp</option>
                 <option value="HIGH">Cao</option>
                 <option value="MEDIUM">Trung bình</option>
                 <option value="LOW">Thấp</option>
+                <option value="INFO">Thông tin dữ liệu</option>
               </select>
             </Field>
+            {(alertStatusFilter || alertPriorityFilter) && (
+              <Button
+                type="button"
+                tone="text"
+                autoWidth
+                onClick={() => {
+                  setAlertStatusFilter('')
+                  setAlertPriorityFilter('')
+                  setAlertsPageIdx(0)
+                }}
+              >
+                Đặt lại
+              </Button>
+            )}
           </div>
 
           {alertsError && (
@@ -469,56 +697,126 @@ export function WeatherMonitoringPage({
           ) : alertsError && (!alertsPage || alertsPage.items.length === 0) ? null : !alertsPage || alertsPage.items.length === 0 ? (
             <Empty title="Chưa có cảnh báo thời tiết nào khớp bộ lọc" />
           ) : (
-            <DataTable
-              label="Danh sách cảnh báo thời tiết vận hành"
-              headers={['Chuyến', 'Loại nguy cơ & lý do', 'Ưu tiên', 'Khung ảnh hưởng', 'Trạng thái', 'Thao tác']}
-              compact
-            >
-              {alertsPage.items.map(al => (
-                <tr key={al.id}>
-                  <td>
-                    <strong>{al.cruiseCode}</strong>
-                    <div className={styles.metaText}>{al.cruiseTitle}</div>
-                  </td>
-                  <td>
-                    <div><strong>{hazardTypeLabel(al.hazardType)}</strong></div>
-                    <div className={styles.metaText}>{al.reason}</div>
-                    {al.reviewDecision && <div className={styles.metaText}>Quyết định: {reviewDecisionLabel(al.reviewDecision)}{al.reviewRationale ? ` — ${al.reviewRationale}` : ''}</div>}
-                  </td>
-                  <td><Badge label={priorityLabel(al.reviewPriority)} tone={priorityTone(al.reviewPriority)} /></td>
-                  <td className={styles.nowrap}>
-                    {formatVnDateTime(al.affectedStartsAt)} → {formatVnDateTime(al.affectedEndsAt)}
-                  </td>
-                  <td><Badge label={alertStatusLabel(al.alertStatus)} tone={al.alertStatus === 'RESOLVED' || al.alertStatus === 'REVIEWED' ? 'success' : 'warning'} /></td>
-                  <td>
-                    <div className={styles.actionRow}>
-                      {al.alertStatus === 'OPEN' && (
-                        <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => { setAckTarget(al); setAckNote(''); setModalError(null) }}>
-                          Xác nhận xem
-                        </Button>
-                      )}
-                      {al.alertStatus !== 'RESOLVED' && (
-                        <Button type="button" tone="primary" size="compact" autoWidth onClick={() => { setReviewTarget(al); setReviewDecision('MONITOR'); setReviewRationale(''); setModalError(null) }}>
-                          Ghi quyết định
-                        </Button>
-                      )}
-                      <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => { setRescheduleTarget(al); setRescheduleDepLocal(''); setRescheduleReason(''); setRescheduleResult(null); setModalError(null) }}>
-                        Mô phỏng dời lịch
+            <>
+              <DataTable
+                label="Danh sách cảnh báo thời tiết vận hành"
+                headers={['Chuyến', 'Loại nguy cơ & lý do', 'Ưu tiên', 'Khung ảnh hưởng', 'Trạng thái', 'Thao tác']}
+                compact
+                stickyLastColumn
+              >
+                {alertsPage.items.map(al => {
+                  const actionable = isWeatherAlertActionable(al.alertStatus)
+                  const srcMeta = sourceClassificationLabel(al.sourceClassification)
+                  const overflowItems: OverflowMenuItem[] = []
+                  if (al.alertStatus === 'OPEN' || al.alertStatus === 'REVIEW_REQUIRED') {
+                    overflowItems.push({
+                      id: 'ack',
+                      label: 'Xác nhận đã xem',
+                      onSelect: () => { setAckTarget(al); setAckNote(''); setModalError(null) },
+                    })
+                  }
+                  if (actionable) {
+                    overflowItems.push({
+                      id: 'open-cruise',
+                      label: 'Mở hồ sơ chuyến',
+                      onSelect: () => navigate(`/ops/cruises/${al.cruiseId}`),
+                    })
+                  }
+                  overflowItems.push({
+                    id: 'reschedule',
+                    label: 'Mô phỏng dời lịch',
+                    onSelect: () => { setRescheduleTarget(al); setRescheduleDepLocal(''); setRescheduleReason(''); setRescheduleResult(null); setModalError(null) },
+                  })
+                  overflowItems.push({
+                    id: 'history',
+                    label: 'Lịch sử cảnh báo',
+                    onSelect: () => { handleOpenHistory(al) },
+                  })
+                  return (
+                  <tr key={al.id}>
+                    <td>
+                      <Button
+                        type="button"
+                        tone="text"
+                        size="compact"
+                        autoWidth
+                        onClick={() => navigate(`/ops/cruises/${al.cruiseId}`)}
+                      >
+                        <strong>{al.cruiseCode}</strong>
                       </Button>
-                      <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => void handleOpenHistory(al)}>
-                        Lịch sử
-                      </Button>
-                    </div>
-                  </td>
-                </tr>
-              ))}
-            </DataTable>
+                      <div className={styles.metaText}>{al.cruiseTitle}</div>
+                    </td>
+                    <td>
+                      <div className={styles.actionRow} style={{ gap: 6, marginBottom: 4 }}>
+                        <strong>{formatWeatherHazardTypeVi(al.hazardType)}</strong>
+                        <Badge label={srcMeta.label} tone={srcMeta.tone} />
+                        {al.alertRevision > 1 && (
+                          <Badge label={`Cập nhật v${al.alertRevision}`} tone="neutral" />
+                        )}
+                      </div>
+                      <div className={styles.metaText}>{sanitizeWeatherTextVi(al.reason)}</div>
+                      {al.reviewDecision && <div className={styles.metaText}>Quyết định: {reviewDecisionLabel(al.reviewDecision)}{al.reviewRationale ? ` — ${al.reviewRationale}` : ''}</div>}
+                    </td>
+                    <td><Badge label={formatWeatherPriorityVi(al.reviewPriority)} tone={priorityTone(al.reviewPriority)} /></td>
+                    <td className={styles.nowrap}>
+                      {formatVnDateTime(al.affectedStartsAt)} → {formatVnDateTime(al.affectedEndsAt)}
+                    </td>
+                    <td><Badge label={formatWeatherAlertStatusVi(al.alertStatus)} tone={alertStatusTone(al.alertStatus)} /></td>
+                    <td className={styles.nowrap}>
+                      <div className={styles.actionRow}>
+                        {actionable ? (
+                          <Button type="button" tone="primary" size="compact" autoWidth onClick={() => { setReviewTarget(al); setReviewDecision('MONITOR'); setReviewRationale(''); setModalError(null) }}>
+                            Ghi quyết định
+                          </Button>
+                        ) : (
+                          <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate(`/ops/cruises/${al.cruiseId}`)}>
+                            Mở chuyến
+                          </Button>
+                        )}
+                        <ActionOverflowMenu items={overflowItems} label={`Thao tác cảnh báo ${al.cruiseCode}`} />
+                      </div>
+                    </td>
+                  </tr>
+                  )
+                })}
+              </DataTable>
+              {alertsPage.total > ALERTS_PAGE_SIZE && (
+                <HrPagination
+                  page={alertsPageIdx + 1}
+                  pageSize={ALERTS_PAGE_SIZE}
+                  totalItems={alertsPage.total}
+                  itemLabel="cảnh báo thời tiết"
+                  ariaLabel="Phân trang cảnh báo thời tiết"
+                  onPageChange={next1Based => setAlertsPageIdx(Math.max(0, next1Based - 1))}
+                />
+              )}
+            </>
           )}
         </Panel>
       )}
 
       {tab === 'bulletins' && (
         <Panel title={`Bản tin khí tượng chính thức (${bulletins.length})`}>
+          <div className={styles.actionRow} style={{ marginBottom: 12, alignItems: 'flex-end' }}>
+            <Field htmlFor="wx-bul-status" label="Trạng thái bản tin">
+              <select
+                id="wx-bul-status"
+                value={bulletinStatusFilter}
+                onChange={e => setBulletinStatusFilter(e.target.value)}
+              >
+                <option value="">Tất cả trạng thái</option>
+                <option value="ACTIVE">Đang hiệu lực</option>
+                <option value="UNMAPPED_REGION_REQUIRES_OPS_MAPPING">Chưa gán cảng</option>
+                <option value="SUPERSEDED">Đã có bản mới hơn</option>
+                <option value="RETRACTED">Đã thu hồi</option>
+              </select>
+            </Field>
+            {bulletinStatusFilter && (
+              <Button type="button" tone="text" autoWidth onClick={() => setBulletinStatusFilter('')}>
+                Đặt lại
+              </Button>
+            )}
+          </div>
           {bulletinsError && (
             <Notice tone="error" title="Chưa thể tải danh sách bản tin chính thức">
               <div>{bulletinsError}</div>
@@ -530,22 +828,33 @@ export function WeatherMonitoringPage({
           {bulletinsLoading ? (
             <Loading label="Đang tải bản tin thời tiết chính thức…" />
           ) : bulletinsError && bulletins.length === 0 ? null : bulletins.length === 0 ? (
-            <Empty title="Chưa có bản tin chính thức nào được lưu" />
+            <Empty title={bulletinStatusFilter ? 'Không có bản tin nào khớp trạng thái đã chọn' : 'Chưa có bản tin chính thức nào được lưu'} />
           ) : (
-            <DataTable label="Bản tin khí tượng chính thức" headers={['Tiêu đề & cơ quan', 'Nguy cơ / Mức độ', 'Hiệu lực', 'Chuyến bị ảnh hưởng', 'Trạng thái', '']}>
+            <DataTable label="Bản tin khí tượng chính thức" headers={['Tiêu đề & cơ quan', 'Nguy cơ / Mức độ', 'Hiệu lực', 'Chuyến bị ảnh hưởng', 'Trạng thái', '']} compact stickyLastColumn>
               {bulletins.map(b => (
                 <tr key={b.id}>
                   <td>
                     <strong>{b.title}</strong>
-                    <div className={styles.metaText}>{b.issuer} · Phiên bản {b.bulletinVersion}</div>
+                    <div className={styles.metaText}>
+                      {b.issuer} · Phiên bản {b.bulletinVersion}
+                      {b.regionCode ? ` · Vùng ${b.regionCode}` : ''}
+                    </div>
+                    {b.sourceReference && <div className={styles.metaText}>Nguồn dẫn chiếu: {b.sourceReference}</div>}
                     <div className={styles.metaText}>{b.summary}</div>
+                    {b.status === 'RETRACTED' && (b.retractionReason || b.retractedAt) && (
+                      <div className={styles.metaText} style={{ color: 'var(--warn, #995700)', marginTop: 4 }}>
+                        Thu hồi{b.retractedAt ? ` lúc ${formatVnDateTime(b.retractedAt)}` : ''}: {b.retractionReason ?? 'Theo cập nhật mới nhất'}
+                      </div>
+                    )}
                   </td>
-                  <td>{hazardTypeLabel(b.hazardType)} · {severityLabel(b.officialSeverity)}</td>
+                  <td>{formatWeatherHazardTypeVi(b.hazardType)} · {severityLabel(b.officialSeverity)}</td>
                   <td className={styles.nowrap}>{formatVnDateTime(b.effectiveFrom)} → {formatVnDateTime(b.expiresAt)}</td>
                   <td className={styles.numericCell}>{b.impactedCruiseAlertCount} cảnh báo</td>
-                  <td><Badge label={b.status === 'ACTIVE' ? 'Đang hiệu lực' : 'Đã thu hồi'} tone={b.status === 'ACTIVE' ? 'warning' : 'neutral'} /></td>
-                  <td>
-                    {b.status === 'ACTIVE' && (
+                  <td className={styles.nowrap}>
+                    <Badge label={bulletinStatusLabel(b.status)} tone={bulletinStatusTone(b.status)} />
+                  </td>
+                  <td className={styles.nowrap}>
+                    {(b.status === 'ACTIVE' || b.status === 'UNMAPPED_REGION_REQUIRES_OPS_MAPPING') && (
                       <Button type="button" tone="danger" size="compact" autoWidth onClick={() => { setRetractTarget(b); setRetractReason(''); setModalError(null) }}>
                         Thu hồi
                       </Button>
@@ -563,17 +872,18 @@ export function WeatherMonitoringPage({
           title={`Xác nhận tiếp nhận cảnh báo — ${ackTarget.cruiseCode}`}
           onClose={() => { if (!busy) setAckTarget(null) }}
           busy={busy}
+          dirty={Boolean(ackNote.trim())}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => setAckTarget(null)}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={busy} onClick={() => setAckTarget(null)}>Hủy</Button>
               <Button type="submit" form="cc-wx-ack-form" tone="primary" autoWidth busy={busy}>Xác nhận</Button>
             </div>
           }
         >
           <form id="cc-wx-ack-form" className={styles.formStack} onSubmit={handleAcknowledge} noValidate>
             {modalError && <Notice tone="error" title="Không thể xác nhận">{modalError}</Notice>}
-            <Field htmlFor="wx-ack-note" label="Ghi chú tiếp nhận (tùy chọn)">
-              <textarea id="wx-ack-note" rows={3} maxLength={500} value={ackNote} onChange={e => setAckNote(e.target.value)} disabled={busy} />
+            <Field htmlFor="wx-ack-note" label="Ghi chú tiếp nhận (tùy chọn)" hint={`${ackNote.length} / 1.000 ký tự`}>
+              <textarea id="wx-ack-note" rows={3} maxLength={1000} value={ackNote} onChange={e => setAckNote(e.target.value)} disabled={busy} />
             </Field>
           </form>
         </Modal>
@@ -584,9 +894,10 @@ export function WeatherMonitoringPage({
           title={`Ghi nhận quyết định rà soát — ${reviewTarget.cruiseCode}`}
           onClose={() => { if (!busy) setReviewTarget(null) }}
           busy={busy}
+          dirty={Boolean(reviewRationale.trim() || reviewDecision !== 'MONITOR')}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => setReviewTarget(null)}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={busy} onClick={() => setReviewTarget(null)}>Hủy</Button>
               <Button type="submit" form="cc-wx-review-form" tone="primary" autoWidth busy={busy}>Lưu quyết định</Button>
             </div>
           }
@@ -595,13 +906,14 @@ export function WeatherMonitoringPage({
             {modalError && <Notice tone="error" title="Không thể lưu quyết định">{modalError}</Notice>}
             <Field htmlFor="wx-rev-decision" label="Quyết định rà soát *">
               <select id="wx-rev-decision" value={reviewDecision} onChange={e => setReviewDecision(e.target.value)} disabled={busy}>
-                <option value="MONITOR">Tiếp tục theo dõi</option>
+                <option value="MONITOR">Tiếp tục theo dõi sát</option>
                 <option value="PROCEED_WITH_MITIGATION">Vận hành kèm biện pháp giảm nhẹ</option>
                 <option value="ADJUST_ITINERARY">Đề xuất điều chỉnh hải trình</option>
                 <option value="RESCHEDULE_CONSIDERED">Xem xét dời lịch khởi hành</option>
+                <option value="CANCEL_CONSIDERED">Xem xét hủy chuyến</option>
               </select>
             </Field>
-            <Field htmlFor="wx-rev-rationale" label="Căn cứ quyết định *">
+            <Field htmlFor="wx-rev-rationale" label="Căn cứ quyết định *" hint={`${reviewRationale.length} / 1.000 ký tự`}>
               <textarea id="wx-rev-rationale" rows={4} maxLength={1000} value={reviewRationale} onChange={e => setReviewRationale(e.target.value)} disabled={busy} />
             </Field>
           </form>
@@ -612,11 +924,21 @@ export function WeatherMonitoringPage({
         <Modal
           title={`Lịch sử cảnh báo — ${historyTarget.cruiseCode}`}
           wide
-          onClose={() => setHistoryTarget(null)}
-          footer={<Button type="button" tone="secondary" autoWidth onClick={() => setHistoryTarget(null)}>Đóng</Button>}
+          protectChanges={false}
+          onClose={closeHistoryModal}
+          footer={<Button type="button" tone="secondary" autoWidth onClick={closeHistoryModal}>Đóng</Button>}
         >
           {historyLoading ? (
             <Loading label="Đang tải lịch sử cảnh báo…" />
+          ) : historyError ? (
+            <Notice tone="error" title="Không thể tải lịch sử cảnh báo">
+              <div>{historyError}</div>
+              <div style={{ marginTop: 8 }}>
+                <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setHistoryReloadTick(t => t + 1)}>
+                  Thử lại
+                </Button>
+              </div>
+            </Notice>
           ) : historyItems.length === 0 ? (
             <Empty title="Chưa có lịch sử cập nhật cho cảnh báo này" />
           ) : (
@@ -626,8 +948,8 @@ export function WeatherMonitoringPage({
                   <td className={styles.nowrap}>{formatVnDateTime(it.recordedAt)}</td>
                   <td>v{it.alertRevision}</td>
                   <td><strong>{historyEventLabel(it.eventType)}</strong></td>
-                  <td>{alertStatusLabel(it.alertStatus)}</td>
-                  <td>{it.note ?? '—'}</td>
+                  <td>{formatWeatherAlertStatusVi(it.alertStatus)}</td>
+                  <td>{it.note ? sanitizeWeatherTextVi(it.note) : '—'}</td>
                 </tr>
               ))}
             </DataTable>
@@ -642,9 +964,10 @@ export function WeatherMonitoringPage({
           wide
           onClose={() => { if (!busy) setRescheduleTarget(null) }}
           busy={busy}
+          dirty={Boolean(rescheduleDepLocal.trim() || rescheduleReason.trim())}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => setRescheduleTarget(null)}>Đóng</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={busy} onClick={() => setRescheduleTarget(null)}>Đóng</Button>
               <Button type="submit" form="cc-wx-reschedule-form" tone="primary" autoWidth busy={busy}>Chạy mô phỏng</Button>
             </div>
           }
@@ -652,23 +975,30 @@ export function WeatherMonitoringPage({
           <form id="cc-wx-reschedule-form" className={styles.formStack} onSubmit={handlePreviewReschedule} noValidate>
             {modalError && <Notice tone="error" title="Không thể mô phỏng dời lịch">{modalError}</Notice>}
             <Field htmlFor="wx-resch-dep" label="Thời điểm khởi hành đề xuất mới (Giờ VN) *">
-              <CleanCoreDateTimeInput id="wx-resch-dep" value={rescheduleDepLocal} onChangeLocal={setRescheduleDepLocal} disabled={busy} />
+              <CleanCoreDateTimeInput id="wx-resch-dep" emitSentinels value={rescheduleDepLocal} onChangeLocal={setRescheduleDepLocal} disabled={busy} />
             </Field>
-            <Field htmlFor="wx-resch-reason" label="Lý do xem xét dời lịch">
+            <Field htmlFor="wx-resch-reason" label="Lý do xem xét dời lịch" hint={`${rescheduleReason.length} / 500 ký tự`}>
               <input id="wx-resch-reason" type="text" maxLength={500} value={rescheduleReason} onChange={e => setRescheduleReason(e.target.value)} disabled={busy} />
             </Field>
             {rescheduleResult && (
               <Notice tone={rescheduleResult.conflicts.length > 0 ? 'warning' : 'info'} title={`Kết quả mô phỏng: ${rescheduleResult.cruiseCode}`}>
                 <div>Khung mới dự kiến: <strong>{formatVnDateTime(rescheduleResult.proposedDepartureAt)} → {formatVnDateTime(rescheduleResult.proposedReturnAt)}</strong></div>
-                <div>Đơn đang hiệu lực: <strong>{rescheduleResult.activeBookingCount}</strong> (đã thanh toán: <strong>{rescheduleResult.paidBookingCount}</strong>, ảnh hưởng <strong>{rescheduleResult.affectedPassengerCount}</strong> khách)</div>
+                <div>Phạm vi dự báo ngày đề xuất: <strong>{forecastCoverageLabel(rescheduleResult.proposedDateForecastCoverage)}</strong></div>
+                <div>
+                  Đơn đang hiệu lực: <strong>{rescheduleResult.activeBookingCount}</strong> (đã thanh toán: <strong>{rescheduleResult.paidBookingCount}</strong>, ảnh hưởng <strong>{rescheduleResult.affectedPassengerCount}</strong> khách
+                  {rescheduleResult.activeEntitlementCount > 0 ? `, ${rescheduleResult.activeEntitlementCount} quyền lợi dịch vụ` : ''})
+                </div>
+                {rescheduleResult.staleWeatherReviewCount > 0 && (
+                  <div>Bản rà soát thời tiết cũ sẽ cần đánh giá lại: <strong>{rescheduleResult.staleWeatherReviewCount}</strong></div>
+                )}
                 {rescheduleResult.conflicts.length > 0 && (
                   <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
-                    {rescheduleResult.conflicts.map((c, idx) => <li key={idx}>{c}</li>)}
+                    {rescheduleResult.conflicts.map((c, idx) => <li key={idx}>{sanitizeWeatherTextVi(c)}</li>)}
                   </ul>
                 )}
                 {rescheduleResult.advisories.length > 0 && (
                   <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
-                    {rescheduleResult.advisories.map((a, idx) => <li key={idx}>{a}</li>)}
+                    {rescheduleResult.advisories.map((a, idx) => <li key={idx}>{sanitizeWeatherTextVi(a)}</li>)}
                   </ul>
                 )}
               </Notice>
@@ -683,9 +1013,19 @@ export function WeatherMonitoringPage({
           wide
           onClose={() => { if (!busy) setBulletinCreateOpen(false) }}
           busy={busy}
+          dirty={Boolean(
+            bulExtId.trim()
+            || bulSourceRef.trim()
+            || bulSourceUrl.trim()
+            || bulTitle.trim()
+            || bulSummary.trim()
+            || bulFromLocal.trim()
+            || bulToLocal.trim()
+            || bulPortIds.length > 0,
+          )}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => setBulletinCreateOpen(false)}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={busy} onClick={() => setBulletinCreateOpen(false)}>Hủy</Button>
               <Button type="submit" form="cc-wx-bul-form" tone="primary" autoWidth busy={busy}>Lưu bản tin</Button>
             </div>
           }
@@ -693,49 +1033,155 @@ export function WeatherMonitoringPage({
           <form id="cc-wx-bul-form" className={styles.formStack} onSubmit={handleCreateBulletin} noValidate>
             {modalError && <Notice tone="error" title="Không thể tạo bản tin">{modalError}</Notice>}
             <div className={styles.formGrid}>
-              <Field htmlFor="bul-ext" label="Mã bản tin / sự kiện *">
-                <input id="bul-ext" type="text" maxLength={120} placeholder="VD: NCHMF-2026-STORM-05" value={bulExtId} onChange={e => setBulExtId(e.target.value)} disabled={busy} />
+              <Field htmlFor="bul-ext" label="Mã bản tin / sự kiện *" error={bulFieldErrors.externalEventId}>
+                <input
+                  id="bul-ext"
+                  type="text"
+                  maxLength={120}
+                  placeholder="VD: NCHMF-2026-STORM-05"
+                  value={bulExtId}
+                  onChange={e => { setBulExtId(e.target.value); clearBulFieldError('externalEventId') }}
+                  disabled={busy}
+                />
               </Field>
-              <Field htmlFor="bul-issuer" label="Cơ quan ban hành *">
-                <input id="bul-issuer" type="text" maxLength={200} value={bulIssuer} onChange={e => setBulIssuer(e.target.value)} disabled={busy} />
+              <Field htmlFor="bul-issuer" label="Cơ quan ban hành *" error={bulFieldErrors.issuer}>
+                <input
+                  id="bul-issuer"
+                  type="text"
+                  maxLength={200}
+                  value={bulIssuer}
+                  onChange={e => { setBulIssuer(e.target.value); clearBulFieldError('issuer') }}
+                  disabled={busy}
+                />
               </Field>
             </div>
             <div className={styles.formGrid}>
-              <Field htmlFor="bul-hazard" label="Loại hình thời tiết *">
-                <select id="bul-hazard" value={bulHazard} onChange={e => setBulHazard(e.target.value)} disabled={busy}>
+              <Field htmlFor="bul-hazard" label="Loại hình thời tiết *" error={bulFieldErrors.hazardType}>
+                <select
+                  id="bul-hazard"
+                  value={bulHazard}
+                  onChange={e => { setBulHazard(e.target.value); clearBulFieldError('hazardType') }}
+                  disabled={busy}
+                >
                   <option value="STORM">Bão / Áp thấp nhiệt đới</option>
                   <option value="STRONG_WIND">Gió giật mạnh</option>
                   <option value="HIGH_WAVE">Sóng lớn / Biển động</option>
                   <option value="THUNDERSTORM">Dông lốc</option>
+                  <option value="FOG">Sương mù / Tầm nhìn hạn chế</option>
+                  <option value="HEAVY_RAIN">Mưa lớn</option>
                   <option value="PORT_CLOSURE">Lệnh cấm biển / đóng cảng</option>
                 </select>
               </Field>
-              <Field htmlFor="bul-sev" label="Mức cảnh báo chính thức *">
-                <select id="bul-sev" value={bulSeverity} onChange={e => setBulSeverity(e.target.value)} disabled={busy}>
+              <Field htmlFor="bul-sev" label="Mức cảnh báo chính thức *" error={bulFieldErrors.officialSeverity}>
+                <select
+                  id="bul-sev"
+                  value={bulSeverity}
+                  onChange={e => { setBulSeverity(e.target.value); clearBulFieldError('officialSeverity') }}
+                  disabled={busy}
+                >
                   <option value="ADVISORY">Tin theo dõi</option>
+                  <option value="WATCH">Cảnh giác</option>
                   <option value="WARNING">Cảnh báo</option>
                   <option value="EMERGENCY">Khẩn cấp</option>
                 </select>
               </Field>
             </div>
-            <Field htmlFor="bul-title" label="Tiêu đề bản tin *">
-              <input id="bul-title" type="text" maxLength={255} value={bulTitle} onChange={e => setBulTitle(e.target.value)} disabled={busy} />
+            <div className={styles.formGrid}>
+              <Field htmlFor="bul-region" label="Mã vùng biển / khu vực (tùy chọn)" hint="Bỏ trống sẽ mặc định VN_COASTAL (tối đa 64 ký tự).">
+                <input
+                  id="bul-region"
+                  type="text"
+                  list="wx-region-presets"
+                  maxLength={64}
+                  placeholder="VD: VINH-BAC-BO"
+                  value={bulRegionCode}
+                  onChange={e => setBulRegionCode(e.target.value)}
+                  disabled={busy}
+                />
+                <datalist id="wx-region-presets">
+                  <option value="VINH-BAC-BO">Vịnh Bắc Bộ (Hạ Long / Hải Phòng)</option>
+                  <option value="BAC-TRUNG-BO">Bắc Trung Bộ</option>
+                  <option value="TRUNG-TRUNG-BO">Trung Trung Bộ (Đà Nẵng / Huế)</option>
+                  <option value="NAM-TRUNG-BO">Nam Trung Bộ (Nha Trang / Cam Ranh)</option>
+                  <option value="BIEN-NAM-BO">Biển Nam Bộ (Côn Đảo / Vũng Tàu)</option>
+                  <option value="VINH-THAI-LAN">Vịnh Thái Lan (Phú Quốc)</option>
+                  <option value="BIEN-DONG">Toàn vùng Biển Đông</option>
+                </datalist>
+              </Field>
+              <Field htmlFor="bul-source-ref" label="Số hiệu / nguồn dẫn chiếu (tùy chọn)" hint="Để trống sẽ tự điền từ đường dẫn bản tin hoặc mã sự kiện.">
+                <input id="bul-source-ref" type="text" maxLength={500} placeholder="VD: Công văn KTTV số 12/NCHMF" value={bulSourceRef} onChange={e => setBulSourceRef(e.target.value)} disabled={busy} />
+              </Field>
+            </div>
+            <Field htmlFor="bul-source-url" label="Đường dẫn bản tin gốc (tùy chọn)" error={bulFieldErrors.sourceUrl}>
+              <input
+                id="bul-source-url"
+                type="url"
+                maxLength={500}
+                placeholder="https://nchmf.gov.vn/..."
+                value={bulSourceUrl}
+                onChange={e => { setBulSourceUrl(e.target.value); clearBulFieldError('sourceUrl') }}
+                disabled={busy}
+              />
             </Field>
-            <Field htmlFor="bul-summary" label="Nội dung tóm tắt *">
-              <textarea id="bul-summary" rows={3} value={bulSummary} onChange={e => setBulSummary(e.target.value)} disabled={busy} />
+            <Field htmlFor="bul-title" label="Tiêu đề bản tin *" hint={`${bulTitle.length} / 300 ký tự`} error={bulFieldErrors.title}>
+              <input
+                id="bul-title"
+                type="text"
+                maxLength={300}
+                value={bulTitle}
+                onChange={e => { setBulTitle(e.target.value); clearBulFieldError('title') }}
+                disabled={busy}
+              />
+            </Field>
+            <Field htmlFor="bul-summary" label="Nội dung tóm tắt (tùy chọn)" hint={`Để trống sẽ dùng tiêu đề bản tin (${bulSummary.length} / 2.000 ký tự).`}>
+              <textarea id="bul-summary" rows={3} maxLength={2000} value={bulSummary} onChange={e => setBulSummary(e.target.value)} disabled={busy} />
             </Field>
             <div className={styles.formGrid}>
-              <Field htmlFor="bul-from" label="Hiệu lực từ (Giờ VN) *">
-                <CleanCoreDateTimeInput id="bul-from" value={bulFromLocal} onChangeLocal={setBulFromLocal} disabled={busy} />
+              <Field htmlFor="bul-from" label="Hiệu lực từ (Giờ VN) *" error={bulFieldErrors.effectiveFrom}>
+                <CleanCoreDateTimeInput
+                  id="bul-from"
+                  emitSentinels
+                  value={bulFromLocal}
+                  onChangeLocal={next => {
+                    setBulFromLocal(next)
+                    clearBulFieldError('effectiveFrom')
+                    clearBulFieldError('expiresAt')
+                  }}
+                  disabled={busy}
+                />
               </Field>
-              <Field htmlFor="bul-to" label="Hết hiệu lực (Giờ VN) *">
-                <CleanCoreDateTimeInput id="bul-to" value={bulToLocal} onChangeLocal={setBulToLocal} disabled={busy} />
+              <Field htmlFor="bul-to" label="Hết hiệu lực (Giờ VN) *" error={bulFieldErrors.expiresAt}>
+                <CleanCoreDateTimeInput
+                  id="bul-to"
+                  emitSentinels
+                  value={bulToLocal}
+                  onChangeLocal={next => {
+                    setBulToLocal(next)
+                    clearBulFieldError('expiresAt')
+                  }}
+                  disabled={busy}
+                />
               </Field>
             </div>
             <div className={styles.stack} style={{ gap: 6 }}>
-              <strong>Chọn cảng chịu ảnh hưởng *</strong>
+              <strong>Chọn cảng chịu ảnh hưởng (để phát cảnh báo đúng tuyến)</strong>
+              {portsError && (
+                <Notice tone="warning" title="Chưa tải được danh sách cảng">
+                  <div>{portsError}</div>
+                  <div style={{ marginTop: 8 }}>
+                    <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setPortsReloadTick(t => t + 1)}>
+                      Tải lại danh sách cảng
+                    </Button>
+                  </div>
+                </Notice>
+              )}
+              {bulPortIds.length === 0 && (
+                <Notice tone="info" title="Chưa chọn cảng chịu ảnh hưởng">
+                  Nếu lưu khi chưa chọn cảng nào, bản tin sẽ nằm ở trạng thái <strong>Chưa gán cảng</strong> và hệ thống sẽ không tự động phát cảnh báo tới bất kỳ chuyến nào.
+                </Notice>
+              )}
               <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
-                {ports.map(p => {
+                {activePorts.map(p => {
                   const checked = bulPortIds.includes(p.id)
                   return (
                     <label key={p.id} style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
@@ -763,16 +1209,17 @@ export function WeatherMonitoringPage({
           title={`Thu hồi bản tin: ${retractTarget.title}`}
           onClose={() => { if (!busy) setRetractTarget(null) }}
           busy={busy}
+          dirty={Boolean(retractReason.trim())}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => setRetractTarget(null)}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={busy} onClick={() => setRetractTarget(null)}>Hủy</Button>
               <Button type="submit" form="cc-wx-retract-form" tone="danger" autoWidth busy={busy}>Xác nhận thu hồi</Button>
             </div>
           }
         >
           <form id="cc-wx-retract-form" className={styles.formStack} onSubmit={handleRetractBulletin} noValidate>
             {modalError && <Notice tone="error" title="Không thể thu hồi">{modalError}</Notice>}
-            <Field htmlFor="bul-retract-reason" label="Lý do thu hồi bản tin">
+            <Field htmlFor="bul-retract-reason" label="Lý do thu hồi bản tin" hint={`${retractReason.length} / 500 ký tự`}>
               <input id="bul-retract-reason" type="text" maxLength={500} value={retractReason} onChange={e => setRetractReason(e.target.value)} disabled={busy} />
             </Field>
           </form>

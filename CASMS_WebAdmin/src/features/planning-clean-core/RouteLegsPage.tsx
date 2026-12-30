@@ -38,6 +38,7 @@ export type PlanningPortOption = {
   name: string
   countryCode: string
   pointKind?: string
+  shoreAccessConfirmed?: boolean
   status?: string
 }
 
@@ -48,6 +49,20 @@ function todayYmdIct(): string {
     month: '2-digit',
     day: '2-digit',
   }).format(new Date())
+}
+
+function nowDateTimeLocalIct(): string {
+  const parts = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Ho_Chi_Minh',
+    hourCycle: 'h23',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).formatToParts(new Date())
+  const get = (t: string) => parts.find(p => p.type === t)?.value ?? ''
+  return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}`
 }
 
 function routeLegStatusTone(status: string): 'success' | 'warning' | 'neutral' {
@@ -262,6 +277,7 @@ export function RouteLegsPage({
   }, [canManage, loadShips])
 
   const portById = useMemo(() => new Map(ports.map(p => [p.id, p])), [ports])
+  const activePorts = useMemo(() => ports.filter(p => p.status !== 'RETIRED'), [ports])
 
   const portDisplayName = useCallback(
     (id: string, fallbackCode: string) => portById.get(id)?.name ?? fallbackCode,
@@ -280,6 +296,10 @@ export function RouteLegsPage({
       const target = lastTriggerRef.current
       window.requestAnimationFrame(() => target.focus())
     }
+  }
+
+  function clearFieldError(key: keyof FieldErrors) {
+    setFieldErrors(prev => (prev[key] ? { ...prev, [key]: undefined } : prev))
   }
 
   function focusFirstFieldError(nextErrors: FieldErrors) {
@@ -403,7 +423,6 @@ export function RouteLegsPage({
       setFeedback(`Đã lưu chặng ${created.originPortCode} → ${created.destinationPortCode} (${statusLabel}, phiên bản ${created.version}).`)
       setPostCreateReloadPending(created)
       setRecentIds(ids => [created.id, ...ids.filter(id => id !== created.id)])
-      setRecentOnly(true)
       setFromPort('')
       setToPort('')
       setOnDateFilter('')
@@ -568,13 +587,21 @@ export function RouteLegsPage({
           <Field htmlFor="rl-from-filter" label="Cảng đi">
             <select id="rl-from-filter" value={fromPort} onChange={e => { setFromPort(e.target.value); setPageIndex(0) }}>
               <option value="">Tất cả cảng đi</option>
-              {ports.map(p => <option key={p.id} value={p.id}>{p.name} ({p.code})</option>)}
+              {ports.map(p => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({p.code}){p.status === 'RETIRED' ? ' — Đã ngừng' : ''}
+                </option>
+              ))}
             </select>
           </Field>
           <Field htmlFor="rl-to-filter" label="Cảng đến">
             <select id="rl-to-filter" value={toPort} onChange={e => { setToPort(e.target.value); setPageIndex(0) }}>
               <option value="">Tất cả cảng đến</option>
-              {ports.map(p => <option key={p.id} value={p.id}>{p.name} ({p.code})</option>)}
+              {ports.map(p => (
+                <option key={p.id} value={p.id}>
+                  {p.name} ({p.code}){p.status === 'RETIRED' ? ' — Đã ngừng' : ''}
+                </option>
+              ))}
             </select>
           </Field>
           <Field htmlFor="rl-status-filter" label="Trạng thái">
@@ -636,107 +663,167 @@ export function RouteLegsPage({
           </Empty>
         ) : (
           <>
-            <DataTable
-              label="Danh sách chặng di chuyển"
-              headers={[
-                'Chặng',
-                'Khoảng cách',
-                'Thời gian tối thiểu',
-                'Hiệu lực',
-                'Trạng thái',
-                'Thao tác',
-              ]}
-              numericColumns={[1]}
-            >
+            <div className={styles.desktopTableOnly}>
+              <DataTable
+                label="Danh sách chặng di chuyển"
+                headers={[
+                  'Chặng',
+                  'Khoảng cách',
+                  'Thời gian tối thiểu',
+                  'Hiệu lực',
+                  'Trạng thái',
+                  'Thao tác',
+                ]}
+                numericColumns={[1]}
+                compact
+                stickyLastColumn
+              >
+                {results.slice(start, start + 20).map(leg => {
+                  const effTag = getEffectivenessTag(leg, todayIct)
+                  const statusLabel = ROUTE_LEG_STATUS_LABELS[leg.status] ?? 'Đang cập nhật'
+                  const originName = portDisplayName(leg.originPortId, leg.originPortCode)
+                  const destName = portDisplayName(leg.destinationPortId, leg.destinationPortCode)
+                  const expectedMin = expectedMinimumMinutes(
+                    leg.confirmedTravelMinutes,
+                    leg.planningBufferMinutes,
+                    leg.bufferClassification,
+                  )
+                  const durationMismatch = leg.requiredSailingMinutes !== expectedMin
+
+                  return (
+                    <tr key={leg.id}>
+                      <td>
+                        <div>
+                          <strong>{originName} → {destName}</strong>
+                        </div>
+                        <div className={styles.metaText}>
+                          {leg.originPortCode} → {leg.destinationPortCode} · Phiên bản {leg.version}
+                          {leg.shipId || leg.shipModelVersionId ? ` · ${formatScopeLabel(leg)}` : ''}
+                        </div>
+                        {recentIds.includes(leg.id) && <Badge tone="info" label="Vừa tạo" />}
+                      </td>
+                      <td className={styles.numericCell}>
+                        {leg.distanceNauticalMiles !== null ? (
+                          <strong>{leg.distanceNauticalMiles} hải lý</strong>
+                        ) : (
+                          <span className={styles.metaText}>Chưa có dữ liệu</span>
+                        )}
+                      </td>
+                      <td>
+                        <div>
+                          <strong>{formatDurationVi(leg.requiredSailingMinutes)}</strong>
+                        </div>
+                        {durationMismatch && (
+                          <div style={{ fontSize: '0.78rem', color: 'var(--warn, #995700)' }}>
+                            Cần kiểm tra thời gian
+                          </div>
+                        )}
+                      </td>
+                      <td>
+                        <div>
+                          {`${formatLocalDateVi(leg.effectiveFrom)} – ${formatLocalDateVi(leg.effectiveTo)}`}
+                        </div>
+                        {effTag && (
+                          <div style={{ fontSize: '0.78rem', color: effTag.tone === 'warning' ? 'var(--warn, #995700)' : 'var(--text-muted, #525252)' }}>
+                            {effTag.label}
+                          </div>
+                        )}
+                      </td>
+                      <td className={styles.nowrap}>
+                        <Badge label={statusLabel} tone={routeLegStatusTone(leg.status)} />
+                      </td>
+                      <td className={styles.nowrap}>
+                        <div className={styles.actionRow}>
+                          <Button
+                            type="button"
+                            tone="secondary"
+                            size="compact"
+                            autoWidth
+                            onClick={e => {
+                              lastTriggerRef.current = e.currentTarget
+                              setDetailId(leg.id)
+                            }}
+                          >
+                            Chi tiết
+                          </Button>
+                          {canManage && leg.status !== 'RETIRED' ? (
+                            <Button
+                              type="button"
+                              tone="danger"
+                              size="compact"
+                              autoWidth
+                              disabled={saving}
+                              onClick={e => {
+                                lastTriggerRef.current = e.currentTarget
+                                setRetireTarget(leg)
+                              }}
+                            >
+                              Ngừng sử dụng
+                            </Button>
+                          ) : null}
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })}
+              </DataTable>
+            </div>
+
+            <div className={styles.mobileCardList} aria-label="Danh sách chặng di chuyển (giao diện di động)">
               {results.slice(start, start + 20).map(leg => {
                 const effTag = getEffectivenessTag(leg, todayIct)
                 const statusLabel = ROUTE_LEG_STATUS_LABELS[leg.status] ?? 'Đang cập nhật'
                 const originName = portDisplayName(leg.originPortId, leg.originPortCode)
                 const destName = portDisplayName(leg.destinationPortId, leg.destinationPortCode)
-                const expectedMin = expectedMinimumMinutes(
-                  leg.confirmedTravelMinutes,
-                  leg.planningBufferMinutes,
-                  leg.bufferClassification,
-                )
-                const durationMismatch = leg.requiredSailingMinutes !== expectedMin
-
                 return (
-                  <tr key={leg.id}>
-                    <td>
+                  <div key={leg.id} className={styles.readinessCard}>
+                    <div className={styles.cardHeaderRow}>
                       <div>
                         <strong>{originName} → {destName}</strong>
-                      </div>
-                      <div className={styles.metaText}>
-                        {leg.originPortCode} → {leg.destinationPortCode} · Phiên bản {leg.version}
-                        {leg.shipId || leg.shipModelVersionId ? ` · ${formatScopeLabel(leg)}` : ''}
-                      </div>
-                      {recentIds.includes(leg.id) && <Badge tone="info" label="Vừa tạo" />}
-                    </td>
-                    <td className={styles.numericCell}>
-                      {leg.distanceNauticalMiles !== null ? (
-                        <strong>{leg.distanceNauticalMiles} hải lý</strong>
-                      ) : (
-                        <span className={styles.metaText}>Chưa có dữ liệu</span>
-                      )}
-                    </td>
-                    <td>
-                      <div>
-                        <strong>{formatDurationVi(leg.requiredSailingMinutes)}</strong>
-                      </div>
-                      {durationMismatch && (
-                        <div style={{ fontSize: '0.78rem', color: 'var(--warn, #995700)' }}>
-                          Cần kiểm tra thời gian
+                        <div className={styles.metaText}>
+                          {leg.originPortCode} → {leg.destinationPortCode} · Phiên bản {leg.version}
                         </div>
-                      )}
-                    </td>
-                    <td>
-                      <div>
-                        {`${formatLocalDateVi(leg.effectiveFrom)} – ${formatLocalDateVi(leg.effectiveTo)}`}
                       </div>
-                      {effTag && (
-                        <div style={{ fontSize: '0.78rem', color: effTag.tone === 'warning' ? 'var(--warn, #995700)' : 'var(--text-muted, #525252)' }}>
-                          {effTag.label}
-                        </div>
-                      )}
-                    </td>
-                    <td className={styles.nowrap}>
                       <Badge label={statusLabel} tone={routeLegStatusTone(leg.status)} />
-                    </td>
-                    <td className={styles.nowrap}>
-                      <div className={styles.actionRow}>
+                    </div>
+                    <div className={styles.metaText} style={{ marginTop: 6 }}>
+                      {leg.distanceNauticalMiles !== null ? `${leg.distanceNauticalMiles} hải lý · ` : ''}
+                      Tối thiểu: <strong>{formatDurationVi(leg.requiredSailingMinutes)}</strong> · Hiệu lực: {formatLocalDateVi(leg.effectiveFrom)} – {formatLocalDateVi(leg.effectiveTo)}
+                      {effTag ? ` (${effTag.label})` : ''}
+                    </div>
+                    <div className={styles.actionRow} style={{ marginTop: 8 }}>
+                      <Button
+                        type="button"
+                        tone="secondary"
+                        size="compact"
+                        autoWidth
+                        onClick={e => {
+                          lastTriggerRef.current = e.currentTarget
+                          setDetailId(leg.id)
+                        }}
+                      >
+                        Chi tiết
+                      </Button>
+                      {canManage && leg.status !== 'RETIRED' && (
                         <Button
                           type="button"
-                          tone="secondary"
+                          tone="danger"
                           size="compact"
                           autoWidth
+                          disabled={saving}
                           onClick={e => {
                             lastTriggerRef.current = e.currentTarget
-                            setDetailId(leg.id)
+                            setRetireTarget(leg)
                           }}
                         >
-                          Chi tiết
+                          Ngừng sử dụng
                         </Button>
-                        {canManage && leg.status !== 'RETIRED' ? (
-                          <Button
-                            type="button"
-                            tone="danger"
-                            size="compact"
-                            autoWidth
-                            disabled={saving}
-                            onClick={e => {
-                              lastTriggerRef.current = e.currentTarget
-                              setRetireTarget(leg)
-                            }}
-                          >
-                            Ngừng sử dụng
-                          </Button>
-                        ) : null}
-                      </div>
-                    </td>
-                  </tr>
+                      )}
+                    </div>
+                  </div>
                 )
               })}
-            </DataTable>
+            </div>
             <ListFooter summary={<>Hiển thị {start + 1}–{Math.min(start + 20, results.length)} / {results.length} chặng</>}>
               <Button type="button" tone="secondary" size="compact" autoWidth disabled={currentPage === 0} onClick={() => setPageIndex(currentPage - 1)}>Trang trước</Button>
               <span>Trang {currentPage + 1} / {pageCount}</span>
@@ -762,6 +849,7 @@ export function RouteLegsPage({
         return (
           <Modal
             title="Chi tiết chặng di chuyển"
+            protectChanges={false}
             onClose={closeDetailModal}
             footer={<Button type="button" autoWidth onClick={closeDetailModal}>Đóng</Button>}
           >
@@ -859,6 +947,20 @@ export function RouteLegsPage({
           description="Khai báo tuyến một chiều từ cảng đi đến cảng đến. Mọi trường hiệu lực và xác nhận đều bắt buộc."
           onClose={() => { if (!saving) setOpenCreate(false) }}
           busy={saving}
+          dirty={Boolean(
+            originPortId
+            || destinationPortId
+            || scopeShipId
+            || travelMinutes.trim()
+            || bufferMinutes.trim()
+            || optionalReserveMinutes.trim()
+            || distanceNm.trim()
+            || effectiveFrom.trim()
+            || effectiveTo.trim()
+            || sourceRef.trim()
+            || confirmedBy.trim()
+            || confirmedAtLocal.trim(),
+          )}
           footer={
             <div className={styles.modalFooter}>
               <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={saving} onClick={() => setOpenCreate(false)}>Hủy</Button>
@@ -891,7 +993,15 @@ export function RouteLegsPage({
               </Notice>
             )}
             <div className={styles.formGrid}>
-              <Field htmlFor="rl-status" label="Trạng thái lưu *">
+              <Field
+                htmlFor="rl-status"
+                label="Trạng thái lưu *"
+                hint={
+                  targetStatus === 'DRAFT'
+                    ? 'Bản nháp chỉ dùng lưu tham khảo (không thể kích hoạt trực tiếp về sau); muốn áp dụng cho khung chuyến cần tạo phiên bản ở trạng thái Đã xác nhận.'
+                    : 'Chặng Đã xác nhận sẽ sẵn sàng áp dụng cho khung chuyến và kiểm tra khả thi lịch trình.'
+                }
+              >
                 <select
                   id="rl-status"
                   value={targetStatus}
@@ -899,7 +1009,7 @@ export function RouteLegsPage({
                   disabled={saving}
                 >
                   <option value="CONFIRMED">Đã xác nhận</option>
-                  <option value="DRAFT">Bản nháp</option>
+                  <option value="DRAFT">Bản nháp (chỉ tham khảo)</option>
                 </select>
               </Field>
               {ships.length > 0 && (
@@ -920,15 +1030,32 @@ export function RouteLegsPage({
             </div>
             <div className={styles.formGrid}>
               <Field htmlFor="rl-origin" label="Cảng đi *" error={fieldErrors.originPortId}>
-                <select id="rl-origin" value={originPortId} onChange={e => setOriginPortId(e.target.value)} disabled={saving}>
+                <select
+                  id="rl-origin"
+                  value={originPortId}
+                  onChange={e => {
+                    setOriginPortId(e.target.value)
+                    clearFieldError('originPortId')
+                    clearFieldError('destinationPortId')
+                  }}
+                  disabled={saving}
+                >
                   <option value="">-- Chọn cảng đi --</option>
-                  {ports.map(p => <option key={p.id} value={p.id}>{p.name} ({p.code})</option>)}
+                  {activePorts.map(p => <option key={p.id} value={p.id}>{p.name} ({p.code})</option>)}
                 </select>
               </Field>
               <Field htmlFor="rl-dest" label="Cảng đến *" error={fieldErrors.destinationPortId}>
-                <select id="rl-dest" value={destinationPortId} onChange={e => setDestinationPortId(e.target.value)} disabled={saving}>
+                <select
+                  id="rl-dest"
+                  value={destinationPortId}
+                  onChange={e => {
+                    setDestinationPortId(e.target.value)
+                    clearFieldError('destinationPortId')
+                  }}
+                  disabled={saving}
+                >
                   <option value="">-- Chọn cảng đến --</option>
-                  {ports.map(p => <option key={p.id} value={p.id}>{p.name} ({p.code})</option>)}
+                  {activePorts.map(p => <option key={p.id} value={p.id}>{p.name} ({p.code})</option>)}
                 </select>
               </Field>
             </div>
@@ -945,7 +1072,7 @@ export function RouteLegsPage({
                   inputMode="decimal"
                   placeholder="VD: 12.5"
                   value={distanceNm}
-                  onChange={e => setDistanceNm(e.target.value)}
+                  onChange={e => { setDistanceNm(e.target.value); clearFieldError('distanceNm') }}
                   disabled={saving}
                 />
               </Field>
@@ -961,7 +1088,7 @@ export function RouteLegsPage({
                   inputMode="numeric"
                   placeholder="VD: 72"
                   value={travelMinutes}
-                  onChange={e => setTravelMinutes(e.target.value)}
+                  onChange={e => { setTravelMinutes(e.target.value); clearFieldError('travelMinutes') }}
                   disabled={saving}
                 />
               </Field>
@@ -990,7 +1117,7 @@ export function RouteLegsPage({
                   inputMode="numeric"
                   placeholder="VD: 20 hoặc 0"
                   value={bufferMinutes}
-                  onChange={e => setBufferMinutes(e.target.value)}
+                  onChange={e => { setBufferMinutes(e.target.value); clearFieldError('bufferMinutes') }}
                   disabled={saving}
                 />
               </Field>
@@ -1006,7 +1133,7 @@ export function RouteLegsPage({
                   inputMode="numeric"
                   placeholder="Để trống nếu không có"
                   value={optionalReserveMinutes}
-                  onChange={e => setOptionalReserveMinutes(e.target.value)}
+                  onChange={e => { setOptionalReserveMinutes(e.target.value); clearFieldError('optionalReserveMinutes') }}
                   disabled={saving}
                 />
               </Field>
@@ -1026,21 +1153,82 @@ export function RouteLegsPage({
 
             <div className={styles.formGrid}>
               <Field htmlFor="rl-from" label="Hiệu lực từ ngày *" error={fieldErrors.effectiveFrom}>
-                <CleanCoreDateInput id="rl-from" emitSentinels value={effectiveFrom} onChangeIso={setEffectiveFrom} disabled={saving} />
+                <CleanCoreDateInput
+                  id="rl-from"
+                  emitSentinels
+                  value={effectiveFrom}
+                  onChangeIso={next => {
+                    setEffectiveFrom(next)
+                    clearFieldError('effectiveFrom')
+                    clearFieldError('effectiveTo')
+                  }}
+                  disabled={saving}
+                />
               </Field>
               <Field htmlFor="rl-to" label="Hiệu lực đến ngày *" error={fieldErrors.effectiveTo}>
-                <CleanCoreDateInput id="rl-to" emitSentinels value={effectiveTo} onChangeIso={setEffectiveTo} disabled={saving} />
+                <CleanCoreDateInput
+                  id="rl-to"
+                  emitSentinels
+                  value={effectiveTo}
+                  onChangeIso={next => {
+                    setEffectiveTo(next)
+                    clearFieldError('effectiveTo')
+                  }}
+                  disabled={saving}
+                />
               </Field>
             </div>
             <div className={styles.formGrid}>
               <Field htmlFor="rl-source" label="Tài liệu / nguồn xác nhận *" error={fieldErrors.sourceRef}>
-                <input id="rl-source" type="text" maxLength={500} placeholder="VD: Hải đồ số 04/2026" value={sourceRef} onChange={e => setSourceRef(e.target.value)} disabled={saving} />
+                <input
+                  id="rl-source"
+                  type="text"
+                  maxLength={500}
+                  placeholder="VD: Hải đồ số 04/2026"
+                  value={sourceRef}
+                  onChange={e => { setSourceRef(e.target.value); clearFieldError('sourceRef') }}
+                  disabled={saving}
+                />
               </Field>
               <Field htmlFor="rl-by" label="Đơn vị xác nhận bên ngoài *" error={fieldErrors.confirmedBy}>
-                <input id="rl-by" type="text" maxLength={200} placeholder="VD: Cảng vụ Hàng hải" value={confirmedBy} onChange={e => setConfirmedBy(e.target.value)} disabled={saving} />
+                <input
+                  id="rl-by"
+                  type="text"
+                  maxLength={200}
+                  placeholder="VD: Cảng vụ Hàng hải"
+                  value={confirmedBy}
+                  onChange={e => { setConfirmedBy(e.target.value); clearFieldError('confirmedBy') }}
+                  disabled={saving}
+                />
               </Field>
               <Field htmlFor="rl-confirmed-at" label="Xác nhận lúc (giờ Việt Nam) *" hint="Nhập thời điểm xác nhận thực tế" error={fieldErrors.confirmedAtLocal}>
-                <CleanCoreDateTimeInput id="rl-confirmed-at" emitSentinels value={confirmedAtLocal} onChangeLocal={setConfirmedAtLocal} disabled={saving} />
+                <div className={styles.stack} style={{ gap: 6 }}>
+                  <CleanCoreDateTimeInput
+                    id="rl-confirmed-at"
+                    emitSentinels
+                    value={confirmedAtLocal}
+                    onChangeLocal={next => {
+                      setConfirmedAtLocal(next)
+                      clearFieldError('confirmedAtLocal')
+                    }}
+                    disabled={saving}
+                  />
+                  <div>
+                    <Button
+                      type="button"
+                      tone="text"
+                      size="compact"
+                      autoWidth
+                      disabled={saving}
+                      onClick={() => {
+                        setConfirmedAtLocal(nowDateTimeLocalIct())
+                        clearFieldError('confirmedAtLocal')
+                      }}
+                    >
+                      Lấy giờ hiện tại (ICT)
+                    </Button>
+                  </div>
+                </div>
               </Field>
             </div>
           </form>

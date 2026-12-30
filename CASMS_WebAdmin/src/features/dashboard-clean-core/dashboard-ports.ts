@@ -91,6 +91,12 @@ export type DashboardSessionPort = {
   generation: number
 }
 
+export type DashboardAuthorizedShipPort = {
+  id: string
+  code: string
+  name: string
+}
+
 export type DashboardPorts = {
   loadCruiseDetail: (cruiseId: string, signal?: AbortSignal) => Promise<DashboardCruiseDetailPort>
   loadCruiseReadiness: (cruiseId: string, signal?: AbortSignal) => Promise<DashboardCruiseReadinessPort>
@@ -98,6 +104,7 @@ export type DashboardPorts = {
   loadOperationalTimeline: (cruiseId: string, signal?: AbortSignal) => Promise<DashboardTimelinePort>
   loadCruiseOfferings: (cruiseId: string, signal?: AbortSignal) => Promise<readonly DashboardCruiseOfferingPort[]>
   loadShipMaintenanceBlocks: (shipId: string, signal?: AbortSignal) => Promise<readonly DashboardMaintenanceBlockPort[]>
+  loadAuthorizedShips?: (signal?: AbortSignal) => Promise<readonly DashboardAuthorizedShipPort[]>
   loadAdminUsers: (params: {
     status: 'PENDING' | 'DISABLED'
     role?: CleanCoreHumanRole

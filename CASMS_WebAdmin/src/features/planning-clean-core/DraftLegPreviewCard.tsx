@@ -29,7 +29,7 @@ function statusMeta(status: FeasibilityStatus): {
     case 'BLOCKED':
       return { label: 'Không khả thi', tone: 'error', icon: AlertCircle }
     default:
-      return { label: 'Chọn giờ đến', tone: 'neutral', icon: Clock }
+      return { label: 'Chưa đủ dữ liệu', tone: 'neutral', icon: Clock }
   }
 }
 
@@ -145,6 +145,7 @@ export function DraftLegPreviewCard({
           tone="text"
           size="compact"
           autoWidth
+          aria-expanded={expanded}
           onClick={() => setExpanded(v => !v)}
         >
           {expanded ? 'Ẩn chi tiết tốc độ & dự phòng' : 'Xem chi tiết tốc độ & dự phòng'}

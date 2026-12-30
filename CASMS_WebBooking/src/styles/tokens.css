@@ -20,7 +20,7 @@
   --text-muted: var(--muted);
   --ink-secondary: var(--muted);
   --surface-default: var(--surface);
-  --surface-subtle: #F4F7F8;
+  --surface-subtle: #F4F6F8;
   --surface-brand: var(--brand-navy);
   --border-default: var(--border-soft);
   --color-navy-950: var(--brand-midnight);
@@ -47,7 +47,7 @@
   --radius-lg: 1.5rem;
   --content-width: 78rem;
   --shadow-lg: 0 2rem 5rem rgb(0 0 0 / 24%);
-  --surface-canvas: #F3F6F7;
+  --surface-canvas: #F5F7F8;
   --surface-tinted: #EDF5F5;
   --border-control: var(--border);
   --radius-control: var(--ocevie-radius-sm);

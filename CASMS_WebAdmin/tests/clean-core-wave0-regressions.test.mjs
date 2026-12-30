@@ -1,5 +1,47 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+
+import { copyTextToClipboard } from '../src/shared/lib/copy-to-clipboard.ts'
+import {
+  filterShipAreasForDisplay,
+  formatMaintenanceBlockerStatusVi,
+  formatPlacementAvailabilitySummaryVi,
+  formatRegistrationCountryLabel,
+  reconcilePosScopeSelection,
+  sanitizeCutoverBlockerDetail,
+  validatePlacementAvailabilityWindows,
+  validatePortCoordinates,
+} from '../src/features/fleet-clean-core/fleet-stage2-helpers.ts'
+import {
+  MAX_MENU_ITEMS,
+  computeMaxVersionByKey,
+  filterProposableOfferings,
+  findInactiveSelectedMenuProducts,
+  formatCatalogBlockerStatusVi,
+  formatCatalogPlanningBlockerVi,
+  formatTeamEligibilityVi,
+  getContractApproveBlockers,
+  getContractSubmitBlockers,
+  getLatestVersionIdsByKey,
+  getRateApproveBlockers,
+  hasMatchingShoreStopAndOffering,
+  hydrateShoreAvailabilityDrafts,
+  isContractProposable,
+  isOfferingAllowedByCapabilities,
+  isTeamTypeAllowedByCapabilities,
+  isValidCatalogCode,
+  pickDefaultOfferingComboForCapabilities,
+  serializeShoreAvailabilityDrafts,
+  validateShoreConfirmationInput,
+} from '../src/features/catalog-clean-core/catalog-stage3-helpers.ts'
+import {
+  listCrewTeams,
+  replaceMenuItems,
+  transitionMenu,
+  validatePlanningWindow,
+} from '../src/features/catalog-clean-core/catalog-api.ts'
 
 import {
   beginCleanCoreAuthAttempt,
@@ -11,6 +53,12 @@ import {
   setCleanCoreAccessToken,
 } from '../src/shared/api/clean-core-session.ts'
 import { CleanCoreApiError, parseCleanCoreHttpError } from '../src/shared/api/clean-core-errors.ts'
+import {
+  formatDeckCodeOrFallback,
+  formatDeckLabelVi,
+  formatOfflineReviewReasonLabel as sharedOfflineReasonLabel,
+  formatSyncOriginKindLabel,
+} from '../src/shared/lib/clean-core-labels.ts'
 import { canonicalRevision, validateCleanCoreRelativePath } from '../src/shared/api/clean-core-client.ts'
 import {
   changeCleanCorePassword,
@@ -42,10 +90,32 @@ import {
 } from '../src/features/dashboard-clean-core/dashboard-format.ts'
 import { buildFinanceWaterfallSteps } from '../src/features/dashboard-clean-core/dashboard-logic.ts'
 import {
+  canEditOrFinalizeSettlement,
+  canRecordSettlementPayment,
+  formatReadinessIssueVi,
+  formatSettlementLineDescriptionVi,
+  formatSettlementStatusVi,
+  isDefinitiveNonCreatedFinanceError,
+  validateSettlementPaymentInput,
+} from '../src/features/finance-clean-core/finance-ops-logic.ts'
+import {
   formatIctArrivalReference,
   toIctDateTimeLocal,
 } from '../src/features/planning-clean-core/draft-leg-preview-helpers.ts'
-import { mapReadinessIssueToAction } from '../src/features/planning-clean-core/planning-integrity.ts'
+import {
+  canAssignCruiseRoleForStatus,
+  computeHalfUpCommissionVnd,
+  cruiseStatusTone,
+  deriveStudioReadinessPresentation,
+  evaluateCreateCruiseEligibility,
+  formatAffectedEntityDetailVi,
+  formatCrewTeamPlanningBlockerVi,
+  formatCruiseCostDescriptionVi,
+  isValidPlanningCode,
+  mapReadinessIssueToAction,
+  validateActualCostSubmitInput,
+  verifyCommittedItineraryMatchesSnapshot,
+} from '../src/features/planning-clean-core/planning-integrity.ts'
 import {
   decodeSupplierContract,
   formatCatalogStatusLabel,
@@ -56,18 +126,25 @@ import {
   cancelShipMaintenanceBlock,
   decodeManagerAssignment,
   decodeModelVersion,
+  decodePort,
   decodeShip,
   getPosDeviceOfferingScope,
   patchShipOfferingPlacement,
 } from '../src/features/fleet-clean-core/fleet-api.ts'
 import {
+  createCruiseTemplate,
   decodeCruiseCost,
+  formatFeasibilityIssueVi,
+  formatInstantVi24h,
+  formatUnavailabilityReason,
   formatVnDateTime,
   getCruiseDepartureReadiness,
+  mergeCruiseCostsWithVerification,
   replaceCruiseTeams,
   pendingCruiseTeams,
   teamCostsMatch,
 } from '../src/features/planning-clean-core/planning-api.ts'
+import { createWeatherBulletin } from '../src/features/planning-clean-core/weather-monitoring-api.ts'
 import {
   buildOperationalEstimatePayload,
   decodeOperationalTimeline,
@@ -1001,4 +1078,1320 @@ test('BE-R3 Sync: POS offering scope GET, fleetCapabilities, returnReason, manag
   } finally {
     clearCleanCoreSession()
   }
+})
+
+test('Live E2E 2026-12-29 WebAdmin regressions: createCruiseTemplate sends array itinerarySnapshot, weather bulletin sends regionCode/sourceReference, decodePort preserves status', async () => {
+  seedSession()
+  try {
+    // BUG-BE-01 / FE payload: itinerarySnapshot MUST be JSON array [] to satisfy DB check constraint
+    let tplBody = null
+    await createCruiseTemplate({
+      code: 'qa-tpl-2912',
+      name: 'Khung chuyến kiểm thử',
+      durationDays: 3,
+      fetchImpl: async (_url, init) => {
+        tplBody = JSON.parse(String(init?.body))
+        return jsonResponse({
+          id: CRUISE_ID,
+          code: 'QA-TPL-2912',
+          name: 'Khung chuyến kiểm thử',
+          durationDays: 3,
+          status: 'ACTIVE',
+          revision: 0,
+        }, 201)
+      },
+    })
+    assert.ok(Array.isArray(tplBody?.itinerarySnapshot), 'itinerarySnapshot must be an array')
+    assert.deepEqual(tplBody.itinerarySnapshot, [])
+
+    // BUG-FE-ADM-04 / BUG-BE-02: weather bulletin sends required sourceReference and regionCode
+    let bulBody = null
+    await createWeatherBulletin({
+      externalEventId: 'QA-OPS-2912',
+      issuer: 'Trung tâm Dự báo KTTV Quốc gia',
+      sourceReference: 'Công văn 12/NCHMF',
+      regionCode: 'VINH-BAC-BO',
+      hazardType: 'STORM',
+      officialSeverity: 'WARNING',
+      affectedPortIds: [PORT_1],
+      title: 'Cảnh báo bão số 1',
+      summary: 'Gió giật mạnh tại khu vực vịnh.',
+      issuedAt: '2026-12-29T08:00:00Z',
+      effectiveFrom: '2026-12-29T09:00:00+07:00',
+      expiresAt: '2026-12-30T09:00:00+07:00',
+      fetchImpl: async (_url, init) => {
+        bulBody = JSON.parse(String(init?.body))
+        return jsonResponse({
+          id: CRUISE_ID,
+          externalEventId: 'QA-OPS-2912',
+          bulletinVersion: 1,
+          issuer: 'Trung tâm Dự báo KTTV Quốc gia',
+          sourceReference: 'Công văn 12/NCHMF',
+          ingestionMode: 'MANUAL_INGESTION',
+          hazardType: 'STORM',
+          officialSeverity: 'WARNING',
+          regionCode: 'VINH-BAC-BO',
+          affectedPortIds: [PORT_1],
+          title: 'Cảnh báo bão số 1',
+          summary: 'Gió giật mạnh tại khu vực vịnh.',
+          effectiveFrom: '2026-12-29T02:00:00Z',
+          expiresAt: '2026-12-30T02:00:00Z',
+          receivedAt: '2026-12-29T08:00:00Z',
+          status: 'ACTIVE',
+          impactedCruiseAlertCount: 0,
+        }, 201)
+      },
+    })
+    assert.equal(bulBody?.regionCode, 'VINH-BAC-BO')
+    assert.equal(bulBody?.sourceReference, 'Công văn 12/NCHMF')
+
+    // BUG-FE-ADM-07: decodePort preserves optional status for RETIRED filtering
+    const retiredPort = decodePort({
+      id: PORT_1,
+      code: 'QA_P29',
+      name: 'Cảng Kiểm Thử',
+      countryCode: 'VN',
+      status: 'RETIRED',
+    })
+    assert.equal(retiredPort.status, 'RETIRED')
+  } finally {
+    clearCleanCoreSession()
+  }
+})
+
+test('AUDIT-P0-FIN: Finance settlement lifecycle, readiness codes, payment validation & localization align strictly with BE', () => {
+  // G6-01: READY_FOR_REVIEW & DRAFT allow finalize/adjust; ONLY FINALIZED with outstanding > 0 allows payment
+  assert.equal(canEditOrFinalizeSettlement('READY_FOR_REVIEW'), true)
+  assert.equal(canEditOrFinalizeSettlement('DRAFT'), true)
+  assert.equal(canEditOrFinalizeSettlement('FINALIZED'), false)
+  assert.equal(canEditOrFinalizeSettlement('PAID'), false)
+
+  assert.equal(canRecordSettlementPayment({ status: 'READY_FOR_REVIEW', outstandingAmountVnd: 5_000_000 }), false)
+  assert.equal(canRecordSettlementPayment({ status: 'DRAFT', outstandingAmountVnd: 5_000_000 }), false)
+  assert.equal(canRecordSettlementPayment({ status: 'FINALIZED', outstandingAmountVnd: 5_000_000 }), true)
+  assert.equal(canRecordSettlementPayment({ status: 'FINALIZED', outstandingAmountVnd: 0 }), false)
+  assert.equal(canRecordSettlementPayment({ status: 'PAID', outstandingAmountVnd: 0 }), false)
+
+  assert.equal(formatSettlementStatusVi('READY_FOR_REVIEW', 'UNPAID').label, 'Chờ rà soát & chốt')
+  assert.equal(formatSettlementStatusVi('FINALIZED', 'PARTIALLY_PAID').label, 'Đã chốt · Trả một phần')
+  assert.equal(formatSettlementStatusVi('FINALIZED', 'UNPAID').label, 'Đã chốt · Chờ chi trả')
+  assert.equal(formatSettlementStatusVi('PAID', 'PAID').label, 'Đã thanh toán đủ')
+
+  // G6-03: All 7 BE settlement readiness blocker codes translate cleanly into specific Vietnamese messages
+  assert.match(formatReadinessIssueVi('MISSING_SYNC_STATE'), /đồng bộ dữ liệu ngoại tuyến/)
+  assert.match(formatReadinessIssueVi('ZERO_SOURCES_NOT_CONFIRMED'), /không phát sinh nguồn đồng bộ/)
+  assert.match(formatReadinessIssueVi('VOYAGE_SYNC_NOT_CLOSED:OPEN'), /chưa chốt đồng bộ/)
+  assert.match(formatReadinessIssueVi('OPEN_OFFLINE_REVIEWS:4'), /4 bản ghi ngoại tuyến/)
+  assert.match(formatReadinessIssueVi('OPEN_PAYMENT_RECONCILIATIONS:2'), /2 hồ sơ đối soát/)
+  assert.match(formatReadinessIssueVi('UNVERIFIED_COSTS:3'), /3 khoản chi phí thực tế/)
+  assert.match(formatReadinessIssueVi('MISSING_MANDATORY_COST:FUEL'), /Nhiên liệu vận hành/)
+
+  // G6-02: Payment validation enforces required evidenceRef, non-future VN date, and <= outstanding amount
+  const missingRef = validateSettlementPaymentInput({
+    amountRaw: '5000000',
+    paymentDate: '2026-12-30',
+    evidenceRef: '   ',
+    outstandingAmountVnd: 10_000_000,
+    todayVnIso: '2026-12-30',
+  })
+  assert.equal(missingRef.ok, false)
+
+  const futureDate = validateSettlementPaymentInput({
+    amountRaw: '5000000',
+    paymentDate: '2026-12-31',
+    evidenceRef: 'UNC-01',
+    outstandingAmountVnd: 10_000_000,
+    todayVnIso: '2026-12-30',
+  })
+  assert.equal(futureDate.ok, false)
+
+  const overpayment = validateSettlementPaymentInput({
+    amountRaw: '12.000.000',
+    paymentDate: '2026-12-30',
+    evidenceRef: 'UNC-01',
+    outstandingAmountVnd: 10_000_000,
+    todayVnIso: '2026-12-30',
+  })
+  assert.equal(overpayment.ok, false)
+
+  const validPay = validateSettlementPaymentInput({
+    amountRaw: '10.000.000',
+    paymentDate: '2026-12-30',
+    evidenceRef: 'UNC-20261230-01',
+    note: 'Thanh toán đủ',
+    outstandingAmountVnd: 10_000_000,
+    todayVnIso: '2026-12-30',
+  })
+  assert.equal(validPay.ok, true)
+  if (validPay.ok) {
+    assert.equal(validPay.amountVnd, 10_000_000)
+    assert.equal(validPay.evidenceRef, 'UNC-20261230-01')
+  }
+
+  // Idempotency retry guard: preserve key on timeout/network/5xx, reset on 400/409
+  assert.equal(isDefinitiveNonCreatedFinanceError(0, 'timeout'), false)
+  assert.equal(isDefinitiveNonCreatedFinanceError(502, 'http'), false)
+  assert.equal(isDefinitiveNonCreatedFinanceError(400, 'http'), true)
+  assert.equal(isDefinitiveNonCreatedFinanceError(409, 'http'), true)
+
+  // G6-04: Localize BE English settlement & cost line descriptions
+  assert.equal(formatSettlementLineDescriptionVi('Crew rental: SHIP_CREW'), 'Thuê đội thuyền viên')
+  assert.equal(formatSettlementLineDescriptionVi('Crew rental: HOUSEKEEPING_CREW'), 'Thuê đội buồng phòng')
+  assert.equal(formatSettlementLineDescriptionVi('Adjustment: Giảm trừ trễ giờ'), 'Điều chỉnh: Giảm trừ trễ giờ')
+})
+
+test('AUDIT-R2: WebAdmin offline review reasons, OfflineSync error codes, and CruiseCostView evidenceRef decode', () => {
+  // All 6 BE OfflineSyncService review reason codes resolve to explicit Vietnamese explanations (never generic fallback)
+  const genericFallback = 'Cần nhân sự phụ trách đối chiếu'
+  const reasonCodes = [
+    'CREDENTIAL_INVALID_AT_OCCURRENCE',
+    'HISTORICAL_PLACEMENT_CONFLICT',
+    'OFFERING_NOT_IN_SNAPSHOT',
+    'PASSENGER_NOT_IN_SNAPSHOT',
+    'PRODUCT_NOT_IN_SNAPSHOT',
+    'QR_REVOKED_BEFORE_OCCURRENCE',
+  ]
+  for (const code of reasonCodes) {
+    const label = formatOfflineReviewReasonLabel(code)
+    assert.notEqual(label, genericFallback, `${code} should have a dedicated Vietnamese explanation`)
+    assert.doesNotMatch(label, /^[A-Z0-9_]+$/)
+  }
+
+  // All 5 BE OfflineSyncService closure/conflict error codes map cleanly in parseCleanCoreHttpError
+  const syncErrorCodes = [
+    ['FINALIZED_SETTLEMENT_EXISTS', /Đã chốt/],
+    ['SYNC_ALREADY_CLOSED', /đã được đóng/],
+    ['EXPECTED_SOURCES_EXIST', /thiết bị hoặc nguồn/],
+    ['ZERO_SOURCES_NOT_CONFIRMED', /không phát sinh nguồn đồng bộ/],
+    ['MISSING_SYNC_STATE', /trạng thái đồng bộ ngoại tuyến/],
+  ]
+  for (const [code, expectedPattern] of syncErrorCodes) {
+    const err = parseCleanCoreHttpError(409, JSON.stringify({ code }), 'application/json')
+    assert.match(err.message, expectedPattern)
+  }
+
+  // Optional evidenceRef decoded cleanly on CruiseCostView for OPS resubmission pre-fill
+  const costWithEvidence = decodeCruiseCost({
+    id: STOP_1,
+    costGroup: 'OPERATION',
+    costType: 'FUEL',
+    description: 'Nhiên liệu vận hành',
+    estimatedVnd: 20_000_000,
+    actualVnd: 21_000_000,
+    derivedSource: 'MANUAL',
+    verificationStatus: 'RETURNED',
+    revision: 3,
+    returnReason: 'Cần bổ sung hóa đơn đỏ',
+    evidenceRef: 'HD-FUEL-2026-01',
+  })
+  assert.equal(costWithEvidence.evidenceRef, 'HD-FUEL-2026-01')
+})
+
+test('AUDIT-R3: Centralized WebAdmin deck labels, sync origin labels, and shared offline review reason parity', () => {
+  // Deck code normalization never leaks raw codes or duplicates "Boong"
+  assert.equal(formatDeckLabelVi(null, 'D01_MAIN'), 'Boong chính (Tầng 1)')
+  assert.equal(formatDeckLabelVi(null, 'D02_UPPER'), 'Boong trên (Tầng 2)')
+  assert.equal(formatDeckLabelVi(null, 'D03_SUN'), 'Boong tắm nắng (Tầng 3)')
+  assert.equal(formatDeckLabelVi(null, 'D04'), 'Boong 4')
+  assert.equal(formatDeckLabelVi('Main Deck', 'D01_MAIN'), 'Boong chính')
+  assert.equal(formatDeckCodeOrFallback('D02_UPPER'), 'Boong trên (Tầng 2)')
+  assert.equal(formatDeckCodeOrFallback('Boong 5'), 'Boong 5')
+  assert.equal(formatDeckCodeOrFallback(null), 'Chưa rõ boong')
+
+  // Sync origin kind labels map to clean Vietnamese without leaking enums
+  assert.equal(formatSyncOriginKindLabel('EXPECTED_SNAPSHOT'), 'Đã cấp bản chụp chuyến')
+  assert.equal(formatSyncOriginKindLabel('DISCOVERED_UPLOAD'), 'Phát sinh khi tải lên')
+  assert.equal(formatSyncOriginKindLabel('POS_APP'), 'Ứng dụng POS')
+  assert.equal(formatSyncOriginKindLabel('STAFF_APP'), 'Ứng dụng nhân sự')
+
+  // Dashboard and Studio share exact same single-source-of-truth offline review reason formatter
+  assert.equal(sharedOfflineReasonLabel, formatOfflineReviewReasonLabel)
+  assert.equal(
+    sharedOfflineReasonLabel('QR_REVOKED_BEFORE_OCCURRENCE'),
+    'Mã QR hành khách đã bị thu hồi trước thời điểm quét',
+  )
+})
+
+test('AUDIT-R4: Finance sentinel date validation, clipboard fallback, and structural modal/enum/guard contracts', async () => {
+  // R4-P0-06: Settlement payment rejects INVALID:/PARTIAL: sentinel dates emitted by CleanCoreDateInput
+  const invalidSentinel = validateSettlementPaymentInput({
+    amountRaw: '5000000',
+    paymentDate: 'INVALID:31/02/2026',
+    evidenceRef: 'UNC-001',
+    outstandingAmountVnd: 10_000_000,
+    todayVnIso: '2026-12-30',
+  })
+  assert.equal(invalidSentinel.ok, false)
+  if (!invalidSentinel.ok) assert.match(invalidSentinel.error, /ngày thanh toán hợp lệ/i)
+
+  // R4-P0-09: copyTextToClipboard gracefully returns false in headless Node without throwing
+  assert.equal(await copyTextToClipboard('secret-token'), false)
+
+  // R4-P0-01 / R4-P0-04 / R4-P0-07 / R4-P0-08: Guard key structural contracts across WebAdmin sources
+  const readSrc = rel => readFileSync(resolve(process.cwd(), rel), 'utf8')
+
+  const finSrc = readSrc('src/features/finance-clean-core/FinanceOperationsPage.tsx')
+  assert.match(finSrc, /confirmFinalizeOpen/, 'Finance finalize must require confirmation modal')
+  assert.match(finSrc, /useSearchParams/, 'Finance page must reactively read URL search params')
+  assert.match(finSrc, /debouncedPayablesQuery/, 'Finance payables search must be debounced')
+  assert.match(finSrc, /debouncedBankQuery/, 'Finance bank search must be debounced')
+  assert.match(finSrc, /page:\s*payablesPageIdx,\s*size:\s*FIN_PAGE_SIZE/, 'Finance payables must use server-side pagination')
+
+  const shipsSrc = readSrc('src/features/fleet-clean-core/ShipsWorkspacePage.tsx')
+  assert.match(shipsSrc, /handleSaveAllInspectionDrafts/, 'T-3 inspection must support batch save')
+  assert.match(shipsSrc, /pendingInspDiscard/, 'T-3 inspection must guard unsaved drafts on cruise/tab switch')
+  assert.match(shipsSrc, /copyTextToClipboard/, 'POS credential modal must use fallback clipboard utility')
+
+  const reviewSrc = readSrc('src/features/planning-clean-core/StudioReviewTab.tsx')
+  assert.doesNotMatch(reviewSrc, /_LABELS\[[^\]]+\]\s*\?\?\s*(?:c\.group|chk\.group|syncStatus\.syncStatus)/)
+
+  const portOpsSrc = readSrc('src/features/planning-clean-core/PortOperationsWorkspacePage.tsx')
+  assert.match(portOpsSrc, /actualEventsError/, 'Port operations must not swallow actual-events fetch errors')
+  assert.match(portOpsSrc, /'Đang mở'/, 'Port operations must distinguish OPEN from MONITORING incidents')
+
+  const staffDashSrc = readSrc('src/features/dashboard-clean-core/StaffManagerOverviewView.tsx')
+  assert.match(staffDashSrc, /protectChanges=\{Boolean\(resolveTarget\)\}/)
+
+  const finDashSrc = readSrc('src/features/dashboard-clean-core/FinanceOverviewView.tsx')
+  assert.match(finDashSrc, /protectChanges=\{Boolean\(resolveTarget\)\}/)
+})
+
+test('AUDIT-GD1: Stage 1 Foundation, Shell/Nav, Auth, Roles, Deep-links & Charts contracts', async () => {
+  // GĐ1-P0-03: All mounted OPS, Finance, and Supplier routes allowed as safe returnTo targets
+  assert.equal(safeCleanCoreStaffReturnTo('/ops/templates', 'OPERATIONS_MANAGER'), '/ops/templates')
+  assert.equal(safeCleanCoreStaffReturnTo(`/ops/templates/${CRUISE_ID}`, 'OPERATIONS_MANAGER'), `/ops/templates/${CRUISE_ID}`)
+  assert.equal(safeCleanCoreStaffReturnTo('/ops/governance', 'OPERATIONS_MANAGER'), '/ops/governance')
+  assert.equal(safeCleanCoreStaffReturnTo('/ops/weather', 'OPERATIONS_MANAGER'), '/ops/weather')
+  assert.equal(safeCleanCoreStaffReturnTo('/ops/port-operations', 'OPERATIONS_MANAGER'), '/ops/port-operations')
+  assert.equal(safeCleanCoreStaffReturnTo('/finance/operations?tab=costs', 'FINANCE_OFFICER'), '/finance/operations?tab=costs')
+  assert.equal(safeCleanCoreStaffReturnTo('/supplier/shore-confirmations', 'SUPPLIER'), '/supplier/shore-confirmations')
+
+  // GĐ1-P0-05: changeCleanCorePassword rejects whitespace-only newPassword before network call
+  seedSession()
+  let fetched = false
+  try {
+    await assert.rejects(
+      () => changeCleanCorePassword({
+        currentPassword: 'CurrentPassword123!',
+        newPassword: '            ',
+        fetchImpl: async () => { fetched = true; return new Response(null, { status: 204 }) },
+      }),
+      err => err instanceof CleanCoreApiError && err.code === 'NEW_PASSWORD_BLANK',
+    )
+    assert.equal(fetched, false)
+  } finally {
+    clearCleanCoreSession()
+  }
+
+  const readSrc = rel => readFileSync(resolve(process.cwd(), rel), 'utf8')
+
+  // GĐ1-P0-01: CM Dashboard quick-fix links use ?section= (never broken ?tab=) and Studio supports fallback
+  const cmDashSrc = readSrc('src/features/dashboard-clean-core/CruiseManagerOverviewView.tsx')
+  assert.doesNotMatch(cmDashSrc, /\?tab=(?:itinerary|pricing-economics|resources)/)
+  assert.match(cmDashSrc, /\?section=itinerary/)
+  assert.match(cmDashSrc, /\?section=pricing-economics/)
+  assert.match(cmDashSrc, /\?section=resources/)
+
+  const studioSrc = readSrc('src/features/planning-clean-core/CruiseStudioPage.tsx')
+  assert.match(studioSrc, /searchParams\.get\('section'\)\s*\?\?\s*searchParams\.get\('tab'\)/)
+
+  // GĐ1-P0-02 & GĐ1-P0-07: OPS offline review CTA targets ?section=review and loads full authorized ships
+  const opsDashSrc = readSrc('src/features/dashboard-clean-core/OperationsOverviewView.tsx')
+  assert.match(opsDashSrc, /\/ops\/cruises\/\$\{cid\}\?section=review/)
+  assert.match(opsDashSrc, /ports\.loadAuthorizedShips/)
+
+  // GĐ1-P0-04 & GĐ1-P1-05: CleanCoreShell preserves ?passwordChanged=1 redirect & keyboard menu navigation
+  const shellSrc = readSrc('src/features/auth/clean-core/CleanCoreShell.tsx')
+  assert.match(shellSrc, /passwordChangedRedirect/)
+  assert.match(shellSrc, /ArrowDown/)
+
+  // GĐ1-P0-06: Collapsed sidebar preserves vertical scroll (never overflow: visible)
+  const shellCss = readSrc('src/shared/ui/admin-shell/AdminShell.module.css')
+  assert.doesNotMatch(shellCss, /\.shell\[data-collapsed='true'\]\s+\.sidebarBody\s*\{[^}]*overflow:\s*visible/)
+
+  // GĐ1-P1-07: /supplier and /supplier/workspace redirect to role-adaptive /overview (not /supplier/offerings)
+  const routerSrc = readSrc('src/app/clean-core-router.tsx')
+  assert.doesNotMatch(routerSrc, /path:\s*'\/supplier(?:\/workspace)?',\s*element:\s*<Navigate\s+to="\/supplier\/offerings"/)
+
+  // GĐ1-P1-01: Finance chart does not truncate million decimals via Math.round and uses dark text on gold/sand
+  const chartsSrc = readSrc('src/features/dashboard-clean-core/DashboardCharts.tsx')
+  assert.doesNotMatch(chartsSrc, /Math\.round\(safe\s*\/\s*1_000_000\)/)
+  assert.match(chartsSrc, /seg\.tone === 'gold' \|\| seg\.tone === 'sand'/)
+})
+
+test('AUDIT-GD2: Stage 2 Admin, Fleet/POS/Areas, Placements, Activities, Ports, RouteLegs, Templates & Governance', () => {
+  // GĐ2-P0-02: reconcilePosScopeSelection deduplicates placements & strips stale area offering IDs
+  const reconciled = reconcilePosScopeSelection(
+    [
+      { id: 'p1', offeringId: 'off-b1' },
+      { id: 'p2', offeringId: 'off-b1' }, // duplicate placement of same offering
+      { id: 'p3', offeringId: 'off-b2' },
+    ],
+    ['off-old-area-a', 'off-b1', 'off-b1', 'off-old-area-a2'],
+  )
+  assert.equal(reconciled.uniquePlacements.length, 2)
+  assert.deepEqual(reconciled.validSelectedIds, ['off-b1'])
+  assert.equal(reconciled.removedStaleCount, 2)
+
+  // GĐ2-P0-03: filterShipAreasForDisplay finds Deck 4 areas even when Deck 4 is beyond page 1
+  const fakeArea = (idx, deckCode, name) => ({
+    id: `area-${idx}`,
+    shipId: 'ship-1',
+    modelVersionId: 'mv-1',
+    modelAreaId: `ma-${idx}`,
+    code: `A-${idx}`,
+    deckCode,
+    name,
+    areaType: 'SERVICE',
+    operatingCapacity: 40,
+    status: 'ACTIVE',
+    revision: 1,
+  })
+  const allAreas = [
+    ...Array.from({ length: 50 }, (_, i) => fakeArea(i + 1, 'DECK-1', `Phòng dịch vụ ${i + 1}`)),
+    fakeArea(51, 'DECK-4', 'Quầy bar Sundeck'),
+    fakeArea(52, 'DECK-4', 'Hồ bơi Boong 4'),
+  ]
+  const deck4View = filterShipAreasForDisplay({
+    allUnfilteredAreas: allAreas,
+    pageItems: allAreas.slice(0, 50),
+    pageTotal: 52,
+    page: 0,
+    pageSize: 50,
+    deckFilter: 'DECK-4',
+    query: '',
+  })
+  assert.equal(deck4View.isClientDeckFiltered, true)
+  assert.equal(deck4View.total, 2)
+  assert.equal(deck4View.items.length, 2)
+  assert.equal(deck4View.items[0].name, 'Quầy bar Sundeck')
+
+  const deck4Search = filterShipAreasForDisplay({
+    allUnfilteredAreas: allAreas,
+    pageItems: allAreas.slice(0, 50),
+    pageTotal: 52,
+    page: 0,
+    pageSize: 50,
+    deckFilter: 'DECK-4',
+    query: 'sundeck',
+  })
+  assert.equal(deck4Search.total, 1)
+  assert.equal(deck4Search.items[0].code, 'A-51')
+
+  // GĐ2-P0-06: validatePlacementAvailabilityWindows supports multiple non-overlapping 24h windows
+  const multiOk = validatePlacementAvailabilityWindows('FIXED_DAILY_WINDOWS', [
+    { startTime: '18:00', endTime: '22:00' },
+    { startTime: '11:00', endTime: '14:00' },
+  ])
+  assert.equal(multiOk.valid, true)
+  if (multiOk.valid) {
+    assert.deepEqual(multiOk.windows, [
+      { startTime: '11:00', endTime: '14:00' },
+      { startTime: '18:00', endTime: '22:00' },
+    ])
+  }
+  const overlapFail = validatePlacementAvailabilityWindows('FIXED_DAILY_WINDOWS', [
+    { startTime: '11:00', endTime: '15:00' },
+    { startTime: '14:30', endTime: '18:00' },
+  ])
+  assert.equal(overlapFail.valid, false)
+  const badFormatFail = validatePlacementAvailabilityWindows('FIXED_DAILY_WINDOWS', [
+    { startTime: '8:00', endTime: '21:00' },
+  ])
+  assert.equal(badFormatFail.valid, false)
+  const invertedFail = validatePlacementAvailabilityWindows('FIXED_DAILY_WINDOWS', [
+    { startTime: '22:00', endTime: '18:00' },
+  ])
+  assert.equal(invertedFail.valid, false)
+  const fullVoyageOk = validatePlacementAvailabilityWindows('FULL_VOYAGE', [])
+  assert.equal(fullVoyageOk.valid, true)
+
+  // GĐ2-P0-08: validatePortCoordinates enforces coordinate pair & non-zero invariant matching BE
+  const emptyCoords = validatePortCoordinates('', '')
+  assert.equal(emptyCoords.valid, true)
+  const validCoords = validatePortCoordinates('20.9101', '107.0448')
+  assert.equal(validCoords.valid, true)
+  const latOnly = validatePortCoordinates('20.9101', '')
+  assert.equal(latOnly.valid, false)
+  if (!latOnly.valid) assert.ok(latOnly.lngError)
+  const lngOnly = validatePortCoordinates('', '107.0448')
+  assert.equal(lngOnly.valid, false)
+  if (!lngOnly.valid) assert.ok(lngOnly.latError)
+  const zeroCoords = validatePortCoordinates('0', '0')
+  assert.equal(zeroCoords.valid, false)
+  const outOfRange = validatePortCoordinates('91', '107')
+  assert.equal(outOfRange.valid, false)
+
+  // GĐ2-P1-01: registration country labels
+  assert.equal(formatRegistrationCountryLabel('VN'), 'Việt Nam')
+  assert.equal(formatRegistrationCountryLabel('sg'), 'Singapore')
+  assert.equal(formatRegistrationCountryLabel('MH'), 'Quần đảo Marshall')
+
+  // Source-contract regression guards across all Stage 2 screens
+  const readSrc = rel => readFileSync(resolve(process.cwd(), rel), 'utf8')
+
+  // GĐ2-P0-01/02/03 & P1-01: ShipsWorkspacePage
+  const shipsSrc = readSrc('src/features/fleet-clean-core/ShipsWorkspacePage.tsx')
+  assert.match(shipsSrc, /const devicesPageSize = 20\b/, 'POS pagination pageSize must match size: 20')
+  assert.doesNotMatch(shipsSrc, /devicesTableNeedsCustomFetch \? 20 : 50/)
+  assert.match(shipsSrc, /reconcilePosScopeSelection/, 'ShipsWorkspace POS scope must reconcile stale IDs')
+  assert.match(shipsSrc, /filterShipAreasForDisplay/, 'ShipsWorkspace Areas tab must filter across allUnfilteredAreas')
+  assert.match(shipsSrc, /FLEET_STANDARD_ELIGIBILITY_LABELS/, 'Version dropdowns must display standardEligibility')
+
+  // GĐ2-P0-04 & P1-02: AdminUsersPage
+  const adminSrc = readSrc('src/features/admin-users/AdminUsersPage.tsx')
+  assert.match(adminSrc, /selfDisableConfirmed/, 'Disable modal must require explicit confirmation for self-disable')
+  assert.doesNotMatch(adminSrc, /Nhập mã định danh đơn vị cung ứng/, 'AdminUsers must not expose raw UUID input fallback')
+  assert.doesNotMatch(adminSrc, /return entityType\b/)
+  assert.doesNotMatch(adminSrc, /return assignmentType\b/)
+
+  // GĐ2-P0-05 & P1-03: ShipModelsPage
+  const modelsSrc = readSrc('src/features/fleet-clean-core/ShipModelsPage.tsx')
+  assert.match(modelsSrc, /dirty=\{hasUnsavedGovProfileDrafts\}/, 'Governance modal must protect unsaved cabin profiles')
+  assert.match(modelsSrc, /govAbortRef/, 'Governance modal must abort stale requests')
+  assert.doesNotMatch(modelsSrc, /\?\?\s*res\.standardEligibility\b/, 'Toast must not fall back to raw enum')
+
+  // GĐ2-P0-02 & P0-06: OnboardPlacementsPage
+  const placeSrc = readSrc('src/features/fleet-clean-core/OnboardPlacementsPage.tsx')
+  assert.match(placeSrc, /reconcilePosScopeSelection/)
+  assert.match(placeSrc, /validatePlacementAvailabilityWindows/)
+  assert.match(placeSrc, /dev\.status !== 'ACTIVE'/, 'ASM POS scope must only allow ACTIVE POS devices')
+  assert.match(placeSrc, /confirmDiscardEdit/, 'Edit mode cancel must protect unsaved changes')
+
+  // GĐ2-P0-07 & P1-06: ShipActivitiesPage
+  const actSrc = readSrc('src/features/catalog-clean-core/ShipActivitiesPage.tsx')
+  assert.match(actSrc, /statusFilter === 'ALL'\s*\?\s*listOfferings/, 'Status filter must collect across pages for accurate total & pagination')
+  assert.match(actSrc, /onClick=\{\(\) => void handleActivateActivity\(item\)\}/, 'Mobile card must reuse handleActivateActivity')
+
+  // GĐ2-P0-08 & P1-07: PortsPage
+  const portsSrc = readSrc('src/features/fleet-clean-core/PortsPage.tsx')
+  assert.match(portsSrc, /validatePortCoordinates/)
+  assert.match(portsSrc, /editPortAbortRef/)
+  assert.match(portsSrc, /nextKind === 'WAYPOINT'\) setEditShoreAccess\(false\)/)
+
+  // GĐ2-P0-10 & P1-08: RouteLegsPage
+  const legsSrc = readSrc('src/features/planning-clean-core/RouteLegsPage.tsx')
+  assert.match(legsSrc, /nowDateTimeLocalIct/)
+  assert.match(legsSrc, /clearFieldError/)
+  assert.match(legsSrc, /mobileCardList/)
+
+  // GĐ2-P0-09 & P1-08: TemplatesPage
+  const tplSrc = readSrc('src/features/planning-clean-core/TemplatesPage.tsx')
+  assert.match(tplSrc, /sanitizeStopRowTiming/)
+  assert.match(tplSrc, /pointKind !== 'WAYPOINT'/)
+  assert.match(tplSrc, /days > 30/)
+
+  // GĐ2-P1-09: OpsGovernancePage
+  const govSrc = readSrc('src/features/planning-clean-core/OpsGovernancePage.tsx')
+  assert.match(govSrc, /tplQuery/)
+  assert.match(govSrc, /formatT3PolicyLabel/)
+  assert.match(govSrc, /clientKey/)
+})
+
+test('AUDIT-GD2-R2: Stage 2 Pass 2 maintenance blockers, edit-ship cap/dirty, handoff guard, POS move warning & placement schedules', () => {
+  // GĐ2-R2-P0-01: Maintenance committed-cruise blocker status mapping
+  assert.equal(formatMaintenanceBlockerStatusVi('PENDING_APPROVAL'), 'Chờ phê duyệt')
+  assert.equal(formatMaintenanceBlockerStatusVi('APPROVED'), 'Đã phê duyệt')
+  assert.equal(formatMaintenanceBlockerStatusVi('IN_PROGRESS'), 'Đang khởi hành')
+  assert.equal(formatMaintenanceBlockerStatusVi('UNKNOWN_FUTURE_STATUS'), 'Đang cam kết')
+
+  // GĐ2-R2-P1-01: Cutover blocker raw-enum / empty detail sanitization
+  assert.equal(
+    sanitizeCutoverBlockerDetail('ACTIVE_CRUISE_CONFLICT'),
+    'Phát hiện xung đột vận hành hoặc cấu trúc cần xử lý trước khi chuyển đổi phiên bản mô hình.',
+  )
+  assert.equal(
+    sanitizeCutoverBlockerDetail('   '),
+    'Phát hiện xung đột vận hành hoặc cấu trúc cần xử lý trước khi chuyển đổi phiên bản mô hình.',
+  )
+  assert.equal(
+    sanitizeCutoverBlockerDetail('Tàu đang có chuyến đã phê duyệt'),
+    'Tàu đang có chuyến đã phê duyệt',
+  )
+
+  // GĐ2-R2-P1-03: Placement availability schedule summaries
+  assert.deepEqual(
+    formatPlacementAvailabilitySummaryVi({ availabilityMode: 'FULL_VOYAGE', availabilityWindows: [] }),
+    { label: 'Xuyên suốt chuyến', configured: true },
+  )
+  assert.deepEqual(
+    formatPlacementAvailabilitySummaryVi({
+      availabilityMode: 'FIXED_DAILY_WINDOWS',
+      availabilityWindows: [
+        { startTime: '08:00', endTime: '11:30' },
+        { startTime: '14:00', endTime: '22:00' },
+      ],
+    }),
+    { label: '08:00–11:30, 14:00–22:00', configured: true },
+  )
+  assert.deepEqual(
+    formatPlacementAvailabilitySummaryVi({ availabilityMode: 'UNCONFIGURED', availabilityWindows: [] }),
+    { label: 'Chưa cấu hình khung giờ', configured: false },
+  )
+
+  // Source-contract guards for Pass 2
+  const readSrc = rel => readFileSync(resolve(process.cwd(), rel), 'utf8')
+  const shipsSrc = readSrc('src/features/fleet-clean-core/ShipsWorkspacePage.tsx')
+  assert.match(shipsSrc, /maintBlockers/, 'Create Maintenance must capture and render err.blockers')
+  assert.match(shipsSrc, /formatMaintenanceBlockerStatusVi/, 'Maintenance blockers must render Vietnamese status')
+  assert.match(shipsSrc, /editShipDesignCap/, 'Edit Ship must load design capacity from model version')
+  assert.match(shipsSrc, /dirty=\{editShipDirty\}/, 'Edit Ship modal must guard unsaved edits')
+  assert.match(shipsSrc, /dirty=\{editCabinDirty\}/, 'Edit Cabin modal must guard unsaved edits')
+  assert.match(shipsSrc, /isSameManagerSelected/, 'Handoff modal must prevent choosing the same active Ship Manager')
+  assert.match(shipsSrc, /maxLength=\{1000\}/, 'Handoff/decommission reasons must respect BE 1000-char limit')
+  assert.match(shipsSrc, /editAreaDetail/, 'Edit Area modal must show model capacity and active usage impact')
+  assert.match(shipsSrc, /sanitizeCutoverBlockerDetail/, 'Cutover dry-run must sanitize raw enum details')
+  assert.match(shipsSrc, /listAllFleetPages\([\s\S]*?codePrefix:\s*'CREATE_SHIP_VERSIONS'/, 'Create Ship must load all model versions across pages')
+  assert.match(shipsSrc, /listAllFleetPages\([\s\S]*?codePrefix:\s*'CUTOVER_VERSIONS'/, 'Cutover must load all model versions across pages')
+  assert.match(shipsSrc, /tự động gỡ các phạm vi dịch vụ không nằm tại khu vực mới/, 'Move POS modal must warn about BE scope pruning')
+
+  const placeSrc = readSrc('src/features/fleet-clean-core/OnboardPlacementsPage.tsx')
+  assert.match(placeSrc, /formatPlacementAvailabilitySummaryVi/, 'OnboardPlacements table must show availability schedule summary')
+
+  const portsSrc = readSrc('src/features/fleet-clean-core/PortsPage.tsx')
+  assert.match(portsSrc, /setPortFieldErrors\(\{\}\)/, 'Ports create modals must clear stale coordinate errors on open')
+
+  const modelsSrc = readSrc('src/features/fleet-clean-core/ShipModelsPage.tsx')
+  assert.doesNotMatch(modelsSrc, /FLEET_STANDARD_ELIGIBILITY_LABELS\[v\.standardEligibility\]\s*\}/)
+})
+
+test('AUDIT-GD3: Stage 3 Supplier Ecosystem, Commercial Contracts/Rates, Crew Teams, Menus, Shore Terms & Confirmations', async () => {
+  // CatalogInput.code() validation (<=60 chars, [A-Z0-9][A-Z0-9_.-]{0,59})
+  assert.equal(isValidCatalogCode('SUP-HL.01_A'), true)
+  assert.equal(isValidCatalogCode('A'.repeat(60)), true)
+  assert.equal(isValidCatalogCode('A'.repeat(61)), false)
+  assert.equal(isValidCatalogCode('-BAD'), false)
+  assert.equal(isValidCatalogCode('BAD CODE'), false)
+
+  // GĐ3-P0-06 & P1-04: Blocker status & full planning blocker translations
+  assert.equal(formatCatalogBlockerStatusVi('IN_PROGRESS'), 'Đang khởi hành')
+  assert.equal(formatCatalogBlockerStatusVi('APPROVED'), 'Đã phê duyệt')
+  assert.match(formatCatalogPlanningBlockerVi('RATE_NOT_APPROVED'), /phê duyệt/i)
+  assert.match(formatCatalogPlanningBlockerVi('RATE_DATE_OUT_OF_RANGE'), /đơn giá/i)
+
+  // GĐ3-P0-04: Contract submit & approve prerequisite checks matching V25 guard_contract
+  const incompleteDraft = {
+    status: 'DRAFT',
+    submittedAt: null,
+    signedOn: null,
+    documentRef: '   ',
+    terms: null,
+    validTo: '2026-12-01',
+  }
+  const submitMissing = getContractSubmitBlockers(incompleteDraft, '2026-12-30')
+  assert.equal(submitMissing.length, 4) // signedOn, documentRef, terms, expired
+  const readyDraft = {
+    status: 'DRAFT',
+    submittedAt: null,
+    signedOn: '2026-12-01',
+    documentRef: 'HD-01/2026',
+    terms: 'Điều khoản chuẩn',
+    validTo: '2027-12-31',
+  }
+  assert.equal(getContractSubmitBlockers(readyDraft, '2026-12-30').length, 0)
+  assert.equal(
+    getContractApproveBlockers({ status: 'DRAFT', submittedAt: '2026-12-05T00:00:00Z', validTo: '2027-12-31' }, 'DRAFT', '2026-12-30').length,
+    1,
+  )
+  assert.equal(
+    getContractApproveBlockers({ status: 'DRAFT', submittedAt: '2026-12-05T00:00:00Z', validTo: '2027-12-31' }, 'ACTIVE', '2026-12-30').length,
+    0,
+  )
+
+  // GĐ3-P1-05: Rate approve prerequisite checks matching V25 guard_rate
+  const rateBlocked = getRateApproveBlockers({
+    supplierStatus: 'ACTIVE',
+    contract: { status: 'ACTIVE', validTo: '2027-12-31' },
+    rate: { status: 'PROPOSED', effectiveTo: '2026-12-01' },
+    offeringStatus: 'DRAFT',
+    vnToday: '2026-12-30',
+  })
+  assert.equal(rateBlocked.length, 2) // expired rate + draft offering
+  assert.equal(
+    getRateApproveBlockers({
+      supplierStatus: 'ACTIVE',
+      contract: { status: 'ACTIVE', validTo: '2027-12-31' },
+      rate: { status: 'PROPOSED', effectiveTo: '2027-06-30' },
+      offeringStatus: 'ACTIVE',
+      vnToday: '2026-12-30',
+    }).length,
+    0,
+  )
+
+  // GĐ3-P0-08: Proposable contracts & non-RETIRED offerings
+  assert.equal(isContractProposable({ status: 'ACTIVE', validTo: '2026-12-30' }, '2026-12-30'), true)
+  assert.equal(isContractProposable({ status: 'ACTIVE', validTo: '2026-12-29' }, '2026-12-30'), false)
+  assert.equal(isContractProposable({ status: 'TERMINATED', validTo: '2027-12-31' }, '2026-12-30'), false)
+  assert.equal(
+    filterProposableOfferings([
+      { id: '1', status: 'ACTIVE' },
+      { id: '2', status: 'DRAFT' },
+      { id: '3', status: 'RETIRED' },
+    ]).length,
+    2,
+  )
+
+  // GĐ3-P0-01: Latest version detection for Crew Teams & Menus
+  const latestIds = getLatestVersionIdsByKey(
+    [
+      { id: 't1', code: 'CREW-A', version: 1 },
+      { id: 't2', code: 'CREW-A', version: 2 },
+      { id: 't3', code: 'CREW-B', version: 1 },
+    ],
+    t => t.code,
+    t => t.version,
+  )
+  assert.equal(latestIds.has('t1'), false)
+  assert.equal(latestIds.has('t2'), true)
+  assert.equal(latestIds.has('t3'), true)
+
+  // GĐ3-P0-05: Inactive product detection in menu items
+  assert.deepEqual(
+    findInactiveSelectedMenuProducts(['p1', 'p2', 'p3'], [
+      { id: 'p1', status: 'ACTIVE' },
+      { id: 'p2', status: 'INACTIVE' },
+    ]),
+    ['p2', 'p3'],
+  )
+
+  // GĐ3-P0-10: Supplier capabilities matching V3 offering_capability() & teamType
+  assert.equal(isOfferingAllowedByCapabilities('SERVICE', 'ONBOARD', ['ONBOARD_SERVICE']), true)
+  assert.equal(isOfferingAllowedByCapabilities('ACTIVITY', 'ONSHORE', ['ONBOARD_SERVICE']), false)
+  assert.equal(isOfferingAllowedByCapabilities('SERVICE', 'ONSHORE', ['ONBOARD_SERVICE', 'SHORE_ACTIVITY']), false)
+  assert.equal(isTeamTypeAllowedByCapabilities('SHIP_CREW', ['HOUSEKEEPING_CREW']), false)
+  assert.equal(isTeamTypeAllowedByCapabilities('HOUSEKEEPING_CREW', ['HOUSEKEEPING_CREW']), true)
+  assert.deepEqual(pickDefaultOfferingComboForCapabilities(['SHORE_ACTIVITY']), {
+    kind: 'ACTIVITY',
+    locationType: 'ONSHORE',
+  })
+
+  // GĐ3-P0-03: Shore confirmation window & port/capacity guard
+  const validStop = {
+    shoreAccessApplicable: true,
+    earliestDisembarkAt: '2027-01-10T01:30:00Z',
+    allAboardDeadlineAt: '2027-01-10T09:00:00Z',
+    portId: PORT_1,
+  }
+  assert.equal(
+    validateShoreConfirmationInput({
+      stop: validStop,
+      offeringPortId: PORT_1,
+      offeringCapacity: 30,
+      startsIso: '2027-01-10T02:00:00Z',
+      endsIso: '2027-01-10T08:00:00Z',
+      confirmedCapacity: 25,
+    }).ok,
+    true,
+  )
+  // Rejects startsAt earlier than earliestDisembarkAt (e.g. raw arrivalAt!)
+  assert.equal(
+    validateShoreConfirmationInput({
+      stop: validStop,
+      offeringPortId: PORT_1,
+      offeringCapacity: 30,
+      startsIso: '2027-01-10T01:00:00Z',
+      endsIso: '2027-01-10T08:00:00Z',
+      confirmedCapacity: 25,
+    }).ok,
+    false,
+  )
+  // Rejects mismatched port & excess capacity
+  assert.equal(
+    validateShoreConfirmationInput({
+      stop: validStop,
+      offeringPortId: STOP_1,
+      offeringCapacity: 30,
+      startsIso: '2027-01-10T02:00:00Z',
+      endsIso: '2027-01-10T08:00:00Z',
+      confirmedCapacity: 25,
+    }).ok,
+    false,
+  )
+  assert.equal(
+    validateShoreConfirmationInput({
+      stop: validStop,
+      offeringPortId: PORT_1,
+      offeringCapacity: 20,
+      startsIso: '2027-01-10T02:00:00Z',
+      endsIso: '2027-01-10T08:00:00Z',
+      confirmedCapacity: 25,
+    }).ok,
+    false,
+  )
+
+  // GĐ3-P0-02: Shore Terms availabilityWindows ISO Instant hydration & serialization (never sends HH:mm to Instant!)
+  const hydratedLegacy = hydrateShoreAvailabilityDrafts(
+    [{ start: '08:00', end: '17:00' }],
+    iso => iso.slice(0, 16),
+  )
+  assert.ok(hydratedLegacy[0].legacyNote, 'Legacy HH:mm record must surface migration warning instead of crashing')
+  const hydratedIso = hydrateShoreAvailabilityDrafts(
+    [{ start: '2027-01-10T01:00:00Z', end: '2027-01-10T09:00:00Z' }],
+    iso => (iso === '2027-01-10T01:00:00Z' ? '2027-01-10T08:00' : '2027-01-10T16:00'),
+  )
+  assert.equal(hydratedIso[0].startWall, '2027-01-10T08:00')
+  assert.equal(hydratedIso[0].endWall, '2027-01-10T16:00')
+  const serializedOk = serializeShoreAvailabilityDrafts(
+    hydratedIso,
+    wall => `${wall}:00+07:00`,
+  )
+  assert.equal(serializedOk.ok, true)
+  const serializedInverted = serializeShoreAvailabilityDrafts(
+    [{ startWall: '2027-01-10T16:00', endWall: '2027-01-10T08:00' }],
+    wall => `${wall}:00+07:00`,
+  )
+  assert.equal(serializedInverted.ok, false)
+
+  // GĐ3-P1-06: API contract updates (listCrewTeams ?q= + replaceMenuItems/transitionMenu decodeCatalogMenuDetail)
+  seedSession()
+  try {
+    let seenTeamsUrl = ''
+    await listCrewTeams({
+      supplierId: 'me',
+      q: 'Buồng phòng',
+      fetchImpl: async url => {
+        seenTeamsUrl = String(url)
+        return jsonResponse({ items: [], total: 0, page: 0, size: 50 })
+      },
+    })
+    assert.match(seenTeamsUrl, /q=/)
+
+    const replacedMenu = await replaceMenuItems({
+      menuId: STOP_1,
+      revision: 2,
+      items: [{ productId: TEAM_1, displayName: 'Phở bò', portionDescription: '1 tô', sortOrder: 0, enabled: true }],
+      fetchImpl: async () =>
+        jsonResponse({
+          id: STOP_1,
+          supplier_id: SUPPLIER_1,
+          offering_id: PORT_1,
+          name: 'Thực đơn sáng',
+          effective_from: '2027-01-01',
+          effective_to: '2027-12-31',
+          status: 'DRAFT',
+          version: 1,
+          revision: 3,
+          items: [
+            { product_id: TEAM_1, display_name: 'Phở bò', portion_description: '1 tô', sort_order: 0, enabled: true },
+          ],
+        }),
+    })
+    assert.equal(replacedMenu.itemCount, 1)
+    assert.equal(replacedMenu.enabledItemCount, 1)
+
+    const clonedMenu = await transitionMenu({
+      menuId: STOP_1,
+      action: 'versions',
+      revision: 3,
+      fetchImpl: async () =>
+        jsonResponse({
+          id: TEAM_2,
+          supplier_id: SUPPLIER_1,
+          offering_id: PORT_1,
+          name: 'Thực đơn sáng',
+          effective_from: '2027-01-01',
+          effective_to: '2027-12-31',
+          status: 'DRAFT',
+          version: 2,
+          revision: 0,
+          items: [],
+        }),
+    })
+    assert.equal(clonedMenu.id, TEAM_2)
+    assert.equal(clonedMenu.itemCount, 0)
+  } finally {
+    clearCleanCoreSession()
+  }
+
+  // Source-contract regression guards across Stage 3 screens & CSS
+  const readSrc = rel => readFileSync(resolve(process.cwd(), rel), 'utf8')
+  const wsSrc = readSrc('src/features/catalog-clean-core/SuppliersWorkspacePage.tsx')
+  const portalSrc = readSrc('src/features/catalog-clean-core/SupplierPortalPage.tsx')
+  const shipActSrc = readSrc('src/features/catalog-clean-core/ShipActivitiesPage.tsx')
+  const cssSrc = readSrc('src/features/catalog-clean-core/CatalogWorkspace.module.css')
+
+  assert.match(cssSrc, /\.subtleText\s*\{/, 'CatalogWorkspace.module.css must define .subtleText')
+  assert.match(cssSrc, /\.contractContextBar\s*\{/, 'Contract context bar must use OceVie CSS class')
+
+  assert.match(wsSrc, /<option value="DRAFT">/, 'Suppliers list status filter must include DRAFT')
+  assert.match(wsSrc, /getContractSubmitBlockers/, 'ASM contract submit must enforce V25 signed_on/document_ref/terms')
+  assert.match(wsSrc, /getContractApproveBlockers/, 'Finance contract approve must enforce ACTIVE supplier & unexpired date')
+  assert.match(wsSrc, /getRateApproveBlockers/, 'Finance rate approve must enforce V25 prerequisites')
+  assert.match(wsSrc, /confirmBlockers/, 'SuppliersWorkspace must render OPERATIONAL_BLOCKER cruise list')
+  assert.match(wsSrc, /teamPredecessor/, 'ASM must support crew team successor versions')
+  assert.match(wsSrc, /supplierKindLocked/, 'Edit supplier must lock kind when capabilities/offerings/teams exist')
+
+  assert.doesNotMatch(portalSrc, /\$\{predecessor\.code\}-V/, 'Successor crew team MUST keep original predecessor.code')
+  assert.match(portalSrc, /serializeShoreAvailabilityDrafts/, 'Shore terms must serialize availabilityWindows as ISO Instant')
+  assert.match(portalSrc, /selectedStop\.earliestDisembarkAt/, 'Shore confirmation quick-fill must use earliestDisembarkAt -> allAboardDeadlineAt')
+  assert.match(portalSrc, /allowedActions\.includes\('CAN_CONFIRM'\)/, 'Shore confirmation must check BE CAN_CONFIRM action')
+  assert.match(portalSrc, /allowedActions\.includes\('CAN_REVOKE'\)/, 'Shore confirmation revoke must check BE CAN_REVOKE action')
+  assert.match(portalSrc, /findInactiveSelectedMenuProducts/, 'Menu items save must guard against INACTIVE products')
+  assert.match(portalSrc, /offeringTransitionBlockers/, 'Offering retire must render OPERATIONAL_BLOCKER cruise list')
+  assert.match(portalSrc, /description:\s*trimmedDesc \|\| null/, 'editOffering & editProduct must preserve description')
+  assert.match(portalSrc, /getSupplier\(\{\s*supplierId:\s*ownSupplierId/, 'SupplierPortalPage must load own supplier profile/capabilities via ownSupplierId prop')
+  const routesSrc = readSrc('src/app/CleanCoreRoutes.tsx')
+  assert.match(routesSrc, /ownSupplierId=\{session\?\.identity\.supplierId \?\? null\}/, 'CleanCoreSupplierSectionRoute must inject ownSupplierId respecting feature boundaries')
+  assert.match(portalSrc, /to:\s*'\/overview'/, 'SupplierPortalPage breadcrumb must point to /overview')
+
+  assert.match(shipActSrc, /description:\s*trimmedDesc \|\| null/, 'ShipActivitiesPage editOffering must preserve description')
+  assert.match(shipActSrc, /retireBlockers/, 'ShipActivitiesPage retire modal must render OPERATIONAL_BLOCKER cruises')
+})
+
+test('AUDIT-GD3-R2: Stage 3 Pass 2 — strict planning window, team eligibility, cross-page latest version, read-only menu/offering & portal guards', () => {
+  // GĐ3-R2-P0-03: validatePlanningWindow rejects impossible calendar dates and incomplete/invalid sentinels
+  assert.equal(validatePlanningWindow('2026-02-30', '2026-03-05').valid, false)
+  assert.equal(validatePlanningWindow('2026-03-01', '2026-02-29').valid, false)
+  assert.equal(validatePlanningWindow('INCOMPLETE:12/04/', '2026-05-01').valid, false)
+  assert.equal(validatePlanningWindow('2026-04-01', 'INVALID:31/02/2026').valid, false)
+  assert.deepEqual(validatePlanningWindow('2027-04-01', '2027-04-10'), {
+    valid: true,
+    active: true,
+    useFrom: '2027-04-01',
+    useTo: '2027-04-10',
+  })
+
+  // GĐ3-R2-P0-01: formatTeamEligibilityVi covers RETIRED, PROPOSED, active planning window blockers & today's eligibility
+  assert.equal(
+    formatTeamEligibilityVi({ status: 'RETIRED', eligible: false, planningEligible: null, planningBlockerReason: null }, false),
+    'Ngừng áp dụng',
+  )
+  assert.equal(
+    formatTeamEligibilityVi({ status: 'PROPOSED', eligible: false, planningEligible: null, planningBlockerReason: null }, false),
+    'Chờ phê duyệt',
+  )
+  assert.match(
+    formatTeamEligibilityVi(
+      { status: 'APPROVED', eligible: true, planningEligible: false, planningBlockerReason: 'CONTRACT_DATE_OUT_OF_RANGE' },
+      true,
+    ),
+    /ngoài thời hạn hợp đồng/,
+  )
+  assert.equal(
+    formatTeamEligibilityVi({ status: 'APPROVED', eligible: true, planningEligible: null, planningBlockerReason: null }, false),
+    'Đủ điều kiện hôm nay',
+  )
+  assert.match(
+    formatTeamEligibilityVi({ status: 'APPROVED', eligible: false, planningEligible: null, planningBlockerReason: null }, false),
+    /Chưa đủ điều kiện hôm nay/,
+  )
+
+  // GĐ3-R2-P1-02: computeMaxVersionByKey across unsorted multi-page records
+  const maxByCode = computeMaxVersionByKey(
+    [
+      { code: 'TEAM-A', version: 1 },
+      { code: 'team-a', version: 3 },
+      { code: 'TEAM-A', version: 2 },
+      { code: 'TEAM-B', version: 4 },
+    ],
+    t => t.code.toUpperCase(),
+    t => t.version,
+  )
+  assert.equal(maxByCode.get('TEAM-A'), 3)
+  assert.equal(maxByCode.get('TEAM-B'), 4)
+
+  // GĐ3-R2-P1-03: hasMatchingShoreStopAndOffering distinguishes matched vs mismatched port
+  const stopPort1 = {
+    shoreAccessApplicable: true,
+    earliestDisembarkAt: '2027-05-01T01:00:00Z',
+    allAboardDeadlineAt: '2027-05-01T09:00:00Z',
+    portId: 'port-1',
+  }
+  const stopClosed = {
+    shoreAccessApplicable: false,
+    earliestDisembarkAt: '2027-05-02T01:00:00Z',
+    allAboardDeadlineAt: '2027-05-02T09:00:00Z',
+    portId: 'port-2',
+  }
+  assert.equal(hasMatchingShoreStopAndOffering([stopPort1, stopClosed], [{ portId: 'port-1' }]), true)
+  assert.equal(hasMatchingShoreStopAndOffering([stopPort1, stopClosed], [{ portId: 'port-2' }]), false)
+  assert.equal(hasMatchingShoreStopAndOffering([stopClosed], [{ portId: 'port-2' }]), false)
+
+  // GĐ3-R2-P0-04: MAX_MENU_ITEMS matches BE 500-item ceiling
+  assert.equal(MAX_MENU_ITEMS, 500)
+
+  // Source-contract assertions across SuppliersWorkspacePage & SupplierPortalPage
+  const readSrc = rel => readFileSync(resolve(process.cwd(), rel), 'utf8')
+  const wsSrc = readSrc('src/features/catalog-clean-core/SuppliersWorkspacePage.tsx')
+  const portalSrc = readSrc('src/features/catalog-clean-core/SupplierPortalPage.tsx')
+
+  assert.match(wsSrc, /formatTeamEligibilityVi/, 'SuppliersWorkspace teams must render operational/planning eligibility')
+  assert.match(wsSrc, /activeDetail\.status !== 'ACTIVE'/, 'SuppliersWorkspace must disable team proposal when supplier is not ACTIVE')
+  assert.match(wsSrc, /teamMaxVersionByCode/, 'SuppliersWorkspace must track cross-page max team version')
+  assert.match(wsSrc, /maxLength=\{254\}/, 'Supplier contact email must enforce 254-char ceiling')
+  assert.match(wsSrc, /modalContractsAbortRef/, 'SuppliersWorkspace team modal must cancel stale contract loads')
+
+  assert.match(portalSrc, /menuItemsReadOnly/, 'SupplierPortal must support read-only item inspection for ACTIVE/RETIRED menus')
+  assert.match(portalSrc, /modal === 'offering-detail'/, 'SupplierPortal must render read-only offering detail modal')
+  assert.match(portalSrc, /shoreLocationLoadFailed/, 'SupplierPortal shore-location modal must lock submit on load failure with retry')
+  assert.match(portalSrc, /destinationsLoading/, 'SupplierPortal shore-location modal must expose destination loading state')
+  assert.match(portalSrc, /hasMatchingShoreStopAndOffering/, 'SupplierPortal shore confirmations must gate CTA on port-matched eligible stop')
+  assert.match(portalSrc, /readbackPending\.message/, 'SupplierPortal must show contextual readback retry error message')
+  assert.match(portalSrc, /MAX_MENU_ITEMS/, 'SupplierPortal menu items modal must enforce 500-item ceiling')
+  assert.match(portalSrc, /ratesPanelRef/, 'SupplierPortal contract selection must scroll/focus rates panel')
+  assert.match(portalSrc, /dirty=\{createOfferingDirty\}/, 'SupplierPortal create modals must protect unsaved edits')
+})
+
+test('AUDIT-GD4: Stage 4 Cruise Planning & Studio — BE contracts, midnight guard, enum translation, permissions & dirty guards', () => {
+  // GĐ4-P0-04: SHIP_NOT_ACTIVE:<STATUS> translation and unknown CODE:DETAIL sanitization
+  assert.match(formatUnavailabilityReason('SHIP_NOT_ACTIVE:MAINTENANCE'), /bảo trì/i)
+  assert.match(formatUnavailabilityReason('SHIP_NOT_ACTIVE:INACTIVE'), /tạm ngưng/i)
+  assert.match(formatUnavailabilityReason('SHIP_NOT_ACTIVE:DECOMMISSIONED'), /ngừng hoạt động/i)
+  assert.doesNotMatch(formatUnavailabilityReason('SHIP_NOT_ACTIVE:MAINTENANCE'), /SHIP_NOT_ACTIVE|MAINTENANCE/)
+  assert.doesNotMatch(formatUnavailabilityReason('UNEXPECTED_BLOCKER:DETAIL_X'), /UNEXPECTED_BLOCKER|DETAIL_X/)
+
+  // GĐ4-P0-04: Midnight 00:xx VN time never emits 24:xx
+  const midnightVnIso = '2027-06-15T17:15:00Z' // 00:15 next day in Asia/Ho_Chi_Minh (+07:00)
+  const vnFormatted = formatVnDateTime(midnightVnIso)
+  const instFormatted = formatInstantVi24h(midnightVnIso)
+  assert.match(vnFormatted, /00:15/)
+  assert.doesNotMatch(vnFormatted, /24:15/)
+  assert.match(instFormatted, /00:15/)
+  assert.doesNotMatch(instFormatted, /24:15/)
+
+  // GĐ4-P0-04 / FEASIBILITY_ISSUE_COPY_VI extended codes
+  assert.doesNotMatch(
+    formatFeasibilityIssueVi({ code: 'SHORE_TERMS_EXPIRED', severity: 'ERROR', message: 'raw SHORE_TERMS_EXPIRED', entityId: null }),
+    /SHORE_TERMS_EXPIRED/,
+  )
+  assert.doesNotMatch(
+    formatFeasibilityIssueVi({ code: 'AREA_MAINTENANCE_CONFLICT', severity: 'ERROR', message: 'raw AREA_MAINTENANCE_CONFLICT', entityId: null }),
+    /AREA_MAINTENANCE_CONFLICT/,
+  )
+
+  // GĐ4-P0-01: validateActualCostSubmitInput requires non-blank evidenceRef on submit (max 255), optional on draft
+  const missingEv = validateActualCostSubmitInput({ mode: 'submit', amountRaw: '5000000', evidenceRef: '   ', note: '' })
+  assert.equal(missingEv.ok, false)
+  if (!missingEv.ok) assert.equal(missingEv.field, 'evidenceRef')
+
+  const longEv = validateActualCostSubmitInput({ mode: 'submit', amountRaw: '5000000', evidenceRef: 'E'.repeat(256), note: '' })
+  assert.equal(longEv.ok, false)
+  if (!longEv.ok) assert.equal(longEv.field, 'evidenceRef')
+
+  const validSubmit = validateActualCostSubmitInput({ mode: 'submit', amountRaw: '5000000', evidenceRef: 'HD-2027-01', note: 'OK' })
+  assert.deepEqual(validSubmit, { ok: true, amountVnd: 5000000, evidenceRef: 'HD-2027-01', note: 'OK' })
+
+  const validDraft = validateActualCostSubmitInput({ mode: 'draft', amountRaw: '5000000', evidenceRef: '', note: '' })
+  assert.deepEqual(validDraft, { ok: true, amountVnd: 5000000, evidenceRef: null, note: null })
+
+  // GĐ4-P0-02: canAssignCruiseRoleForStatus matches BE lockEditableCruise vs lockCruiseAndShip
+  assert.equal(canAssignCruiseRoleForStatus('cm', 'ACTIVITY_SERVICE_MANAGER', 'DRAFT'), true)
+  assert.equal(canAssignCruiseRoleForStatus('cm', 'ACTIVITY_SERVICE_MANAGER', 'PENDING_APPROVAL'), false)
+  assert.equal(canAssignCruiseRoleForStatus('cm', 'ACTIVITY_SERVICE_MANAGER', 'APPROVED'), false)
+  assert.equal(canAssignCruiseRoleForStatus('ops', 'CRUISE_MANAGER', 'DRAFT'), true)
+  assert.equal(canAssignCruiseRoleForStatus('ops', 'CRUISE_MANAGER', 'APPROVED'), false)
+  assert.equal(canAssignCruiseRoleForStatus('ops', 'STAFF_MANAGER', 'DRAFT'), true)
+  assert.equal(canAssignCruiseRoleForStatus('ops', 'STAFF_MANAGER', 'APPROVED'), true)
+  assert.equal(canAssignCruiseRoleForStatus('ops', 'STAFF_MANAGER', 'IN_PROGRESS'), true)
+  assert.equal(canAssignCruiseRoleForStatus('ops', 'STAFF_MANAGER', 'COMPLETED'), false)
+  assert.equal(canAssignCruiseRoleForStatus('ops', 'STAFF_MANAGER', 'CANCELLED'), false)
+
+  // GĐ4-P0-03: Crew team planning blocker translation
+  assert.match(formatCrewTeamPlanningBlockerVi('CONTRACT_DATE_OUT_OF_RANGE'), /khung ngày chuyến/i)
+  assert.match(formatCrewTeamPlanningBlockerVi('CONTRACT_NOT_ACTIVE'), /hiệu lực/i)
+  assert.doesNotMatch(formatCrewTeamPlanningBlockerVi('SUPPLIER_NOT_ACTIVE'), /SUPPLIER_NOT_ACTIVE/)
+
+  // GĐ4-P0-05 & GĐ4-P0-10: Code format validation & CreateCruiseEligibility code/title guards
+  assert.equal(isValidPlanningCode('OV-HL-2027-01'), true)
+  assert.equal(isValidPlanningCode('ov_pkg.1'), true)
+  assert.equal(isValidPlanningCode('-BAD'), false)
+  assert.equal(isValidPlanningCode('BAD CODE'), false)
+  assert.equal(isValidPlanningCode('A'.repeat(61)), false)
+
+  const eligBadCode = evaluateCreateCruiseEligibility({
+    templateId: 'tpl-1',
+    templateVersionId: 'ver-1',
+    hasValidActiveVersion: true,
+    shipId: 'ship-1',
+    departureIso: '2027-07-01T01:00:00Z',
+    scopeCountry: 'VN',
+    preview: {
+      templateId: 'tpl-1',
+      templateVersionId: 'ver-1',
+      shipId: 'ship-1',
+      departureAt: '2027-07-01T01:00:00Z',
+      returnAt: '2027-07-03T01:00:00Z',
+      overallStatus: 'FEASIBLE',
+      estimatedPortFeeVnd: 0,
+      stops: [],
+      legs: [],
+      issues: [],
+    },
+    previewSelectionKey: 'tpl-1|ver-1|ship-1|2027-07-01T01:00:00Z|VN',
+    selectedAvailability: {
+      shipId: 'ship-1',
+      available: true,
+      unavailabilityReasons: [],
+      shipOperatingCapacity: 100,
+      availableCabinCapacity: 100,
+      feasibleGuestUpperBound: 100,
+    },
+    availabilityError: null,
+    code: 'INVALID CODE!!',
+    title: 'A'.repeat(201),
+    maxPassengersRaw: '50',
+    saleOpenIso: '2027-06-01T00:00:00Z',
+    saleCloseIso: '2027-06-25T00:00:00Z',
+  })
+  assert.equal(eligBadCode.canSubmit, false)
+  assert.ok(eligBadCode.blockingReasons.some(r => /Mã chuyến/.test(r)))
+  assert.ok(eligBadCode.blockingReasons.some(r => /200 ký tự/.test(r)))
+
+  // GĐ4-P0-09 & GĐ4-P0-06: Consistent status badge tones & shared cost description translation
+  assert.equal(cruiseStatusTone('DRAFT'), 'neutral')
+  assert.equal(cruiseStatusTone('PENDING_APPROVAL'), 'warning')
+  assert.equal(cruiseStatusTone('APPROVED'), 'info')
+  assert.equal(cruiseStatusTone('IN_PROGRESS'), 'success')
+  assert.equal(cruiseStatusTone('COMPLETED'), 'success')
+  assert.equal(cruiseStatusTone('CANCELLED'), 'error')
+  assert.match(formatCruiseCostDescriptionVi('Derived SHIP_CREW rental (4 days)'), /đội thuyền viên.*4 ngày/)
+
+  // Source-contract assertions across Stage 4 screens
+  const readSrc = rel => readFileSync(resolve(process.cwd(), rel), 'utf8')
+  const listSrc = readSrc('src/features/planning-clean-core/CruisesListPage.tsx')
+  const createSrc = readSrc('src/features/planning-clean-core/CreateCruisePage.tsx')
+  const studioSrc = readSrc('src/features/planning-clean-core/CruiseStudioPage.tsx')
+  const itinSrc = readSrc('src/features/planning-clean-core/StudioItineraryTab.tsx')
+  const resSrc = readSrc('src/features/planning-clean-core/StudioResourcesTab.tsx')
+  const commSrc = readSrc('src/features/planning-clean-core/StudioCommercialTab.tsx')
+  const revSrc = readSrc('src/features/planning-clean-core/StudioReviewTab.tsx')
+  const routesSrc = readSrc('src/app/CleanCoreRoutes.tsx')
+  const cssSrc = readSrc('src/features/planning-clean-core/PlanningWorkspace.module.css')
+
+  assert.match(listSrc, /getCleanCoreServerNowMs/, 'CruisesListPage must use server clock')
+  assert.match(listSrc, /<Empty title=\{visibleCruises\.length/, 'CruisesListPage Empty state must check visibleCruises')
+  assert.match(createSrc, /enabled:\s*Boolean\(showCustomTravelTiming/, 'CreateCruisePage must gate draft leg preview when collapsed')
+  assert.match(createSrc, /deduplicateFeasibilityIssues\(preview\.issues\)/, 'CreateCruisePage must render preview.issues')
+  assert.match(createSrc, /isValidPlanningCode/, 'CreateCruisePage must validate cruise code format')
+
+  assert.match(studioSrc, /crewTeamsWindowKey/, 'CruiseStudioPage must reload crew teams when voyage dates change')
+  assert.match(studioSrc, /replacePreviewAbortRef/, 'CruiseStudioPage must abort stale ship replacement preview requests')
+  assert.match(studioSrc, /dirty=\{draftEditDirty\}/, 'CruiseStudioPage draft edit modal must protect unsaved edits')
+  assert.match(studioSrc, /offerings=\{offerings\}/, 'CruiseStudioPage must pass offerings to StudioItineraryTab')
+
+  assert.match(itinSrc, /candidateSupportsShore/, 'StudioItineraryTab must omit shore window when port lacks shore access')
+  assert.match(itinSrc, /isOrphanedOrAffected/, 'StudioItineraryTab remap table must highlight affected windows with offering name')
+  assert.match(itinSrc, /maxLength=\{1000\}/, 'StudioItineraryTab itinerary reason input must cap at 1000 chars')
+
+  assert.doesNotMatch(resSrc, /function isoToVnDatetimeLocal/, 'StudioResourcesTab must reuse toIctDateTimeLocal without duplicate formatter')
+  assert.match(resSrc, /canAssignCruiseRoleForStatus/, 'StudioResourcesTab must enforce BE DRAFT-only CM/ASM role assignment')
+  assert.match(resSrc, /stopShoreCandidatesError/, 'StudioResourcesTab must expose shore candidate load error with retry')
+  assert.match(resSrc, /selectedStopMissingWindow/, 'StudioResourcesTab must block shore confirmation when stop lacks disembark/all-aboard window')
+  assert.match(resSrc, /confCapExceedsOffering/, 'StudioResourcesTab must block shore confirmation exceeding offering capacity')
+  assert.match(resSrc, /editOfferingTarget/, 'StudioResourcesTab must allow editing rate/menu for commercial onboard offerings')
+  assert.match(resSrc, /discoveryDebounceRef/, 'StudioResourcesTab must debounce headcount auto-discovery')
+
+  assert.match(commSrc, /validateActualCostSubmitInput/, 'StudioCommercialTab must require evidenceRef on actual cost submit')
+  assert.match(commSrc, /Mã chứng từ \/ hóa đơn tham chiếu \*/, 'StudioCommercialTab must mark evidenceRef required on submit')
+  assert.match(commSrc, /MISSING_REQUIRED_INPUTS/, 'StudioCommercialTab must translate MISSING_REQUIRED_INPUTS')
+  assert.match(commSrc, /CABIN_TYPE_PRICE_MISSING/, 'StudioCommercialTab must resolve cabin type name for missing price')
+  assert.match(commSrc, /Number\(scenarioRooms\[ct\.cabinTypeId\]\) > 0/, 'StudioCommercialTab hasRoomInput must require rooms > 0')
+
+  assert.match(revSrc, /submitModalRev/, 'StudioReviewTab must confirm CM submit with optional note')
+  assert.match(revSrc, /canJumpCheck/, 'StudioReviewTab must compute readiness jump permission per check item')
+  assert.match(revSrc, /formatCruiseCostDescriptionVi/, 'StudioReviewTab must translate returned cost descriptions')
+  assert.match(revSrc, /formatFeasibilityIssueVi\(iss\)/, 'StudioReviewTab must translate attention issues')
+
+  assert.match(routesSrc, /o\.locationType === 'ONSHORE' && o\.status === 'ACTIVE'/, 'CleanCoreRoutes must filter active ONSHORE offerings')
+  assert.match(routesSrc, /listCrewTeams\(\{ supplierId: s\.id, useFrom, useTo/, 'CleanCoreRoutes must pass voyage useFrom/useTo to listCrewTeams')
+  assert.match(routesSrc, /loadShips=\{loadShipsFn\}/, 'CleanCoreRoutes must pass loadShips to CruiseStudioPage for all roles')
+
+  assert.match(cssSrc, /\.studioNavBtn:focus-visible/, 'PlanningWorkspace.module.css must define keyboard focus ring')
+})
+
+test('AUDIT-GD4-R2: Stage 4 Pass 2 — finance cost merge, sync enums, readiness dedup, 24:xx arrival, BigInt commission, DB varchar bounds & itinerary safeguards', () => {
+  // GĐ4-R2-P0-01: mergeCruiseCostsWithVerification combines verification metadata while preserving derivedSource
+  const mergedCosts = mergeCruiseCostsWithVerification(
+    [
+      {
+        id: 'cost-1',
+        costGroup: 'OPERATION',
+        costType: 'FUEL',
+        description: 'Nhiên liệu',
+        estimatedVnd: 10_000_000,
+        actualVnd: null,
+        derivedSource: 'MANUAL',
+        verificationStatus: null,
+        revision: null,
+        returnReason: null,
+        returnedAt: null,
+        evidenceRef: null,
+      },
+    ],
+    [
+      {
+        id: 'cost-1',
+        costGroup: 'OPERATION',
+        costType: 'FUEL',
+        description: 'Nhiên liệu',
+        estimatedVnd: 10_000_000,
+        actualVnd: 11_500_000,
+        derivedSource: 'MANUAL',
+        verificationStatus: 'RETURNED',
+        revision: 3,
+        returnReason: 'Thiếu hóa đơn VAT',
+        returnedAt: null,
+        evidenceRef: 'HD-01',
+      },
+    ],
+  )
+  assert.equal(mergedCosts[0].verificationStatus, 'RETURNED')
+  assert.equal(mergedCosts[0].revision, 3)
+  assert.equal(mergedCosts[0].returnReason, 'Thiếu hóa đơn VAT')
+  assert.equal(mergedCosts[0].evidenceRef, 'HD-01')
+  assert.equal(mergedCosts[0].actualVnd, 11_500_000)
+  assert.equal(mergedCosts[0].derivedSource, 'MANUAL')
+
+  // GĐ4-R2-P0-03: formatSyncOriginKindLabel maps DB canonical PREPARATION_FROZEN & SESSION_REGISTERED
+  assert.match(formatSyncOriginKindLabel('PREPARATION_FROZEN'), /trước khởi hành/i)
+  assert.match(formatSyncOriginKindLabel('SESSION_REGISTERED'), /phiên đồng bộ/i)
+
+  // GĐ4-R2-P0-05: validateActualCostSubmitInput enforces PostgreSQL varchar(500) ceiling on note
+  const note501 = validateActualCostSubmitInput({
+    mode: 'submit',
+    amountRaw: '500000',
+    evidenceRef: 'HD-01',
+    note: 'N'.repeat(501),
+  })
+  assert.equal(note501.ok, false)
+  if (!note501.ok) assert.equal(note501.field, 'note')
+  const note500 = validateActualCostSubmitInput({
+    mode: 'submit',
+    amountRaw: '500000',
+    evidenceRef: 'HD-01',
+    note: 'N'.repeat(500),
+  })
+  assert.equal(note500.ok, true)
+
+  // GĐ4-R2-P0-09: deriveStudioReadinessPresentation deduplicates BE mismatched entityId between issues[] and blockers[]
+  const dedupedReadiness = deriveStudioReadinessPresentation({
+    cruiseStatus: 'DRAFT',
+    loading: false,
+    error: null,
+    readiness: {
+      planningReady: false,
+      approvalReady: false,
+      sellable: false,
+      publicDisplayEligible: false,
+      transactionReady: false,
+      departureReady: false,
+      saleState: 'NOT_YET_OPEN',
+      checks: [],
+      issues: [
+        { code: 'OFFERING_WINDOWS_REQUIRED', severity: 'BLOCKER', entityId: 'offering-1', message: 'Thiếu khung phục vụ' },
+        { code: 'ROUTE_NOT_CONFIRMED', severity: 'BLOCKER', entityId: null, message: 'Chưa có tuyến xác nhận' },
+      ],
+      blockers: [
+        { code: 'OFFERING_WINDOWS_REQUIRED', entityId: 'window-1', message: 'Thiếu khung phục vụ' },
+        { code: 'ROUTE_NOT_CONFIRMED', entityId: 'cruise-1', message: 'Chưa có tuyến xác nhận' },
+      ],
+    },
+  })
+  assert.equal(dedupedReadiness.blockerCount, 2, 'must not double-count blockers with mismatched BE entityId')
+
+  // GĐ4-R2-P1-01: formatIctArrivalReference normalizes midnight 24:xx -> 00:xx
+  const midnightArr = formatIctArrivalReference('2027-06-15T17:10:00Z', '2027-06-15T05:00:00Z')
+  assert.match(midnightArr, /00:10/)
+  assert.doesNotMatch(midnightArr, /24:10/)
+
+  // GĐ4-R2-P1-04: verifyCommittedItineraryMatchesSnapshot catches port fee or shore window divergence
+  const divergedFee = verifyCommittedItineraryMatchesSnapshot(
+    {
+      cruiseId: 'c1',
+      revision: 5,
+      stops: [
+        {
+          portId: 'p1',
+          arrivalAt: '2027-07-01T01:00:00Z',
+          departureAt: '2027-07-01T03:00:00Z',
+          earliestDisembarkAt: null,
+          allAboardDeadlineAt: null,
+          shipPortFeeVnd: 999,
+        },
+      ],
+    },
+    {
+      cruiseId: 'c1',
+      actorKey: 'cm',
+      submittedRevision: 4,
+      stops: [
+        {
+          portId: 'p1',
+          arrivalAt: '2027-07-01T01:00:00Z',
+          departureAt: '2027-07-01T03:00:00Z',
+          earliestDisembarkAt: null,
+          allAboardDeadlineAt: null,
+          shipPortFeeVnd: 500,
+        },
+      ],
+    },
+  )
+  assert.equal(divergedFee, 'diverged')
+
+  // GĐ4-R2-P1-05: formatAffectedEntityDetailVi & FEASIBILITY_ISSUE_COPY_VI strip raw DTO/enum/jargon
+  assert.doesNotMatch(formatAffectedEntityDetailVi('saleCloseAt sau giờ khởi hành mới.'), /saleCloseAt/)
+  assert.doesNotMatch(formatAffectedEntityDetailVi('SHIP_CREW'), /SHIP_CREW/)
+  assert.doesNotMatch(formatAffectedEntityDetailVi('Còn 1 khung chưa remap/gỡ'), /remap/)
+  assert.doesNotMatch(
+    formatFeasibilityIssueVi({ code: 'WEATHER_ALERTS_UNREVIEWED', severity: 'WARNING', message: 'OPS advisory raw', entityId: null }),
+    /\bOPS\b|advisory/,
+  )
+  assert.doesNotMatch(
+    formatFeasibilityIssueVi({ code: 'SHORE_WINDOW_INVALID', severity: 'BLOCKER', message: 'plannedArrival <= earliestDisembark', entityId: null }),
+    /plannedArrival|earliestDisembark/,
+  )
+
+  // GĐ4-R2-P1-06: computeHalfUpCommissionVnd avoids IEEE-754 1 VND drift (100 * 0.285 = 28.5 -> 29)
+  assert.deepEqual(computeHalfUpCommissionVnd(100, 0.285), { commissionVnd: 29, supplierPayableVnd: 71 })
+
+  // Source-contract assertions across Stage 4 Pass 2 files
+  const readSrc = rel => readFileSync(resolve(process.cwd(), rel), 'utf8')
+  const routesSrc = readSrc('src/app/CleanCoreRoutes.tsx')
+  const studioSrc = readSrc('src/features/planning-clean-core/CruiseStudioPage.tsx')
+  const createSrc = readSrc('src/features/planning-clean-core/CreateCruisePage.tsx')
+  const listSrc = readSrc('src/features/planning-clean-core/CruisesListPage.tsx')
+  const legCardSrc = readSrc('src/features/planning-clean-core/DraftLegPreviewCard.tsx')
+  const itinSrc = readSrc('src/features/planning-clean-core/StudioItineraryTab.tsx')
+  const resSrc = readSrc('src/features/planning-clean-core/StudioResourcesTab.tsx')
+  const commSrc = readSrc('src/features/planning-clean-core/StudioCommercialTab.tsx')
+  const revSrc = readSrc('src/features/planning-clean-core/StudioReviewTab.tsx')
+
+  assert.match(routesSrc, /<CruiseStudioPage\s+key=\{cruiseId \?\? ''\}/, 'CleanCoreRoutes must key CruiseStudioPage by cruiseId')
+  assert.match(studioSrc, /listCruiseFinanceCostsForStudio/, 'CruiseStudioPage must fetch finance cost verification for OPS')
+  assert.match(studioSrc, /mergeCruiseCostsWithVerification/, 'CruiseStudioPage must merge verification metadata onto costs')
+  assert.match(studioSrc, /replacePreviewBusy/, 'CruiseStudioPage must split replace preview and commit spinners')
+  assert.match(studioSrc, /setReconcileResult\(null\)/, 'CruiseStudioPage must clear reconcileResult after ship replacement')
+  assert.match(studioSrc, /draftCapUpper/, 'CruiseStudioPage draft edit must validate maxPassengers against upper bound')
+  assert.match(studioSrc, /sectionErrors\.regulations/, 'CruiseStudioPage Overview must surface regulations load errors')
+
+  assert.match(listSrc, /k !== 'SOLD_OUT'/, 'CruisesListPage must reject hidden SOLD_OUT filter from URL')
+  assert.match(createSrc, /preselectedFallbackNotice/, 'CreateCruisePage must warn when URL preselected template/version is inactive')
+  assert.match(legCardSrc, /aria-expanded=\{expanded\}/, 'DraftLegPreviewCard must expose aria-expanded')
+
+  assert.match(itinSrc, /windowChoicesDirty/, 'StudioItineraryTab must lock commit until changed remap/remove choices are re-previewed')
+  assert.match(itinSrc, /canRemapWindow/, 'StudioItineraryTab must disable REMAP on onboard windows or empty eligible stops')
+  assert.match(itinSrc, /formatAffectedEntityDetailVi/, 'StudioItineraryTab must translate affectedEntities.detail')
+  assert.match(itinSrc, /clearCarriedDraftStops/, 'StudioItineraryTab must clear pendingDraftStops from history state')
+  assert.match(itinSrc, /role="button"\s+tabIndex=\{0\}/, 'StudioItineraryTab schematic SVG must be keyboard accessible')
+  assert.doesNotMatch(itinSrc, /#0d4b5e|#122938|#f2f9fa/, 'StudioItineraryTab must use OceVie tokens instead of legacy hex')
+
+  assert.match(resSrc, /assignedMissingTeams/, 'StudioResourcesTab must detect and warn on missing/retired assigned crew teams')
+  assert.match(resSrc, /formatWeatherValuesVi/, 'StudioResourcesTab must display weather metric values/units')
+  assert.match(resSrc, /selectedAreaNotReady/, 'StudioResourcesTab must warn on inactive/ineligible ship areas')
+  assert.match(resSrc, /!s\.shoreAccessApplicable/, 'StudioResourcesTab #win-stop must disable non-shore stops')
+  assert.doesNotMatch(resSrc, /for \(const c of shoreOfferingCandidates\)/, 'StudioResourcesTab shore confirmation modal must not fall back to cross-port catalog')
+
+  assert.match(commSrc, /draftSnapshot = \{ \.\.\.cabinPriceInputs \}/, 'StudioCommercialTab handleReconcilePrices must preserve unsaved drafts across reload')
+  assert.match(commSrc, /cabinPriceRowErrors/, 'StudioCommercialTab must show inline per-row cabin price validation')
+  assert.match(commSrc, /computeHalfUpCommissionVnd/, 'StudioCommercialTab package preview must use BigInt HALF_UP commission')
+  assert.match(commSrc, /Đặt lại giả định/, 'StudioCommercialTab economics must provide Reset Assumptions CTA')
+  assert.match(commSrc, /maxLength=\{500\}/, 'StudioCommercialTab actual-cost-note must match PostgreSQL varchar(500)')
+
+  assert.match(revSrc, /src\.sourceType === 'DEVICE' \|\| src\.sourceType === 'POS_DEVICE'/, 'StudioReviewTab must recognize DB DEVICE sourceType as POS')
+  assert.match(revSrc, /case 'MISSING_DIAGNOSTIC':/, 'StudioReviewTab must map DB MISSING_DIAGNOSTIC source status')
+  assert.match(revSrc, /!isReconciledSource/, 'StudioReviewTab must hide diagnostic action on RECONCILED sources')
+  assert.match(revSrc, /!isSyncClosed/, 'StudioReviewTab must block offline review resolution when sync is CLOSED')
+  assert.doesNotMatch(revSrc, /\{item\.itemCode\}/, 'StudioReviewTab must not leak raw item.itemCode in T-3 inspection table')
+  assert.match(revSrc, /maxLength=\{400\}/, 'StudioReviewTab voyage-note must match PostgreSQL varchar(400)')
+  assert.match(revSrc, /LEGACY_PRE_V36/, 'StudioReviewTab must exclude LEGACY_PRE_V36 from zero-source confirmation button')
 })

@@ -81,17 +81,43 @@ const INTERNAL_TEMPLATE_BRAND_CLAUSE_PATTERN =
 const VENUE_EN_TO_VI: readonly [RegExp, string][] = [
   [/\bObservation\s+Deck\b/gi, 'Boong quan sát'],
   [/\bTerrace\s+Restaurant\b/gi, 'Nhà hàng sân hiên'],
+  [/\bTerrace\s+Deck\b/gi, 'Boong sân hiên'],
+  [/\bPool\s+Deck\b/gi, 'Boong hồ bơi'],
+  [/\bWellness\s+Spa\b/gi, 'Khu Spa chăm sóc sức khỏe'],
+  [/\bSpa\s*&\s*Wellness\b/gi, 'Khu Spa & Thư giãn'],
   [/\bIndoor\s+Lounge\s+Bar\b/gi, 'Quầy bar phòng chờ'],
+  [/\bOutdoor\s+Bar\b/gi, 'Quầy bar ngoài trời'],
   [/\bLounge\s+Bar\b/gi, 'Quầy bar phòng chờ'],
+  [/\bSun\s+Lounge\b/gi, 'Khu thư giãn boong tắm nắng'],
+  [/\bSundeck\s+Lounge\b/gi, 'Khu thư giãn boong tắm nắng'],
   [/\bMain\s+Dining\s+Room\b/gi, 'Phòng ăn chính'],
   [/\bDining\s+Room\b/gi, 'Phòng ăn'],
+  [/\bMain\s+Reception\b/gi, 'Quầy lễ tân chính'],
+  [/\bReception\s+Lobby\b/gi, 'Sảnh lễ tân'],
+  [/\bReception\b/gi, 'Quầy lễ tân'],
+  [/\bFitness\s+Center\b/gi, 'Phòng tập thể hình'],
+  [/\bSwimming\s+Pool\b/gi, 'Hồ bơi'],
   [/\bSun\s*Deck\b/gi, 'Boong tắm nắng'],
   [/\bSky\s+Deck\b/gi, 'Boong thượng'],
   [/\bUpper\s+Deck\b/gi, 'Boong trên'],
   [/\bMain\s+Deck\b/gi, 'Boong chính'],
   [/\bLower\s+Deck\b/gi, 'Boong dưới'],
-  [/\bSpa\s*&\s*Wellness\b/gi, 'Khu Spa & Thư giãn'],
+  [/\bMezzanine\s+Deck\b/gi, 'Boong lửng'],
+  [/\bLobby\b/gi, 'Sảnh đón khách'],
 ]
+
+const DECK_TOKEN_VI: Readonly<Record<string, string>> = {
+  MAIN: 'Boong chính',
+  UPPER: 'Boong trên',
+  TERRACE: 'Boong sân hiên',
+  SUN: 'Boong tắm nắng',
+  SUNDECK: 'Boong tắm nắng',
+  SKY: 'Boong thượng',
+  LOWER: 'Boong dưới',
+  POOL: 'Boong hồ bơi',
+  OBSERVATION: 'Boong quan sát',
+  MEZZANINE: 'Boong lửng',
+}
 
 /**
  * Localizes leaked English onboard venue/deck labels inside customer-facing summaries.
@@ -104,7 +130,40 @@ export function localizeVenueSummary(raw: string | null | undefined): string | n
   for (const [pattern, replacement] of VENUE_EN_TO_VI) {
     result = result.replace(pattern, replacement)
   }
+  // Also replace any embedded technical deck codes like D01_MAIN, D02_UPPER, D03_TERRACE, D04_SUN
+  result = result.replace(/\bD0*(\d+)_([A-Z]+)\b/g, (_match, num: string, suffix: string) => {
+    return DECK_TOKEN_VI[suffix] ?? `Boong ${num}`
+  })
   return result
+}
+
+/**
+ * Formats a deck display name or raw technical deck code (e.g. D02_UPPER, Main Deck, Terrace Deck)
+ * into clean Vietnamese without exposing internal enum tokens or repeating "Boong".
+ */
+export function formatDeckLabelVi(deckName?: string | null, deckCode?: string | null): string | null {
+  const candidates = [deckName, deckCode]
+  for (const raw of candidates) {
+    if (!raw) continue
+    const trimmed = raw.trim()
+    if (!trimmed) continue
+
+    const upper = trimmed.toUpperCase()
+    const directSuffix = DECK_TOKEN_VI[upper.replace(/_DECK$/, '')]
+    if (directSuffix) return directSuffix
+
+    const codeMatch = /^(?:D|DECK_?)0*(\d+)(?:[_-]([A-Z]+))?$/.exec(upper)
+    if (codeMatch) {
+      const deckNum = codeMatch[1]
+      const suffix = codeMatch[2]
+      if (suffix && DECK_TOKEN_VI[suffix]) return DECK_TOKEN_VI[suffix]
+      return `Boong ${deckNum}`
+    }
+
+    const localized = localizeVenueSummary(trimmed)
+    if (localized) return localized
+  }
+  return null
 }
 
 /**
@@ -299,9 +358,171 @@ export function formatTimingStatusLabel(raw: string | null | undefined): string 
   return TIMING_STATUS_LABELS[raw.toUpperCase()] ?? 'Theo lịch công bố'
 }
 
+const DELAYED_OR_DISRUPTED_TIMING_STATUSES = new Set([
+  'DELAYED_ESTIMATE',
+  'ACTUAL_DELAYED',
+  'DELAYED',
+  'CANCELLED',
+])
+
+const RECORDED_ON_TIME_TIMING_STATUSES = new Set([
+  'ACTUAL_RECORDED',
+  'ARRIVED',
+  'DEPARTED',
+])
+
+export function evaluateTripStopTiming(stop: {
+  timingStatus?: string | null
+  delayMinutes?: number | null
+  plannedArrivalAt?: string | null
+  effectiveArrivalAt?: string | null
+  plannedDepartureAt?: string | null
+  effectiveDepartureAt?: string | null
+  publicSafeMessage?: string | null
+}): {
+  arrChanged: boolean
+  depChanged: boolean
+  isDelayedOrDisrupted: boolean
+  hasScheduleUpdate: boolean
+  badgeTone: CustomerBadgeTone
+  safeMessage: string | null
+} {
+  const status = (stop.timingStatus ?? '').trim().toUpperCase()
+  const arrChanged = Boolean(stop.effectiveArrivalAt && stop.plannedArrivalAt && stop.effectiveArrivalAt !== stop.plannedArrivalAt)
+  const depChanged = Boolean(stop.effectiveDepartureAt && stop.plannedDepartureAt && stop.effectiveDepartureAt !== stop.plannedDepartureAt)
+  const safeMessage = sanitizeCustomerFacingCopy(stop.publicSafeMessage)
+  const isDelayedOrDisrupted =
+    DELAYED_OR_DISRUPTED_TIMING_STATUSES.has(status)
+    || (typeof stop.delayMinutes === 'number' && Number.isFinite(stop.delayMinutes) && stop.delayMinutes > 0)
+  const hasScheduleUpdate = Boolean(isDelayedOrDisrupted || arrChanged || depChanged || safeMessage)
+
+  let badgeTone: CustomerBadgeTone = 'neutral'
+  if (status === 'CANCELLED') {
+    badgeTone = 'error'
+  } else if (isDelayedOrDisrupted || arrChanged || depChanged) {
+    badgeTone = 'warning'
+  } else if (RECORDED_ON_TIME_TIMING_STATUSES.has(status)) {
+    badgeTone = 'success'
+  }
+
+  return {
+    arrChanged,
+    depChanged,
+    isDelayedOrDisrupted,
+    hasScheduleUpdate,
+    badgeTone,
+    safeMessage,
+  }
+}
+
 export function formatOperationalStatusLabel(raw: string | null | undefined): string {
   if (!raw) return 'Đang cập nhật'
   return PROVISIONING_LABELS[raw.toUpperCase()] ?? 'Đang cập nhật'
+}
+
+export type CustomerBadgeTone = 'success' | 'warning' | 'error' | 'info' | 'neutral'
+
+export function formatCruiseStatusCustomerBadge(
+  cruiseStatus: string | null | undefined,
+): { label: string; tone: CustomerBadgeTone } | null {
+  if (!cruiseStatus) return null
+  switch (cruiseStatus.trim().toUpperCase()) {
+    case 'APPROVED':
+      return { label: 'Sắp khởi hành', tone: 'info' }
+    case 'IN_PROGRESS':
+      return { label: 'Đang diễn ra', tone: 'success' }
+    case 'COMPLETED':
+      return { label: 'Đã hoàn thành', tone: 'neutral' }
+    case 'CANCELLED':
+      return { label: 'Chuyến đã hủy', tone: 'error' }
+    default:
+      return null
+  }
+}
+
+const ENTITLEMENT_SOURCE_LABELS: Readonly<Record<string, string>> = {
+  PACKAGE: 'Thuộc gói dịch vụ',
+  SERVICE_PACKAGE: 'Thuộc gói dịch vụ',
+  PACKAGE_INCLUDED: 'Thuộc gói dịch vụ',
+  SHIP_BASE: 'Quyền lợi chung của tàu',
+  SHIP_INCLUDED: 'Quyền lợi chung của tàu',
+  BASE: 'Quyền lợi chung của tàu',
+  SHIP: 'Quyền lợi chung của tàu',
+  INCLUDED: 'Quyền lợi chung của tàu',
+  ADDON: 'Dịch vụ bổ sung',
+  ADD_ON: 'Dịch vụ bổ sung',
+  EXTRA: 'Dịch vụ bổ sung',
+}
+
+export function formatEntitlementSourceLabel(raw: string | null | undefined): string | null {
+  if (!raw) return null
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  const mapped = ENTITLEMENT_SOURCE_LABELS[trimmed.toUpperCase()]
+  if (mapped) return mapped
+  if (/^[A-Z0-9_]+$/.test(trimmed)) return null
+  return trimmed
+}
+
+export type UsageSyncDisplayState = {
+  showPanel: boolean
+  notice: { tone: 'info' | 'warning'; title: string; body: string } | null
+}
+
+/**
+ * Classifies all 9 BE PassengerWorkspaceService usageHistory.syncCompleteness codes cleanly.
+ */
+export function classifyUsageSyncCompleteness(
+  raw: string | null | undefined,
+  hasRecordedEvents: boolean,
+): UsageSyncDisplayState {
+  const code = (raw ?? '').trim().toUpperCase()
+  switch (code) {
+    case 'NOT_STARTED':
+    case 'SYNCHRONIZED_AND_CLOSED':
+    case 'COMPLETED_VOYAGE':
+    case 'COMPLETED_NO_RECORDED_EVENTS':
+      return { showPanel: hasRecordedEvents, notice: null }
+    case 'UNDER_RECONCILIATION':
+      return {
+        showPanel: true,
+        notice: {
+          tone: 'warning',
+          title: 'Dữ liệu trên tàu đang được rà soát đối chiếu',
+          body: 'Một số lượt ghi nhận đang được rà soát đối chiếu và sẽ cập nhật sau khi hoàn tất.',
+        },
+      }
+    case 'IN_PROGRESS_SYNC_INCOMPLETE':
+      return {
+        showPanel: true,
+        notice: {
+          tone: 'info',
+          title: 'Dữ liệu trên tàu đang được đồng bộ',
+          body: 'Chuyến du thuyền đang diễn ra — một số lượt sử dụng trên tàu có thể chưa đồng bộ hết về hệ thống trực tuyến.',
+        },
+      }
+    case 'COMPLETED_AWAITING_POS_SYNC':
+      return {
+        showPanel: true,
+        notice: {
+          tone: 'info',
+          title: 'Đang chờ đồng bộ dữ liệu sau chuyến',
+          body: 'Chuyến đã kết thúc nhưng một số lượt sử dụng ghi nhận trên tàu vẫn đang chờ đồng bộ về hệ thống trực tuyến.',
+        },
+      }
+    case 'COMPLETED_SYNC_STATUS_UNKNOWN':
+    case 'NO_RECORDED_EVENTS_SYNC_UNKNOWN':
+      return {
+        showPanel: true,
+        notice: {
+          tone: 'info',
+          title: 'Chưa xác nhận đầy đủ trạng thái đồng bộ',
+          body: 'Hệ thống hiện chưa xác định được toàn bộ dữ liệu sử dụng trên tàu đã đồng bộ xong hay chưa.',
+        },
+      }
+    default:
+      return { showPanel: hasRecordedEvents, notice: null }
+  }
 }
 
 export const COMMON_COUNTRIES: readonly { code: string; name: string }[] = [

@@ -17,12 +17,16 @@ import {
   PageHeader,
   Panel,
   ReferencePicker,
+  Tabs,
+  useUnsavedFormGuard,
   type OverflowMenuItem,
   type ReferencePickerOption,
 } from '@/shared/ui'
-import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
+import { CleanCoreApiError, type CleanCoreOperationalBlocker } from '@/shared/api/clean-core-errors'
 import { getCleanCoreServerNowMs } from '@/shared/api/clean-core-session'
 import { isCleanCoreUuid } from '@/shared/lib/clean-core-date-input'
+import { formatDeckCodeOrFallback } from '@/shared/lib/clean-core-labels'
+import { copyTextToClipboard } from '@/shared/lib/copy-to-clipboard'
 import { DateTime24Field } from '@/shared/components/DateTime24Field'
 import { SHIP_TIME_ZONE, wallTimeToInstant } from '@/shared/lib/journey-time'
 import {
@@ -36,12 +40,15 @@ import {
   FLEET_AREA_TYPE_LABELS,
   FLEET_DEVICE_STATUS_LABELS,
   FLEET_SHIP_STATUS_LABELS,
+  FLEET_STANDARD_ELIGIBILITY_LABELS,
   formatShipSpeedSourceLabel,
   getDevicePlacement,
+  getModelVersion,
   getShip,
   getShipAreaDetail,
   getShipModelBinding,
   getShipModelDetail,
+  listAllFleetPages,
   listCabinTypes,
   listDevicePlacementHistory,
   listModelCabinCandidates,
@@ -71,6 +78,7 @@ import {
   setPosDeviceOfferingScope,
   validateShipSpeedInput,
   type FleetArea,
+  type FleetAreaDetail,
   type FleetAreaStatus,
   type FleetCabinType,
   type FleetDevice,
@@ -95,6 +103,13 @@ import {
   type ShipModelCutoverDryRun,
 } from './fleet-api'
 import type { ModelViewerRenderer } from './ShipModelsPage'
+import {
+  filterShipAreasForDisplay,
+  formatMaintenanceBlockerStatusVi,
+  formatRegistrationCountryLabel,
+  reconcilePosScopeSelection,
+  sanitizeCutoverBlockerDetail,
+} from './fleet-stage2-helpers'
 import styles from './FleetWorkspace.module.css'
 
 type ShipTab = 'overview' | 'cabins' | 'areas' | 'devices' | 'maintenance' | 'inspections'
@@ -550,20 +565,53 @@ export function ShipsWorkspacePage({
   const [cutoverDryRun, setCutoverDryRun] = useState<ShipModelCutoverDryRun | null>(null)
   const [cutoverLoading, setCutoverLoading] = useState(false)
   const [cutoverVersionsLoading, setCutoverVersionsLoading] = useState(false)
+  const cutoverAbortRef = useRef<AbortController | null>(null)
+  const cutoverSeqRef = useRef(0)
+  const cutoverVersionsAbortRef = useRef<AbortController | null>(null)
+  const cutoverVersionsSeqRef = useRef(0)
 
-  // Ad-hoc T-3 inspection item form (when checklistTemplateId === null)
-  const [newInspCode, setNewInspCode] = useState('')
-  const [newInspLabel, setNewInspLabel] = useState('')
-  const [newInspMandatory, setNewInspMandatory] = useState(true)
-  const [newInspPassed, setNewInspPassed] = useState(false)
-  const [newInspNote, setNewInspNote] = useState('')
+  // Ad-hoc T-3 inspection item form keyed by cruiseId (when checklistTemplateId === null)
+  const [adHocInspState, setAdHocInspState] = useState<{
+    cruiseId: string
+    code: string
+    label: string
+    mandatory: boolean
+    passed: boolean
+    note: string
+    errors: { code?: string; label?: string }
+  }>({
+    cruiseId: '',
+    code: '',
+    label: '',
+    mandatory: true,
+    passed: false,
+    note: '',
+    errors: {},
+  })
+
+  // Cabins tab local search & filters (GĐ2-P1-01)
+  const [cabinFilterState, setCabinFilterState] = useState<{
+    shipId: string
+    q: string
+    cabinTypeId: string
+    status: string
+  }>({ shipId: '', q: '', cabinTypeId: '', status: '' })
 
   // POS device credentials & offering scope state
   const [posCredTtlHours, setPosCredTtlHours] = useState('24')
   const [issuedPosCred, setIssuedPosCred] = useState<PosDeviceCredentialView | null>(null)
   const [posTokenCopied, setPosTokenCopied] = useState(false)
+  const [posScopeRequest, setPosScopeRequest] = useState<{
+    shipId: string
+    deviceId: string
+    currentPlacementId: string | null
+    knownAreaId: string | null
+    seq: number
+  } | null>(null)
   const [posScopePlacements, setPosScopePlacements] = useState<readonly FleetOfferingLocation[]>([])
   const [posScopeLoading, setPosScopeLoading] = useState(false)
+  const [posScopeHydrated, setPosScopeHydrated] = useState(false)
+  const [posScopeRemovedStaleCount, setPosScopeRemovedStaleCount] = useState(0)
   const [posScopeError, setPosScopeError] = useState<string | null>(null)
   const [posScopeSelectedIds, setPosScopeSelectedIds] = useState<readonly string[]>([])
 
@@ -578,6 +626,9 @@ export function ShipsWorkspacePage({
   const [inspReloadTick, setInspReloadTick] = useState(0)
   const [inspDrafts, setInspDrafts] = useState<Record<string, { passed: boolean; evidenceNote: string }>>({})
   const [inspSavingCode, setInspSavingCode] = useState<string | null>(null)
+  const [pendingInspDiscard, setPendingInspDiscard] = useState<
+    { kind: 'cruise'; cruiseId: string } | { kind: 'tab'; tab: ShipTab } | null
+  >(null)
   const [inspFeedback, setInspFeedback] = useState<string | null>(null)
 
   // Create ship form (omits managerUserId — server self-assigns)
@@ -640,12 +691,19 @@ export function ShipsWorkspacePage({
 
   // Area edit form
   const [editAreaTarget, setEditAreaTarget] = useState<FleetArea | null>(null)
+  const [editAreaDetail, setEditAreaDetail] = useState<FleetAreaDetail | null>(null)
   const [areaCap, setAreaCap] = useState('')
   const [areaStatus, setAreaStatus] = useState<FleetAreaStatus>('ACTIVE')
   const [areaExclusive, setAreaExclusive] = useState(false)
   const [areaDetailLoading, setAreaDetailLoading] = useState(false)
   const [areaDetailLoadFailed, setAreaDetailLoadFailed] = useState(false)
   const areaDetailSeqRef = useRef(0)
+
+  // Edit-ship design capacity cap fetched on demand from active modelBinding
+  const [editShipDesignCapState, setEditShipDesignCapState] = useState<{
+    versionId: string
+    capacity: number | null
+  }>({ versionId: '', capacity: null })
 
   // Maintenance block form
   const [maintScope, setMaintScope] = useState<FleetMaintenanceScope>('SHIP')
@@ -654,6 +712,7 @@ export function ShipsWorkspacePage({
   const [maintStartsAt, setMaintStartsAt] = useState('')
   const [maintEndsAt, setMaintEndsAt] = useState('')
   const [maintReason, setMaintReason] = useState('')
+  const [maintBlockers, setMaintBlockers] = useState<readonly CleanCoreOperationalBlocker[]>([])
 
   // Device forms
   const [deviceTarget, setDeviceTarget] = useState<FleetDevice | null>(null)
@@ -742,12 +801,15 @@ export function ShipsWorkspacePage({
     const controller = new AbortController()
     Promise.all([
       getShipModelDetail({ modelId: targetModelId, signal: controller.signal }),
-      listModelVersions({ modelId: targetModelId, page: 0, size: 20, signal: controller.signal }).catch(() => null),
+      listAllFleetPages(
+        (p, s, sig) => listModelVersions({ modelId: targetModelId, page: p, size: s, signal: sig }),
+        { pageSize: 50, maxPages: 20, signal: controller.signal, codePrefix: 'CREATE_SHIP_VERSIONS', entityLabel: 'phiên bản mô hình' },
+      ).catch(() => [] as readonly FleetModelVersion[]),
     ])
-      .then(([detail, versionsPage]) => {
+      .then(([detail, allVersionItems]) => {
         if (controller.signal.aborted) return
         if (detail.id !== targetModelId) return
-        const pageItems = (versionsPage?.items ?? []).filter(v => v.modelId === targetModelId)
+        const pageItems = allVersionItems.filter(v => v.modelId === targetModelId)
         const mergedVersions: FleetModelVersion[] = []
         if (detail.latestVersion && detail.latestVersion.modelId === targetModelId) {
           mergedVersions.push(detail.latestVersion)
@@ -1109,7 +1171,7 @@ export function ShipsWorkspacePage({
   const devicesTotalCount = devicesTableNeedsCustomFetch
     ? (devicesTableState.shipId === routeShipId && devicesTableState.total !== null ? devicesTableState.total : 0)
     : (devicesTotal ?? devices.length)
-  const devicesPageSize = devicesTableNeedsCustomFetch ? 20 : 50
+  const devicesPageSize = 20
   const devicesTotalPages = Math.max(1, Math.ceil(devicesTotalCount / devicesPageSize))
   const devicesTabErr = devicesTableNeedsCustomFetch && devicesTableState.shipId === routeShipId ? devicesTableState.error : devicesError
   const resolvedHistoryTarget: FleetDevice | null =
@@ -1231,7 +1293,7 @@ export function ShipsWorkspacePage({
   }
 
   async function refreshDevicesOnly(shipId: string) {
-    const devRes = await listShipDevices({ shipId })
+    const devRes = await listShipDevices({ shipId, page: 0, size: 20 })
     const loadedDevices = devRes.items
     const placed = loadedDevices.filter(item => Boolean(item.currentPlacementId))
     const entries = placed.length > 0
@@ -1267,6 +1329,22 @@ export function ShipsWorkspacePage({
 
   function closeModal() {
     if (!mutating) {
+      areaDetailSeqRef.current += 1
+      cutoverAbortRef.current?.abort()
+      cutoverAbortRef.current = null
+      cutoverSeqRef.current += 1
+      cutoverVersionsAbortRef.current?.abort()
+      cutoverVersionsAbortRef.current = null
+      cutoverVersionsSeqRef.current += 1
+      setPosScopeRequest(null)
+      setAreaDetailLoading(false)
+      setAreaDetailLoadFailed(false)
+      setEditAreaDetail(null)
+      setMaintBlockers([])
+      setPosScopeLoading(false)
+      setPosScopeRemovedStaleCount(0)
+      setCutoverLoading(false)
+      setCutoverVersionsLoading(false)
       setModal(null)
       setModalError(null)
       setStaleConflict(false)
@@ -1379,15 +1457,102 @@ export function ShipsWorkspacePage({
     }
   }
 
+  const dirtyInspItems = (inspRecord?.items ?? []).filter(item => {
+    const draft = inspDrafts[item.itemCode]
+    if (!draft) return false
+    return draft.passed !== item.passed || draft.evidenceNote.trim() !== (item.evidenceNote ?? '').trim()
+  })
+  const hasUnsavedInspDrafts = activeTab === 'inspections' && dirtyInspItems.length > 0
+  const { prompt: unsavedInspPrompt } = useUnsavedFormGuard(hasUnsavedInspDrafts, inspSavingCode !== null)
+
+  async function handleSaveAllInspectionDrafts() {
+    if (!inspectionPort || !inspSelectedCruiseId || inspSavingCode || dirtyInspItems.length === 0) return
+    setInspSavingCode('__batch__')
+    setInspError(null)
+    setInspFeedback(null)
+    let savedCount = 0
+    try {
+      for (const item of dirtyInspItems) {
+        const draft = inspDrafts[item.itemCode] ?? { passed: item.passed, evidenceNote: item.evidenceNote ?? '' }
+        const updated = await inspectionPort.upsertItem({
+          cruiseId: inspSelectedCruiseId,
+          itemCode: item.itemCode,
+          label: item.label,
+          mandatory: item.mandatory,
+          passed: draft.passed,
+          evidenceNote: draft.evidenceNote,
+        })
+        savedCount += 1
+        setInspRecord(updated)
+        const savedRow = updated.items.find(it => it.itemCode === item.itemCode)
+        if (savedRow) {
+          setInspDrafts(prev => ({
+            ...prev,
+            [item.itemCode]: { passed: savedRow.passed, evidenceNote: savedRow.evidenceNote ?? '' },
+          }))
+        }
+      }
+      setInspFeedback(`Đã lưu tất cả ${savedCount} hạng mục kiểm tra T-3 vừa chỉnh sửa.`)
+    } catch (err) {
+      const msg = err instanceof CleanCoreApiError ? err.message : 'Không thể lưu tất cả hạng mục kiểm tra.'
+      setInspError(
+        savedCount > 0
+          ? `Đã lưu thành công ${savedCount}/${dirtyInspItems.length} hạng mục; dừng lại do lỗi: ${msg}`
+          : msg,
+      )
+    } finally {
+      setInspSavingCode(null)
+    }
+  }
+
+  function handleRequestTabSwitch(nextTab: ShipTab) {
+    if (nextTab === activeTab) return
+    if (hasUnsavedInspDrafts) {
+      setPendingInspDiscard({ kind: 'tab', tab: nextTab })
+      return
+    }
+    setActiveTab(nextTab)
+  }
+
+  const adHocIsCurrent = adHocInspState.cruiseId === inspSelectedCruiseId
+  const newInspCode = adHocIsCurrent ? adHocInspState.code : ''
+  const newInspLabel = adHocIsCurrent ? adHocInspState.label : ''
+  const newInspMandatory = adHocIsCurrent ? adHocInspState.mandatory : true
+  const newInspPassed = adHocIsCurrent ? adHocInspState.passed : false
+  const newInspNote = adHocIsCurrent ? adHocInspState.note : ''
+  const newInspFieldErrors = adHocIsCurrent ? adHocInspState.errors : {}
+
+  function patchAdHocInsp(patch: Partial<Omit<typeof adHocInspState, 'cruiseId'>>) {
+    setAdHocInspState(prev => {
+      const base =
+        prev.cruiseId === inspSelectedCruiseId
+          ? prev
+          : {
+              cruiseId: inspSelectedCruiseId,
+              code: '',
+              label: '',
+              mandatory: true,
+              passed: false,
+              note: '',
+              errors: {},
+            }
+      return { ...base, ...patch }
+    })
+  }
+
   async function handleAddAdHocInspectionItem(e: FormEvent) {
     e.preventDefault()
     if (!inspectionPort || !inspSelectedCruiseId || inspSavingCode) return
     const code = newInspCode.trim().toUpperCase()
     const label = newInspLabel.trim()
-    if (!code || !label) {
-      setInspError('Vui lòng nhập mã hạng mục và tên hạng mục kiểm tra.')
+    const nextErrors: { code?: string; label?: string } = {}
+    if (!code) nextErrors.code = 'Vui lòng nhập mã hạng mục kiểm tra.'
+    if (!label) nextErrors.label = 'Vui lòng nhập tên hạng mục kiểm tra.'
+    if (nextErrors.code || nextErrors.label) {
+      patchAdHocInsp({ errors: nextErrors })
       return
     }
+    patchAdHocInsp({ errors: {} })
     setInspSavingCode('__new__')
     setInspError(null)
     setInspFeedback(null)
@@ -1406,11 +1571,15 @@ export function ShipsWorkspacePage({
         ...prev,
         ...(savedRow ? { [savedRow.itemCode]: { passed: savedRow.passed, evidenceNote: savedRow.evidenceNote ?? '' } } : {}),
       }))
-      setNewInspCode('')
-      setNewInspLabel('')
-      setNewInspMandatory(true)
-      setNewInspPassed(false)
-      setNewInspNote('')
+      setAdHocInspState({
+        cruiseId: inspSelectedCruiseId,
+        code: '',
+        label: '',
+        mandatory: true,
+        passed: false,
+        note: '',
+        errors: {},
+      })
       setInspFeedback(`Đã bổ sung hạng mục kiểm tra "${label}".`)
     } catch (err) {
       setInspError(err instanceof CleanCoreApiError ? err.message : 'Không thể thêm hạng mục kiểm tra.')
@@ -1588,6 +1757,33 @@ export function ShipsWorkspacePage({
     }
   }
 
+  const editShipDesignCap =
+    selectedShip && editShipDesignCapState.versionId === selectedShip.modelVersionId
+      ? editShipDesignCapState.capacity
+      : null
+
+  useEffect(() => {
+    if (modal !== 'edit-ship' || !selectedShip || !modelBinding) return
+    if (modelBinding.modelVersionId !== selectedShip.modelVersionId) return
+    if (editShipDesignCapState.versionId === selectedShip.modelVersionId) return
+    const controller = new AbortController()
+    const targetVersionId = selectedShip.modelVersionId
+    getModelVersion({
+      modelId: modelBinding.modelId,
+      versionId: targetVersionId,
+      signal: controller.signal,
+    })
+      .then(ver => {
+        if (!controller.signal.aborted) {
+          setEditShipDesignCapState({ versionId: targetVersionId, capacity: ver.manifest.capacity })
+        }
+      })
+      .catch(() => {
+        // Non-blocking capacity hint lookup
+      })
+    return () => controller.abort()
+  }, [modal, selectedShip, modelBinding, editShipDesignCapState.versionId])
+
   async function handleEditShip(e: FormEvent) {
     e.preventDefault()
     if (mutating || !selectedShip) return
@@ -1596,11 +1792,26 @@ export function ShipsWorkspacePage({
       setModalError('Vui lòng nhập tên tàu và sức chứa khai thác hợp lệ.')
       return
     }
+    if (editShipDesignCap !== null && cap > editShipDesignCap) {
+      setModalError(
+        `Sức chứa khai thác (${cap.toLocaleString('vi-VN')} khách) không được vượt quá sức chứa thiết kế của mô hình (${editShipDesignCap.toLocaleString('vi-VN')} khách).`,
+      )
+      return
+    }
 
     const prevMaxStr = selectedShip.maxSpeedKnots !== null ? String(selectedShip.maxSpeedKnots) : ''
     const prevMaxSrc = selectedShip.maxSpeedSource ?? ''
     const prevCruiseStr = selectedShip.cruisingSpeedKnots !== null ? String(selectedShip.cruisingSpeedKnots) : ''
     const prevCruiseSrc = selectedShip.cruisingSpeedSource ?? ''
+
+    if (selectedShip.maxSpeedKnots !== null && !shipMaxSpeed.trim()) {
+      setModalError('Tốc độ tối đa đã cấu hình không thể xóa trắng; hãy giữ nguyên giá trị cũ hoặc nhập tốc độ mới kèm nguồn xác minh.')
+      return
+    }
+    if (selectedShip.cruisingSpeedKnots !== null && !shipCruisingSpeed.trim()) {
+      setModalError('Tốc độ hành trình đã cấu hình không thể xóa trắng; hãy giữ nguyên giá trị cũ hoặc nhập tốc độ mới kèm nguồn xác minh.')
+      return
+    }
 
     const maxChanged = shipMaxSpeed.trim() !== prevMaxStr || shipMaxSpeedSource.trim() !== prevMaxSrc
     const cruiseChanged = shipCruisingSpeed.trim() !== prevCruiseStr || shipCruisingSpeedSource.trim() !== prevCruiseSrc
@@ -1724,7 +1935,7 @@ export function ShipsWorkspacePage({
       const typeName = cabinTypeById.get(created.cabinTypeId)?.name ?? created.cabinTypeCode
       setFeedback({
         title: 'Đã khai báo phòng mới',
-        message: `Đã thêm phòng ${created.code}, hạng ${typeName}, trên boong ${created.deckCode}.`,
+        message: `Đã thêm phòng ${created.code}, hạng ${typeName}, tại ${formatDeckCodeOrFallback(created.deckCode)}.`,
         shipId: selectedShip.id,
         tab: 'cabins',
       })
@@ -1814,6 +2025,7 @@ export function ShipsWorkspacePage({
     }
     setMutating(true)
     setModalError(null)
+    setMaintBlockers([])
     try {
       await createShipMaintenanceBlock({
         shipId: selectedShip.id,
@@ -1834,10 +2046,12 @@ export function ShipsWorkspacePage({
       void refreshMaintenanceOnly(selectedShip.id)
     } catch (err) {
       if (err instanceof CleanCoreApiError && err.code === 'MAINTENANCE_OVERLAPS_COMMITTED_CRUISE') {
+        setMaintBlockers(err.blockers ?? [])
         setModalError(
-          'Khung thời gian bảo trì bị trùng với chuyến du thuyền đã cam kết. Vui lòng chọn khoảng thời gian khác (hệ thống không tự hủy chuyến).',
+          'Khung thời gian bảo trì bị trùng với chuyến du thuyền đã cam kết bên dưới. Vui lòng chọn khoảng thời gian khác (hệ thống không tự hủy chuyến).',
         )
       } else {
+        setMaintBlockers([])
         setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể tạo lịch bảo trì.')
       }
     } finally {
@@ -1924,61 +2138,107 @@ export function ShipsWorkspacePage({
     }
   }
 
-  async function openPosScopeModal(shipId: string, dev: FleetDevice) {
+  function openPosScopeModal(shipId: string, dev: FleetDevice) {
     setDeviceTarget(dev)
     setPosScopePlacements([])
     setPosScopeSelectedIds([])
+    setPosScopeHydrated(false)
+    setPosScopeRemovedStaleCount(0)
     setPosScopeError(null)
     setModalError(null)
     setPosScopeLoading(true)
     setModal('pos-scope')
-    try {
-      let placedAreaId: string | null = deviceAreaById[dev.id] ?? null
-      if (!placedAreaId && dev.currentPlacementId) {
-        const placement = await getDevicePlacement({ shipId, placementId: dev.currentPlacementId })
-        placedAreaId = placement.shipAreaId
-        setDetailSlice(prev =>
-          prev.shipId === shipId
-            ? { ...prev, deviceAreaById: { ...prev.deviceAreaById, [dev.id]: placement.shipAreaId } }
-            : prev,
-        )
-      }
-      const [scopeResult, collected] = await Promise.all([
-        getPosDeviceOfferingScope({ shipId, deviceId: dev.id }).catch(err => {
-          if (err instanceof CleanCoreApiError && err.status === 404) {
-            return { deviceId: dev.id, shipId, offeringIds: [] as readonly string[] }
-          }
-          throw err
-        }),
-        (async () => {
-          const items: FleetOfferingLocation[] = []
-          const seenIds = new Set<string>()
-          for (let pageIdx = 0; pageIdx < 20; pageIdx += 1) {
-            const batch = await listShipOfferingPlacements({ shipId, status: 'ACTIVE', page: pageIdx, size: 50 })
-            for (const item of batch.items) {
-              if (!seenIds.has(item.id)) {
-                seenIds.add(item.id)
-                items.push(item)
-              }
-            }
-            if (items.length >= batch.total || batch.items.length === 0) break
-          }
-          return items
-        })(),
-      ])
-      const eligible = collected.filter(p =>
-        p.status === 'ACTIVE' && (!placedAreaId || p.shipAreaId === placedAreaId),
-      )
-      setPosScopePlacements(eligible)
-      setPosScopeSelectedIds(scopeResult.offeringIds)
-    } catch (err) {
-      setPosScopeError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải danh sách dịch vụ bố trí trên tàu.')
-    } finally {
-      setPosScopeLoading(false)
-    }
+    setPosScopeRequest(prev => ({
+      shipId,
+      deviceId: dev.id,
+      currentPlacementId: dev.currentPlacementId,
+      knownAreaId: deviceAreaById[dev.id] ?? null,
+      seq: (prev?.seq ?? 0) + 1,
+    }))
   }
 
+  useEffect(() => {
+    if (!posScopeRequest) return
+    const { shipId, deviceId, currentPlacementId, knownAreaId } = posScopeRequest
+    const controller = new AbortController()
+    let active = true
+    ;(async () => {
+      try {
+        let placedAreaId: string | null = knownAreaId
+        if (!placedAreaId && currentPlacementId) {
+          const placement = await getDevicePlacement({
+            shipId,
+            placementId: currentPlacementId,
+            signal: controller.signal,
+          })
+          if (!active || controller.signal.aborted) return
+          placedAreaId = placement.shipAreaId
+          setDetailSlice(prev =>
+            prev.shipId === shipId
+              ? { ...prev, deviceAreaById: { ...prev.deviceAreaById, [deviceId]: placement.shipAreaId } }
+              : prev,
+          )
+        }
+        let scopeSupported = true
+        const [scopeResult, collected] = await Promise.all([
+          getPosDeviceOfferingScope({ shipId, deviceId, signal: controller.signal }).catch(err => {
+            if (err instanceof CleanCoreApiError && (err.status === 404 || err.status === 405)) {
+              scopeSupported = false
+              return { deviceId, shipId, offeringIds: [] as readonly string[] }
+            }
+            throw err
+          }),
+          (async () => {
+            const items: FleetOfferingLocation[] = []
+            const seenIds = new Set<string>()
+            for (let pageIdx = 0; pageIdx < 20; pageIdx += 1) {
+              const batch = await listShipOfferingPlacements({
+                shipId,
+                status: 'ACTIVE',
+                page: pageIdx,
+                size: 50,
+                signal: controller.signal,
+              })
+              for (const item of batch.items) {
+                if (!seenIds.has(item.id)) {
+                  seenIds.add(item.id)
+                  items.push(item)
+                }
+              }
+              if (items.length >= batch.total || batch.items.length === 0) break
+            }
+            return items
+          })(),
+        ])
+        if (!active || controller.signal.aborted) return
+        const eligibleRaw = collected.filter(p =>
+          p.status === 'ACTIVE' && (!placedAreaId || p.shipAreaId === placedAreaId),
+        )
+        const reconciled = reconcilePosScopeSelection(eligibleRaw, scopeResult.offeringIds)
+        setPosScopePlacements(reconciled.uniquePlacements)
+        setPosScopeSelectedIds(reconciled.validSelectedIds)
+        setPosScopeRemovedStaleCount(reconciled.removedStaleCount)
+        setPosScopeHydrated(scopeSupported)
+      } catch (err) {
+        if (!active || controller.signal.aborted) return
+        if (err instanceof CleanCoreApiError && err.kind === 'abort') return
+        setPosScopeError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải danh sách dịch vụ bố trí trên tàu.')
+      } finally {
+        if (active && !controller.signal.aborted) setPosScopeLoading(false)
+      }
+    })()
+    return () => {
+      active = false
+      controller.abort()
+    }
+  }, [posScopeRequest])
+
   async function openModelCutoverModal(ship: FleetShip) {
+    cutoverAbortRef.current?.abort()
+    cutoverVersionsAbortRef.current?.abort()
+    const controller = new AbortController()
+    cutoverAbortRef.current = controller
+    const seq = ++cutoverSeqRef.current
     setCutoverBindings([])
     setCutoverModels([])
     setCutoverSelectedModelId('')
@@ -1991,36 +2251,55 @@ export function ShipsWorkspacePage({
     setCutoverLoading(true)
     setModal('model-cutover')
     try {
-      const [bindings, modelsRes] = await Promise.all([
-        listShipModelBindings({ shipId: ship.id }),
-        listShipModels({ page: 0, size: 50 }),
+      const [bindings, allModels] = await Promise.all([
+        listShipModelBindings({ shipId: ship.id, signal: controller.signal }),
+        listAllFleetPages(
+          (p, s, sig) => listShipModels({ page: p, size: s, signal: sig }),
+          { pageSize: 50, maxPages: 20, signal: controller.signal, codePrefix: 'CUTOVER_MODELS', entityLabel: 'mô hình tàu' },
+        ),
       ])
+      if (controller.signal.aborted || seq !== cutoverSeqRef.current) return
       setCutoverBindings(bindings)
-      setCutoverModels(modelsRes.items.filter(m => m.status === 'ACTIVE'))
+      setCutoverModels(allModels.filter(m => m.status === 'ACTIVE'))
     } catch (err) {
+      if (controller.signal.aborted || seq !== cutoverSeqRef.current) return
+      if (err instanceof CleanCoreApiError && err.kind === 'abort') return
       setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải lịch sử gắn mô hình tàu.')
     } finally {
-      setCutoverLoading(false)
+      if (seq === cutoverSeqRef.current) setCutoverLoading(false)
     }
   }
 
   async function handleSelectCutoverModel(modelId: string) {
+    cutoverVersionsAbortRef.current?.abort()
+    const seq = ++cutoverVersionsSeqRef.current
     setCutoverSelectedModelId(modelId)
     setCutoverVersions([])
     setCutoverTargetVersionId('')
     setCutoverDryRun(null)
     setModalError(null)
-    if (!modelId) return
+    if (!modelId) {
+      setCutoverVersionsLoading(false)
+      return
+    }
+    const controller = new AbortController()
+    cutoverVersionsAbortRef.current = controller
     setCutoverVersionsLoading(true)
     try {
-      const pageRes = await listModelVersions({ modelId, page: 0, size: 50 })
-      const sorted = [...pageRes.items].sort((a, b) => b.version - a.version)
+      const allVersions = await listAllFleetPages(
+        (p, s, sig) => listModelVersions({ modelId, page: p, size: s, signal: sig }),
+        { pageSize: 50, maxPages: 20, signal: controller.signal, codePrefix: 'CUTOVER_VERSIONS', entityLabel: 'phiên bản mô hình' },
+      )
+      if (controller.signal.aborted || seq !== cutoverVersionsSeqRef.current) return
+      const sorted = [...allVersions].sort((a, b) => b.version - a.version)
       setCutoverVersions(sorted)
       if (sorted.length > 0) setCutoverTargetVersionId(sorted[0].id)
     } catch (err) {
+      if (controller.signal.aborted || seq !== cutoverVersionsSeqRef.current) return
+      if (err instanceof CleanCoreApiError && err.kind === 'abort') return
       setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải danh sách phiên bản mô hình.')
     } finally {
-      setCutoverVersionsLoading(false)
+      if (seq === cutoverVersionsSeqRef.current) setCutoverVersionsLoading(false)
     }
   }
 
@@ -2180,6 +2459,7 @@ export function ShipsWorkspacePage({
     setMutating(true)
     setModalError(null)
     try {
+      const wasPlaced = Boolean(deviceTarget.currentPlacementId)
       await moveShipDevice({
         shipId: selectedShip.id,
         deviceId: deviceTarget.id,
@@ -2188,7 +2468,9 @@ export function ShipsWorkspacePage({
       })
       setFeedback({
         title: 'Đã bố trí thiết bị',
-        message: `Thiết bị ${deviceTarget.code} đã được chuyển vị trí thành công.`,
+        message: wasPlaced
+          ? `Thiết bị ${deviceTarget.code} đã được chuyển vị trí thành công. Các phạm vi dịch vụ thuộc khu vực cũ đã được tự động gỡ — hãy mở "Phạm vi dịch vụ POS" để gán dịch vụ tại khu vực mới.`
+          : `Thiết bị ${deviceTarget.code} đã được bố trí vào khu vực mới thành công.`,
         shipId: selectedShip.id,
         tab: 'devices',
       })
@@ -2215,7 +2497,7 @@ export function ShipsWorkspacePage({
       })
       setFeedback({
         title: 'Đã đổi trạng thái thiết bị',
-        message: `Thiết bị ${deviceTarget.code} đã chuyển sang ${FLEET_DEVICE_STATUS_LABELS[nextDevStatus]}.`,
+        message: `Thiết bị ${deviceTarget.code} đã chuyển sang ${FLEET_DEVICE_STATUS_LABELS[nextDevStatus] ?? 'trạng thái mới'}.`,
         shipId: selectedShip.id,
         tab: 'devices',
       })
@@ -2232,6 +2514,15 @@ export function ShipsWorkspacePage({
     e.preventDefault()
     if (mutating || !selectedShip || !handoffCandidate || !opsReason.trim()) {
       setModalError('Vui lòng chọn Quản lý tàu tiếp nhận và nhập lý do bàn giao.')
+      return
+    }
+    const activeManager = managerHistory.find(h => h.assignmentStatus === 'ACTIVE')
+    if (activeManager && handoffCandidate.id === activeManager.managerUserId) {
+      setModalError('Người được chọn hiện đã là Quản lý tàu đang phụ trách tàu này. Vui lòng chọn Quản lý tàu khác.')
+      return
+    }
+    if (opsReason.trim().length > 1000) {
+      setModalError('Lý do bàn giao không được vượt quá 1.000 ký tự.')
       return
     }
     setMutating(true)
@@ -2447,6 +2738,8 @@ export function ShipsWorkspacePage({
                   label="Danh sách tàu"
                   headers={['Tàu', 'Số đăng ký', 'Sức chứa khai thác', 'Trạng thái', '']}
                   numericColumns={[2]}
+                  compact
+                  stickyLastColumn
                 >
                   {shipsPage.items.map(ship => (
                     <tr key={ship.id}>
@@ -2454,7 +2747,7 @@ export function ShipsWorkspacePage({
                         <EntityIdentity name={ship.name} code={ship.code} />
                       </td>
                       <td className={styles.nowrap}>
-                        {registrationLabel(ship.registrationNumber)} ({ship.registrationCountry === 'VN' ? 'Việt Nam' : ship.registrationCountry})
+                        {registrationLabel(ship.registrationNumber)} ({formatRegistrationCountryLabel(ship.registrationCountry)})
                       </td>
                       <td className={styles.numericCell}>{ship.operatingCapacity} khách</td>
                       <td className={styles.nowrap}>
@@ -2695,50 +2988,47 @@ export function ShipsWorkspacePage({
 
           <Panel>
           <div className={styles.stack}>
+            {unsavedInspPrompt}
             {detailError && <Notice tone="error" title="Không thể tải chi tiết tàu">{detailError}</Notice>}
 
-            <div className={styles.tabBar} role="tablist" aria-label="Cấu hình tàu">
-              {([
-                ['overview', 'Tổng quan'],
-                ['cabins', `Cabin (${cabins.length})`],
-                [
-                  'areas',
-                  areasStatus === 'loaded' && areasTotal !== null
-                    ? `Khu vực trên tàu (${areasTotal})`
-                    : areasStatus === 'error' || areasStatus === 'forbidden'
-                      ? 'Khu vực trên tàu (!)'
-                      : 'Khu vực trên tàu (…)',
-                ],
-                [
-                  'devices',
-                  devicesStatus === 'loaded' && devicesTotal !== null
-                    ? `Thiết bị (${devicesTotal})`
-                    : devicesStatus === 'error' || devicesStatus === 'forbidden'
-                      ? 'Thiết bị (!)'
-                      : 'Thiết bị (…)',
-                ],
-                [
-                  'maintenance',
-                  maintenanceStatus === 'loaded'
-                    ? `Bảo trì (${maintenanceBlocks.filter(m => m.status === 'SCHEDULED' && (Number.isNaN(Date.parse(m.endsAt)) || Date.parse(m.endsAt) > getCleanCoreServerNowMs())).length})`
-                    : maintenanceStatus === 'error' || maintenanceStatus === 'forbidden'
-                      ? 'Bảo trì (!)'
-                      : 'Bảo trì (…)',
-                ],
-                ...(inspectionPort ? ([['inspections', 'Kiểm tra T-3']] as const) : []),
-              ] as const).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  role="tab"
-                  aria-selected={activeTab === key}
-                  className={`${styles.tabButton} ${activeTab === key ? styles.tabButtonActive : ''}`.trim()}
-                  onClick={() => setActiveTab(key)}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+            <Tabs<ShipTab>
+              id="ship-workspace"
+              label="Cấu hình tàu"
+              value={activeTab}
+              onChange={handleRequestTabSwitch}
+              items={[
+                { key: 'overview', label: 'Tổng quan' },
+                { key: 'cabins', label: `Cabin (${cabins.length})` },
+                {
+                  key: 'areas',
+                  label:
+                    areasStatus === 'loaded' && areasTotal !== null
+                      ? `Khu vực trên tàu (${areasTotal})`
+                      : areasStatus === 'error' || areasStatus === 'forbidden'
+                        ? 'Khu vực trên tàu (!)'
+                        : 'Khu vực trên tàu (…)',
+                },
+                {
+                  key: 'devices',
+                  label:
+                    devicesStatus === 'loaded' && devicesTotal !== null
+                      ? `Thiết bị (${devicesTotal})`
+                      : devicesStatus === 'error' || devicesStatus === 'forbidden'
+                        ? 'Thiết bị (!)'
+                        : 'Thiết bị (…)',
+                },
+                {
+                  key: 'maintenance',
+                  label:
+                    maintenanceStatus === 'loaded'
+                      ? `Bảo trì (${maintenanceBlocks.filter(m => m.status === 'SCHEDULED' && (Number.isNaN(Date.parse(m.endsAt)) || Date.parse(m.endsAt) > getCleanCoreServerNowMs())).length})`
+                      : maintenanceStatus === 'error' || maintenanceStatus === 'forbidden'
+                        ? 'Bảo trì (!)'
+                        : 'Bảo trì (…)',
+                },
+                ...(inspectionPort ? [{ key: 'inspections' as const, label: 'Kiểm tra T-3' }] : []),
+              ]}
+            />
 
             {activeTab === 'overview' && (() => {
               const boundCabinsCount = cabins.filter(c => Boolean(c.modelCabinCode)).length
@@ -2912,13 +3202,13 @@ export function ShipsWorkspacePage({
                               onClick={() => setSelectedNode(d.code)}
                             >
                               <span className={styles.inspectorPrimary}>{d.name}</span>
-                              <span className={styles.deckCodeBadge}>{d.code}</span>
+                              <span className={styles.deckCodeBadge}>{formatDeckCodeOrFallback(d.code, d.name)}</span>
                             </button>
                             <div className={styles.deckActionBar}>
                               <button
                                 type="button"
                                 className={`${styles.deckPillBtn} ${styles.deckBtnCabins}`}
-                                aria-label={`Xem phòng boong ${d.code}`}
+                                aria-label={`Xem phòng ${formatDeckCodeOrFallback(d.code, d.name)}`}
                                 onClick={() => {
                                   setDeckFilter({ shipId: activeShip.id, deckCode: d.code })
                                   setActiveTab('cabins')
@@ -2930,7 +3220,7 @@ export function ShipsWorkspacePage({
                               <button
                                 type="button"
                                 className={`${styles.deckPillBtn} ${styles.deckBtnAreas}`}
-                                aria-label={`Xem khu vực boong ${d.code}`}
+                                aria-label={`Xem khu vực ${formatDeckCodeOrFallback(d.code, d.name)}`}
                                 onClick={() => {
                                   setDeckFilter({ shipId: activeShip.id, deckCode: d.code })
                                   setActiveTab('areas')
@@ -2955,6 +3245,7 @@ export function ShipsWorkspacePage({
                   <DataTable
                     label="Thông số hành trình tàu"
                     headers={['Thông số', 'Giá trị', 'Nguồn xác minh']}
+                    compact
                   >
                     <tr>
                       <td>Tốc độ tối đa (kn)</td>
@@ -2990,7 +3281,7 @@ export function ShipsWorkspacePage({
                     {managerHistory.length === 0 ? (
                       <p style={{ margin: 0, fontSize: '0.875rem', color: 'var(--muted, #506777)' }}>Chưa có lịch sử bàn giao.</p>
                     ) : (
-                      <DataTable label="Lịch sử phụ trách tàu" headers={['Người phụ trách', 'Trạng thái', 'Hiệu lực từ', 'Hiệu lực đến', 'Lý do']}>
+                      <DataTable label="Lịch sử phụ trách tàu" headers={['Người phụ trách', 'Trạng thái', 'Hiệu lực từ', 'Hiệu lực đến', 'Lý do']} compact>
                         {managerHistory.map(h => (
                           <tr key={h.id}>
                             <td className={styles.nowrap}>{h.managerUsername ?? 'Chưa có tên đăng nhập'}</td>
@@ -3021,16 +3312,36 @@ export function ShipsWorkspacePage({
             })()}
 
             {activeTab === 'cabins' && (() => {
-              const filteredCabins = activeDeckFilter
-                ? cabins.filter(c => c.deckCode === activeDeckFilter)
-                : cabins
+              const canEditCabins = Boolean(isShipManager && selectedShip && selectedShip.status !== 'DECOMMISSIONED')
+              const activeCabinQ = cabinFilterState.shipId === activeShip.id ? cabinFilterState.q : ''
+              const activeCabinTypeFilter = cabinFilterState.shipId === activeShip.id ? cabinFilterState.cabinTypeId : ''
+              const activeCabinStatusFilter = cabinFilterState.shipId === activeShip.id ? cabinFilterState.status : ''
+              const normCabinQ = activeCabinQ.trim().toLowerCase()
+              const usedCabinTypes = [...new Map(
+                cabins.map(c => {
+                  const matched = cabinTypeById.get(c.cabinTypeId)
+                  return [c.cabinTypeId, matched ? `${matched.name} (${matched.code})` : c.cabinTypeCode] as const
+                }),
+              ).entries()]
+              const filteredCabins = cabins.filter(c => {
+                if (activeDeckFilter && c.deckCode !== activeDeckFilter) return false
+                if (activeCabinTypeFilter && c.cabinTypeId !== activeCabinTypeFilter) return false
+                if (activeCabinStatusFilter && c.status !== activeCabinStatusFilter) return false
+                if (normCabinQ) {
+                  const matchedType = cabinTypeById.get(c.cabinTypeId)
+                  const hay = `${c.code} ${c.modelCabinCode ?? ''} ${c.cabinTypeCode} ${matchedType?.name ?? ''}`.toLowerCase()
+                  if (!hay.includes(normCabinQ)) return false
+                }
+                return true
+              })
+              const hasCabinLocalFilter = Boolean(normCabinQ || activeCabinTypeFilter || activeCabinStatusFilter || activeDeckFilter)
               return (
               <div className={styles.stack}>
                 <div className={styles.actionRow} style={{ justifyContent: 'space-between', alignItems: 'center' }}>
                   <div className={styles.actionRow} style={{ justifyContent: 'flex-start', alignItems: 'center' }}>
                     {activeDeckFilter && (
                       <>
-                        <Badge label={`Đang lọc: Boong ${activeDeckFilter}`} tone="info" />
+                        <Badge label={`Đang lọc: ${formatDeckCodeOrFallback(activeDeckFilter)}`} tone="info" />
                         <Button
                           type="button"
                           tone="secondary"
@@ -3043,7 +3354,7 @@ export function ShipsWorkspacePage({
                       </>
                     )}
                   </div>
-                  {isShipManager && selectedShip && selectedShip.status !== 'DECOMMISSIONED' && (
+                  {canEditCabins && (
                     <Button
                       type="button"
                       tone="primary"
@@ -3063,35 +3374,114 @@ export function ShipsWorkspacePage({
                     </Button>
                   )}
                 </div>
+                {cabins.length > 0 && (
+                  <div className={styles.formGrid} style={{ alignItems: 'end' }}>
+                    <Field htmlFor="ship-cabins-search" label="Tìm phòng theo mã / mã mô hình">
+                      <input
+                        id="ship-cabins-search"
+                        type="search"
+                        maxLength={60}
+                        placeholder="VD: D1-101, SUITE…"
+                        value={activeCabinQ}
+                        onChange={e =>
+                          setCabinFilterState({
+                            shipId: activeShip.id,
+                            q: e.target.value,
+                            cabinTypeId: activeCabinTypeFilter,
+                            status: activeCabinStatusFilter,
+                          })
+                        }
+                      />
+                    </Field>
+                    <Field htmlFor="ship-cabins-type" label="Hạng phòng">
+                      <select
+                        id="ship-cabins-type"
+                        value={activeCabinTypeFilter}
+                        onChange={e =>
+                          setCabinFilterState({
+                            shipId: activeShip.id,
+                            q: activeCabinQ,
+                            cabinTypeId: e.target.value,
+                            status: activeCabinStatusFilter,
+                          })
+                        }
+                      >
+                        <option value="">Tất cả hạng phòng</option>
+                        {usedCabinTypes.map(([id, label]) => (
+                          <option key={id} value={id}>{label}</option>
+                        ))}
+                      </select>
+                    </Field>
+                    <Field htmlFor="ship-cabins-status" label="Trạng thái phòng">
+                      <select
+                        id="ship-cabins-status"
+                        value={activeCabinStatusFilter}
+                        onChange={e =>
+                          setCabinFilterState({
+                            shipId: activeShip.id,
+                            q: activeCabinQ,
+                            cabinTypeId: activeCabinTypeFilter,
+                            status: e.target.value,
+                          })
+                        }
+                      >
+                        <option value="">Tất cả trạng thái</option>
+                        <option value="ACTIVE">Đang sử dụng</option>
+                        <option value="MAINTENANCE">Đang bảo trì</option>
+                        <option value="INACTIVE">Tạm ngưng</option>
+                      </select>
+                    </Field>
+                    {hasCabinLocalFilter && (
+                      <div className={styles.actionRow} style={{ justifyContent: 'flex-start' }}>
+                        <Button
+                          type="button"
+                          tone="text"
+                          size="compact"
+                          autoWidth
+                          onClick={() => {
+                            setCabinFilterState({ shipId: activeShip.id, q: '', cabinTypeId: '', status: '' })
+                            if (activeDeckFilter) setDeckFilter(null)
+                          }}
+                        >
+                          Đặt lại bộ lọc
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                )}
                 {filteredCabins.length === 0 ? (
-                  <Empty title={activeDeckFilter ? `Chưa có phòng nào trên Boong ${activeDeckFilter}` : 'Chưa khai báo phòng nào cho tàu này'}>
+                  <Empty title={hasCabinLocalFilter ? 'Không có phòng nào khớp bộ lọc hiện tại' : 'Chưa khai báo phòng nào cho tàu này'}>
                     <p style={{ margin: '8px 0 0' }}>
-                      {activeDeckFilter
-                        ? 'Bạn có thể bỏ lọc boong để xem toàn bộ phòng hoặc khai báo phòng mới trên boong này.'
+                      {hasCabinLocalFilter
+                        ? 'Bạn có thể đặt lại bộ lọc để xem toàn bộ danh sách phòng trên tàu.'
                         : 'Tạo tàu tự động sinh khu vực nhưng không tự tạo phòng bán. Hãy khai báo từng phòng theo boong và hạng phòng đã xác nhận.'}
                     </p>
                   </Empty>
                 ) : (
                   <DataTable
                     label="Danh sách phòng trên tàu"
-                    headers={['Mã phòng', 'Boong', 'Hạng phòng', 'Phòng trên mô hình', 'Số khách', 'Trạng thái', '']}
+                    headers={
+                      canEditCabins
+                        ? ['Mã phòng', 'Boong', 'Hạng phòng', 'Phòng trên mô hình', 'Số khách', 'Trạng thái', '']
+                        : ['Mã phòng', 'Boong', 'Hạng phòng', 'Phòng trên mô hình', 'Số khách', 'Trạng thái']
+                    }
                     compact
-                    stickyLastColumn
+                    stickyLastColumn={canEditCabins}
                   >
                     {filteredCabins.map(c => {
                       const matchedType = cabinTypeById.get(c.cabinTypeId)
                       return (
                       <tr key={c.id}>
                         <td className={styles.nowrap}><strong>{c.code}</strong></td>
-                        <td className={styles.nowrap}>{c.deckCode}</td>
-                        <td className={styles.nowrap}>
+                        <td className={styles.nowrap}>{formatDeckCodeOrFallback(c.deckCode)}</td>
+                        <td className={styles.wrapCodeCell}>
                           {matchedType ? (
                             <EntityIdentity name={matchedType.name} code={matchedType.code} />
                           ) : (
                             <span>Chưa tải được tên hạng phòng <small>({c.cabinTypeCode})</small></span>
                           )}
                         </td>
-                        <td className={styles.nowrap}>{c.modelCabinCode ?? '—'}</td>
+                        <td className={styles.wrapCodeCell}>{c.modelCabinCode ?? '—'}</td>
                         <td className={styles.nowrap}>{c.minOccupancy}–{c.maxOccupancy} khách</td>
                         <td className={styles.nowrap}>
                           <Badge
@@ -3099,8 +3489,8 @@ export function ShipsWorkspacePage({
                             tone={c.status === 'ACTIVE' ? 'success' : c.status === 'MAINTENANCE' ? 'warning' : 'neutral'}
                           />
                         </td>
-                        <td>
-                          {isShipManager && selectedShip && selectedShip.status !== 'DECOMMISSIONED' && (
+                        {canEditCabins && (
+                          <td className={styles.nowrap}>
                             <Button
                               type="button"
                               tone="secondary"
@@ -3117,8 +3507,8 @@ export function ShipsWorkspacePage({
                             >
                               Chỉnh sửa
                             </Button>
-                          )}
-                        </td>
+                          </td>
+                        )}
                       </tr>
                       )
                     })}
@@ -3135,10 +3525,19 @@ export function ShipsWorkspacePage({
               const tableTotalRaw = areasTableNeedsCustomFetch
                 ? (areasTableState.shipId === routeShipId && areasTableState.total !== null ? areasTableState.total : 0)
                 : (areasTotal ?? areas.length)
-              const tableTotalPages = Math.max(1, Math.ceil(tableTotalRaw / 50))
-              const visibleAreas = activeDeckFilter
-                ? tableItemsRaw.filter(a => a.deckCode === activeDeckFilter)
-                : tableItemsRaw
+              const areasDisplay = filterShipAreasForDisplay({
+                allUnfilteredAreas,
+                pageItems: tableItemsRaw,
+                pageTotal: tableTotalRaw,
+                page: areasTablePage,
+                pageSize: 50,
+                deckFilter: activeDeckFilter,
+                query: areasTableQuery,
+              })
+              const visibleAreas = areasDisplay.items
+              const tableTotalPages = areasDisplay.totalPages
+              const displayAreasTotal = areasDisplay.total
+              const displayAreasPage = areasDisplay.currentPage
               const tableErr = areasTableNeedsCustomFetch && areasTableState.shipId === routeShipId ? areasTableState.error : areasError
               return (
               <div className={styles.stack}>
@@ -3188,7 +3587,7 @@ export function ShipsWorkspacePage({
                           tone="secondary"
                           size="compact"
                           autoWidth
-                          aria-label={`Bỏ lọc boong ${activeDeckFilter}`}
+                          aria-label={`Bỏ lọc ${formatDeckCodeOrFallback(activeDeckFilter)}`}
                           onClick={() => setDeckFilter(null)}
                         >
                           Bỏ lọc boong
@@ -3217,7 +3616,7 @@ export function ShipsWorkspacePage({
 
                 {activeDeckFilter && (
                   <p className={styles.listHintNote}>
-                    Đang lọc cục bộ trang hiện tại theo Boong {activeDeckFilter}.
+                    Đang lọc toàn bộ khu vực trên tàu theo {formatDeckCodeOrFallback(activeDeckFilter)} ({displayAreasTotal.toLocaleString('vi-VN')} khu vực).
                   </p>
                 )}
 
@@ -3233,31 +3632,33 @@ export function ShipsWorkspacePage({
                       </Button>
                     )}
                   </Notice>
-                ) : (isDetailLoading && areasStatus === 'idle') || areasTableLoading ? (
+                ) : (isDetailLoading && areasStatus === 'idle') || (areasTableLoading && !areasDisplay.isClientDeckFiltered) ? (
                   <Loading label="Đang tải danh sách khu vực trên tàu…" />
                 ) : visibleAreas.length === 0 ? (
-                  <Empty title={areasTableQuery ? `Không tìm thấy khu vực khớp với “${areasTableQuery}”` : activeDeckFilter ? `Không có khu vực nào trên Boong ${activeDeckFilter} ở trang này` : 'Chưa có khu vực nào trên tàu'} />
+                  <Empty title={areasTableQuery ? `Không tìm thấy khu vực khớp với “${areasTableQuery}”` : activeDeckFilter ? `Không có khu vực nào tại ${formatDeckCodeOrFallback(activeDeckFilter)}` : 'Chưa có khu vực nào trên tàu'} />
                 ) : (
                   <>
                     <DataTable
                       label="Danh sách khu vực trên tàu"
-                      headers={['Khu vực', 'Boong', 'Phân loại', 'Sức chứa khu vực (người)', 'Trạng thái', '']}
+                      headers={['Khu vực', 'Boong', 'Phân loại', 'Sức chứa (người)', 'Trạng thái', '']}
                       numericColumns={[3]}
+                      compact
+                      stickyLastColumn
                     >
                       {visibleAreas.map(area => (
                         <tr key={area.id}>
-                          <td className={styles.nowrap}>
+                          <td className={styles.wrapCodeCell}>
                             <EntityIdentity name={area.name} code={area.code} />
                           </td>
-                          <td className={styles.nowrap}>{area.deckCode}</td>
-                          <td className={styles.nowrap}>{FLEET_AREA_TYPE_LABELS[area.areaType]}</td>
+                          <td className={styles.nowrap}>{formatDeckCodeOrFallback(area.deckCode)}</td>
+                          <td>{FLEET_AREA_TYPE_LABELS[area.areaType] ?? 'Khu vực khác'}</td>
                           <td className={styles.numericCell}>
                             {area.operatingCapacity !== null ? area.operatingCapacity.toLocaleString('vi-VN') : 'Chưa thiết lập'}
                           </td>
                           <td className={styles.nowrap}>
                             <Badge label={area.status === 'ACTIVE' ? 'Đang hoạt động' : 'Tạm ngưng'} tone={area.status === 'ACTIVE' ? 'success' : 'neutral'} />
                           </td>
-                          <td>
+                          <td className={styles.nowrap}>
                             {isShipManager && selectedShip && selectedShip.status !== 'DECOMMISSIONED' && (
                               <div className={styles.actionRow}>
                                 <Button
@@ -3268,6 +3669,7 @@ export function ShipsWorkspacePage({
                                   onClick={() => {
                                     const seq = ++areaDetailSeqRef.current
                                     setEditAreaTarget(area)
+                                    setEditAreaDetail(null)
                                     setAreaCap(area.operatingCapacity !== null ? String(area.operatingCapacity) : '')
                                     setAreaStatus(area.status)
                                     setAreaExclusive(false)
@@ -3278,6 +3680,7 @@ export function ShipsWorkspacePage({
                                     getShipAreaDetail({ shipId: selectedShip.id, areaId: area.id })
                                       .then(detail => {
                                         if (seq !== areaDetailSeqRef.current) return
+                                        setEditAreaDetail(detail)
                                         setAreaExclusive(detail.exclusiveOccupancy)
                                         setAreaCap(detail.operatingCapacity !== null ? String(detail.operatingCapacity) : '')
                                         setAreaStatus(detail.status)
@@ -3306,9 +3709,9 @@ export function ShipsWorkspacePage({
 
                     <ListFooter
                       summary={
-                        tableItemsRaw.length < tableTotalRaw
-                          ? `Đang hiển thị ${visibleAreas.length} / ${tableTotalRaw.toLocaleString('vi-VN')} khu vực trên tàu (trang ${areasTablePage + 1} / ${tableTotalPages})`
-                          : `Hiển thị ${visibleAreas.length} / ${tableTotalRaw.toLocaleString('vi-VN')} khu vực trên tàu`
+                        visibleAreas.length < displayAreasTotal
+                          ? `Đang hiển thị ${visibleAreas.length} / ${displayAreasTotal.toLocaleString('vi-VN')} khu vực trên tàu (trang ${displayAreasPage + 1} / ${tableTotalPages})`
+                          : `Hiển thị ${visibleAreas.length} / ${displayAreasTotal.toLocaleString('vi-VN')} khu vực trên tàu`
                       }
                     >
                       {tableTotalPages > 1 && (
@@ -3318,33 +3721,33 @@ export function ShipsWorkspacePage({
                             tone="secondary"
                             size="compact"
                             autoWidth
-                            disabled={areasTablePage <= 0 || areasTableLoading}
+                            disabled={displayAreasPage <= 0 || (areasTableLoading && !areasDisplay.isClientDeckFiltered)}
                             onClick={() =>
                               setAreasTableState(prev => ({
                                 ...prev,
                                 shipId: activeShip.id,
-                                page: Math.max(0, areasTablePage - 1),
-                                settledKey: '',
+                                page: Math.max(0, displayAreasPage - 1),
+                                settledKey: areasDisplay.isClientDeckFiltered ? prev.settledKey : '',
                               }))
                             }
                           >
                             Trang khu vực trước
                           </Button>
                           <span style={{ fontSize: '0.875rem', color: 'var(--muted, #506777)' }}>
-                            Trang {areasTablePage + 1} / {tableTotalPages}
+                            Trang {displayAreasPage + 1} / {tableTotalPages}
                           </span>
                           <Button
                             type="button"
                             tone="secondary"
                             size="compact"
                             autoWidth
-                            disabled={areasTablePage + 1 >= tableTotalPages || areasTableLoading}
+                            disabled={displayAreasPage + 1 >= tableTotalPages || (areasTableLoading && !areasDisplay.isClientDeckFiltered)}
                             onClick={() =>
                               setAreasTableState(prev => ({
                                 ...prev,
                                 shipId: activeShip.id,
-                                page: areasTablePage + 1,
-                                settledKey: '',
+                                page: Math.min(tableTotalPages - 1, displayAreasPage + 1),
+                                settledKey: areasDisplay.isClientDeckFiltered ? prev.settledKey : '',
                               }))
                             }
                           >
@@ -3462,7 +3865,7 @@ export function ShipsWorkspacePage({
                   <Empty title={devicesTableQuery ? `Không tìm thấy thiết bị khớp với “${devicesTableQuery}”` : 'Chưa có thiết bị nào được đăng ký trên tàu này'} />
                 ) : !devicesTableLoading && !devicesTabErr && (
                   <>
-                    <DataTable label="Thiết bị trên tàu" headers={['Thiết bị', 'Số serial', 'Loại / Model', 'Trạng thái', 'Vị trí', 'Thao tác']}>
+                    <DataTable label="Thiết bị trên tàu" headers={['Thiết bị', 'Số serial', 'Loại / Model', 'Trạng thái', 'Vị trí', 'Thao tác']} compact stickyLastColumn>
                       {visibleDevicesForActiveShip.map(dev => {
                         const typeLabel = resolveDeviceTypeLabel(dev.deviceType)
                         const showModel = Boolean(
@@ -3533,13 +3936,13 @@ export function ShipsWorkspacePage({
                           <td className={styles.nowrap}>{dev.serialNumber}</td>
                           <td>{dev.deviceModel?.trim().toLowerCase().startsWith(typeLabel.toLowerCase()) ? dev.deviceModel : typeLabel}{showModel ? ` · ${dev.deviceModel}` : ''}</td>
                           <td className={styles.nowrap}>
-                            <Badge label={FLEET_DEVICE_STATUS_LABELS[dev.status]} tone={dev.status === 'ACTIVE' ? 'success' : 'neutral'} />
+                            <Badge label={FLEET_DEVICE_STATUS_LABELS[dev.status] ?? 'Đang cập nhật'} tone={dev.status === 'ACTIVE' ? 'success' : 'neutral'} />
                           </td>
                           <td className={styles.nowrap}>
                             {dev.currentPlacementId
                               ? (() => {
                                   const resolvedArea = deviceAreaById[dev.id] ? areaById.get(deviceAreaById[dev.id]) : null
-                                  return resolvedArea ? `${resolvedArea.name} (Boong ${resolvedArea.deckCode})` : 'Đang xác minh vị trí'
+                                  return resolvedArea ? `${resolvedArea.name} (${formatDeckCodeOrFallback(resolvedArea.deckCode)})` : 'Đang xác minh vị trí'
                                 })()
                               : 'Chưa bố trí'}
                           </td>
@@ -3671,7 +4074,7 @@ export function ShipsWorkspacePage({
                               : 'Hiện chưa bố trí tại khu vực nào.'}
                           </p>
                           {deviceHistorySlice.history.length > 0 && (
-                            <DataTable label="Lịch sử vị trí thiết bị" headers={['Khu vực', 'Thời điểm bố trí', 'Thời điểm gỡ']}>
+                            <DataTable label="Lịch sử vị trí thiết bị" headers={['Khu vực', 'Thời điểm bố trí', 'Thời điểm gỡ']} compact>
                               {deviceHistorySlice.history.map(pos => (
                                 <tr key={pos.id}>
                                   <td>{areaById.get(pos.shipAreaId)?.name ?? 'Khu vực trên tàu'}</td>
@@ -3736,7 +4139,7 @@ export function ShipsWorkspacePage({
                 ) : maintenanceBlocks.length === 0 ? (
                   <Empty title="Chưa có lịch bảo trì nào được đăng ký cho tàu này" />
                 ) : (
-                  <DataTable label="Lịch bảo trì tàu, phòng và khu vực" headers={['Phạm vi', 'Đối tượng', 'Thời gian (Giờ Việt Nam)', 'Lý do', 'Trạng thái', '']}>
+                  <DataTable label="Lịch bảo trì tàu, phòng và khu vực" headers={['Phạm vi', 'Đối tượng', 'Thời gian (Giờ Việt Nam)', 'Lý do', 'Trạng thái', '']} compact stickyLastColumn>
                     {maintenanceBlocks.map(b => {
                       const targetLabel =
                         b.scopeType === 'SHIP'
@@ -3820,16 +4223,55 @@ export function ShipsWorkspacePage({
                               id="ship-insp-cruise"
                               value={inspSelectedCruiseId}
                               onChange={e => {
-                                setInspSelectedCruiseId(e.target.value)
+                                const nextId = e.target.value
+                                if (nextId === inspSelectedCruiseId) return
+                                if (hasUnsavedInspDrafts) {
+                                  setPendingInspDiscard({ kind: 'cruise', cruiseId: nextId })
+                                  return
+                                }
+                                setInspSelectedCruiseId(nextId)
                                 setInspFeedback(null)
                                 setInspError(null)
                               }}
                             >
-                              {inspCruises.map(c => (
-                                <option key={c.id} value={c.id}>
-                                  {c.code} — {c.title} ({formatInstantVietnam(c.departureAt)})
-                                </option>
-                              ))}
+                              {(() => {
+                                const upcoming = inspCruises.filter(c => c.status !== 'IN_PROGRESS' && c.status !== 'COMPLETED' && c.status !== 'CANCELLED')
+                                const closed = inspCruises.filter(c => c.status === 'IN_PROGRESS' || c.status === 'COMPLETED' || c.status === 'CANCELLED')
+                                const statusLabel = (st: string) =>
+                                  st === 'APPROVED'
+                                    ? 'Đã phê duyệt'
+                                    : st === 'PENDING_APPROVAL'
+                                      ? 'Chờ duyệt'
+                                      : st === 'DRAFT'
+                                        ? 'Bản nháp'
+                                        : st === 'IN_PROGRESS'
+                                          ? 'Đang vận hành'
+                                          : st === 'COMPLETED'
+                                            ? 'Hoàn thành'
+                                            : 'Đã hủy'
+                                return (
+                                  <>
+                                    {upcoming.length > 0 && (
+                                      <optgroup label={`Cần kiểm tra trước khởi hành (${upcoming.length})`}>
+                                        {upcoming.map(c => (
+                                          <option key={c.id} value={c.id}>
+                                            {c.code} — {c.title} ({statusLabel(c.status)} · {formatInstantVietnam(c.departureAt)})
+                                          </option>
+                                        ))}
+                                      </optgroup>
+                                    )}
+                                    {closed.length > 0 && (
+                                      <optgroup label={`Đang chạy / Đã kết thúc (${closed.length})`}>
+                                        {closed.map(c => (
+                                          <option key={c.id} value={c.id}>
+                                            {c.code} — {c.title} ({statusLabel(c.status)} · {formatInstantVietnam(c.departureAt)})
+                                          </option>
+                                        ))}
+                                      </optgroup>
+                                    )}
+                                  </>
+                                )
+                              })()}
                             </select>
                           </Field>
                         </div>
@@ -3856,16 +4298,31 @@ export function ShipsWorkspacePage({
                         const dueInfo = formatInspectionDueStatusVi(inspRecord.dueStatus)
                         return (
                         <div className={styles.stack}>
-                          <div className={styles.actionRow}>
-                            <Badge
-                              label={inspRecord.departureReady ? 'Đạt điều kiện khởi hành' : 'Chưa hoàn tất kiểm tra'}
-                              tone={inspRecord.departureReady ? 'success' : 'warning'}
-                            />
-                            <Badge label={dueInfo.label} tone={dueInfo.tone} />
-                            <span style={{ fontSize: '0.875rem', color: 'var(--muted, #506777)' }}>
-                              Đạt {inspRecord.items.filter(i => i.passed).length} / {inspRecord.items.length} hạng mục
-                              {' · '}Quy định T-3: {formatT3PolicyLabelVi(inspRecord.t3Policy)}
-                            </span>
+                          <div className={styles.actionRow} style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                            <div className={styles.actionRow}>
+                              <Badge
+                                label={inspRecord.departureReady ? 'Đạt điều kiện khởi hành' : 'Chưa hoàn tất kiểm tra'}
+                                tone={inspRecord.departureReady ? 'success' : 'warning'}
+                              />
+                              <Badge label={dueInfo.label} tone={dueInfo.tone} />
+                              <span style={{ fontSize: '0.875rem', color: 'var(--muted, #506777)' }}>
+                                Đạt {inspRecord.items.filter(i => i.passed).length} / {inspRecord.items.length} hạng mục
+                                {' · '}Quy định T-3: {formatT3PolicyLabelVi(inspRecord.t3Policy)}
+                              </span>
+                            </div>
+                            {canEditInspection && dirtyInspItems.length > 0 && (
+                              <Button
+                                type="button"
+                                tone="primary"
+                                size="compact"
+                                autoWidth
+                                busy={inspSavingCode === '__batch__'}
+                                disabled={inspSavingCode !== null}
+                                onClick={() => void handleSaveAllInspectionDrafts()}
+                              >
+                                Lưu tất cả thay đổi ({dirtyInspItems.length} mục)
+                              </Button>
+                            )}
                           </div>
                           {inspRecord.items.length === 0 ? (
                             <Empty title="Phiếu kiểm tra chưa có hạng mục nào">
@@ -3878,6 +4335,7 @@ export function ShipsWorkspacePage({
                               label="Phiếu kiểm tra tàu trước khởi hành T-3"
                               headers={['Hạng mục kiểm tra', 'Yêu cầu', 'Kết quả', 'Ghi chú minh chứng', 'Thao tác']}
                               compact
+                              stickyLastColumn
                             >
                               {inspRecord.items.map(item => {
                                 const draft = inspDrafts[item.itemCode] ?? { passed: item.passed, evidenceNote: item.evidenceNote ?? '' }
@@ -3961,25 +4419,35 @@ export function ShipsWorkspacePage({
                             <Panel title="Bổ sung hạng mục kiểm tra (phiếu chưa gắn mẫu chuẩn)">
                               <form className={styles.formStack} onSubmit={handleAddAdHocInspectionItem} noValidate>
                                 <div className={styles.formGrid}>
-                                  <Field htmlFor="adhoc-insp-code" label="Mã hạng mục *">
+                                  <Field htmlFor="adhoc-insp-code" label="Mã hạng mục *" error={newInspFieldErrors.code}>
                                     <input
                                       id="adhoc-insp-code"
                                       type="text"
                                       maxLength={64}
                                       placeholder="VD: AN-TOAN-CUU-SINH"
                                       value={newInspCode}
-                                      onChange={e => setNewInspCode(e.target.value.toUpperCase())}
+                                      onChange={e =>
+                                        patchAdHocInsp({
+                                          code: e.target.value.toUpperCase(),
+                                          errors: newInspFieldErrors.code ? { ...newInspFieldErrors, code: undefined } : newInspFieldErrors,
+                                        })
+                                      }
                                       disabled={inspSavingCode !== null}
                                     />
                                   </Field>
-                                  <Field htmlFor="adhoc-insp-label" label="Tên hạng mục *">
+                                  <Field htmlFor="adhoc-insp-label" label="Tên hạng mục *" error={newInspFieldErrors.label}>
                                     <input
                                       id="adhoc-insp-label"
                                       type="text"
                                       maxLength={255}
                                       placeholder="VD: Kiểm tra áo phao và xuồng cứu sinh"
                                       value={newInspLabel}
-                                      onChange={e => setNewInspLabel(e.target.value)}
+                                      onChange={e =>
+                                        patchAdHocInsp({
+                                          label: e.target.value,
+                                          errors: newInspFieldErrors.label ? { ...newInspFieldErrors, label: undefined } : newInspFieldErrors,
+                                        })
+                                      }
                                       disabled={inspSavingCode !== null}
                                     />
                                   </Field>
@@ -3990,17 +4458,17 @@ export function ShipsWorkspacePage({
                                     type="text"
                                     maxLength={500}
                                     value={newInspNote}
-                                    onChange={e => setNewInspNote(e.target.value)}
+                                    onChange={e => patchAdHocInsp({ note: e.target.value })}
                                     disabled={inspSavingCode !== null}
                                   />
                                 </Field>
                                 <div className={styles.actionRow}>
                                   <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                                    <input type="checkbox" checked={newInspMandatory} onChange={e => setNewInspMandatory(e.target.checked)} disabled={inspSavingCode !== null} />
+                                    <input type="checkbox" checked={newInspMandatory} onChange={e => patchAdHocInsp({ mandatory: e.target.checked })} disabled={inspSavingCode !== null} />
                                     <span>Hạng mục bắt buộc</span>
                                   </label>
                                   <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                                    <input type="checkbox" checked={newInspPassed} onChange={e => setNewInspPassed(e.target.checked)} disabled={inspSavingCode !== null} />
+                                    <input type="checkbox" checked={newInspPassed} onChange={e => patchAdHocInsp({ passed: e.target.checked })} disabled={inspSavingCode !== null} />
                                     <span>Đã đạt kiểm tra</span>
                                   </label>
                                   <Button type="submit" tone="primary" size="compact" autoWidth busy={inspSavingCode === '__new__'} disabled={inspSavingCode !== null}>
@@ -4270,6 +4738,7 @@ export function ShipsWorkspacePage({
                           <option key={v.id} value={v.id}>
                             Phiên bản {v.version}
                             {verifiedCreateDetail.latestVersion?.id === v.id ? ' (Mới nhất)' : ''}
+                            {v.standardEligibility ? ` · ${FLEET_STANDARD_ELIGIBILITY_LABELS[v.standardEligibility] ?? 'Đã phân loại'}` : ''}
                           </option>
                         ))}
                       </select>
@@ -4436,11 +4905,21 @@ export function ShipsWorkspacePage({
       })()}
 
       {/* Edit Ship Modal */}
-      {modal === 'edit-ship' && selectedShip && (
+      {modal === 'edit-ship' && selectedShip && (() => {
+        const editShipDirty =
+          shipName.trim() !== selectedShip.name
+          || shipCapacity.trim() !== String(selectedShip.operatingCapacity)
+          || shipStatus !== selectedShip.status
+          || shipMaxSpeed.trim() !== (selectedShip.maxSpeedKnots !== null ? String(selectedShip.maxSpeedKnots) : '')
+          || shipMaxSpeedSource.trim() !== (selectedShip.maxSpeedSource ?? '')
+          || shipCruisingSpeed.trim() !== (selectedShip.cruisingSpeedKnots !== null ? String(selectedShip.cruisingSpeedKnots) : '')
+          || shipCruisingSpeedSource.trim() !== (selectedShip.cruisingSpeedSource ?? '')
+        return (
         <Modal
           title="Chỉnh sửa thông tin tàu"
           onClose={closeModal}
           busy={mutating}
+          dirty={editShipDirty}
           footer={
             <div className={styles.modalFooter}>
               <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Hủy</Button>
@@ -4460,17 +4939,34 @@ export function ShipsWorkspacePage({
                   Tải lại bản mới nhất
                 </Button>
               )}
-              <Button type="submit" form="cc-edit-ship-form" tone="primary" autoWidth busy={mutating} disabled={staleConflict}>Lưu thay đổi</Button>
+              <Button type="submit" form="cc-edit-ship-form" tone="primary" autoWidth busy={mutating} disabled={staleConflict || !editShipDirty}>Lưu thay đổi</Button>
             </div>
           }
         >
           <form id="cc-edit-ship-form" className={styles.formStack} onSubmit={handleEditShip} noValidate>
             {modalError && <Notice tone="error" title="Không thể cập nhật">{modalError}</Notice>}
             <Field htmlFor="edit-ship-name" label="Tên tàu *">
-              <input id="edit-ship-name" type="text" value={shipName} onChange={e => setShipName(e.target.value)} disabled={mutating} />
+              <input id="edit-ship-name" type="text" maxLength={200} value={shipName} onChange={e => setShipName(e.target.value)} disabled={mutating} />
             </Field>
-            <Field htmlFor="edit-ship-cap" label="Sức chứa khai thác (khách) *">
-              <input id="edit-ship-cap" type="number" min={1} value={shipCapacity} onChange={e => setShipCapacity(e.target.value)} disabled={mutating} />
+            <Field
+              htmlFor="edit-ship-cap"
+              label="Sức chứa khai thác (khách) *"
+              hint={
+                editShipDesignCap !== null
+                  ? `Số nguyên dương tối đa theo thiết kế mô hình: ${editShipDesignCap.toLocaleString('vi-VN')} khách.`
+                  : 'Số nguyên dương, không vượt quá sức chứa thiết kế của mô hình.'
+              }
+            >
+              <input
+                id="edit-ship-cap"
+                type="number"
+                min={1}
+                step={1}
+                max={editShipDesignCap ?? undefined}
+                value={shipCapacity}
+                onChange={e => setShipCapacity(e.target.value)}
+                disabled={mutating}
+              />
             </Field>
             <Field htmlFor="edit-ship-status" label="Trạng thái khai thác *">
               <select id="edit-ship-status" value={shipStatus} onChange={e => setShipStatus(e.target.value as 'ACTIVE' | 'INACTIVE' | 'MAINTENANCE')} disabled={mutating}>
@@ -4482,14 +4978,14 @@ export function ShipsWorkspacePage({
             <div className={styles.stack}>
               <strong>Thông số hành trình</strong>
               <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--muted, #506777)' }}>
-                Đơn vị kn là hải lý/giờ. Bỏ trống hoặc giữ nguyên nếu không thay đổi tốc độ.
+                Đơn vị kn là hải lý/giờ. Giữ nguyên nếu không thay đổi tốc độ (tốc độ đã lưu không thể xóa trắng).
               </p>
               <div className={styles.formGrid}>
                 <Field htmlFor="edit-ship-max-speed" label="Tốc độ tối đa (kn)" hint="Hải lý/giờ (kn)">
                   <input id="edit-ship-max-speed" type="number" step="0.01" min="0.01" max="60" placeholder="Chưa cấu hình" value={shipMaxSpeed} onChange={e => setShipMaxSpeed(e.target.value)} disabled={mutating} />
                 </Field>
                 <Field htmlFor="edit-ship-max-speed-source" label="Nguồn xác minh tốc độ tối đa">
-                  <input id="edit-ship-max-speed-source" type="text" placeholder="Chưa cấu hình" value={shipMaxSpeedSource} onChange={e => setShipMaxSpeedSource(e.target.value)} disabled={mutating} />
+                  <input id="edit-ship-max-speed-source" type="text" maxLength={200} placeholder="Chưa cấu hình" value={shipMaxSpeedSource} onChange={e => setShipMaxSpeedSource(e.target.value)} disabled={mutating} />
                 </Field>
               </div>
               <div className={styles.formGrid}>
@@ -4497,13 +4993,14 @@ export function ShipsWorkspacePage({
                   <input id="edit-ship-cruising-speed" type="number" step="0.01" min="0.01" max="60" placeholder="Chưa cấu hình" value={shipCruisingSpeed} onChange={e => setShipCruisingSpeed(e.target.value)} disabled={mutating} />
                 </Field>
                 <Field htmlFor="edit-ship-cruising-speed-source" label="Nguồn tốc độ hành trình">
-                  <input id="edit-ship-cruising-speed-source" type="text" placeholder="Chưa cấu hình" value={shipCruisingSpeedSource} onChange={e => setShipCruisingSpeedSource(e.target.value)} disabled={mutating} />
+                  <input id="edit-ship-cruising-speed-source" type="text" maxLength={200} placeholder="Chưa cấu hình" value={shipCruisingSpeedSource} onChange={e => setShipCruisingSpeedSource(e.target.value)} disabled={mutating} />
                 </Field>
               </div>
             </div>
           </form>
         </Modal>
-      )}
+        )
+      })()}
 
       {/* OPS Planning Speed Modal */}
       {modal === 'planning-speed' && selectedShip && isOps && (
@@ -4568,7 +5065,7 @@ export function ShipsWorkspacePage({
             id: mc.modelCabinCode,
             name: mc.name || mc.modelCabinCode,
             code: mc.modelCabinCode,
-            meta: `Boong ${mc.deckCode}`,
+            meta: formatDeckCodeOrFallback(mc.deckCode),
             badgeLabel: isBound ? `Đã gắn phòng ${boundCode ?? ''}`.trim() : 'Chưa liên kết',
             badgeTone: isBound ? 'warning' : 'success',
             disabled: isBound,
@@ -4688,7 +5185,7 @@ export function ShipsWorkspacePage({
             id: mc.modelCabinCode,
             name: mc.name || mc.modelCabinCode,
             code: mc.modelCabinCode,
-            meta: `Boong ${mc.deckCode}`,
+            meta: formatDeckCodeOrFallback(mc.deckCode),
             badgeLabel: boundToOther ? `Đã gắn phòng ${otherCode ?? 'khác'}` : isCurrent ? 'Đang gắn phòng này' : 'Chưa liên kết',
             badgeTone: boundToOther ? 'warning' : 'success',
             disabled: boundToOther,
@@ -4697,15 +5194,20 @@ export function ShipsWorkspacePage({
         })
         // Allow active cabin types + keep historical current cabinTypeId if inactive
         const editableTypes = cabinTypes.filter(ct => ct.status === 'ACTIVE' || ct.id === editCabinTarget.cabinTypeId)
+        const editCabinDirty =
+          cabinTypeId !== editCabinTarget.cabinTypeId
+          || editCabinStatus !== editCabinTarget.status
+          || cabinModelCode.trim() !== (editCabinTarget.modelCabinCode ?? '').trim()
         return (
         <Modal
-          title={`Cập nhật phòng: ${editCabinTarget.code} (Boong ${editCabinTarget.deckCode})`}
+          title={`Cập nhật phòng: ${editCabinTarget.code} (${formatDeckCodeOrFallback(editCabinTarget.deckCode)})`}
           onClose={closeModal}
           busy={mutating}
+          dirty={editCabinDirty}
           footer={
             <div className={styles.modalFooter}>
               <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Hủy</Button>
-              <Button type="submit" form="cc-edit-cabin-form" tone="primary" autoWidth busy={mutating}>Lưu thay đổi</Button>
+              <Button type="submit" form="cc-edit-cabin-form" tone="primary" autoWidth busy={mutating} disabled={mutating || !editCabinDirty}>Lưu thay đổi</Button>
             </div>
           }
         >
@@ -4772,7 +5274,7 @@ export function ShipsWorkspacePage({
           id: a.id,
           name: a.name,
           code: a.code,
-          meta: `Boong ${a.deckCode} · ${FLEET_AREA_TYPE_LABELS[a.areaType]}`,
+          meta: `${formatDeckCodeOrFallback(a.deckCode)} · ${FLEET_AREA_TYPE_LABELS[a.areaType] ?? 'Khu vực khác'}`,
         }))
         return (
         <Modal
@@ -4787,7 +5289,20 @@ export function ShipsWorkspacePage({
           }
         >
           <form id="cc-create-maint-form" className={`${styles.formStack} ${styles.modalFormScrollPadding}`.trim()} onSubmit={handleCreateMaintenance} noValidate>
-            {modalError && <Notice tone="error" title="Không thể tạo lịch bảo trì">{modalError}</Notice>}
+            {modalError && (
+              <Notice tone="error" title="Không thể tạo lịch bảo trì">
+                <p style={{ margin: 0 }}>{modalError}</p>
+                {maintBlockers.length > 0 && (
+                  <ul style={{ margin: '8px 0 0', paddingLeft: 18 }}>
+                    {maintBlockers.map((bl, idx) => (
+                      <li key={`${bl.entityId}-${idx}`}>
+                        Chuyến <strong>{bl.entityCode}</strong> ({formatMaintenanceBlockerStatusVi(bl.entityStatus)})
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </Notice>
+            )}
             <Field htmlFor="maint-scope" label="Phạm vi bảo trì *">
               <select
                 id="maint-scope"
@@ -4798,6 +5313,7 @@ export function ShipsWorkspacePage({
                   setMaintCabinId('')
                   setMaintAreaId('')
                   setModalError(null)
+                  setMaintBlockers([])
                 }}
                 disabled={mutating}
               >
@@ -4810,7 +5326,7 @@ export function ShipsWorkspacePage({
               <Field htmlFor="maint-cabin" label="Chọn phòng *">
                 <select id="maint-cabin" value={maintCabinId} onChange={e => setMaintCabinId(e.target.value)} disabled={mutating}>
                   <option value="">Chọn phòng cần bảo trì</option>
-                  {cabins.map(c => <option key={c.id} value={c.id}>{c.code} — Boong {c.deckCode} ({cabinTypeById.get(c.cabinTypeId)?.name ?? "Chưa có tên hạng phòng"})</option>)}
+                  {cabins.map(c => <option key={c.id} value={c.id}>{c.code} — {formatDeckCodeOrFallback(c.deckCode)} ({cabinTypeById.get(c.cabinTypeId)?.name ?? "Chưa có tên hạng phòng"})</option>)}
                 </select>
               </Field>
             )}
@@ -4864,20 +5380,62 @@ export function ShipsWorkspacePage({
         >
           <form id="cc-edit-area-form" className={`${styles.formStack} ${styles.modalFormScrollPadding}`.trim()} onSubmit={handleEditArea} noValidate>
             {modalError && <Notice tone="error" title="Không thể cập nhật khu vực">{modalError}</Notice>}
-            {areaDetailLoading && <Loading label="Đang tải cấu hình khu vực hiện tại…" />}
-            <Field htmlFor="area-cap" label="Sức chứa khu vực (người)" hint="Số nguyên dương (người). Để trống nếu chưa thiết lập riêng (không nhập 0).">
-              <input id="area-cap" type="number" min={1} step={1} value={areaCap} onChange={e => setAreaCap(e.target.value)} disabled={mutating || areaDetailLoading || areaDetailLoadFailed} />
-            </Field>
-            <Field htmlFor="area-status" label="Trạng thái">
-              <select id="area-status" value={areaStatus} onChange={e => setAreaStatus(e.target.value as FleetAreaStatus)} disabled={mutating || areaDetailLoading || areaDetailLoadFailed}>
-                <option value="ACTIVE">Đang hoạt động</option>
-                <option value="INACTIVE">Tạm ngưng</option>
-              </select>
-            </Field>
-            <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.875rem' }}>
-              <input type="checkbox" checked={areaExclusive} onChange={e => setAreaExclusive(e.target.checked)} disabled={mutating || areaDetailLoading || areaDetailLoadFailed} />
-              Khu vực dùng riêng (chỉ tổ chức 1 hoạt động tại một thời điểm)
-            </label>
+            {areaDetailLoading ? (
+              <Loading label="Đang tải cấu hình khu vực hiện tại…" />
+            ) : (
+              <>
+                {editAreaDetail && (
+                  <Notice
+                    tone={areaStatus === 'INACTIVE' && (editAreaDetail.activeOfferingPlacementCount > 0 || editAreaDetail.activePosCount > 0) ? 'warning' : 'info'}
+                    title="Thông số thiết kế & mức sử dụng hiện tại"
+                  >
+                    Sức chứa thiết kế gốc:{' '}
+                    <strong>
+                      {editAreaDetail.modelCapacity !== null
+                        ? `${editAreaDetail.modelCapacity.toLocaleString('vi-VN')} người`
+                        : 'Không giới hạn riêng'}
+                    </strong>
+                    {' · '}
+                    Dịch vụ đang bố trí: <strong>{editAreaDetail.activeOfferingPlacementCount}</strong>
+                    {' · '}
+                    Thiết bị POS đang đặt: <strong>{editAreaDetail.activePosCount}</strong>.
+                    {areaStatus === 'INACTIVE' && (editAreaDetail.activeOfferingPlacementCount > 0 || editAreaDetail.activePosCount > 0)
+                      ? ' Lưu ý: Tạm ngưng khu vực sẽ ảnh hưởng tới các dịch vụ và thiết bị POS đang gắn tại đây.'
+                      : ''}
+                  </Notice>
+                )}
+                <Field
+                  htmlFor="area-cap"
+                  label="Sức chứa khu vực (người)"
+                  hint={
+                    editAreaDetail?.modelCapacity != null
+                      ? `Số nguyên dương (tối đa theo thiết kế: ${editAreaDetail.modelCapacity.toLocaleString('vi-VN')} người). Để trống nếu chưa thiết lập riêng.`
+                      : 'Số nguyên dương (người). Để trống nếu chưa thiết lập riêng (không nhập 0).'
+                  }
+                >
+                  <input
+                    id="area-cap"
+                    type="number"
+                    min={1}
+                    step={1}
+                    max={editAreaDetail?.modelCapacity ?? undefined}
+                    value={areaCap}
+                    onChange={e => setAreaCap(e.target.value)}
+                    disabled={mutating || areaDetailLoadFailed}
+                  />
+                </Field>
+                <Field htmlFor="area-status" label="Trạng thái">
+                  <select id="area-status" value={areaStatus} onChange={e => setAreaStatus(e.target.value as FleetAreaStatus)} disabled={mutating || areaDetailLoadFailed}>
+                    <option value="ACTIVE">Đang hoạt động</option>
+                    <option value="INACTIVE">Tạm ngưng</option>
+                  </select>
+                </Field>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: '0.875rem' }}>
+                  <input type="checkbox" checked={areaExclusive} onChange={e => setAreaExclusive(e.target.checked)} disabled={mutating || areaDetailLoadFailed} />
+                  Khu vực dùng riêng (chỉ tổ chức 1 hoạt động tại một thời điểm)
+                </label>
+              </>
+            )}
           </form>
         </Modal>
       )}
@@ -4939,7 +5497,7 @@ export function ShipsWorkspacePage({
             id: a.id,
             name: a.name,
             code: a.code,
-            meta: `Boong ${a.deckCode} · ${FLEET_AREA_TYPE_LABELS[a.areaType]}`,
+            meta: `${formatDeckCodeOrFallback(a.deckCode)} · ${FLEET_AREA_TYPE_LABELS[a.areaType] ?? 'Khu vực khác'}`,
           }))
         return (
         <Modal
@@ -4957,7 +5515,12 @@ export function ShipsWorkspacePage({
             {modalError && <Notice tone="error" title="Không thể chuyển vị trí">{modalError}</Notice>}
             {currentAreaId && areaById.get(currentAreaId) && (
               <Notice tone="info" title="Vị trí hiện tại">
-                Đang đặt tại <strong>{areaById.get(currentAreaId)!.name}</strong> (Boong {areaById.get(currentAreaId)!.deckCode}). Vị trí hiện tại được loại khỏi danh sách đích.
+                Đang đặt tại <strong>{areaById.get(currentAreaId)!.name}</strong> ({formatDeckCodeOrFallback(areaById.get(currentAreaId)!.deckCode)}). Vị trí hiện tại được loại khỏi danh sách đích.
+              </Notice>
+            )}
+            {deviceTarget.currentPlacementId && (
+              <Notice tone="warning" title="Tác động lên phạm vi dịch vụ POS">
+                Khi chuyển thiết bị POS sang khu vực khác, hệ thống sẽ tự động gỡ các phạm vi dịch vụ không nằm tại khu vực mới. Sau khi chuyển xong, hãy mở <strong>Phạm vi dịch vụ POS</strong> để chọn lại dịch vụ cho khu vực đích.
               </Notice>
             )}
             <ReferencePicker
@@ -5021,7 +5584,12 @@ export function ShipsWorkspacePage({
       )}
 
       {/* OPS Handoff Modal */}
-      {modal === 'handoff' && selectedShip && (
+      {modal === 'handoff' && selectedShip && (() => {
+        const activeManager = managerHistory.find(h => h.assignmentStatus === 'ACTIVE') ?? null
+        const isSameManagerSelected = Boolean(
+          handoffCandidate && activeManager && handoffCandidate.id === activeManager.managerUserId,
+        )
+        return (
         <Modal
           title={`Bàn giao quản lý tàu: ${selectedShip.name}`}
           wide
@@ -5030,7 +5598,14 @@ export function ShipsWorkspacePage({
           footer={
             <div className={styles.modalFooter}>
               <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Hủy</Button>
-              <Button type="submit" form="cc-handoff-form" tone="primary" autoWidth busy={mutating} disabled={!handoffCandidate}>
+              <Button
+                type="submit"
+                form="cc-handoff-form"
+                tone="primary"
+                autoWidth
+                busy={mutating}
+                disabled={!handoffCandidate || isSameManagerSelected}
+              >
                 Xác nhận bàn giao
               </Button>
             </div>
@@ -5038,21 +5613,35 @@ export function ShipsWorkspacePage({
         >
           <form id="cc-handoff-form" className={styles.formStack} onSubmit={handleHandoff} noValidate>
             {modalError && <Notice tone="error" title="Không thể bàn giao">{modalError}</Notice>}
-            {handoffCandidate && (
+            {activeManager && (
+              <Notice tone="info" title="Quản lý tàu đang phụ trách hiện tại">
+                <strong>{activeManager.managerUsername ?? 'Đang phụ trách'}</strong> (từ {formatInstantVietnam(activeManager.effectiveFrom)}). Hãy chọn một Quản lý tàu khác để bàn giao.
+              </Notice>
+            )}
+            {isSameManagerSelected && (
+              <Notice tone="warning" title="Trùng Quản lý tàu hiện tại">
+                Tài khoản <strong>{handoffCandidate?.username}</strong> hiện đã là người phụ trách tàu này. Vui lòng chọn Quản lý tàu khác.
+              </Notice>
+            )}
+            {handoffCandidate && !isSameManagerSelected && (
               <Notice tone="info" title="Quản lý tàu tiếp nhận">
                 Đã chọn: <strong>{handoffCandidate.username}</strong>
               </Notice>
             )}
             {renderShipManagerPicker?.({
               selectedId: handoffCandidate?.id ?? null,
-              onSelect: c => setHandoffCandidate(c),
+              onSelect: c => {
+                setHandoffCandidate(c)
+                if (modalError) setModalError(null)
+              },
             })}
-            <Field htmlFor="handoff-reason" label="Lý do bàn giao *">
-              <input id="handoff-reason" type="text" value={opsReason} onChange={e => setOpsReason(e.target.value)} disabled={mutating} />
+            <Field htmlFor="handoff-reason" label="Lý do bàn giao *" hint="Bắt buộc, tối đa 1.000 ký tự.">
+              <input id="handoff-reason" type="text" maxLength={1000} value={opsReason} onChange={e => setOpsReason(e.target.value)} disabled={mutating} />
             </Field>
           </form>
         </Modal>
-      )}
+        )
+      })()}
 
       {/* Cancel Maintenance Confirmation Modal (FE-OPS-05) */}
       {modal === 'cancel-maintenance' && cancelMaintTarget && (
@@ -5090,9 +5679,10 @@ export function ShipsWorkspacePage({
           description="Cấp khóa xác thực thiết bị POS để quét dịch vụ trên tàu (chỉ hiển thị một lần sau khi tạo)."
           onClose={closeModal}
           busy={mutating}
+          protectChanges={!issuedPosCred}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>
                 {issuedPosCred ? 'Đóng' : 'Hủy'}
               </Button>
               {!issuedPosCred && (
@@ -5118,11 +5708,13 @@ export function ShipsWorkspacePage({
                   size="compact"
                   autoWidth
                   onClick={async () => {
-                    try {
-                      await navigator.clipboard.writeText(issuedPosCred.deviceToken)
+                    setModalError(null)
+                    const ok = await copyTextToClipboard(issuedPosCred.deviceToken)
+                    if (ok) {
                       setPosTokenCopied(true)
-                    } catch {
-                      setModalError('Trình duyệt chặn sao chép tự động — vui lòng bôi đen khóa để sao chép.')
+                    } else {
+                      setPosTokenCopied(false)
+                      setModalError('Trình duyệt chặn sao chép tự động — vui lòng bôi đen khóa trong ô trên để sao chép thủ công (Ctrl+C).')
                     }
                   }}
                 >
@@ -5160,6 +5752,7 @@ export function ShipsWorkspacePage({
           title={`Thu hồi khóa POS: ${deviceTarget.code}`}
           onClose={closeModal}
           busy={mutating}
+          protectChanges={false}
           footer={
             <div className={styles.modalFooter}>
               <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>Hủy</Button>
@@ -5187,9 +5780,9 @@ export function ShipsWorkspacePage({
           busy={mutating}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={mutating} onClick={closeModal}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Hủy</Button>
               <Button type="submit" form="cc-pos-scope-form" tone="primary" autoWidth busy={mutating} disabled={posScopeLoading}>
-                Lưu phạm vi dịch vụ
+                Lưu phạm vi dịch vụ ({posScopeSelectedIds.length})
               </Button>
             </div>
           }
@@ -5197,9 +5790,22 @@ export function ShipsWorkspacePage({
           <form id="cc-pos-scope-form" className={styles.formStack} onSubmit={handleSavePosScope} noValidate>
             {modalError && <Notice tone="error" title="Không thể lưu phạm vi dịch vụ">{modalError}</Notice>}
             {posScopeError && <Notice tone="error" title="Không thể tải dịch vụ trên tàu">{posScopeError}</Notice>}
-            <Notice tone="warning" title="Lưu ý ghi đè toàn bộ phạm vi dịch vụ">
-              Hệ thống hiện chưa trả danh sách dịch vụ đang gán sẵn trên thiết bị POS. Khi lưu, toàn bộ phạm vi dịch vụ của thiết bị sẽ được thay thế bằng đúng các mục bạn tích chọn bên dưới (bỏ chọn tất cả sẽ xóa trắng phạm vi).
-            </Notice>
+            {!posScopeLoading && !posScopeError && posScopeRemovedStaleCount > 0 && (
+              <Notice tone="warning" title="Đã tự động loại dịch vụ từ khu vực cũ">
+                Phát hiện <strong>{posScopeRemovedStaleCount}</strong> dịch vụ trước đây không còn nằm tại khu vực đặt hiện tại của thiết bị POS. Các mục này đã được tự động gỡ khỏi danh sách chọn để tránh lỗi khi lưu; hãy bấm <strong>Lưu phạm vi dịch vụ</strong> để cập nhật.
+              </Notice>
+            )}
+            {!posScopeLoading && !posScopeError && (
+              posScopeHydrated ? (
+                <Notice tone="info" title="Phạm vi dịch vụ đang áp dụng">
+                  Đã tải danh sách hiện tại ({posScopeSelectedIds.length} dịch vụ được phép quét). Khi lưu, thiết bị sẽ áp dụng đúng các mục bạn tích chọn bên dưới.
+                </Notice>
+              ) : (
+                <Notice tone="warning" title="Lưu ý ghi đè toàn bộ phạm vi dịch vụ">
+                  Máy chủ hiện chưa trả danh sách dịch vụ đang gán sẵn trên thiết bị POS. Khi lưu, toàn bộ phạm vi dịch vụ của thiết bị sẽ được thay thế bằng đúng các mục bạn tích chọn bên dưới (bỏ chọn tất cả sẽ xóa trắng phạm vi).
+                </Notice>
+              )
+            )}
             {posScopeLoading ? (
               <Loading label="Đang tải danh sách dịch vụ đã bố trí trên tàu…" />
             ) : posScopePlacements.length === 0 ? (
@@ -5208,6 +5814,28 @@ export function ShipsWorkspacePage({
               </Empty>
             ) : (
               <div className={styles.stack} style={{ gap: 8 }}>
+                <div className={styles.actionRow}>
+                  <Button
+                    type="button"
+                    tone="secondary"
+                    size="compact"
+                    autoWidth
+                    disabled={mutating || posScopeSelectedIds.length === new Set(posScopePlacements.map(p => p.offeringId)).size}
+                    onClick={() => setPosScopeSelectedIds([...new Set(posScopePlacements.map(p => p.offeringId))])}
+                  >
+                    Chọn tất cả
+                  </Button>
+                  <Button
+                    type="button"
+                    tone="text"
+                    size="compact"
+                    autoWidth
+                    disabled={mutating || posScopeSelectedIds.length === 0}
+                    onClick={() => setPosScopeSelectedIds([])}
+                  >
+                    Bỏ chọn tất cả
+                  </Button>
+                </div>
                 {posScopePlacements.map(p => {
                   const checked = posScopeSelectedIds.includes(p.offeringId)
                   const areaName = p.shipAreaId ? areaById.get(p.shipAreaId)?.name : null
@@ -5236,6 +5864,45 @@ export function ShipsWorkspacePage({
               </div>
             )}
           </form>
+        </Modal>
+      )}
+
+      {/* Unsaved T-3 inspection drafts guard when switching cruise or tab (R4-P0-05) */}
+      {pendingInspDiscard && (
+        <Modal
+          title="Bỏ thay đổi chưa lưu ở phiếu kiểm tra T-3?"
+          onClose={() => setPendingInspDiscard(null)}
+          protectChanges={false}
+          footer={
+            <div className={styles.modalFooter}>
+              <Button type="button" tone="secondary" autoWidth onClick={() => setPendingInspDiscard(null)}>
+                Ở lại tiếp tục chỉnh sửa
+              </Button>
+              <Button
+                type="button"
+                tone="danger"
+                autoWidth
+                onClick={() => {
+                  const next = pendingInspDiscard
+                  setPendingInspDiscard(null)
+                  setInspDrafts({})
+                  setInspFeedback(null)
+                  setInspError(null)
+                  if (next.kind === 'cruise') {
+                    setInspSelectedCruiseId(next.cruiseId)
+                  } else {
+                    setActiveTab(next.tab)
+                  }
+                }}
+              >
+                Bỏ thay đổi chưa lưu
+              </Button>
+            </div>
+          }
+        >
+          <p style={{ margin: 0 }}>
+            Bạn đang có <strong>{dirtyInspItems.length} hạng mục kiểm tra T-3</strong> đã chỉnh sửa nhưng chưa bấm lưu. Nếu chuyển ngay lúc này, các thay đổi đó sẽ không được ghi nhận.
+          </p>
         </Modal>
       )}
 
@@ -5331,7 +5998,9 @@ export function ShipsWorkspacePage({
                     <option value="">{cutoverVersionsLoading ? 'Đang tải phiên bản…' : 'Chọn phiên bản'}</option>
                     {cutoverVersions.map(v => (
                       <option key={v.id} value={v.id}>
-                        Phiên bản {v.version}{v.manifest.capacity != null ? ` (${v.manifest.capacity} khách)` : ''}
+                        Phiên bản {v.version}
+                        {v.manifest.capacity != null ? ` (${v.manifest.capacity} khách)` : ''}
+                        {v.standardEligibility ? ` · ${FLEET_STANDARD_ELIGIBILITY_LABELS[v.standardEligibility] ?? 'Đã phân loại'}` : ''}
                       </option>
                     ))}
                   </select>
@@ -5380,7 +6049,7 @@ export function ShipsWorkspacePage({
                       {cutoverDryRun.blockers.map((bl, idx) => (
                         <li key={`${bl.code}-${idx}`}>
                           {bl.entityCode ? <strong>{bl.entityCode}: </strong> : null}
-                          {bl.detail || 'Phát hiện xung đột cần xử lý trước khi chuyển đổi.'}
+                          {sanitizeCutoverBlockerDetail(bl.detail)}
                         </li>
                       ))}
                     </ul>
@@ -5412,8 +6081,8 @@ export function ShipsWorkspacePage({
             <Notice tone="warning" title="Thao tác không thể hoàn tác">
               Tàu sẽ chuyển sang trạng thái ngừng khai thác vĩnh viễn và vẫn lưu giữ toàn bộ lịch sử vận hành.
             </Notice>
-            <Field htmlFor="decom-reason" label="Lý do ngừng khai thác *">
-              <input id="decom-reason" type="text" value={opsReason} onChange={e => setOpsReason(e.target.value)} disabled={mutating} />
+            <Field htmlFor="decom-reason" label="Lý do ngừng khai thác *" hint="Bắt buộc, tối đa 1.000 ký tự.">
+              <input id="decom-reason" type="text" maxLength={1000} value={opsReason} onChange={e => setOpsReason(e.target.value)} disabled={mutating} />
             </Field>
           </form>
         </Modal>

@@ -30,7 +30,7 @@ export const PUBLIC_SALE_STATE_LABELS: Readonly<Record<PublicCruiseSaleState, st
   NOT_YET_OPEN: 'Sắp mở bán',
   SUSPENDED: 'Tạm dừng bán',
   CLOSED: 'Đã đóng bán',
-  SOLD_OUT: 'Hết phòng',
+  SOLD_OUT: 'Đã hết chỗ',
 }
 
 export type PublicCruiseAvailabilityBadge = {

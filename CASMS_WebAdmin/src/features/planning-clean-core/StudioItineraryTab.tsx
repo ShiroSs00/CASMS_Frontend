@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { useLocation } from 'react-router'
+import { useLocation, useNavigate } from 'react-router'
 import {
   Badge,
   Button,
@@ -26,6 +26,7 @@ import {
   previewItineraryMutation,
   type CruiseDetail,
   type CruiseItineraryView,
+  type CruiseOfferingView,
   type InsertStopOptionView,
   type InsertStopPreviewResponse,
   type ItineraryMutationRequest,
@@ -45,6 +46,7 @@ import {
 import {
   computeInsertedStopDepartureIso,
   findMatchingConfirmedRouteLegs,
+  formatAffectedEntityDetailVi,
   formatAffectedEntityTypeVi,
   formatImpactKindVi,
   formatVietnamDateTimeConfirmation,
@@ -77,6 +79,7 @@ export function StudioItineraryTab({
   onSetUncertainSnapshot,
   onClearFeedback,
   onReloadItinerary,
+  offerings = [],
   windows,
   ports,
   routeLegs,
@@ -93,6 +96,7 @@ export function StudioItineraryTab({
   onSetUncertainSnapshot?: (snapshot: ItineraryCommitSnapshot | null) => void
   onClearFeedback?: () => void
   onReloadItinerary?: () => Promise<CruiseItineraryView | null> | void
+  offerings?: readonly CruiseOfferingView[]
   windows: readonly OfferingWindowView[]
   ports: readonly PlanningPortOption[]
   routeLegs: readonly RouteLegView[]
@@ -127,6 +131,7 @@ export function StudioItineraryTab({
   const [impactPreview, setImpactPreview] = useState<ItineraryPreviewResponse | null>(null)
   const [remapByWindowId, setRemapByWindowId] = useState<Record<string, string>>({})
   const [removeWindowIds, setRemoveWindowIds] = useState<readonly string[]>([])
+  const [previewedWindowChoicesKey, setPreviewedWindowChoicesKey] = useState('')
   const [changeReason, setChangeReason] = useState('')
   const [commitError, setCommitError] = useState<string | null>(null)
   const [commitInfo, setCommitInfo] = useState<string | null>(null)
@@ -164,8 +169,29 @@ export function StudioItineraryTab({
   const { prompt: unsavedPrompt } = useUnsavedFormGuard(isDirtyItinerary, busy)
 
   const location = useLocation()
-  const carriedState = (location.state as { pendingDraftStops?: readonly { seq: number; portId: string; arrivalAt: string; departureAt: string }[] } | null) ?? null
+  const navigate = useNavigate()
+  const carriedState = (location.state as { returnTo?: string; pendingDraftStops?: readonly { seq: number; portId: string; arrivalAt: string; departureAt: string }[] } | null) ?? null
   const [carriedDraftStops, setCarriedDraftStops] = useState(carriedState?.pendingDraftStops ?? null)
+
+  function clearCarriedDraftStops() {
+    setCarriedDraftStops(null)
+    if (carriedState?.pendingDraftStops) {
+      const nextState = carriedState.returnTo ? { returnTo: carriedState.returnTo } : null
+      navigate(`${location.pathname}${location.search}`, { replace: true, state: nextState })
+    }
+  }
+
+  function buildWindowChoicesKey(remap: Record<string, string>, remove: readonly string[]): string {
+    const cleanRemap = Object.entries(remap)
+      .filter(([, stopId]) => Boolean(stopId))
+      .sort(([a], [b]) => a.localeCompare(b))
+    const cleanRemove = [...remove].sort()
+    return JSON.stringify({ remap: cleanRemap, remove: cleanRemove })
+  }
+
+  const windowChoicesDirty = Boolean(
+    impactPreview && buildWindowChoicesKey(remapByWindowId, removeWindowIds) !== previewedWindowChoicesKey,
+  )
 
   const stops = itinerary?.stops ?? []
   const legs = itinerary?.legs ?? []
@@ -173,6 +199,8 @@ export function StudioItineraryTab({
   const activeLeg = legs.find(l => l.id === selectedLegId) ?? null
   const eligiblePorts = ports.filter(isEligiblePlanningPort)
   const portById = new Map(ports.map(p => [p.id, p]))
+  const offeringById = new Map(offerings.map(o => [o.id, o]))
+  const stopById = new Map(stops.map(s => [s.id, s]))
   const portLabel = (portId: string, fallbackCode: string) => portById.get(portId)?.name ?? fallbackCode
 
   function openInsertStopModal(afterId?: string, beforeId?: string) {
@@ -219,17 +247,21 @@ export function StudioItineraryTab({
       setModalError('Phí cảng dự kiến phải là số nguyên không âm (VND).')
       return
     }
-    const disPrepRaw = insertDisembarkPrepMin.trim()
-    const aaBufRaw = insertAllAboardBufMin.trim()
-    const disPrep = disPrepRaw ? (/^\d+$/.test(disPrepRaw) ? Number(disPrepRaw) : Number.NaN) : null
-    const aaBuf = aaBufRaw ? (/^\d+$/.test(aaBufRaw) ? Number(aaBufRaw) : Number.NaN) : null
-    if ((disPrep !== null && (!Number.isSafeInteger(disPrep) || disPrep < 0)) || (aaBuf !== null && (!Number.isSafeInteger(aaBuf) || aaBuf < 0))) {
-      setModalError('Thời gian chuẩn bị xuống bờ và đệm trở lại tàu phải là số nguyên không âm.')
-      return
-    }
-    if ((disPrep ?? 0) + (aaBuf ?? 0) > stayMin) {
-      setModalError(`Tổng thời gian chuẩn bị xuống bờ và đệm trở lại tàu vượt quá thời gian lưu cảng (${stayMin} phút).`)
-      return
+    const candidatePort = portById.get(candidatePortId)
+    const candidateSupportsShore = candidatePort?.shoreAccessConfirmed !== false
+    if (candidateSupportsShore) {
+      const disPrepRaw = insertDisembarkPrepMin.trim()
+      const aaBufRaw = insertAllAboardBufMin.trim()
+      const disPrep = disPrepRaw ? (/^\d+$/.test(disPrepRaw) ? Number(disPrepRaw) : Number.NaN) : null
+      const aaBuf = aaBufRaw ? (/^\d+$/.test(aaBufRaw) ? Number(aaBufRaw) : Number.NaN) : null
+      if ((disPrep !== null && (!Number.isSafeInteger(disPrep) || disPrep < 0)) || (aaBuf !== null && (!Number.isSafeInteger(aaBuf) || aaBuf < 0))) {
+        setModalError('Thời gian chuẩn bị xuống bờ và đệm trở lại tàu phải là số nguyên không âm.')
+        return
+      }
+      if ((disPrep ?? 0) + (aaBuf ?? 0) > stayMin) {
+        setModalError(`Tổng thời gian chuẩn bị xuống bờ và đệm trở lại tàu vượt quá thời gian lưu cảng (${stayMin} phút).`)
+        return
+      }
     }
     setBusy(true)
     setModalError(null)
@@ -249,7 +281,12 @@ export function StudioItineraryTab({
       setSelectedInsertMode(firstSelectable?.mode ?? null)
       setInsertStep(2)
     } catch (err) {
-      setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể xem trước phương án chèn điểm dừng.')
+      if (err instanceof CleanCoreApiError && err.status === 409) {
+        setModalError('Hải trình đã thay đổi phiên bản. Hệ thống đang tải lại hải trình mới nhất — vui lòng kiểm tra lại trước khi chèn.')
+        void onReloadItinerary?.()
+      } else {
+        setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể xem trước phương án chèn điểm dừng.')
+      }
     } finally {
       setBusy(false)
     }
@@ -274,10 +311,12 @@ export function StudioItineraryTab({
     }
     const newArrMs = Date.parse(newStopArrival)
     const newDepMs = Date.parse(newStopDeparture)
-    const disPrepMin = insertDisembarkPrepMin.trim() && /^\d+$/.test(insertDisembarkPrepMin.trim())
+    const candPort = portById.get(insertPreview.candidatePortId)
+    const candidateSupportsShore = candPort?.shoreAccessConfirmed !== false
+    const disPrepMin = candidateSupportsShore && insertDisembarkPrepMin.trim() && /^\d+$/.test(insertDisembarkPrepMin.trim())
       ? Number(insertDisembarkPrepMin.trim())
       : null
-    const aaBufMin = insertAllAboardBufMin.trim() && /^\d+$/.test(insertAllAboardBufMin.trim())
+    const aaBufMin = candidateSupportsShore && insertAllAboardBufMin.trim() && /^\d+$/.test(insertAllAboardBufMin.trim())
       ? Number(insertAllAboardBufMin.trim())
       : null
     const candidateDisembark = disPrepMin !== null && newArrMs + disPrepMin * 60_000 <= newDepMs
@@ -338,8 +377,8 @@ export function StudioItineraryTab({
       newReturnAt: option.shiftedCruiseReturnAt ?? cruise.returnAt,
       stops: nextStops,
       legs: nextLegs,
-      remapOfferingWindowToStopId: remapByWindowId,
-      removeOfferingWindowIds: removeWindowIds,
+      remapOfferingWindowToStopId: {},
+      removeOfferingWindowIds: [],
       reason: changeReason || `Chèn điểm dừng theo phương án ${option.mode === 'SHIFT_DOWNSTREAM_SCHEDULE' ? 'dời lịch phía sau' : 'giữ nguyên lịch phía sau'}`,
     }
 
@@ -348,6 +387,9 @@ export function StudioItineraryTab({
     setCommitError(null)
     try {
       const preview = await previewItineraryMutation({ cruiseId: cruise.id, body: candidate })
+      setRemapByWindowId({})
+      setRemoveWindowIds([])
+      setPreviewedWindowChoicesKey(buildWindowChoicesKey({}, []))
       setPendingCandidate(candidate)
       setImpactPreview(preview)
       setOpenInsert(false)
@@ -360,10 +402,14 @@ export function StudioItineraryTab({
 
   async function handleRePreviewCurrentCandidate() {
     if (!pendingCandidate || !itinerary || busy) return
+    const cleanRemap: Record<string, string> = {}
+    for (const [winId, stopId] of Object.entries(remapByWindowId)) {
+      if (stopId) cleanRemap[winId] = stopId
+    }
     const updated: ItineraryMutationRequest = {
       ...pendingCandidate,
       revision: itinerary.revision,
-      remapOfferingWindowToStopId: remapByWindowId,
+      remapOfferingWindowToStopId: cleanRemap,
       removeOfferingWindowIds: removeWindowIds,
       reason: changeReason || pendingCandidate.reason,
     }
@@ -373,6 +419,7 @@ export function StudioItineraryTab({
       const preview = await previewItineraryMutation({ cruiseId: cruise.id, body: updated })
       setPendingCandidate(updated)
       setImpactPreview(preview)
+      setPreviewedWindowChoicesKey(buildWindowChoicesKey(cleanRemap, removeWindowIds))
     } catch (err) {
       setCommitError(err instanceof CleanCoreApiError ? err.message : 'Không thể cập nhật đánh giá tác động.')
     } finally {
@@ -382,40 +429,91 @@ export function StudioItineraryTab({
 
   async function handlePreviewCarriedDraftStops() {
     if (!itinerary || !carriedDraftStops || carriedDraftStops.length < 2 || busy || !effectiveCanEdit) return
+    const usedMatchedStopIds = new Set<string>()
     const nextStops = carriedDraftStops.map((cs, idx) => {
-      const matched = stops[idx]
+      const positional = stops[idx]
+      const matched = positional && positional.portId === cs.portId && !usedMatchedStopIds.has(positional.id)
+        ? positional
+        : stops.find(s => s.portId === cs.portId && !usedMatchedStopIds.has(s.id)) ?? null
+      if (matched) usedMatchedStopIds.add(matched.id)
+      let earliestDisembarkAt: string | null = null
+      let allAboardDeadlineAt: string | null = null
+      if (matched && matched.shoreAccessApplicable && matched.earliestDisembarkAt && matched.allAboardDeadlineAt) {
+        const origArrMs = Date.parse(matched.arrivalAt)
+        const origDepMs = Date.parse(matched.departureAt)
+        const origDisMs = Date.parse(matched.earliestDisembarkAt)
+        const origAaMs = Date.parse(matched.allAboardDeadlineAt)
+        const newArrMs = Date.parse(cs.arrivalAt)
+        const newDepMs = Date.parse(cs.departureAt)
+        if (
+          Number.isFinite(origArrMs) && Number.isFinite(origDepMs)
+          && Number.isFinite(origDisMs) && Number.isFinite(origAaMs)
+          && Number.isFinite(newArrMs) && Number.isFinite(newDepMs)
+        ) {
+          const prepMs = Math.max(0, origDisMs - origArrMs)
+          const bufMs = Math.max(0, origDepMs - origAaMs)
+          if (newArrMs + prepMs <= newDepMs - bufMs) {
+            earliestDisembarkAt = new Date(newArrMs + prepMs).toISOString()
+            allAboardDeadlineAt = new Date(newDepMs - bufMs).toISOString()
+          }
+        }
+      }
       return {
-        stopId: matched && matched.portId === cs.portId ? matched.id : null,
+        stopId: matched ? matched.id : null,
         seq: idx + 1,
         portId: cs.portId,
         arrivalAt: cs.arrivalAt,
-        earliestDisembarkAt: matched?.earliestDisembarkAt ?? null,
-        allAboardDeadlineAt: matched?.allAboardDeadlineAt ?? null,
+        earliestDisembarkAt,
+        allAboardDeadlineAt,
         departureAt: cs.departureAt,
-        shipPortFeeVnd: matched?.shipPortFeeVnd ?? 0,
+        shipPortFeeVnd: matched ? matched.shipPortFeeVnd : 0,
       }
     })
-    const nextLegs = nextStops.slice(0, -1).map((_, idx) => ({
-      seq: idx + 1,
-      fromStopSeq: idx + 1,
-      toStopSeq: idx + 2,
-      routeLegVersionId: legs[idx]?.routeLegVersionId ?? null,
-    }))
+    const nextLegs = nextStops.slice(0, -1).map((fromStop, idx) => {
+      const toStop = nextStops[idx + 1]
+      const preservedLeg = fromStop.stopId && toStop.stopId
+        ? legs.find(
+            l =>
+              l.fromStopId === fromStop.stopId
+              && l.toStopId === toStop.stopId
+              && l.fromPortId === fromStop.portId
+              && l.toPortId === toStop.portId,
+          )
+        : null
+      return {
+        seq: idx + 1,
+        fromStopSeq: idx + 1,
+        toStopSeq: idx + 2,
+        routeLegVersionId: preservedLeg?.routeLegVersionId ?? null,
+      }
+    })
+    const saleCloseMs = Date.parse(cruise.saleCloseAt)
+    const firstArrMs = Date.parse(nextStops[0].arrivalAt)
+    const origDepMs = Date.parse(cruise.departureAt)
+    const safeNewDepartureAt =
+      Number.isFinite(firstArrMs) && Number.isFinite(saleCloseMs) && firstArrMs < saleCloseMs
+        ? (Number.isFinite(origDepMs) && origDepMs >= saleCloseMs ? cruise.departureAt : nextStops[0].arrivalAt)
+        : nextStops[0].arrivalAt
     const candidate: ItineraryMutationRequest = {
       revision: itinerary.revision,
-      newDepartureAt: nextStops[0].arrivalAt,
+      newDepartureAt: safeNewDepartureAt,
       newReturnAt: nextStops[nextStops.length - 1].departureAt,
       stops: nextStops,
       legs: nextLegs,
+      remapOfferingWindowToStopId: {},
+      removeOfferingWindowIds: [],
       reason: 'Áp dụng giờ đến đã chọn khi khởi tạo chuyến',
     }
     setBusy(true)
     setCommitError(null)
     try {
       const preview = await previewItineraryMutation({ cruiseId: cruise.id, body: candidate })
+      setRemapByWindowId({})
+      setRemoveWindowIds([])
+      setPreviewedWindowChoicesKey(buildWindowChoicesKey({}, []))
       setPendingCandidate(candidate)
       setImpactPreview(preview)
-      setCarriedDraftStops(null)
+      clearCarriedDraftStops()
     } catch (err) {
       setCommitError(err instanceof CleanCoreApiError ? err.message : 'Không thể xem trước tác động cho giờ đến đã chọn.')
     } finally {
@@ -470,6 +568,7 @@ export function StudioItineraryTab({
       || !pendingCandidate
       || !impactPreview
       || impactPreview.overallStatus === 'BLOCKED'
+      || windowChoicesDirty
       || !effectiveCanEdit
       || busy
       || commitUncertain
@@ -481,10 +580,14 @@ export function StudioItineraryTab({
     setCommitError(null)
     setCommitInfo(null)
     onClearFeedback?.()
+    const cleanRemap: Record<string, string> = {}
+    for (const [winId, stopId] of Object.entries(remapByWindowId)) {
+      if (stopId) cleanRemap[winId] = stopId
+    }
     const effectiveCandidate: ItineraryMutationRequest = {
       ...pendingCandidate,
       removeOfferingWindowIds: removeWindowIds,
-      remapOfferingWindowToStopId: remapByWindowId,
+      remapOfferingWindowToStopId: cleanRemap,
       reason: changeReason.trim() || pendingCandidate.reason || 'Điều chỉnh hải trình',
     }
     const snapshot: ItineraryCommitSnapshot = {
@@ -495,6 +598,9 @@ export function StudioItineraryTab({
         portId: s.portId,
         arrivalAt: s.arrivalAt,
         departureAt: s.departureAt,
+        earliestDisembarkAt: s.earliestDisembarkAt ?? null,
+        allAboardDeadlineAt: s.allAboardDeadlineAt ?? null,
+        shipPortFeeVnd: s.shipPortFeeVnd ?? 0,
       })),
     }
     let committed = false
@@ -561,30 +667,36 @@ export function StudioItineraryTab({
       setEditStopError('Giờ rời cảng phải sau hoặc bằng giờ đến cảng.')
       return
     }
-    if (
-      (editDisembarkLocal && isIncompleteOrInvalidDateSentinel(editDisembarkLocal))
-      || (editAllAboardLocal && isIncompleteOrInvalidDateSentinel(editAllAboardLocal))
-    ) {
-      setEditStopError('Mốc giờ xuống bờ hoặc hạn trở lại tàu không hợp lệ theo giờ Việt Nam.')
-      return
-    }
-    const explicitDisIso = editDisembarkLocal ? toIctOffsetTimestamp(editDisembarkLocal) : null
-    const explicitAaIso = editAllAboardLocal ? toIctOffsetTimestamp(editAllAboardLocal) : null
-    if ((editDisembarkLocal && !explicitDisIso) || (editAllAboardLocal && !explicitAaIso)) {
-      setEditStopError('Mốc giờ xuống bờ hoặc hạn trở lại tàu không hợp lệ.')
-      return
-    }
-    if (explicitDisIso && (Date.parse(explicitDisIso) < newArrMs || Date.parse(explicitDisIso) > newDepMs)) {
-      setEditStopError('Giờ xuống bờ sớm nhất phải nằm trong khoảng [Giờ đến cảng, Giờ rời cảng].')
-      return
-    }
-    if (explicitAaIso && (Date.parse(explicitAaIso) < newArrMs || Date.parse(explicitAaIso) > newDepMs)) {
-      setEditStopError('Hạn trở lại tàu phải nằm trong khoảng [Giờ đến cảng, Giờ rời cảng].')
-      return
-    }
-    if (explicitDisIso && explicitAaIso && Date.parse(explicitAaIso) < Date.parse(explicitDisIso)) {
-      setEditStopError('Hạn trở lại tàu phải sau hoặc bằng giờ xuống bờ sớm nhất.')
-      return
+    const targetStop = stops.find(s => s.id === editStopId) ?? null
+    const targetSupportsShore = Boolean(targetStop?.shoreAccessApplicable)
+    let explicitDisIso: string | null = null
+    let explicitAaIso: string | null = null
+    if (targetSupportsShore) {
+      if (
+        (editDisembarkLocal && isIncompleteOrInvalidDateSentinel(editDisembarkLocal))
+        || (editAllAboardLocal && isIncompleteOrInvalidDateSentinel(editAllAboardLocal))
+      ) {
+        setEditStopError('Mốc giờ xuống bờ hoặc hạn trở lại tàu không hợp lệ theo giờ Việt Nam.')
+        return
+      }
+      explicitDisIso = editDisembarkLocal ? toIctOffsetTimestamp(editDisembarkLocal) : null
+      explicitAaIso = editAllAboardLocal ? toIctOffsetTimestamp(editAllAboardLocal) : null
+      if ((editDisembarkLocal && !explicitDisIso) || (editAllAboardLocal && !explicitAaIso)) {
+        setEditStopError('Mốc giờ xuống bờ hoặc hạn trở lại tàu không hợp lệ.')
+        return
+      }
+      if (explicitDisIso && (Date.parse(explicitDisIso) < newArrMs || Date.parse(explicitDisIso) > newDepMs)) {
+        setEditStopError('Giờ xuống bờ sớm nhất phải nằm trong khoảng [Giờ đến cảng, Giờ rời cảng].')
+        return
+      }
+      if (explicitAaIso && (Date.parse(explicitAaIso) < newArrMs || Date.parse(explicitAaIso) > newDepMs)) {
+        setEditStopError('Hạn trở lại tàu phải nằm trong khoảng [Giờ đến cảng, Giờ rời cảng].')
+        return
+      }
+      if (explicitDisIso && explicitAaIso && Date.parse(explicitAaIso) < Date.parse(explicitDisIso)) {
+        setEditStopError('Hạn trở lại tàu phải sau hoặc bằng giờ xuống bờ sớm nhất.')
+        return
+      }
     }
     const feeRaw = editPortFeeVnd.trim()
     const parsedFee = feeRaw === '' ? 0 : (/^\d+$/.test(feeRaw) ? Number(feeRaw) : Number.NaN)
@@ -599,8 +711,8 @@ export function StudioItineraryTab({
           seq: s.seq,
           portId: s.portId,
           arrivalAt: s.arrivalAt,
-          earliestDisembarkAt: s.earliestDisembarkAt,
-          allAboardDeadlineAt: s.allAboardDeadlineAt,
+          earliestDisembarkAt: s.shoreAccessApplicable ? s.earliestDisembarkAt : null,
+          allAboardDeadlineAt: s.shoreAccessApplicable ? s.allAboardDeadlineAt : null,
           departureAt: s.departureAt,
           shipPortFeeVnd: s.shipPortFeeVnd,
         }
@@ -610,24 +722,32 @@ export function StudioItineraryTab({
         seq: s.seq,
         portId: s.portId,
         arrivalAt: arrIso,
-        earliestDisembarkAt: explicitDisIso,
-        allAboardDeadlineAt: explicitAaIso,
+        earliestDisembarkAt: targetSupportsShore ? explicitDisIso : null,
+        allAboardDeadlineAt: targetSupportsShore ? explicitAaIso : null,
         departureAt: depIso,
         shipPortFeeVnd: parsedFee,
       }
     })
-    const nextLegs = legs.map((l, idx) => ({
-      seq: idx + 1,
-      fromStopSeq: idx + 1,
-      toStopSeq: idx + 2,
-      routeLegVersionId: l.routeLegVersionId ?? null,
-    }))
+    const nextLegs = nextStops.slice(0, -1).map((fromStop, idx) => {
+      const toStop = nextStops[idx + 1]
+      const matchedLeg = legs.find(l => l.fromStopId === fromStop.stopId && l.toStopId === toStop.stopId)
+      return {
+        seq: idx + 1,
+        fromStopSeq: idx + 1,
+        toStopSeq: idx + 2,
+        routeLegVersionId: matchedLeg?.routeLegVersionId ?? null,
+      }
+    })
+    const editedFirstStop = editStopId === stops[0]?.id
+    const editedLastStop = editStopId === stops[stops.length - 1]?.id
     const candidate: ItineraryMutationRequest = {
       revision: itinerary.revision,
-      newDepartureAt: nextStops[0]?.arrivalAt ?? cruise.departureAt,
-      newReturnAt: nextStops[nextStops.length - 1]?.departureAt ?? cruise.returnAt,
+      newDepartureAt: editedFirstStop ? (nextStops[0]?.arrivalAt ?? cruise.departureAt) : cruise.departureAt,
+      newReturnAt: editedLastStop ? (nextStops[nextStops.length - 1]?.departureAt ?? cruise.returnAt) : cruise.returnAt,
       stops: nextStops,
       legs: nextLegs,
+      remapOfferingWindowToStopId: {},
+      removeOfferingWindowIds: [],
       reason: 'Điều chỉnh thời gian điểm dừng',
     }
     setBusy(true)
@@ -637,6 +757,9 @@ export function StudioItineraryTab({
     onClearFeedback?.()
     try {
       const preview = await previewItineraryMutation({ cruiseId: cruise.id, body: candidate })
+      setRemapByWindowId({})
+      setRemoveWindowIds([])
+      setPreviewedWindowChoicesKey(buildWindowChoicesKey({}, []))
       setPendingCandidate(candidate)
       setImpactPreview(preview)
       setEditStopId(null)
@@ -678,8 +801,8 @@ export function StudioItineraryTab({
       newReturnAt: nextStops[nextStops.length - 1]?.departureAt ?? cruise.returnAt,
       stops: nextStops,
       legs: nextLegs,
-      remapOfferingWindowToStopId: remapByWindowId,
-      removeOfferingWindowIds: removeWindowIds,
+      remapOfferingWindowToStopId: {},
+      removeOfferingWindowIds: [],
       reason: `Gỡ điểm dừng #${targetStop.seq} (${portLabel(targetStop.portId, targetStop.portCode)})`,
     }
     setBusy(true)
@@ -688,6 +811,9 @@ export function StudioItineraryTab({
     onClearFeedback?.()
     try {
       const preview = await previewItineraryMutation({ cruiseId: cruise.id, body: candidate })
+      setRemapByWindowId({})
+      setRemoveWindowIds([])
+      setPreviewedWindowChoicesKey(buildWindowChoicesKey({}, []))
       setPendingCandidate(candidate)
       setImpactPreview(preview)
     } catch (err) {
@@ -760,7 +886,7 @@ export function StudioItineraryTab({
               Bạn đã điều chỉnh giờ cho {carriedDraftStops.length} điểm dừng khi tạo chuyến. Xem trước tác động để xác nhận và lưu vào bản nháp hải trình.
             </span>
             <div className={styles.actionRow}>
-              <Button type="button" tone="secondary" size="compact" autoWidth disabled={busy} onClick={() => setCarriedDraftStops(null)}>
+              <Button type="button" tone="secondary" size="compact" autoWidth disabled={busy} onClick={() => clearCarriedDraftStops()}>
                 Bỏ qua
               </Button>
               <Button type="button" tone="primary" size="compact" autoWidth busy={busy} onClick={() => void handlePreviewCarriedDraftStops()}>
@@ -793,16 +919,27 @@ export function StudioItineraryTab({
           </p>
           {stops.length === 0 ? (
             <Empty title="Chưa có điểm dừng nào" />
-          ) : (
-            <svg className={styles.schematicSvg} style={{ height: 210 }} viewBox="0 0 600 210" role="img" aria-label="Sơ đồ kết nối điểm dừng">
+          ) : (() => {
+            const svgWidth = Math.max(600, stops.length * 140)
+            const xPad = 80
+            const xSpan = svgWidth - xPad * 2
+            return (
+            <svg
+              className={styles.schematicSvg}
+              style={{ height: 210 }}
+              viewBox={`0 0 ${svgWidth} 210`}
+              role="group"
+              aria-label="Sơ đồ kết nối điểm dừng"
+            >
               {stops.map((stop, idx) => {
-                const x = stops.length === 1 ? 300 : 80 + (idx * 440) / (stops.length - 1)
+                const x = stops.length === 1 ? svgWidth / 2 : xPad + (idx * xSpan) / (stops.length - 1)
                 const y = idx % 2 === 0 ? 78 : 126
                 const next = stops[idx + 1]
-                const nextX = next ? 80 + ((idx + 1) * 440) / (stops.length - 1) : x
+                const nextX = next ? xPad + ((idx + 1) * xSpan) / (stops.length - 1) : x
                 const nextY = next ? ((idx + 1) % 2 === 0 ? 78 : 126) : y
-                const isSelected = activeStop?.id === stop.id
-                const name = portLabel(stop.portId, stop.portCode)
+                const isSelected = activeStop?.id === stop.id && !activeLeg
+                const fullName = portLabel(stop.portId, stop.portCode)
+                const displayName = fullName.length > 18 ? `${fullName.slice(0, 17)}…` : fullName
                 return (
                   <g key={stop.id}>
                     {next && (
@@ -811,30 +948,49 @@ export function StudioItineraryTab({
                         y1={y}
                         x2={nextX}
                         y2={nextY}
-                        stroke="#0d4b5e"
+                        stroke="var(--fg-2, #0e6b7a)"
                         strokeWidth={2.5}
                         strokeDasharray="6 4"
                       />
                     )}
                     <g
-                      style={{ cursor: 'pointer' }}
+                      role="button"
+                      tabIndex={0}
+                      aria-label={`Chọn điểm dừng #${stop.seq} ${fullName} (${stop.portCode})`}
+                      aria-pressed={isSelected}
+                      style={{ cursor: 'pointer', outline: 'none' }}
                       onClick={() => { setSelectedStopId(stop.id); setSelectedLegId(null) }}
+                      onKeyDown={e => {
+                        if (e.key === 'Enter' || e.key === ' ') {
+                          e.preventDefault()
+                          setSelectedStopId(stop.id)
+                          setSelectedLegId(null)
+                        }
+                      }}
                     >
+                      <title>{`#${stop.seq} ${fullName} (${stop.portCode})`}</title>
                       <circle
                         cx={x}
                         cy={y}
                         r={isSelected ? 18 : 14}
-                        fill={isSelected ? '#0d4b5e' : '#ffffff'}
-                        stroke="#0d4b5e"
+                        fill={isSelected ? 'var(--fg-2, #0e6b7a)' : 'var(--surface, #ffffff)'}
+                        stroke="var(--fg-2, #0e6b7a)"
                         strokeWidth={2.5}
                       />
-                      <text x={x} y={y + 5} textAnchor="middle" fontSize="12" fontWeight="700" fill={isSelected ? '#ffffff' : '#0d4b5e'}>
+                      <text
+                        x={x}
+                        y={y + 5}
+                        textAnchor="middle"
+                        fontSize="12"
+                        fontWeight="700"
+                        fill={isSelected ? 'var(--surface, #ffffff)' : 'var(--fg-2, #0e6b7a)'}
+                      >
                         {stop.seq}
                       </text>
-                      <text x={x} y={y + 32} textAnchor="middle" fontSize="11" fontWeight="600" fill="#122938">
-                        {name}
+                      <text x={x} y={y + 32} textAnchor="middle" fontSize="11" fontWeight="600" fill="var(--fg, #0b2a4a)">
+                        {displayName}
                       </text>
-                      <text x={x} y={y + 46} textAnchor="middle" fontSize="10" fill="#506777">
+                      <text x={x} y={y + 46} textAnchor="middle" fontSize="10" fill="var(--muted, #506777)">
                         {stop.portCode}
                       </text>
                     </g>
@@ -842,7 +998,8 @@ export function StudioItineraryTab({
                 )
               })}
             </svg>
-          )}
+            )
+          })()}
         </div>
       )}
 
@@ -884,7 +1041,7 @@ export function StudioItineraryTab({
                       <button
                         type="button"
                         className={styles.legConnector}
-                        style={{ border: activeLeg?.id === outgoingLeg.id ? '1px solid #0d4b5e' : undefined, cursor: 'pointer', textAlign: 'left' }}
+                        style={{ border: activeLeg?.id === outgoingLeg.id ? '1px solid var(--fg-2, #0e6b7a)' : undefined, cursor: 'pointer', textAlign: 'left' }}
                         onClick={() => setSelectedLegId(outgoingLeg.id)}
                       >
                         <span>
@@ -1000,8 +1157,8 @@ export function StudioItineraryTab({
                         setEditStopId(activeStop.id)
                         setEditArrivalLocal(toIctDateTimeLocal(activeStop.arrivalAt))
                         setEditDepartureLocal(toIctDateTimeLocal(activeStop.departureAt))
-                        setEditDisembarkLocal(toIctDateTimeLocal(activeStop.earliestDisembarkAt))
-                        setEditAllAboardLocal(toIctDateTimeLocal(activeStop.allAboardDeadlineAt))
+                        setEditDisembarkLocal(activeStop.shoreAccessApplicable ? toIctDateTimeLocal(activeStop.earliestDisembarkAt) : '')
+                        setEditAllAboardLocal(activeStop.shoreAccessApplicable ? toIctDateTimeLocal(activeStop.allAboardDeadlineAt) : '')
                         setEditPortFeeVnd(String(activeStop.shipPortFeeVnd ?? 0))
                         setEditStopError(null)
                       }}
@@ -1037,7 +1194,7 @@ export function StudioItineraryTab({
               </div>
             </div>
           ) : (
-            <Empty title="Chọn một điểm dừng hoặc chặng trên timeline để xem chi tiết" />
+            <Empty title="Chọn một điểm dừng hoặc chặng trên lộ trình hải trình để xem chi tiết" />
           )}
         </div>
       </div>
@@ -1083,7 +1240,7 @@ export function StudioItineraryTab({
                 size="compact"
                 autoWidth
                 busy={busy}
-                disabled={impactPreview.overallStatus === 'BLOCKED' || commitUncertain}
+                disabled={impactPreview.overallStatus === 'BLOCKED' || windowChoicesDirty || commitUncertain}
                 onClick={() => void handleCommitItinerary()}
               >
                 Lưu hải trình
@@ -1147,41 +1304,75 @@ export function StudioItineraryTab({
               </div>
             </div>
 
+            {windowChoicesDirty && (
+              <Notice tone="info" title="Lựa chọn xử lý khung phục vụ vừa thay đổi">
+                Vui lòng bấm <strong>Đánh giá lại</strong> để hệ thống xác minh lại tác động trước khi lưu hải trình.
+              </Notice>
+            )}
+
             {impactPreview.affectedEntities.length > 0 && (
               <DataTable label="Hoạt động bị ảnh hưởng" headers={['Nhóm đối tượng', 'Loại tác động', 'Chi tiết']}>
                 {impactPreview.affectedEntities.map((ae, idx) => (
                   <tr key={`${ae.entityType}-${idx}`}>
                     <td className={styles.nowrap}><strong>{formatAffectedEntityTypeVi(ae.entityType)}</strong></td>
                     <td className={styles.nowrap}>{formatImpactKindVi(ae.impactKind)}</td>
-                    <td>{ae.detail}</td>
+                    <td>{formatAffectedEntityDetailVi(ae.detail)}</td>
                   </tr>
                 ))}
               </DataTable>
             )}
 
-            {windows.length > 0 && (
+            {windows.length > 0 && (() => {
+              const affectedEntityIdSet = new Set(
+                impactPreview.affectedEntities
+                  .map(ae => ae.entityId)
+                  .filter((id): id is string => Boolean(id)),
+              )
+              const remainingStopIds = new Set(
+                pendingCandidate.stops
+                  .map(s => s.stopId)
+                  .filter((id): id is string => Boolean(id)),
+              )
+              const eligibleRemapStops = (impactPreview.candidateStops.length > 0 ? impactPreview.candidateStops : stops)
+                .filter(s => Boolean(s.id) && s.shoreAccessApplicable)
+              return (
               <div className={styles.stack}>
                 <strong>Xử lý tường minh các khung phục vụ hiện có (Giữ nguyên / Gán điểm dừng / Gỡ bỏ)</strong>
-                <DataTable label="Xử lý khung phục vụ khi đổi hải trình" headers={['Khung phục vụ', 'Hành động', 'Điểm dừng gán mới (nếu chuyển)']}>
+                <DataTable label="Xử lý khung phục vụ khi đổi hải trình" headers={['Dịch vụ & khung phục vụ', 'Điểm dừng hiện tại', 'Hành động', 'Điểm dừng gán mới (nếu chuyển)']}>
                   {windows.map(w => {
                     const isRemoved = removeWindowIds.includes(w.id)
                     const mappedStop = remapByWindowId[w.id] ?? ''
+                    const offName = offeringById.get(w.cruiseOfferingId)?.offeringName ?? 'Dịch vụ chương trình'
+                    const curStop = w.cruisePortId ? stopById.get(w.cruisePortId) ?? null : null
+                    const canRemapWindow = Boolean(w.cruisePortId) && eligibleRemapStops.length > 0
+                    const isOrphanedOrAffected =
+                      affectedEntityIdSet.has(w.id)
+                      || Boolean(w.cruisePortId && !remainingStopIds.has(w.cruisePortId))
                     return (
                       <tr key={w.id}>
-                        <td className={styles.nowrap}>{formatVnDateTime(w.startsAt)} → {formatVnDateTime(w.endsAt)}</td>
+                        <td>
+                          <div className={styles.actionRow} style={{ gap: 6, flexWrap: 'wrap' }}>
+                            <strong>{offName}</strong>
+                            {isOrphanedOrAffected && <Badge label="Bị ảnh hưởng" tone="warning" />}
+                          </div>
+                          <div className={styles.metaText}>{formatVnDateTime(w.startsAt)} → {formatVnDateTime(w.endsAt)}</div>
+                        </td>
+                        <td className={styles.nowrap}>
+                          {curStop ? `#${curStop.seq} ${portLabel(curStop.portId, curStop.portCode)}` : 'Trên tàu'}
+                        </td>
                         <td className={styles.nowrap}>
                           <select
-                            aria-label={`Hành động khung ${w.seq}`}
-                            value={isRemoved ? 'REMOVE' : mappedStop ? 'REMAP' : 'KEEP'}
+                            aria-label={`Hành động khung #${w.seq} — ${offName}`}
+                            value={isRemoved ? 'REMOVE' : mappedStop && canRemapWindow ? 'REMAP' : 'KEEP'}
                             onChange={e => {
                               const mode = e.target.value
-                              const remapStops = (impactPreview.candidateStops.length > 0 ? impactPreview.candidateStops : stops).filter(s => Boolean(s.id))
                               if (mode === 'REMOVE') {
                                 setRemoveWindowIds(prev => (prev.includes(w.id) ? prev : [...prev, w.id]))
                                 setRemapByWindowId(prev => { const next = { ...prev }; delete next[w.id]; return next })
-                              } else if (mode === 'REMAP') {
+                              } else if (mode === 'REMAP' && canRemapWindow && eligibleRemapStops[0]?.id) {
+                                const firstTargetId = eligibleRemapStops[0].id
                                 setRemoveWindowIds(prev => prev.filter(id => id !== w.id))
-                                setRemapByWindowId(prev => ({ ...prev, [w.id]: remapStops[0]?.id ?? '' }))
+                                setRemapByWindowId(prev => ({ ...prev, [w.id]: firstTargetId }))
                               } else {
                                 setRemoveWindowIds(prev => prev.filter(id => id !== w.id))
                                 setRemapByWindowId(prev => { const next = { ...prev }; delete next[w.id]; return next })
@@ -1189,22 +1380,27 @@ export function StudioItineraryTab({
                             }}
                           >
                             <option value="KEEP">Giữ nguyên</option>
-                            <option value="REMAP">Gán sang điểm dừng khác (không đổi giờ)</option>
+                            {canRemapWindow && <option value="REMAP">Gán sang điểm dừng khác (không đổi giờ)</option>}
                             <option value="REMOVE">Gỡ bỏ khung phục vụ</option>
                           </select>
                         </td>
                         <td>
-                          {mappedStop ? (
+                          {mappedStop && canRemapWindow ? (
                             <select
-                              aria-label={`Chọn điểm dừng cho khung ${w.seq}`}
+                              aria-label={`Chọn điểm dừng cho khung #${w.seq} — ${offName}`}
                               value={mappedStop}
-                              onChange={e => setRemapByWindowId(prev => ({ ...prev, [w.id]: e.target.value }))}
+                              onChange={e => {
+                                const nextTarget = e.target.value
+                                if (!nextTarget) {
+                                  setRemapByWindowId(prev => { const next = { ...prev }; delete next[w.id]; return next })
+                                } else {
+                                  setRemapByWindowId(prev => ({ ...prev, [w.id]: nextTarget }))
+                                }
+                              }}
                             >
-                              {(impactPreview.candidateStops.length > 0 ? impactPreview.candidateStops : stops)
-                                .filter(s => Boolean(s.id))
-                                .map(s => (
-                                  <option key={s.id} value={s.id}>#{s.seq} {portLabel(s.portId, s.portCode)}</option>
-                                ))}
+                              {eligibleRemapStops.map(s => (
+                                <option key={s.id} value={s.id}>#{s.seq} {portLabel(s.portId, s.portCode)}</option>
+                              ))}
                             </select>
                           ) : '—'}
                         </td>
@@ -1213,10 +1409,15 @@ export function StudioItineraryTab({
                   })}
                 </DataTable>
               </div>
-            )}
+              )
+            })()}
 
-            <Field htmlFor="itin-reason" label="Lý do điều chỉnh hải trình">
-              <input id="itin-reason" type="text" value={changeReason} onChange={e => setChangeReason(e.target.value)} />
+            <Field
+              htmlFor="itin-reason"
+              label="Lý do điều chỉnh hải trình"
+              hint={`${changeReason.length} / 1.000 ký tự`}
+            >
+              <input id="itin-reason" type="text" maxLength={1000} value={changeReason} onChange={e => setChangeReason(e.target.value)} />
             </Field>
           </div>
         </Panel>
@@ -1227,11 +1428,18 @@ export function StudioItineraryTab({
         const targetStop = stops.find(s => s.id === editStopId)
         if (!targetStop) return null
         const affectedWinCount = windows.filter(w => w.cruisePortId === targetStop.id).length
+        const editStopDirty =
+          editArrivalLocal !== toIctDateTimeLocal(targetStop.arrivalAt)
+          || editDepartureLocal !== toIctDateTimeLocal(targetStop.departureAt)
+          || (targetStop.shoreAccessApplicable && editDisembarkLocal !== toIctDateTimeLocal(targetStop.earliestDisembarkAt))
+          || (targetStop.shoreAccessApplicable && editAllAboardLocal !== toIctDateTimeLocal(targetStop.allAboardDeadlineAt))
+          || editPortFeeVnd !== String(targetStop.shipPortFeeVnd ?? 0)
         return (
           <Modal
             title={`Điều chỉnh giờ điểm dừng #${targetStop.seq} — ${portLabel(targetStop.portId, targetStop.portCode)}`}
             onClose={() => { if (!busy) setEditStopId(null) }}
             busy={busy}
+            dirty={editStopDirty}
             footer={
               <div className={styles.modalFooter}>
                 <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={busy} onClick={() => setEditStopId(null)}>Hủy</Button>
@@ -1251,6 +1459,7 @@ export function StudioItineraryTab({
                   htmlFor="edit-stop-arrival"
                   label="Giờ đến cảng *"
                   hint={formatVietnamDateTimeConfirmation(editArrivalLocal) ?? 'Giờ Việt Nam (24h).'}
+                  error={isIncompleteOrInvalidDateSentinel(editArrivalLocal) ? 'Giờ đến cảng chưa hợp lệ (dd/MM/yyyy HH:mm).' : undefined}
                 >
                   <CleanCoreDateTimeInput id="edit-stop-arrival" emitSentinels value={editArrivalLocal} onChangeLocal={setEditArrivalLocal} disabled={busy} />
                 </Field>
@@ -1258,6 +1467,7 @@ export function StudioItineraryTab({
                   htmlFor="edit-stop-departure"
                   label="Giờ rời cảng *"
                   hint={formatVietnamDateTimeConfirmation(editDepartureLocal) ?? 'Giờ Việt Nam (24h).'}
+                  error={isIncompleteOrInvalidDateSentinel(editDepartureLocal) ? 'Giờ rời cảng chưa hợp lệ (dd/MM/yyyy HH:mm).' : undefined}
                 >
                   <CleanCoreDateTimeInput id="edit-stop-departure" emitSentinels value={editDepartureLocal} onChangeLocal={setEditDepartureLocal} disabled={busy} />
                 </Field>
@@ -1268,6 +1478,7 @@ export function StudioItineraryTab({
                     htmlFor="edit-stop-disembark"
                     label="Giờ xuống bờ sớm nhất"
                     hint={formatVietnamDateTimeConfirmation(editDisembarkLocal) ?? 'Nằm trong khoảng giờ đến → rời cảng.'}
+                    error={isIncompleteOrInvalidDateSentinel(editDisembarkLocal) ? 'Giờ xuống bờ chưa hợp lệ (dd/MM/yyyy HH:mm).' : undefined}
                   >
                     <CleanCoreDateTimeInput id="edit-stop-disembark" emitSentinels value={editDisembarkLocal} onChangeLocal={setEditDisembarkLocal} disabled={busy} />
                   </Field>
@@ -1275,12 +1486,21 @@ export function StudioItineraryTab({
                     htmlFor="edit-stop-allaboard"
                     label="Hạn trở lại tàu"
                     hint={formatVietnamDateTimeConfirmation(editAllAboardLocal) ?? 'Sau giờ xuống bờ và trước giờ rời cảng.'}
+                    error={isIncompleteOrInvalidDateSentinel(editAllAboardLocal) ? 'Hạn trở lại tàu chưa hợp lệ (dd/MM/yyyy HH:mm).' : undefined}
                   >
                     <CleanCoreDateTimeInput id="edit-stop-allaboard" emitSentinels value={editAllAboardLocal} onChangeLocal={setEditAllAboardLocal} disabled={busy} />
                   </Field>
                 </div>
               )}
-              <Field htmlFor="edit-stop-fee" label="Phí cảng dự kiến (VND)">
+              <Field
+                htmlFor="edit-stop-fee"
+                label="Phí cảng dự kiến (VND)"
+                hint={
+                  editPortFeeVnd.trim() && /^\d+$/.test(editPortFeeVnd.trim())
+                    ? `Hiển thị: ${formatVndAmount(Number(editPortFeeVnd.trim()))}`
+                    : 'Nhập số nguyên không âm (VND).'
+                }
+              >
                 <input id="edit-stop-fee" type="number" min={0} value={editPortFeeVnd} onChange={e => setEditPortFeeVnd(e.target.value)} disabled={busy} />
               </Field>
             </form>
@@ -1294,6 +1514,7 @@ export function StudioItineraryTab({
         const adjacentBeforeStop = afterIdx >= 0 ? stops[afterIdx + 1] : stops[1]
         const beforeStop = adjacentBeforeStop ?? stops.find(s => s.id === beforeStopId) ?? stops[1]
         const candPort = portById.get(candidatePortId)
+        const candSupportsShore = candPort?.shoreAccessConfirmed !== false
         const afterName = afterStop ? portLabel(afterStop.portId, afterStop.portCode) : 'Điểm dừng trước'
         const beforeName = beforeStop ? portLabel(beforeStop.portId, beforeStop.portCode) : 'Điểm dừng sau'
         const candName = candPort ? candPort.name : 'Điểm dừng mới'
@@ -1312,12 +1533,22 @@ export function StudioItineraryTab({
         const selectedOption = previewMatchesInput && insertPreview
           ? insertPreview.options.find(o => o.mode === selectedInsertMode) ?? null
           : null
+        const insertDirty =
+          insertStep === 2
+          || Boolean(insertPreview)
+          || requestedStayMin !== '180'
+          || insertPortFeeVnd !== '0'
+          || insertDisembarkPrepMin !== '15'
+          || insertAllAboardBufMin !== '30'
+          || Boolean(routeABId)
+          || Boolean(routeBCId)
 
         return (
           <Modal
             title="Chèn điểm dừng mới vào hải trình"
             onClose={() => { if (!busy) setOpenInsert(false) }}
             busy={busy}
+            dirty={insertDirty}
             large
             footer={
               <div className={styles.modalFooter}>
@@ -1371,6 +1602,7 @@ export function StudioItineraryTab({
                     <Field htmlFor="ins-after" label="Chèn sau điểm dừng *">
                       <select
                         id="ins-after"
+                        disabled={busy}
                         value={afterStopId}
                         onChange={e => {
                           const nextAfterId = e.target.value
@@ -1406,6 +1638,7 @@ export function StudioItineraryTab({
                     <Field htmlFor="ins-port" label="Cảng / điểm dừng mới *">
                       <select
                         id="ins-port"
+                        disabled={busy}
                         value={candidatePortId}
                         onChange={e => {
                           setCandidatePortId(e.target.value)
@@ -1422,36 +1655,56 @@ export function StudioItineraryTab({
                         id="ins-stay"
                         type="number"
                         min={15}
+                        disabled={busy}
                         value={requestedStayMin}
                         onChange={e => { setRequestedStayMin(e.target.value); setInsertPreview(null) }}
                       />
                     </Field>
                   </div>
                   <div className={styles.formGrid}>
-                    <Field htmlFor="ins-fee" label="Phí cảng dự kiến (VND)">
+                    <Field
+                      htmlFor="ins-fee"
+                      label="Phí cảng dự kiến (VND)"
+                      hint={
+                        insertPortFeeVnd.trim() && /^\d+$/.test(insertPortFeeVnd.trim())
+                          ? `Hiển thị: ${formatVndAmount(Number(insertPortFeeVnd.trim()))}`
+                          : 'Nhập số nguyên không âm (VND).'
+                      }
+                    >
                       <input
                         id="ins-fee"
                         type="number"
                         min={0}
+                        disabled={busy}
                         value={insertPortFeeVnd}
                         onChange={e => setInsertPortFeeVnd(e.target.value)}
                       />
                     </Field>
-                    <Field htmlFor="ins-dis-prep" label="Chuẩn bị xuống bờ (phút)" hint="Để trống nếu không mở xuống bờ">
+                    <Field
+                      htmlFor="ins-dis-prep"
+                      label="Chuẩn bị xuống bờ (phút)"
+                      hint={candSupportsShore ? 'Để trống nếu không mở xuống bờ' : 'Cảng này chưa xác nhận tiếp cận bờ — không mở cửa sổ xuống bờ.'}
+                    >
                       <input
                         id="ins-dis-prep"
                         type="number"
                         min={0}
-                        value={insertDisembarkPrepMin}
+                        disabled={!candSupportsShore || busy}
+                        value={candSupportsShore ? insertDisembarkPrepMin : ''}
                         onChange={e => setInsertDisembarkPrepMin(e.target.value)}
                       />
                     </Field>
-                    <Field htmlFor="ins-aa-buf" label="Đệm trở lại tàu (phút)" hint="Tính trước giờ rời cảng">
+                    <Field
+                      htmlFor="ins-aa-buf"
+                      label="Đệm trở lại tàu (phút)"
+                      hint={candSupportsShore ? 'Tính trước giờ rời cảng' : 'Cảng này chưa xác nhận tiếp cận bờ — không mở cửa sổ xuống bờ.'}
+                    >
                       <input
                         id="ins-aa-buf"
                         type="number"
                         min={0}
-                        value={insertAllAboardBufMin}
+                        disabled={!candSupportsShore || busy}
+                        value={candSupportsShore ? insertAllAboardBufMin : ''}
                         onChange={e => setInsertAllAboardBufMin(e.target.value)}
                       />
                     </Field>
@@ -1460,6 +1713,7 @@ export function StudioItineraryTab({
                     <Field htmlFor="ins-ab" label={`Chặng ${afterName} → ${candName} (tùy chọn)`}>
                       <select
                         id="ins-ab"
+                        disabled={busy}
                         value={matchingABLegs.some(rl => rl.id === routeABId) ? routeABId : ''}
                         onChange={e => { setRouteABId(e.target.value); setInsertPreview(null) }}
                       >
@@ -1474,6 +1728,7 @@ export function StudioItineraryTab({
                     <Field htmlFor="ins-bc" label={`Chặng ${candName} → ${beforeName} (tùy chọn)`}>
                       <select
                         id="ins-bc"
+                        disabled={busy}
                         value={matchingBCLegs.some(rl => rl.id === routeBCId) ? routeBCId : ''}
                         onChange={e => { setRouteBCId(e.target.value); setInsertPreview(null) }}
                       >
@@ -1528,8 +1783,8 @@ export function StudioItineraryTab({
                           style={{
                             cursor: selectable ? 'pointer' : 'not-allowed',
                             opacity: selectable ? 1 : 0.78,
-                            borderColor: isSelected ? 'var(--teal, #0e6b7a)' : undefined,
-                            background: isSelected ? '#f2f9fa' : undefined,
+                            borderColor: isSelected ? 'var(--fg-2, #0e6b7a)' : undefined,
+                            background: isSelected ? 'var(--surface-tinted, #edf5f5)' : undefined,
                           }}
                         >
                           <div className={styles.cardHeaderRow}>

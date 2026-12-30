@@ -98,7 +98,11 @@ export function CleanCoreLoginPage() {
               type="text"
               autoComplete="username"
               value={username}
-              onChange={e => setUsername(e.target.value)}
+              onChange={e => {
+                setUsername(e.target.value)
+                if (fieldErrors.username) setFieldErrors(prev => ({ ...prev, username: undefined }))
+                if (submitError) setSubmitError(null)
+              }}
               disabled={submitting}
             />
           </Field>
@@ -108,7 +112,11 @@ export function CleanCoreLoginPage() {
               id="cc-login-password"
               autoComplete="current-password"
               value={password}
-              onChange={e => setPassword(e.target.value)}
+              onChange={e => {
+                setPassword(e.target.value)
+                if (fieldErrors.password) setFieldErrors(prev => ({ ...prev, password: undefined }))
+                if (submitError) setSubmitError(null)
+              }}
               disabled={submitting}
             />
           </Field>
@@ -132,6 +140,7 @@ export function CleanCoreLoginPage() {
 }
 
 export function CleanCoreActivatePage() {
+  const { status, session } = useCleanCoreAuth()
   const navigate = useNavigate()
   const [token, setToken] = useState(() => peekCleanCoreActivationToken(window) ?? '')
   const [password, setPassword] = useState('')
@@ -146,6 +155,10 @@ export function CleanCoreActivatePage() {
     document.title = 'Kích hoạt tài khoản — OceVie'
     return () => { document.title = prevTitle }
   }, [])
+
+  if (status === 'authenticated' && session) {
+    return <Navigate to={CLEAN_CORE_ROLE_HOME[session.identity.role]} replace />
+  }
 
   async function handleSubmit(event: FormEvent) {
     event.preventDefault()
@@ -192,29 +205,63 @@ export function CleanCoreActivatePage() {
               type="text"
               autoComplete="off"
               value={token}
-              onChange={e => setToken(e.target.value)}
+              onChange={e => {
+                setToken(e.target.value)
+                if (fieldErrors.token) setFieldErrors(prev => ({ ...prev, token: undefined }))
+                if (submitError) setSubmitError(null)
+              }}
               disabled={submitting}
             />
           </Field>
 
-          <Field htmlFor="cc-activate-password" label="Mật khẩu mới (tối thiểu 12 ký tự) *" error={fieldErrors.password}>
+          <Field
+            htmlFor="cc-activate-password"
+            label="Mật khẩu mới (tối thiểu 12 ký tự) *"
+            hint={
+              password.length === 0
+                ? 'Tối thiểu 12 ký tự.'
+                : password.length < 12
+                  ? `Đã nhập ${password.length}/12 ký tự (cần thêm ${12 - password.length} ký tự).`
+                  : `Đạt độ dài tối thiểu (${password.length} ký tự).`
+            }
+            error={fieldErrors.password}
+          >
             <PasswordInput
               id="cc-activate-password"
               autoComplete="new-password"
               value={password}
-              onChange={e => setPassword(e.target.value)}
+              onChange={e => {
+                setPassword(e.target.value)
+                if (fieldErrors.password) setFieldErrors(prev => ({ ...prev, password: undefined }))
+                if (submitError) setSubmitError(null)
+              }}
               disabled={submitting}
               showLabel="Hiện mật khẩu mới"
               hideLabel="Ẩn mật khẩu mới"
             />
           </Field>
 
-          <Field htmlFor="cc-activate-confirm" label="Xác nhận mật khẩu mới *" error={fieldErrors.confirmation}>
+          <Field
+            htmlFor="cc-activate-confirm"
+            label="Xác nhận mật khẩu mới *"
+            hint={
+              confirmation.length > 0
+                ? confirmation === password
+                  ? 'Đã khớp với mật khẩu mới.'
+                  : 'Chưa khớp với mật khẩu mới.'
+                : undefined
+            }
+            error={fieldErrors.confirmation}
+          >
             <PasswordInput
               id="cc-activate-confirm"
               autoComplete="new-password"
               value={confirmation}
-              onChange={e => setConfirmation(e.target.value)}
+              onChange={e => {
+                setConfirmation(e.target.value)
+                if (fieldErrors.confirmation) setFieldErrors(prev => ({ ...prev, confirmation: undefined }))
+                if (submitError) setSubmitError(null)
+              }}
               disabled={submitting}
               showLabel="Hiện mật khẩu xác nhận"
               hideLabel="Ẩn mật khẩu xác nhận"
@@ -275,7 +322,15 @@ export function CleanCoreRootRedirect() {
 
 export function CleanCoreNotAvailablePage() {
   const { status, session } = useCleanCoreAuth()
+  const navigate = useNavigate()
   const home = status === 'authenticated' && session ? CLEAN_CORE_ROLE_HOME[session.identity.role] : '/login'
+
+  useEffect(() => {
+    const prevTitle = document.title
+    document.title = 'Không tìm thấy trang — OceVie'
+    return () => { document.title = prevTitle }
+  }, [])
+
   return (
     <main style={{ maxWidth: '720px', margin: '48px auto', padding: '0 16px' }}>
       <Panel>
@@ -284,7 +339,9 @@ export function CleanCoreNotAvailablePage() {
           Đường dẫn bạn truy cập hiện chưa có chức năng khả dụng trên hệ thống OceVie. Vui lòng quay lại không gian làm việc của bạn.
         </Notice>
         <div style={{ marginTop: '16px' }}>
-          <Link to={home}>{status === 'authenticated' ? 'Quay về không gian làm việc của bạn' : 'Đi tới trang đăng nhập'}</Link>
+          <Button type="button" tone="primary" autoWidth onClick={() => navigate(home)}>
+            {status === 'authenticated' ? 'Quay về không gian làm việc của bạn' : 'Đi tới trang đăng nhập'}
+          </Button>
         </div>
       </Panel>
     </main>

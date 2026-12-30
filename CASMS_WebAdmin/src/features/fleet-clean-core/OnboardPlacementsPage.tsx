@@ -14,22 +14,32 @@ import {
   Panel,
 } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
+import { formatDeckCodeOrFallback } from '@/shared/lib/clean-core-labels'
 import {
   FLEET_AREA_TYPE_LABELS,
+  FLEET_DEVICE_STATUS_LABELS,
   FLEET_OFFERING_SOURCE_LABELS,
   FLEET_PLACEMENT_STATUS_LABELS,
   deleteShipOfferingPlacement,
+  getDevicePlacement,
+  getPosDeviceOfferingScope,
   getShipOfferingPlacementDetail,
   listAllAuthorizedShips,
+  listAllFleetPages,
   listAllShipAreas,
+  listPosDeviceTypes,
+  listShipDevices,
   listShipOfferingPlacementCandidates,
   listShipOfferingPlacements,
   patchShipOfferingPlacement,
   placeOfferingOnboard,
   retireShipOfferingPlacement,
+  setPosDeviceOfferingScope,
   type FleetArea,
   type FleetAvailabilityMode,
   type FleetDailyAvailabilityWindow,
+  type FleetDevice,
+  type FleetDeviceTypeReference,
   type FleetOfferingLocation,
   type FleetOfferingPlacementCandidate,
   type FleetOfferingPlacementDetail,
@@ -37,7 +47,42 @@ import {
   type FleetPlacementStatusFilter,
   type FleetShip,
 } from './fleet-api'
+import {
+  formatPlacementAvailabilitySummaryVi,
+  reconcilePosScopeSelection,
+  validatePlacementAvailabilityWindows,
+} from './fleet-stage2-helpers'
 import styles from './FleetWorkspace.module.css'
+
+type DraftWindowRow = {
+  key: string
+  startTime: string
+  endTime: string
+}
+
+let placementWindowSeq = 0
+function nextWindowKey(): string {
+  placementWindowSeq += 1
+  return `pw-${placementWindowSeq}`
+}
+
+function toDraftWindowRows(windows?: readonly FleetDailyAvailabilityWindow[] | null): DraftWindowRow[] {
+  if (windows && windows.length > 0) {
+    return windows.map(w => ({ key: nextWindowKey(), startTime: w.startTime, endTime: w.endTime }))
+  }
+  return [{ key: nextWindowKey(), startTime: '08:00', endTime: '21:00' }]
+}
+
+function sameWindowList(
+  drafts: readonly DraftWindowRow[],
+  saved?: readonly FleetDailyAvailabilityWindow[] | null,
+): boolean {
+  const baseline = saved ?? []
+  if (drafts.length !== baseline.length) return false
+  return drafts.every(
+    (d, idx) => d.startTime.trim() === baseline[idx].startTime && d.endTime.trim() === baseline[idx].endTime,
+  )
+}
 
 const PLACEMENTS_PAGE_SIZE = 20
 const CANDIDATES_PAGE_SIZE = 20
@@ -143,8 +188,7 @@ export function OnboardPlacementsPage({
   })
   const [conditions, setConditions] = useState('')
   const [availMode, setAvailMode] = useState<FleetAvailabilityMode>('UNCONFIGURED')
-  const [availStart, setAvailStart] = useState('08:00')
-  const [availEnd, setAvailEnd] = useState('21:00')
+  const [availWindows, setAvailWindows] = useState<DraftWindowRow[]>(() => toDraftWindowRows())
   const [availNotes, setAvailNotes] = useState('')
   const [saving, setSaving] = useState(false)
   const savingRef = useRef(false)
@@ -155,21 +199,55 @@ export function OnboardPlacementsPage({
   const [detailMode, setDetailMode] = useState<'view' | 'edit' | 'confirm-retire' | 'confirm-delete'>('view')
   const [editConditions, setEditConditions] = useState('')
   const [editAvailMode, setEditAvailMode] = useState<FleetAvailabilityMode>('UNCONFIGURED')
-  const [editAvailStart, setEditAvailStart] = useState('08:00')
-  const [editAvailEnd, setEditAvailEnd] = useState('21:00')
+  const [editAvailWindows, setEditAvailWindows] = useState<DraftWindowRow[]>(() => toDraftWindowRows())
   const [editAvailNotes, setEditAvailNotes] = useState('')
+  const [confirmDiscardEdit, setConfirmDiscardEdit] = useState(false)
   const [detailBusy, setDetailBusy] = useState(false)
   const [detailError, setDetailError] = useState<string | null>(null)
+
+  // POS devices & offering scope state for ASM
+  const [posDeviceTypes, setPosDeviceTypes] = useState<readonly FleetDeviceTypeReference[]>([])
+  const [posDevicesState, setPosDevicesState] = useState<{
+    key: string
+    items: readonly FleetDevice[]
+    areaByDeviceId: Readonly<Record<string, string>>
+    error: string | null
+  }>({ key: '', items: [], areaByDeviceId: {}, error: null })
+  const [posScopeDevice, setPosScopeDevice] = useState<FleetDevice | null>(null)
+  const [posScopeAreaId, setPosScopeAreaId] = useState<string | null>(null)
+  const [posScopePlacements, setPosScopePlacements] = useState<readonly FleetOfferingLocation[]>([])
+  const [posScopeSelectedIds, setPosScopeSelectedIds] = useState<readonly string[]>([])
+  const [posScopeLoading, setPosScopeLoading] = useState(false)
+  const [posScopeHydrated, setPosScopeHydrated] = useState(false)
+  const [posScopeRemovedStaleCount, setPosScopeRemovedStaleCount] = useState(0)
+  const [posScopeSaving, setPosScopeSaving] = useState(false)
+  const [posScopeError, setPosScopeError] = useState<string | null>(null)
+  const [posScopeReloadTick, setPosScopeReloadTick] = useState(0)
 
   const shipDataSeqRef = useRef(0)
   const detailReqSeqRef = useRef(0)
   const detailAbortRef = useRef<AbortController | null>(null)
+  const posScopeSeqRef = useRef(0)
+  const posScopeAbortRef = useRef<AbortController | null>(null)
+
+  function closePosScopeModal() {
+    if (posScopeSaving) return
+    posScopeAbortRef.current?.abort()
+    posScopeAbortRef.current = null
+    posScopeSeqRef.current += 1
+    setPosScopeLoading(false)
+    setPosScopeRemovedStaleCount(0)
+    setPosScopeDevice(null)
+  }
 
   useEffect(() => {
     const seqRef = detailReqSeqRef
+    const scopeSeqRef = posScopeSeqRef
     return () => {
       detailAbortRef.current?.abort()
       seqRef.current += 1
+      posScopeAbortRef.current?.abort()
+      scopeSeqRef.current += 1
     }
   }, [selectedShipId])
 
@@ -289,9 +367,9 @@ export function OnboardPlacementsPage({
           ? detail.availabilityMode
           : 'UNCONFIGURED',
       )
-      setEditAvailStart(detail.availabilityWindows?.[0]?.startTime ?? '08:00')
-      setEditAvailEnd(detail.availabilityWindows?.[0]?.endTime ?? '21:00')
+      setEditAvailWindows(toDraftWindowRows(detail.availabilityWindows))
       setEditAvailNotes(detail.availabilityNotes ?? '')
+      setConfirmDiscardEdit(false)
     } catch (err) {
       if (controller.signal.aborted || seq !== detailReqSeqRef.current) return
       if (err instanceof CleanCoreApiError && err.kind === 'abort') return
@@ -304,13 +382,10 @@ export function OnboardPlacementsPage({
   async function handleUpdatePlacement(e: FormEvent) {
     e.preventDefault()
     if (!selectedShipId || loadedShipId !== selectedShipId || !detailPlacement || detailBusy) return
-    let windows: FleetDailyAvailabilityWindow[] | undefined
-    if (editAvailMode === 'FIXED_DAILY_WINDOWS') {
-      if (!/^\d{2}:\d{2}$/.test(editAvailStart) || !/^\d{2}:\d{2}$/.test(editAvailEnd) || editAvailStart >= editAvailEnd) {
-        setDetailError('Khung giờ hoạt động cố định phải hợp lệ (giờ mở < giờ đóng theo định dạng HH:mm).')
-        return
-      }
-      windows = [{ startTime: editAvailStart, endTime: editAvailEnd }]
+    const windowValidation = validatePlacementAvailabilityWindows(editAvailMode, editAvailWindows)
+    if (!windowValidation.valid) {
+      setDetailError(windowValidation.error)
+      return
     }
     setDetailBusy(true)
     setDetailError(null)
@@ -322,11 +397,19 @@ export function OnboardPlacementsPage({
         revision: detailPlacement.revision,
         availabilityMode: editAvailMode,
         availabilityTimezone: 'Asia/Ho_Chi_Minh',
-        availabilityWindows: windows ?? [],
+        availabilityWindows: windowValidation.windows,
         availabilityNotes: editAvailNotes.trim() || null,
       })
       setDetailPlacement(updated)
       setEditConditions(updated.operatingConditions ?? '')
+      setEditAvailMode(
+        updated.availabilityMode === 'FULL_VOYAGE' || updated.availabilityMode === 'FIXED_DAILY_WINDOWS'
+          ? updated.availabilityMode
+          : 'UNCONFIGURED',
+      )
+      setEditAvailWindows(toDraftWindowRows(updated.availabilityWindows))
+      setEditAvailNotes(updated.availabilityNotes ?? '')
+      setConfirmDiscardEdit(false)
       setDetailMode('view')
       setFeedback('Đã cập nhật điều kiện cung ứng và lịch hoạt động của vị trí bố trí.')
       setReloadTick(t => t + 1)
@@ -378,6 +461,165 @@ export function OnboardPlacementsPage({
   const shipDataReady = Boolean(!shipsLoading && selectedShip && loadedShipId === selectedShip.id && !placementsLoading && !placementsError)
   const placements = shipDataReady && placementsPage ? placementsPage.items : []
   const areaById = new Map(areas.map(a => [a.id, a]))
+
+  const posReqKey = canPlace && selectedShipId ? `${selectedShipId}|${reloadTick}|${posScopeReloadTick}` : ''
+  const posDevicesLoading = Boolean(posReqKey && posDevicesState.key !== posReqKey)
+  const posDevices = posReqKey && posDevicesState.key === posReqKey ? posDevicesState.items : []
+  const posDeviceAreaById = posReqKey && posDevicesState.key === posReqKey ? posDevicesState.areaByDeviceId : {}
+  const posDevicesError = posReqKey && posDevicesState.key === posReqKey ? posDevicesState.error : null
+  const posTypeByCode = new Map(posDeviceTypes.map(pt => [pt.code, pt.displayName]))
+
+  useEffect(() => {
+    if (!canPlace) return
+    const controller = new AbortController()
+    listPosDeviceTypes({ signal: controller.signal })
+      .then(list => {
+        if (!controller.signal.aborted) setPosDeviceTypes(list)
+      })
+      .catch(() => {
+        // Non-blocking reference lookup
+      })
+    return () => controller.abort()
+  }, [canPlace])
+
+  useEffect(() => {
+    if (!posReqKey || !selectedShipId) return
+    const controller = new AbortController()
+    const targetShipId = selectedShipId
+    listAllFleetPages(
+      (page, size, signal) => listShipDevices({ shipId: targetShipId, page, size, signal }),
+      { pageSize: 50, maxPages: 20, signal: controller.signal, codePrefix: 'ASM_POS_DEVICES', entityLabel: 'thiết bị POS' },
+    )
+      .then(async allDevices => {
+        if (controller.signal.aborted) return
+        const areaMap: Record<string, string> = {}
+        const placed = allDevices.filter(d => Boolean(d.currentPlacementId))
+        await Promise.all(
+          placed.map(async d => {
+            try {
+              const p = await getDevicePlacement({
+                shipId: targetShipId,
+                placementId: d.currentPlacementId!,
+                signal: controller.signal,
+              })
+              areaMap[d.id] = p.shipAreaId
+            } catch {
+              // Non-blocking lookup
+            }
+          }),
+        )
+        if (!controller.signal.aborted) {
+          setPosDevicesState({ key: posReqKey, items: allDevices, areaByDeviceId: areaMap, error: null })
+        }
+      })
+      .catch(err => {
+        if (controller.signal.aborted) return
+        if (err instanceof CleanCoreApiError && err.kind === 'abort') return
+        setPosDevicesState({
+          key: posReqKey,
+          items: [],
+          areaByDeviceId: {},
+          error: err instanceof CleanCoreApiError ? err.message : 'Không thể tải danh sách thiết bị POS trên tàu.',
+        })
+      })
+    return () => controller.abort()
+  }, [posReqKey, selectedShipId])
+
+  async function openPosScopeModal(dev: FleetDevice) {
+    if (!selectedShip) return
+    posScopeAbortRef.current?.abort()
+    const controller = new AbortController()
+    posScopeAbortRef.current = controller
+    const seq = ++posScopeSeqRef.current
+    const shipId = selectedShip.id
+    setPosScopeDevice(dev)
+    setPosScopeAreaId(posDeviceAreaById[dev.id] ?? null)
+    setPosScopePlacements([])
+    setPosScopeSelectedIds([])
+    setPosScopeHydrated(false)
+    setPosScopeRemovedStaleCount(0)
+    setPosScopeError(null)
+    setPosScopeLoading(true)
+    try {
+      let placedAreaId: string | null = posDeviceAreaById[dev.id] ?? null
+      if (!placedAreaId && dev.currentPlacementId) {
+        const placement = await getDevicePlacement({
+          shipId,
+          placementId: dev.currentPlacementId,
+          signal: controller.signal,
+        })
+        if (controller.signal.aborted || seq !== posScopeSeqRef.current) return
+        placedAreaId = placement.shipAreaId
+      }
+      setPosScopeAreaId(placedAreaId)
+      let scopeSupported = true
+      const [scopeResult, collected] = await Promise.all([
+        getPosDeviceOfferingScope({ shipId, deviceId: dev.id, signal: controller.signal }).catch(err => {
+          if (err instanceof CleanCoreApiError && (err.status === 404 || err.status === 405)) {
+            scopeSupported = false
+            return { deviceId: dev.id, shipId, offeringIds: [] as readonly string[] }
+          }
+          throw err
+        }),
+        (async () => {
+          const items: FleetOfferingLocation[] = []
+          const seenIds = new Set<string>()
+          for (let pageIdx = 0; pageIdx < 20; pageIdx += 1) {
+            const batch = await listShipOfferingPlacements({
+              shipId,
+              status: 'ACTIVE',
+              page: pageIdx,
+              size: 50,
+              signal: controller.signal,
+            })
+            for (const item of batch.items) {
+              if (!seenIds.has(item.id)) {
+                seenIds.add(item.id)
+                items.push(item)
+              }
+            }
+            if (items.length >= batch.total || batch.items.length === 0) break
+          }
+          return items
+        })(),
+      ])
+      if (controller.signal.aborted || seq !== posScopeSeqRef.current) return
+      const eligibleRaw = collected.filter(p =>
+        p.status === 'ACTIVE' && (!placedAreaId || p.shipAreaId === placedAreaId),
+      )
+      const reconciled = reconcilePosScopeSelection(eligibleRaw, scopeResult.offeringIds)
+      setPosScopePlacements(reconciled.uniquePlacements)
+      setPosScopeSelectedIds(reconciled.validSelectedIds)
+      setPosScopeRemovedStaleCount(reconciled.removedStaleCount)
+      setPosScopeHydrated(scopeSupported)
+    } catch (err) {
+      if (controller.signal.aborted || seq !== posScopeSeqRef.current) return
+      if (err instanceof CleanCoreApiError && err.kind === 'abort') return
+      setPosScopeError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải danh sách dịch vụ bố trí cho thiết bị POS.')
+    } finally {
+      if (seq === posScopeSeqRef.current) setPosScopeLoading(false)
+    }
+  }
+
+  async function handleSavePosScope(e: FormEvent) {
+    e.preventDefault()
+    if (posScopeSaving || !selectedShip || !posScopeDevice) return
+    setPosScopeSaving(true)
+    setPosScopeError(null)
+    try {
+      const saved = await setPosDeviceOfferingScope({
+        shipId: selectedShip.id,
+        deviceId: posScopeDevice.id,
+        offeringIds: posScopeSelectedIds,
+      })
+      setFeedback(`Đã cập nhật phạm vi dịch vụ cho thiết bị POS ${posScopeDevice.code} (${saved.offeringIds.length} dịch vụ được phép quét).`)
+      setPosScopeDevice(null)
+    } catch (err) {
+      setPosScopeError(err instanceof CleanCoreApiError ? err.message : 'Không thể lưu phạm vi dịch vụ cho thiết bị POS.')
+    } finally {
+      setPosScopeSaving(false)
+    }
+  }
   const legacyOfferingById = new Map<string, { name: string; code: string }>(
     offerings.map(o => [o.id, { name: o.name, code: o.code }] as const),
   )
@@ -474,13 +716,10 @@ export function OnboardPlacementsPage({
       }
       return
     }
-    let windows: FleetDailyAvailabilityWindow[] | undefined
-    if (availMode === 'FIXED_DAILY_WINDOWS') {
-      if (!/^\d{2}:\d{2}$/.test(availStart) || !/^\d{2}:\d{2}$/.test(availEnd) || availStart >= availEnd) {
-        setFormError('Khung giờ hoạt động hàng ngày phải hợp lệ (giờ bắt đầu < giờ kết thúc theo định dạng HH:mm).')
-        return
-      }
-      windows = [{ startTime: availStart, endTime: availEnd }]
+    const windowValidation = validatePlacementAvailabilityWindows(availMode, availWindows)
+    if (!windowValidation.valid) {
+      setFormError(windowValidation.error)
+      return
     }
     savingRef.current = true
     setSaving(true)
@@ -495,7 +734,7 @@ export function OnboardPlacementsPage({
         operatingConditions: conditions,
         availabilityMode: availMode,
         availabilityTimezone: 'Asia/Ho_Chi_Minh',
-        availabilityWindows: windows,
+        availabilityWindows: availMode === 'FIXED_DAILY_WINDOWS' ? windowValidation.windows : undefined,
         availabilityNotes: availNotes.trim() || undefined,
       })
       if (!created.operationallyEligible) {
@@ -550,8 +789,7 @@ export function OnboardPlacementsPage({
                 setOfferingSearch('')
                 setConditions('')
                 setAvailMode('UNCONFIGURED')
-                setAvailStart('08:00')
-                setAvailEnd('21:00')
+                setAvailWindows(toDraftWindowRows())
                 setAvailNotes('')
                 setFormError(null)
                 setFormErrorCode(null)
@@ -620,6 +858,7 @@ export function OnboardPlacementsPage({
                 onChange={e => {
                   const nextId = e.target.value
                   setOpenModal(false)
+                  setPosScopeDevice(null)
                   setSelectedShipId(nextId)
                   setPlacementsPageIdx(0)
                   setDetailPlacement(null)
@@ -670,7 +909,7 @@ export function OnboardPlacementsPage({
               <div className={styles.desktopTable}>
                 <DataTable
                   label="Danh sách bố trí dịch vụ trên tàu"
-                  headers={['Dịch vụ / Hoạt động', 'Khu vực trên tàu', 'Điều kiện vận hành', 'Trạng thái', 'Khả năng vận hành', '']}
+                  headers={['Dịch vụ / Hoạt động', 'Khu vực trên tàu', 'Lịch giờ & điều kiện vận hành', 'Trạng thái', 'Khả năng vận hành', '']}
                   compact
                   stickyLastColumn
                 >
@@ -679,21 +918,33 @@ export function OnboardPlacementsPage({
                     const legacyOff = legacyOfferingById.get(p.offeringId)
                     const displayName = p.offeringName ?? legacyOff?.name ?? 'Dịch vụ trên tàu (chưa có tên)'
                     const displayCode = p.offeringCode ?? legacyOff?.code ?? null
-                    const sourceLabel = p.offeringSourceType ? FLEET_OFFERING_SOURCE_LABELS[p.offeringSourceType] : 'Chưa xác định'
+                    const sourceLabel = p.offeringSourceType
+                      ? (FLEET_OFFERING_SOURCE_LABELS[p.offeringSourceType] ?? 'Chưa xác định')
+                      : 'Chưa xác định'
                     const metaLine = displayCode ? `${displayCode} · ${sourceLabel}` : sourceLabel
-                    const placementStatusLabel = p.status ? FLEET_PLACEMENT_STATUS_LABELS[p.status] : 'Chưa rõ trạng thái'
+                    const placementStatusLabel = p.status
+                      ? (FLEET_PLACEMENT_STATUS_LABELS[p.status] ?? 'Chưa rõ trạng thái')
+                      : 'Chưa rõ trạng thái'
                     const placementStatusTone = p.status === 'ACTIVE' ? 'success' : 'neutral'
+                    const availSummary = formatPlacementAvailabilitySummaryVi(p)
                     return (
                       <tr key={p.id}>
-                        <td style={{ maxWidth: 230 }}>
+                        <td className={styles.wrapCodeCell}>
                           <EntityIdentity name={displayName} code={metaLine} />
                         </td>
-                        <td style={{ maxWidth: 200 }}>
+                        <td className={styles.wrapCodeCell}>
                           {area ? (
-                            <EntityIdentity name={area.name} code={`Boong ${area.deckCode} · ${FLEET_AREA_TYPE_LABELS[area.areaType]}`} />
+                            <EntityIdentity name={area.name} code={`${formatDeckCodeOrFallback(area.deckCode)} · ${FLEET_AREA_TYPE_LABELS[area.areaType] ?? 'Khu vực khác'}`} />
                           ) : '—'}
                         </td>
-                        <td style={{ maxWidth: 210 }}>{p.operatingConditions ?? '—'}</td>
+                        <td style={{ maxWidth: 240 }}>
+                          <div style={{ fontWeight: 500, color: availSummary.configured ? 'var(--fg, #0b2a4a)' : 'var(--muted, #506777)' }}>
+                            {availSummary.label}
+                          </div>
+                          {p.operatingConditions && (
+                            <div className={styles.listHintNote} style={{ marginTop: 2 }}>{p.operatingConditions}</div>
+                          )}
+                        </td>
                         <td className={styles.nowrap}>
                           <Badge label={placementStatusLabel} tone={placementStatusTone} />
                         </td>
@@ -727,9 +978,14 @@ export function OnboardPlacementsPage({
                   const legacyOff = legacyOfferingById.get(p.offeringId)
                   const displayName = p.offeringName ?? legacyOff?.name ?? 'Dịch vụ trên tàu (chưa có tên)'
                   const displayCode = p.offeringCode ?? legacyOff?.code ?? undefined
-                  const sourceLabel = p.offeringSourceType ? FLEET_OFFERING_SOURCE_LABELS[p.offeringSourceType] : 'Chưa xác định'
-                  const placementStatusLabel = p.status ? FLEET_PLACEMENT_STATUS_LABELS[p.status] : 'Chưa rõ trạng thái'
+                  const sourceLabel = p.offeringSourceType
+                    ? (FLEET_OFFERING_SOURCE_LABELS[p.offeringSourceType] ?? 'Chưa xác định')
+                    : 'Chưa xác định'
+                  const placementStatusLabel = p.status
+                    ? (FLEET_PLACEMENT_STATUS_LABELS[p.status] ?? 'Chưa rõ trạng thái')
+                    : 'Chưa rõ trạng thái'
                   const placementStatusTone = p.status === 'ACTIVE' ? 'success' : 'neutral'
+                  const availSummary = formatPlacementAvailabilitySummaryVi(p)
                   return (
                     <article key={p.id} className={styles.mobileCard}>
                       <div className={styles.mobileCardTop}>
@@ -738,7 +994,8 @@ export function OnboardPlacementsPage({
                       </div>
                       <div className={styles.mobileCardMeta}>
                         <span>{sourceLabel}</span>
-                        <span>{area ? `${area.name} · Boong ${area.deckCode}` : '—'}</span>
+                        <span>{area ? `${area.name} · ${formatDeckCodeOrFallback(area.deckCode)}` : '—'}</span>
+                        <span>Giờ phục vụ: <strong>{availSummary.label}</strong></span>
                         <Badge
                           label={p.operationallyEligible ? 'Đủ điều kiện' : 'Chưa đủ điều kiện'}
                           tone={p.operationallyEligible ? 'success' : 'warning'}
@@ -775,6 +1032,214 @@ export function OnboardPlacementsPage({
           )}
         </div>
       </Panel>
+
+      {canPlace && selectedShip && (
+        <Panel
+          title={`Phạm vi dịch vụ thiết bị POS trên tàu (${posDevices.length})`}
+          subtitle="Cấu hình danh sách dịch vụ trên tàu mà từng thiết bị POS được phép quét ghi nhận tại khu vực hiện đặt máy."
+        >
+          {posDevicesError ? (
+            <Notice tone="error" title="Không thể tải danh sách thiết bị POS">
+              <div>{posDevicesError}</div>
+              <div style={{ marginTop: 8 }}>
+                <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setPosScopeReloadTick(t => t + 1)}>
+                  Thử lại
+                </Button>
+              </div>
+            </Notice>
+          ) : posDevicesLoading ? (
+            <Loading label="Đang tải danh sách thiết bị POS trên tàu…" />
+          ) : posDevices.length === 0 ? (
+            <Empty title="Tàu chưa có thiết bị POS nào được đăng ký." />
+          ) : (
+            <>
+              <div className={styles.desktopTable}>
+                <DataTable
+                  label="Danh sách thiết bị POS và cấu hình phạm vi dịch vụ"
+                  headers={['Thiết bị POS', 'Loại thiết bị', 'Khu vực đặt máy', 'Trạng thái', '']}
+                  compact
+                  stickyLastColumn
+                >
+                  {posDevices.map(dev => {
+                    const areaId = posDeviceAreaById[dev.id]
+                    const area = areaId ? areaById.get(areaId) : null
+                    const typeLabel = posTypeByCode.get(dev.deviceType) ?? 'Thiết bị POS'
+                    return (
+                      <tr key={dev.id}>
+                        <td className={styles.wrapCodeCell}>
+                          <EntityIdentity name={dev.code} code={dev.serialNumber} />
+                        </td>
+                        <td>{dev.deviceModel ? `${typeLabel} · ${dev.deviceModel}` : typeLabel}</td>
+                        <td className={styles.wrapCodeCell}>
+                          {area ? `${area.name} (${formatDeckCodeOrFallback(area.deckCode)})` : dev.currentPlacementId ? 'Đang gắn khu vực' : 'Chưa gắn khu vực'}
+                        </td>
+                        <td className={styles.nowrap}>
+                          <Badge
+                            label={FLEET_DEVICE_STATUS_LABELS[dev.status] ?? 'Đang cập nhật'}
+                            tone={dev.status === 'ACTIVE' ? 'success' : dev.status === 'INACTIVE' ? 'warning' : 'neutral'}
+                          />
+                        </td>
+                        <td className={styles.nowrap}>
+                          <Button
+                            type="button"
+                            tone="secondary"
+                            size="compact"
+                            autoWidth
+                            disabled={selectedShip.status === 'DECOMMISSIONED' || dev.status !== 'ACTIVE'}
+                            onClick={() => void openPosScopeModal(dev)}
+                          >
+                            Phạm vi dịch vụ
+                          </Button>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </DataTable>
+              </div>
+              <div className={styles.mobileList} aria-label="Danh sách thiết bị POS trên tàu">
+                {posDevices.map(dev => {
+                  const areaId = posDeviceAreaById[dev.id]
+                  const area = areaId ? areaById.get(areaId) : null
+                  const typeLabel = posTypeByCode.get(dev.deviceType) ?? 'Thiết bị POS'
+                  return (
+                    <article key={dev.id} className={styles.mobileCard}>
+                      <div className={styles.mobileCardTop}>
+                        <EntityIdentity name={dev.code} code={dev.serialNumber} />
+                        <Badge
+                          label={FLEET_DEVICE_STATUS_LABELS[dev.status] ?? 'Đang cập nhật'}
+                          tone={dev.status === 'ACTIVE' ? 'success' : dev.status === 'INACTIVE' ? 'warning' : 'neutral'}
+                        />
+                      </div>
+                      <div className={styles.mobileCardMeta}>
+                        <span>{dev.deviceModel ? `${typeLabel} · ${dev.deviceModel}` : typeLabel}</span>
+                        <span>{area ? `${area.name} (${formatDeckCodeOrFallback(area.deckCode)})` : dev.currentPlacementId ? 'Đang gắn khu vực' : 'Chưa gắn khu vực'}</span>
+                      </div>
+                      <div className={styles.mobileCardActions}>
+                        <Button
+                          type="button"
+                          tone="secondary"
+                          size="compact"
+                          autoWidth
+                          disabled={selectedShip.status === 'DECOMMISSIONED' || dev.status !== 'ACTIVE'}
+                          onClick={() => void openPosScopeModal(dev)}
+                        >
+                          Phạm vi dịch vụ
+                        </Button>
+                      </div>
+                    </article>
+                  )
+                })}
+              </div>
+            </>
+          )}
+        </Panel>
+      )}
+
+      {posScopeDevice && selectedShip && (
+        <Modal
+          title={`Phạm vi dịch vụ POS: ${posScopeDevice.code}`}
+          description={
+            posScopeAreaId && areaById.get(posScopeAreaId)
+              ? `Khu vực đặt máy: ${areaById.get(posScopeAreaId)!.name} (${formatDeckCodeOrFallback(areaById.get(posScopeAreaId)!.deckCode)}). Chỉ dịch vụ trên tàu đang bố trí tại khu vực này được phép gán.`
+              : 'Thiết bị chưa gắn vào khu vực cố định — có thể chọn từ các dịch vụ trên tàu đang bố trí.'
+          }
+          onClose={closePosScopeModal}
+          busy={posScopeSaving}
+          footer={
+            <div className={styles.modalFooter}>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={posScopeSaving} onClick={closePosScopeModal}>
+                Hủy
+              </Button>
+              <Button type="submit" form="cc-asm-pos-scope-form" tone="primary" autoWidth busy={posScopeSaving} disabled={posScopeLoading}>
+                Lưu phạm vi ({posScopeSelectedIds.length})
+              </Button>
+            </div>
+          }
+        >
+          <form id="cc-asm-pos-scope-form" className={styles.formStack} onSubmit={handleSavePosScope} noValidate>
+            {posScopeError && <Notice tone="error" title="Không thể xử lý phạm vi dịch vụ">{posScopeError}</Notice>}
+            {!posScopeLoading && !posScopeError && posScopeRemovedStaleCount > 0 && (
+              <Notice tone="warning" title="Đã tự động loại dịch vụ từ khu vực cũ">
+                Phát hiện <strong>{posScopeRemovedStaleCount}</strong> dịch vụ trước đây không còn thuộc khu vực đặt hiện tại của thiết bị POS. Các mục này đã được tự động gỡ để tránh lỗi khi lưu; hãy bấm <strong>Lưu phạm vi</strong> để cập nhật.
+              </Notice>
+            )}
+            {!posScopeLoading && !posScopeError && (
+              posScopeHydrated ? (
+                <Notice tone="info" title="Phạm vi dịch vụ hiện tại">
+                  Đang chọn <strong>{posScopeSelectedIds.length}</strong> dịch vụ cho thiết bị <strong>{posScopeDevice.code}</strong>. Tích chọn lại để cập nhật.
+                </Notice>
+              ) : (
+                <Notice tone="warning" title="Lưu ý ghi đè toàn bộ phạm vi dịch vụ">
+                  Máy chủ hiện chưa trả danh sách dịch vụ đang gán sẵn trên thiết bị POS. Khi lưu, phạm vi dịch vụ của thiết bị sẽ được thay thế bằng đúng các mục bạn tích chọn bên dưới.
+                </Notice>
+              )
+            )}
+            {posScopeLoading ? (
+              <Loading label="Đang tải danh sách dịch vụ phù hợp với khu vực đặt thiết bị POS…" />
+            ) : posScopePlacements.length === 0 ? (
+              <Empty title="Chưa có dịch vụ đang hoạt động phù hợp với khu vực đặt thiết bị POS này.">
+                Hãy bố trí dịch vụ vào đúng khu vực đặt máy POS trước khi gán phạm vi.
+              </Empty>
+            ) : (
+              <div className={styles.stack} style={{ gap: 8 }}>
+                <div className={styles.actionRow} style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span className={styles.listHintNote}>
+                    Đã chọn {posScopeSelectedIds.length} / {posScopePlacements.length} dịch vụ khả dụng
+                  </span>
+                  <div className={styles.actionRow}>
+                    <Button
+                      type="button"
+                      tone="text"
+                      size="compact"
+                      autoWidth
+                      disabled={posScopeSaving}
+                      onClick={() => setPosScopeSelectedIds(posScopePlacements.map(p => p.offeringId))}
+                    >
+                      Chọn tất cả
+                    </Button>
+                    <Button
+                      type="button"
+                      tone="text"
+                      size="compact"
+                      autoWidth
+                      disabled={posScopeSaving || posScopeSelectedIds.length === 0}
+                      onClick={() => setPosScopeSelectedIds([])}
+                    >
+                      Bỏ chọn tất cả
+                    </Button>
+                  </div>
+                </div>
+                {posScopePlacements.map(p => {
+                  const checked = posScopeSelectedIds.includes(p.offeringId)
+                  const area = p.shipAreaId ? areaById.get(p.shipAreaId) : null
+                  return (
+                    <label key={p.id} style={{ display: 'flex', alignItems: 'flex-start', gap: 8, cursor: 'pointer' }}>
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={posScopeSaving}
+                        onChange={e => {
+                          const nextChecked = e.target.checked
+                          setPosScopeSelectedIds(prev =>
+                            nextChecked
+                              ? [...new Set([...prev, p.offeringId])]
+                              : prev.filter(id => id !== p.offeringId),
+                          )
+                        }}
+                      />
+                      <span>
+                        <strong>{p.offeringName ?? p.offeringCode ?? 'Dịch vụ trên tàu'}</strong>
+                        {p.offeringCode ? ` (${p.offeringCode})` : ''}
+                        {area ? ` — ${area.name}` : ''}
+                      </span>
+                    </label>
+                  )
+                })}
+              </div>
+            )}
+          </form>
+        </Modal>
+      )}
 
       {openModal && selectedShip && loadedShipId === selectedShip.id && (
         <Modal
@@ -831,7 +1296,7 @@ export function OnboardPlacementsPage({
                 <option value="">Chọn khu vực đang hoạt động</option>
                 {areas.filter(a => a.status === 'ACTIVE' && a.areaType !== 'OTHER').map(a => (
                   <option key={a.id} value={a.id}>
-                    {a.name} ({a.code}) — Boong {a.deckCode} · {FLEET_AREA_TYPE_LABELS[a.areaType]}
+                    {a.name} ({a.code}) — {formatDeckCodeOrFallback(a.deckCode)} · {FLEET_AREA_TYPE_LABELS[a.areaType] ?? 'Khu vực khác'}
                   </option>
                 ))}
               </select>
@@ -951,13 +1416,64 @@ export function OnboardPlacementsPage({
               </select>
             </Field>
             {availMode === 'FIXED_DAILY_WINDOWS' && (
-              <div className={styles.formGrid}>
-                <Field htmlFor="place-avail-start" label="Giờ mở cửa (HH:mm)">
-                  <input id="place-avail-start" type="time" value={availStart} onChange={e => setAvailStart(e.target.value)} disabled={saving} />
-                </Field>
-                <Field htmlFor="place-avail-end" label="Giờ đóng cửa (HH:mm)">
-                  <input id="place-avail-end" type="time" value={availEnd} onChange={e => setAvailEnd(e.target.value)} disabled={saving} />
-                </Field>
+              <div className={styles.stack} style={{ gap: 8 }}>
+                <div className={styles.actionRow} style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span className={styles.listHintNote}>
+                    Khung giờ phục vụ hàng ngày theo định dạng 24h HH:mm (giờ Việt Nam), không chồng lấn.
+                  </span>
+                  <Button
+                    type="button"
+                    tone="secondary"
+                    size="compact"
+                    autoWidth
+                    disabled={saving}
+                    onClick={() => setAvailWindows(prev => [...prev, { key: nextWindowKey(), startTime: '18:00', endTime: '22:00' }])}
+                  >
+                    + Thêm khung giờ
+                  </Button>
+                </div>
+                {availWindows.map((win, idx) => (
+                  <div key={win.key} className={styles.formGrid} style={{ alignItems: 'end' }}>
+                    <Field htmlFor={`place-avail-start-${idx}`} label={`Khung #${idx + 1} · Giờ mở cửa (24h HH:mm)`}>
+                      <input
+                        id={`place-avail-start-${idx}`}
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={5}
+                        placeholder="08:00"
+                        value={win.startTime}
+                        onChange={e => setAvailWindows(prev => prev.map(w => (w.key === win.key ? { ...w, startTime: e.target.value } : w)))}
+                        disabled={saving}
+                      />
+                    </Field>
+                    <Field htmlFor={`place-avail-end-${idx}`} label={`Khung #${idx + 1} · Giờ đóng cửa (24h HH:mm)`}>
+                      <input
+                        id={`place-avail-end-${idx}`}
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={5}
+                        placeholder="21:00"
+                        value={win.endTime}
+                        onChange={e => setAvailWindows(prev => prev.map(w => (w.key === win.key ? { ...w, endTime: e.target.value } : w)))}
+                        disabled={saving}
+                      />
+                    </Field>
+                    {availWindows.length > 1 && (
+                      <div className={styles.actionRow} style={{ justifyContent: 'flex-start' }}>
+                        <Button
+                          type="button"
+                          tone="text"
+                          size="compact"
+                          autoWidth
+                          disabled={saving}
+                          onClick={() => setAvailWindows(prev => prev.filter(w => w.key !== win.key))}
+                        >
+                          Xóa khung
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                ))}
               </div>
             )}
             <Field htmlFor="place-avail-notes" label="Ghi chú lịch phục vụ (tùy chọn)">
@@ -973,10 +1489,33 @@ export function OnboardPlacementsPage({
         const detailName = detailPlacement.offeringName ?? legacyOff?.name ?? 'Dịch vụ trên tàu (chưa có tên)'
         const detailCode = detailPlacement.offeringCode ?? legacyOff?.code ?? null
         const detailSourceLabel = detailPlacement.offeringSourceType
-          ? FLEET_OFFERING_SOURCE_LABELS[detailPlacement.offeringSourceType]
+          ? (FLEET_OFFERING_SOURCE_LABELS[detailPlacement.offeringSourceType] ?? 'Chưa xác định')
           : 'Chưa xác định'
         const hasRefs = detailPlacement.affectedCruiseIds.length > 0 || detailPlacement.affectedPosCount > 0
         const canModify = canPlace && detailPlacement.status === 'ACTIVE' && Number.isSafeInteger(detailPlacement.revision)
+        const savedAvailMode: FleetAvailabilityMode =
+          detailPlacement.availabilityMode === 'FULL_VOYAGE' || detailPlacement.availabilityMode === 'FIXED_DAILY_WINDOWS'
+            ? detailPlacement.availabilityMode
+            : 'UNCONFIGURED'
+        const editDirty =
+          detailMode === 'edit'
+          && (
+            editConditions.trim() !== (detailPlacement.operatingConditions ?? '').trim()
+            || editAvailMode !== savedAvailMode
+            || editAvailNotes.trim() !== (detailPlacement.availabilityNotes ?? '').trim()
+            || (editAvailMode === 'FIXED_DAILY_WINDOWS' && !sameWindowList(editAvailWindows, detailPlacement.availabilityWindows))
+          )
+
+        function resetEditDraftsToSaved() {
+          if (!detailPlacement) return
+          setEditConditions(detailPlacement.operatingConditions ?? '')
+          setEditAvailMode(savedAvailMode)
+          setEditAvailWindows(toDraftWindowRows(detailPlacement.availabilityWindows))
+          setEditAvailNotes(detailPlacement.availabilityNotes ?? '')
+          setConfirmDiscardEdit(false)
+          setDetailError(null)
+          setDetailMode('view')
+        }
 
         return (
           <Modal
@@ -989,9 +1528,10 @@ export function OnboardPlacementsPage({
                     ? 'Xác nhận xóa vĩnh viễn vị trí bố trí'
                     : 'Chi tiết vị trí bố trí dịch vụ'
             }
-            onClose={() => { if (!detailBusy) setDetailPlacement(null) }}
+            onClose={() => { if (!detailBusy) { setConfirmDiscardEdit(false); setDetailPlacement(null) } }}
             busy={detailBusy}
             protectChanges={detailMode === 'edit'}
+            dirty={editDirty}
             footer={
               <div className={styles.modalFooter}>
                 {detailMode === 'view' && (
@@ -1011,7 +1551,7 @@ export function OnboardPlacementsPage({
                         >
                           Xóa vị trí
                         </Button>
-                        <Button type="button" tone="primary" autoWidth disabled={detailBusy} onClick={() => { setDetailError(null); setDetailMode('edit') }}>
+                        <Button type="button" tone="primary" autoWidth disabled={detailBusy} onClick={() => { setDetailError(null); setConfirmDiscardEdit(false); setDetailMode('edit') }}>
                           Chỉnh sửa điều kiện
                         </Button>
                       </>
@@ -1020,10 +1560,22 @@ export function OnboardPlacementsPage({
                 )}
                 {detailMode === 'edit' && (
                   <>
-                    <Button type="button" tone="secondary" autoWidth disabled={detailBusy} onClick={() => { setEditConditions(detailPlacement.operatingConditions ?? ''); setDetailError(null); setDetailMode('view') }}>
-                      Hủy chỉnh sửa
+                    <Button
+                      type="button"
+                      tone="secondary"
+                      autoWidth
+                      disabled={detailBusy}
+                      onClick={() => {
+                        if (editDirty && !confirmDiscardEdit) {
+                          setConfirmDiscardEdit(true)
+                          return
+                        }
+                        resetEditDraftsToSaved()
+                      }}
+                    >
+                      {confirmDiscardEdit ? 'Xác nhận bỏ thay đổi' : 'Hủy chỉnh sửa'}
                     </Button>
-                    <Button type="submit" form="cc-placement-edit-form" tone="primary" autoWidth busy={detailBusy}>
+                    <Button type="submit" form="cc-placement-edit-form" tone="primary" autoWidth busy={detailBusy} disabled={detailBusy || !editDirty}>
                       Lưu điều kiện
                     </Button>
                   </>
@@ -1069,13 +1621,13 @@ export function OnboardPlacementsPage({
                 </div>
                 <div>
                   <div style={{ fontSize: '0.75rem', color: 'var(--muted, #506777)' }}>Khu vực & boong</div>
-                  <strong>{detailArea ? `${detailArea.name} · Boong ${detailArea.deckCode}` : '—'}</strong>
+                  <strong>{detailArea ? `${detailArea.name} · ${formatDeckCodeOrFallback(detailArea.deckCode)}` : '—'}</strong>
                 </div>
                 <div>
                   <div style={{ fontSize: '0.75rem', color: 'var(--muted, #506777)' }}>Trạng thái bố trí & khả năng vận hành</div>
                   <div className={styles.actionRow} style={{ marginTop: 2 }}>
                     <Badge
-                      label={FLEET_PLACEMENT_STATUS_LABELS[detailPlacement.status]}
+                      label={FLEET_PLACEMENT_STATUS_LABELS[detailPlacement.status] ?? 'Đang cập nhật'}
                       tone={detailPlacement.status === 'ACTIVE' ? 'success' : 'neutral'}
                     />
                     <Badge
@@ -1091,16 +1643,40 @@ export function OnboardPlacementsPage({
               </Notice>
 
               {detailMode === 'view' && (
-                <div style={{ padding: 12, borderRadius: 8, background: 'var(--surface-subtle, #f4f6f8)' }}>
-                  <div style={{ fontSize: '0.75rem', color: 'var(--muted, #506777)', marginBottom: 4 }}>
-                    Điều kiện cung ứng / vận hành hiện tại
+                <div className={styles.stack} style={{ gap: 8 }}>
+                  <div style={{ padding: 12, borderRadius: 8, background: 'var(--surface-subtle, #f4f6f8)' }}>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--muted, #506777)', marginBottom: 4 }}>
+                      Điều kiện cung ứng / vận hành hiện tại
+                    </div>
+                    <div>{detailPlacement.operatingConditions?.trim() || 'Chưa khai báo điều kiện vận hành bổ sung.'}</div>
                   </div>
-                  <div>{detailPlacement.operatingConditions?.trim() || 'Chưa khai báo điều kiện vận hành bổ sung.'}</div>
+                  <div style={{ padding: 12, borderRadius: 8, background: 'var(--surface-subtle, #f4f6f8)' }}>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--muted, #506777)', marginBottom: 4 }}>
+                      Lịch giờ phục vụ trên tàu (giờ Việt Nam)
+                    </div>
+                    <div>
+                      <strong>
+                        {detailPlacement.availabilityMode === 'FULL_VOYAGE'
+                          ? 'Phục vụ xuyên suốt chuyến'
+                          : detailPlacement.availabilityMode === 'FIXED_DAILY_WINDOWS'
+                            ? `Khung giờ cố định hàng ngày (${detailPlacement.availabilityWindows?.map(w => `${w.startTime}–${w.endTime}`).join(', ') || 'Chưa ghi nhận khung giờ'})`
+                            : 'Chưa cấu hình khung giờ phục vụ'}
+                      </strong>
+                      {detailPlacement.availabilityNotes?.trim() ? (
+                        <div className={styles.metaText} style={{ marginTop: 4 }}>{detailPlacement.availabilityNotes.trim()}</div>
+                      ) : null}
+                    </div>
+                  </div>
                 </div>
               )}
 
               {detailMode === 'edit' && (
                 <form id="cc-placement-edit-form" className={styles.formStack} onSubmit={handleUpdatePlacement} noValidate>
+                  {confirmDiscardEdit && editDirty && (
+                    <Notice tone="warning" title="Bạn có thay đổi chưa lưu">
+                      Bấm <strong>Xác nhận bỏ thay đổi</strong> lần nữa để hủy toàn bộ nội dung vừa chỉnh sửa và quay lại chế độ xem.
+                    </Notice>
+                  )}
                   <Field
                     htmlFor="edit-place-cond"
                     label="Điều kiện cung ứng / vận hành"
@@ -1110,29 +1686,111 @@ export function OnboardPlacementsPage({
                       id="edit-place-cond"
                       rows={3}
                       value={editConditions}
-                      onChange={e => setEditConditions(e.target.value)}
+                      onChange={e => { setEditConditions(e.target.value); if (confirmDiscardEdit) setConfirmDiscardEdit(false) }}
                       disabled={detailBusy}
                     />
                   </Field>
                   <Field htmlFor="edit-place-avail-mode" label="Chế độ giờ phục vụ (múi giờ Việt Nam)">
-                    <select id="edit-place-avail-mode" value={editAvailMode} onChange={e => setEditAvailMode(e.target.value as FleetAvailabilityMode)} disabled={detailBusy}>
+                    <select
+                      id="edit-place-avail-mode"
+                      value={editAvailMode}
+                      onChange={e => {
+                        const nextMode = e.target.value as FleetAvailabilityMode
+                        setEditAvailMode(nextMode)
+                        if (nextMode === 'FIXED_DAILY_WINDOWS' && editAvailWindows.length === 0) {
+                          setEditAvailWindows(toDraftWindowRows())
+                        }
+                        if (confirmDiscardEdit) setConfirmDiscardEdit(false)
+                      }}
+                      disabled={detailBusy}
+                    >
                       <option value="UNCONFIGURED">Chưa cấu hình khung giờ</option>
                       <option value="FULL_VOYAGE">Phục vụ xuyên suốt chuyến</option>
                       <option value="FIXED_DAILY_WINDOWS">Khung giờ cố định hàng ngày</option>
                     </select>
                   </Field>
                   {editAvailMode === 'FIXED_DAILY_WINDOWS' && (
-                    <div className={styles.formGrid}>
-                      <Field htmlFor="edit-place-avail-start" label="Giờ mở cửa (HH:mm)">
-                        <input id="edit-place-avail-start" type="time" value={editAvailStart} onChange={e => setEditAvailStart(e.target.value)} disabled={detailBusy} />
-                      </Field>
-                      <Field htmlFor="edit-place-avail-end" label="Giờ đóng cửa (HH:mm)">
-                        <input id="edit-place-avail-end" type="time" value={editAvailEnd} onChange={e => setEditAvailEnd(e.target.value)} disabled={detailBusy} />
-                      </Field>
+                    <div className={styles.stack} style={{ gap: 8 }}>
+                      <div className={styles.actionRow} style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                        <span className={styles.listHintNote}>
+                          Hỗ trợ nhiều khung giờ hàng ngày theo định dạng 24h HH:mm (giờ Việt Nam), không chồng lấn.
+                        </span>
+                        <Button
+                          type="button"
+                          tone="secondary"
+                          size="compact"
+                          autoWidth
+                          disabled={detailBusy}
+                          onClick={() => {
+                            setEditAvailWindows(prev => [...prev, { key: nextWindowKey(), startTime: '18:00', endTime: '22:00' }])
+                            if (confirmDiscardEdit) setConfirmDiscardEdit(false)
+                          }}
+                        >
+                          + Thêm khung giờ
+                        </Button>
+                      </div>
+                      {editAvailWindows.map((win, idx) => (
+                        <div key={win.key} className={styles.formGrid} style={{ alignItems: 'end' }}>
+                          <Field htmlFor={`edit-place-avail-start-${idx}`} label={`Khung #${idx + 1} · Giờ mở cửa (24h HH:mm)`}>
+                            <input
+                              id={`edit-place-avail-start-${idx}`}
+                              type="text"
+                              inputMode="numeric"
+                              maxLength={5}
+                              placeholder="08:00"
+                              value={win.startTime}
+                              onChange={e => {
+                                setEditAvailWindows(prev => prev.map(w => (w.key === win.key ? { ...w, startTime: e.target.value } : w)))
+                                if (confirmDiscardEdit) setConfirmDiscardEdit(false)
+                              }}
+                              disabled={detailBusy}
+                            />
+                          </Field>
+                          <Field htmlFor={`edit-place-avail-end-${idx}`} label={`Khung #${idx + 1} · Giờ đóng cửa (24h HH:mm)`}>
+                            <input
+                              id={`edit-place-avail-end-${idx}`}
+                              type="text"
+                              inputMode="numeric"
+                              maxLength={5}
+                              placeholder="21:00"
+                              value={win.endTime}
+                              onChange={e => {
+                                setEditAvailWindows(prev => prev.map(w => (w.key === win.key ? { ...w, endTime: e.target.value } : w)))
+                                if (confirmDiscardEdit) setConfirmDiscardEdit(false)
+                              }}
+                              disabled={detailBusy}
+                            />
+                          </Field>
+                          {editAvailWindows.length > 1 && (
+                            <div className={styles.actionRow} style={{ justifyContent: 'flex-start' }}>
+                              <Button
+                                type="button"
+                                tone="text"
+                                size="compact"
+                                autoWidth
+                                disabled={detailBusy}
+                                onClick={() => {
+                                  setEditAvailWindows(prev => prev.filter(w => w.key !== win.key))
+                                  if (confirmDiscardEdit) setConfirmDiscardEdit(false)
+                                }}
+                              >
+                                Xóa khung
+                              </Button>
+                            </div>
+                          )}
+                        </div>
+                      ))}
                     </div>
                   )}
                   <Field htmlFor="edit-place-avail-notes" label="Ghi chú lịch phục vụ (tùy chọn)">
-                    <input id="edit-place-avail-notes" type="text" maxLength={500} value={editAvailNotes} onChange={e => setEditAvailNotes(e.target.value)} disabled={detailBusy} />
+                    <input
+                      id="edit-place-avail-notes"
+                      type="text"
+                      maxLength={500}
+                      value={editAvailNotes}
+                      onChange={e => { setEditAvailNotes(e.target.value); if (confirmDiscardEdit) setConfirmDiscardEdit(false) }}
+                      disabled={detailBusy}
+                    />
                   </Field>
                 </form>
               )}

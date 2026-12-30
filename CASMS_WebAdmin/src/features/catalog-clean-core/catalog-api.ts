@@ -66,6 +66,8 @@ export type SupplierProfile = {
   status: string
   revision: number
   capabilities: readonly SupplierCapability[]
+  pendingContractCount?: number
+  pendingRateCount?: number
 }
 
 export type SupplierContract = {
@@ -248,6 +250,8 @@ export function decodeSupplierProfile(raw: unknown): SupplierProfile {
   const capabilities: SupplierCapability[] = Array.isArray(capsRaw)
     ? capsRaw.filter((c): c is SupplierCapability => typeof c === 'string')
     : []
+  const pendingContractCount = optNum(raw, 'pending_contract_count', 'pendingContractCount')
+  const pendingRateCount = optNum(raw, 'pending_rate_count', 'pendingRateCount')
   return {
     id: str(raw, 'id'),
     code: str(raw, 'code'),
@@ -259,6 +263,12 @@ export function decodeSupplierProfile(raw: unknown): SupplierProfile {
     status: str(raw, 'status'),
     revision: num(raw, 'revision'),
     capabilities,
+    ...(pendingContractCount !== null && Number.isSafeInteger(pendingContractCount) && pendingContractCount >= 0
+      ? { pendingContractCount }
+      : {}),
+    ...(pendingRateCount !== null && Number.isSafeInteger(pendingRateCount) && pendingRateCount >= 0
+      ? { pendingRateCount }
+      : {}),
   }
 }
 
@@ -763,9 +773,28 @@ export function formatCatalogStatusLabel(status: string): string {
 
 // --- B1: Suppliers & Contracts ---
 
-export function listSuppliers(params: { q?: string; page?: number; size?: number; signal?: AbortSignal; fetchImpl?: typeof fetch } = {}) {
+export function listSuppliers(params: {
+  q?: string
+  status?: 'DRAFT' | 'ACTIVE' | 'INACTIVE' | ''
+  /**
+   * BE-G6-01 guard (PR #156 SupplierCatalog.java:43): BE validates Set.of("SERVICE", "CREW")
+   * instead of DB enum "SERVICE_ACTIVITY", so only kind='CREW' is safe to forward server-side
+   * until BE fixes SupplierCatalog.list().
+   */
+  kind?: 'CREW' | ''
+  page?: number
+  size?: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+} = {}) {
   const query: Record<string, string | number | undefined> = { page: params.page ?? 0, size: params.size ?? 20 }
   if (params.q?.trim()) query.q = params.q.trim()
+  if (params.status === 'DRAFT' || params.status === 'ACTIVE' || params.status === 'INACTIVE') {
+    query.status = params.status
+  }
+  if (params.kind === 'CREW') {
+    query.kind = 'CREW'
+  }
   return cleanCoreRequest({
     method: 'GET',
     path: '/suppliers',
@@ -935,7 +964,7 @@ export function createSupplierContract(params: {
       ...(params.terms?.trim() ? { terms: params.terms.trim() } : {}),
     },
     signal: params.signal,
-    decode: raw => decodeSupplierContract(raw),
+    decode: raw => decodeSupplierContract(raw, params.supplierId),
     fetchImpl: params.fetchImpl,
   })
 }
@@ -1244,7 +1273,7 @@ export function replaceMenuItems(params: {
       })),
     },
     signal: params.signal,
-    decode: raw => decodeCatalogMenu(raw),
+    decode: raw => decodeCatalogMenuDetail(raw, params.menuId),
     fetchImpl: params.fetchImpl,
   })
 }
@@ -1262,7 +1291,7 @@ export function transitionMenu(params: {
     auth: 'required',
     body: { revision: params.revision },
     signal: params.signal,
-    decode: raw => decodeCatalogMenu(raw),
+    decode: raw => decodeCatalogMenuDetail(raw, params.action === 'versions' ? undefined : params.menuId),
     fetchImpl: params.fetchImpl,
   })
 }
@@ -1728,7 +1757,7 @@ export function proposeContractRate(params: {
       effectiveTo: params.effectiveTo,
     },
     signal: params.signal,
-    decode: raw => decodeCommercialRate(raw),
+    decode: raw => decodeCommercialRate(raw, params.contractId),
     fetchImpl: params.fetchImpl,
   })
 }
@@ -1755,6 +1784,7 @@ export function transitionContractRate(params: {
 
 export function listCrewTeams(params: {
   supplierId: string | 'me'
+  q?: string
   useFrom?: string
   useTo?: string
   planningEligibleOnly?: boolean
@@ -1765,6 +1795,7 @@ export function listCrewTeams(params: {
 }) {
   const path = params.supplierId === 'me' ? '/supplier/me/teams' : `/suppliers/${params.supplierId}/teams`
   const query: Record<string, string | number | boolean | undefined> = { page: params.page ?? 0, size: params.size ?? 50 }
+  if (params.q?.trim()) query.q = params.q.trim()
   if (params.useFrom && params.useTo) {
     query.useFrom = params.useFrom
     query.useTo = params.useTo
@@ -1888,17 +1919,23 @@ export function validatePlanningWindow(useFromRaw: string, useToRaw: string): Pl
   const from = useFromRaw.trim()
   const to = useToRaw.trim()
   if (!from && !to) return { valid: true, active: false, useFrom: '', useTo: '' }
+  if (from.startsWith('INCOMPLETE:') || from.startsWith('INVALID:')) {
+    return { valid: false, field: 'from', error: 'Ngày bắt đầu chưa đầy đủ hoặc không tồn tại trên lịch (dd/MM/yyyy).' }
+  }
+  if (to.startsWith('INCOMPLETE:') || to.startsWith('INVALID:')) {
+    return { valid: false, field: 'to', error: 'Ngày kết thúc chưa đầy đủ hoặc không tồn tại trên lịch (dd/MM/yyyy).' }
+  }
   if (from && !to) {
     return { valid: false, field: 'to', error: 'Vui lòng chọn ngày kết thúc để kiểm tra hiệu lực.' }
   }
   if (!from && to) {
     return { valid: false, field: 'from', error: 'Vui lòng chọn ngày bắt đầu để kiểm tra hiệu lực.' }
   }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(from)) {
-    return { valid: false, field: 'from', error: 'Ngày bắt đầu không đúng định dạng.' }
+  if (!isStrictLocalDate(from)) {
+    return { valid: false, field: 'from', error: 'Ngày bắt đầu không hợp lệ (định dạng dd/MM/yyyy).' }
   }
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(to)) {
-    return { valid: false, field: 'to', error: 'Ngày kết thúc không đúng định dạng.' }
+  if (!isStrictLocalDate(to)) {
+    return { valid: false, field: 'to', error: 'Ngày kết thúc không hợp lệ (định dạng dd/MM/yyyy).' }
   }
   if (to < from) {
     return { valid: false, field: 'to', error: 'Ngày kết thúc không được trước ngày bắt đầu.' }
@@ -2095,9 +2132,24 @@ export async function listAllCatalogPages<T extends { id: string }>(
   return collected
 }
 
-export function listAllSuppliers(params: { q?: string; signal?: AbortSignal; fetchImpl?: typeof fetch } = {}) {
+export function listAllSuppliers(params: {
+  q?: string
+  status?: 'DRAFT' | 'ACTIVE' | 'INACTIVE' | ''
+  kind?: 'CREW' | ''
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+} = {}) {
   return listAllCatalogPages(
-    (page, size, signal) => listSuppliers({ q: params.q, page, size, signal, fetchImpl: params.fetchImpl }),
+    (page, size, signal) =>
+      listSuppliers({
+        q: params.q,
+        status: params.status,
+        kind: params.kind,
+        page,
+        size,
+        signal,
+        fetchImpl: params.fetchImpl,
+      }),
     { pageSize: 50, maxPages: 20, signal: params.signal, codePrefix: 'SUPPLIER_CATALOG', entityLabel: 'đối tác' },
   )
 }

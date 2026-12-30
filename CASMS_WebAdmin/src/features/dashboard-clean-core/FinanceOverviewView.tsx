@@ -405,6 +405,8 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
                     setFromBlurredIncomplete(false)
                     setToBlurredIncomplete(false)
                     setReconPageNum(0)
+                    setCruiseTablePage(0)
+                    setPartnerPage(0)
                   }}
                 >
                   {preset.label}
@@ -431,6 +433,8 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
                 if (next === '' || isValidIsoDateString(next)) {
                   setFrom(next)
                   setReconPageNum(0)
+                  setCruiseTablePage(0)
+                  setPartnerPage(0)
                 }
               }}
               onBlur={() => {
@@ -451,6 +455,8 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
                 if (next === '' || isValidIsoDateString(next)) {
                   setTo(next)
                   setReconPageNum(0)
+                  setCruiseTablePage(0)
+                  setPartnerPage(0)
                 }
               }}
               onBlur={() => {
@@ -464,7 +470,7 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
               id="fin-basis"
               className={styles.filterControl}
               value={dateBasis}
-              onChange={e => { setDateBasis(e.target.value as FinanceDateBasis); setReconPageNum(0) }}
+              onChange={e => { setDateBasis(e.target.value as FinanceDateBasis); setReconPageNum(0); setCruiseTablePage(0); setPartnerPage(0) }}
             >
               <option value="PLANNED_DEPARTURE">Khởi hành dự kiến</option>
               <option value="BOOKING_CREATED">Ngày tạo đơn</option>
@@ -478,7 +484,7 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
               id="fin-status"
               className={styles.filterControl}
               value={statusFilter}
-              onChange={e => { setStatusFilter(e.target.value as '' | 'APPROVED' | 'IN_PROGRESS' | 'COMPLETED'); setReconPageNum(0) }}
+              onChange={e => { setStatusFilter(e.target.value as '' | 'APPROVED' | 'IN_PROGRESS' | 'COMPLETED'); setReconPageNum(0); setCruiseTablePage(0); setPartnerPage(0) }}
             >
               <option value="">Tất cả trạng thái</option>
               <option value="APPROVED">Đã phê duyệt</option>
@@ -492,7 +498,7 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
               id="fin-cruise"
               className={styles.filterControl}
               value={cruiseIdFilter}
-              onChange={e => { setCruiseIdFilter(e.target.value); setReconPageNum(0) }}
+              onChange={e => { setCruiseIdFilter(e.target.value); setReconPageNum(0); setCruiseTablePage(0); setPartnerPage(0) }}
             >
               <option value="">Tất cả chuyến</option>
               {knownCruises.map(c => (
@@ -509,7 +515,7 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
                 <button
                   type="button"
                   className={styles.filterChip}
-                  onClick={() => { setDateBasis('PLANNED_DEPARTURE'); setReconPageNum(0) }}
+                  onClick={() => { setDateBasis('PLANNED_DEPARTURE'); setReconPageNum(0); setCruiseTablePage(0); setPartnerPage(0) }}
                 >
                   <span>{formatFinanceDateBasisLabel(dateBasis)}</span>
                   <span aria-hidden="true">×</span>
@@ -519,7 +525,7 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
                 <button
                   type="button"
                   className={styles.filterChip}
-                  onClick={() => { setStatusFilter(''); setReconPageNum(0) }}
+                  onClick={() => { setStatusFilter(''); setReconPageNum(0); setCruiseTablePage(0); setPartnerPage(0) }}
                 >
                   <span>Trạng thái: {formatCruiseStatusLabel(statusFilter)}</span>
                   <span aria-hidden="true">×</span>
@@ -529,7 +535,7 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
                 <button
                   type="button"
                   className={styles.filterChip}
-                  onClick={() => { setCruiseIdFilter(''); setReconPageNum(0) }}
+                  onClick={() => { setCruiseIdFilter(''); setReconPageNum(0); setCruiseTablePage(0); setPartnerPage(0) }}
                 >
                   <span>Chuyến: {knownCruises.find(c => c.cruiseId === cruiseIdFilter)?.cruiseCode ?? 'Đang lọc'}</span>
                   <span aria-hidden="true">×</span>
@@ -552,6 +558,8 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
                 setStatusFilter('')
                 setCruiseIdFilter('')
                 setReconPageNum(0)
+                setCruiseTablePage(0)
+                setPartnerPage(0)
               }}
             >
               Đặt lại bộ lọc
@@ -794,7 +802,7 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
                         id="fin-cruise-q"
                         type="search"
                         className={styles.filterControlCompact}
-                        placeholder="Ví dụ: F2-CR-0233"
+                        placeholder="Nhập mã chuyến…"
                         value={cruiseTableQuery}
                         onChange={e => { setCruiseTableQuery(e.target.value); setCruiseTablePage(0) }}
                       />
@@ -857,6 +865,7 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
                         label="Bảng kết quả tài chính theo chuyến"
                         numericColumns={[2, 3, 4, 5, 6]}
                         compact
+                        stickyLastColumn
                         headers={['Chuyến', 'Trạng thái', 'Doanh thu phòng', 'Hoa hồng', 'Chi phí dự toán', 'Chi phí xác minh', 'Lợi nhuận thực tế', 'Thao tác']}
                       >
                         {pagedRows.map(row => (
@@ -877,9 +886,16 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
                                 : <Badge label="Chờ xác minh đủ" tone="warning" />}
                             </td>
                             <td className={styles.numericCell}>
-                              {row.actualProfitVnd !== null
-                                ? <strong>{formatVnd(row.actualProfitVnd)}</strong>
-                                : <span className={styles.tableCellSub}>Chưa xác định</span>}
+                              {row.actualProfitVnd !== null ? (
+                                <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
+                                  <strong style={row.actualProfitVnd < 0 ? { color: 'var(--danger, #b42318)' } : undefined}>
+                                    {formatVnd(row.actualProfitVnd)}
+                                  </strong>
+                                  {row.actualProfitVnd < 0 && <Badge label="Lỗ thực tế" tone="error" />}
+                                </div>
+                              ) : (
+                                <span className={styles.tableCellSub}>Chưa xác định</span>
+                              )}
                             </td>
                             <td>
                               <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setSelectedCruiseRow(row)}>
@@ -1089,10 +1105,11 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
         <Modal
           variant="drawer"
           large
-          protectChanges={false}
+          protectChanges={Boolean(resolveTarget)}
           title={RECON_METRIC_LABELS[reconMetric]}
           description={reconScopeInfo?.scopeLabel ?? reconScopeText}
-          onClose={() => setReconMetric(null)}
+          onClose={() => { if (!resolveBusy) { setReconMetric(null); setResolveTarget(null) } }}
+          busy={resolveBusy}
           footer={
             <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'space-between', gap: 10, width: '100%' }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -1108,7 +1125,7 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
                   {[10, 20, 50].map(n => <option key={n} value={n}>{n}</option>)}
                 </select>
               </div>
-              <Button type="button" tone="secondary" autoWidth onClick={() => setReconMetric(null)}>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={resolveBusy} onClick={() => { setReconMetric(null); setResolveTarget(null) }}>
                 Đóng
               </Button>
             </div>
@@ -1245,6 +1262,8 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
                   <DataTable
                     label={`Danh sách ${RECON_METRIC_LABELS[reconMetric]}`}
                     numericColumns={[2, 3, 4]}
+                    compact
+                    stickyLastColumn
                     headers={['Thời điểm tạo & tham chiếu', 'Ngoại lệ & trạng thái', 'Phần đóng góp', 'Tiền nhận', 'Kỳ vọng', 'Thao tác']}
                   >
                     {reconData.items.map(item => (
@@ -1333,19 +1352,37 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
               <Button type="button" tone="secondary" autoWidth onClick={() => setSelectedCruiseRow(null)}>
                 Đóng
               </Button>
-              <Button
-                type="button"
-                tone="primary"
-                autoWidth
-                onClick={() => {
-                  const id = selectedCruiseRow.cruiseId
-                  setSelectedCruiseRow(null)
-                  setCruiseIdFilter(id)
-                  openReconMetric('unallocatedReceiptsVnd')
-                }}
-              >
-                Xem đối soát của chuyến này
-              </Button>
+              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                <Button
+                  type="button"
+                  tone="secondary"
+                  autoWidth
+                  onClick={() => {
+                    const targetTab = selectedCruiseRow.verifiedActualCostVnd === null ? 'costs' : 'settlements'
+                    const cid = selectedCruiseRow.cruiseId
+                    const code = selectedCruiseRow.cruiseCode
+                    setSelectedCruiseRow(null)
+                    navigate(
+                      `/finance/operations?tab=${targetTab}&cruiseId=${encodeURIComponent(cid)}&cruiseCode=${encodeURIComponent(code)}`,
+                    )
+                  }}
+                >
+                  Chi phí &amp; quyết toán
+                </Button>
+                <Button
+                  type="button"
+                  tone="primary"
+                  autoWidth
+                  onClick={() => {
+                    const id = selectedCruiseRow.cruiseId
+                    setSelectedCruiseRow(null)
+                    setCruiseIdFilter(id)
+                    openReconMetric('unallocatedReceiptsVnd')
+                  }}
+                >
+                  Xem đối soát của chuyến này
+                </Button>
+              </div>
             </div>
           }
         >

@@ -200,7 +200,7 @@ test('PAX-OV-03: selectRelevantTripStop and extractScheduledEntitlementHighlight
 
   const benefits = extractScheduledEntitlementHighlights(detail, nowMs)
   assert.equal(benefits.length, 1)
-  assert.equal(benefits[0].meetingPoint, 'Quầy hoạt động · Tầng D1')
+  assert.equal(benefits[0].meetingPoint, 'Quầy hoạt động · Boong 1')
   assert.equal(benefits[0].nextWindowStart, '2026-12-27T06:00:00Z')
 })
 

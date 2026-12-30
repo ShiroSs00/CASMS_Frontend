@@ -121,11 +121,11 @@ export function DonutChart({
             role="img"
             aria-label={`${ariaLabel}: tổng ${centerValue}`}
           >
-            <circle cx="72" cy="72" r={radius} fill="none" stroke="#E6EEF2" strokeWidth="20" />
+            <circle cx="72" cy="72" r={radius} fill="none" stroke="var(--border-soft, #D5E0E4)" strokeWidth="20" />
             {segments.map(seg => {
               const isHighlighted = hoveredId === seg.id || activeId === seg.id
               const gap = positiveSlices.length > 1 ? 2 : 0
-              const visibleLen = Math.max(0, seg.length - gap)
+              const visibleLen = Math.min(seg.length, Math.max(2, seg.length - gap))
               return (
                 <circle
                   key={seg.id}
@@ -139,10 +139,21 @@ export function DonutChart({
                   strokeDashoffset={seg.dashOffset}
                   transform="rotate(-90 72 72)"
                   className={styles.donutArc}
+                  tabIndex={onSelectSlice ? 0 : undefined}
+                  role={onSelectSlice ? 'button' : undefined}
+                  aria-label={onSelectSlice ? `${seg.label}: ${seg.formattedValue} (${formatPercent(seg.pct)})` : undefined}
                   style={{ opacity: hoveredId && !isHighlighted ? 0.5 : 1, cursor: onSelectSlice ? 'pointer' : 'default' }}
                   onMouseEnter={() => setHoveredId(seg.id)}
                   onMouseLeave={() => setHoveredId(null)}
+                  onFocus={onSelectSlice ? () => setHoveredId(seg.id) : undefined}
+                  onBlur={onSelectSlice ? () => setHoveredId(null) : undefined}
                   onClick={onSelectSlice ? () => onSelectSlice(seg) : undefined}
+                  onKeyDown={onSelectSlice ? e => {
+                    if (e.key === 'Enter' || e.key === ' ') {
+                      e.preventDefault()
+                      onSelectSlice(seg)
+                    }
+                  } : undefined}
                 >
                   <title>{`${seg.label}: ${seg.formattedValue} (${formatPercent(seg.pct)})`}</title>
                 </circle>
@@ -283,6 +294,7 @@ export function StackedStatusBarChart({
             {positive.map(seg => {
               const pct = (seg.value / total) * 100
               const isFocused = focusedId === seg.id
+              const segTextColor = seg.tone === 'gold' || seg.tone === 'sand' ? 'var(--fg, #0B2A4A)' : '#ffffff'
               const textNode = pct >= 22 ? (
                 <span className={styles.stackedSegText}>{seg.label}: {seg.value}</span>
               ) : pct >= 12 ? (
@@ -302,6 +314,7 @@ export function StackedStatusBarChart({
                         flex: 1,
                         height: '100%',
                         background: CHART_TONE_COLOR[seg.tone],
+                        color: segTextColor,
                       }}
                       aria-label={`${seg.label}: ${seg.formattedValue} (${formatPercent(pct)})`}
                       title={`${seg.label}: ${seg.formattedValue} (${formatPercent(pct)})`}
@@ -322,6 +335,7 @@ export function StackedStatusBarChart({
                         height: '100%',
                         cursor: 'default',
                         background: CHART_TONE_COLOR[seg.tone],
+                        color: segTextColor,
                       }}
                       aria-label={`${seg.label}: ${seg.formattedValue} (${formatPercent(pct)})`}
                       title={`${seg.label}: ${seg.formattedValue} (${formatPercent(pct)})`}
@@ -916,7 +930,15 @@ export function FinanceGroupedColumnChart({
 }) {
   const hatchPatternId = useId()
   const [focusedId, setFocusedId] = useState<string | null>(null)
-  const [chartPage, setChartPage] = useState(0)
+  const rowsKey = rows.map(r => r.cruiseId).join('|')
+  const [pageState, setPageState] = useState<{ key: string; page: number }>({ key: rowsKey, page: 0 })
+  const chartPage = pageState.key === rowsKey ? pageState.page : 0
+  const setChartPage = (updater: (prev: number) => number) => {
+    setPageState(prev => {
+      const base = prev.key === rowsKey ? prev.page : 0
+      return { key: rowsKey, page: updater(base) }
+    })
+  }
   const CHART_PAGE_SIZE = 8
   const totalChartPages = Math.max(1, Math.ceil(rows.length / CHART_PAGE_SIZE))
   const safeChartPage = Math.min(chartPage, totalChartPages - 1)
@@ -946,9 +968,9 @@ export function FinanceGroupedColumnChart({
       ? `Mỗi nhóm gồm 3 cột: Doanh thu công ty, Chi phí và Lợi nhuận. Cao nhất hiện tại: ${topProfitRow.cruiseCode} (${formatCompactVnd(topProfitRow.actualProfitVnd)})${unverifiedCount > 0 ? ` · ${unverifiedCount} chuyến chưa xác minh đủ chi phí` : ''}.`
       : `Mỗi nhóm gồm 3 cột: Doanh thu công ty, Chi phí dự toán và Lợi nhuận (hiện cả ${rows.length} chuyến đều chờ xác minh chi phí).`
 
-  const chartH = 264
+  const chartH = 278
   const padTop = 30
-  const padBottom = 50
+  const padBottom = 64
   const padLeft = 68
   const padRight = 22
   const plotH = chartH - padTop - padBottom
@@ -970,7 +992,7 @@ export function FinanceGroupedColumnChart({
     const safe = Object.is(v, -0) ? 0 : v
     const abs = Math.abs(safe)
     if (abs >= 1_000_000_000) return `${viShortFmt.format(safe / 1_000_000_000)} tỷ`
-    if (abs >= 1_000_000) return `${viShortFmt.format(Math.round(safe / 1_000_000))} tr`
+    if (abs >= 1_000_000) return `${viShortFmt.format(safe / 1_000_000)} tr`
     return formatCompactVnd(safe)
   }
 
@@ -1045,8 +1067,8 @@ export function FinanceGroupedColumnChart({
             <svg viewBox={`0 0 ${svgW} ${chartH}`} className={styles.columnSvg} style={{ minWidth: `${svgW}px` }}>
               <defs>
                 <pattern id={hatchPatternId} width="6" height="6" patternTransform="rotate(45 0 0)" patternUnits="userSpaceOnUse">
-                  <rect width="6" height="6" fill="#EDF3F6" />
-                  <line x1="0" y1="0" x2="0" y2="6" stroke="#718391" strokeWidth="2" />
+                  <rect width="6" height="6" fill="var(--surface-subtle, #F4F6F8)" />
+                  <line x1="0" y1="0" x2="0" y2="6" stroke="var(--border, #718391)" strokeWidth="2" />
                 </pattern>
               </defs>
 
@@ -1059,7 +1081,7 @@ export function FinanceGroupedColumnChart({
                       y1={y}
                       x2={svgW - padRight}
                       y2={y}
-                      stroke={t === 0 ? '#718391' : '#E6EEF2'}
+                      stroke={t === 0 ? 'var(--border, #718391)' : 'var(--border-soft, #D5E0E4)'}
                       strokeWidth={t === 0 ? 1.2 : 1}
                     />
                     <text x={padLeft - 10} y={y + 4} textAnchor="end" className={styles.svgAxisLabel}>
@@ -1112,9 +1134,9 @@ export function FinanceGroupedColumnChart({
                       x={gx - 10}
                       y={padTop - 16}
                       width={barW * 3 + gap * 2 + 20}
-                      height={plotH + 54}
+                      height={plotH + 68}
                       rx="8"
-                      fill={isFocused ? '#F0F7F8' : 'transparent'}
+                      fill={isFocused ? 'var(--surface-tinted, #EDF5F5)' : 'transparent'}
                     />
 
                     {/* Column 1: Company Revenue */}
@@ -1131,7 +1153,7 @@ export function FinanceGroupedColumnChart({
                       height={costH}
                       rx="4"
                       fill={hasVerifiedCost ? CHART_TONE_COLOR.teal : `url(#${hatchPatternId})`}
-                      stroke={hasVerifiedCost ? 'none' : '#718391'}
+                      stroke={hasVerifiedCost ? 'none' : 'var(--border, #718391)'}
                       strokeDasharray={hasVerifiedCost ? undefined : '3 2'}
                     />
                     <text x={gx + barW + gap + barW / 2} y={Math.max(14, costY - 6)} textAnchor="middle" className={styles.svgBarVal}>
@@ -1166,7 +1188,7 @@ export function FinanceGroupedColumnChart({
                           width={barW}
                           height={profitH}
                           rx="4"
-                          fill="#FAF6EE"
+                          fill="var(--surface-warm, #F3EBDD)"
                           stroke="var(--warn, #995700)"
                           strokeDasharray="3 2"
                         />
@@ -1267,14 +1289,14 @@ export function FinanceWaterfallChart({ result }: { result: FinanceWaterfallResu
   const minVal = rawMin < 0 ? -computeNiceCeiling(Math.abs(rawMin)) : 0
   const span = Math.max(1, maxVal - minVal)
 
-  const chartH = 252
+  const chartH = 268
   const padTop = 34
-  const padBottom = 52
+  const padBottom = 64
   const padLeft = 68
   const padRight = 22
   const plotH = chartH - padTop - padBottom
-  const colW = 114
-  const svgW = Math.max(580, padLeft + steps.length * colW + padRight)
+  const colW = 152
+  const svgW = Math.max(640, padLeft + steps.length * colW + padRight)
   const yOf = (v: number) => padTop + ((maxVal - v) / span) * plotH
   const yTicks = Array.from(
     new Set(
@@ -1344,7 +1366,7 @@ export function FinanceWaterfallChart({ result }: { result: FinanceWaterfallResu
                   y1={y}
                   x2={svgW - padRight}
                   y2={y}
-                  stroke={t === 0 ? '#718391' : '#E6EEF2'}
+                  stroke={t === 0 ? 'var(--border, #718391)' : 'var(--border-soft, #D5E0E4)'}
                   strokeWidth={t === 0 ? 1.2 : 1}
                 />
                 <text x={padLeft - 10} y={y + 4} textAnchor="end" className={styles.svgAxisLabel}>
@@ -1355,8 +1377,8 @@ export function FinanceWaterfallChart({ result }: { result: FinanceWaterfallResu
           })}
 
           {steps.map((step, idx) => {
-            const x = padLeft + idx * colW + 20
-            const barW = 68
+            const x = padLeft + idx * colW + 34
+            const barW = 76
             const yTop = yOf(Math.max(step.startVnd, step.endVnd))
             const yBot = yOf(Math.min(step.startVnd, step.endVnd))
             const barH = Math.max(4, yBot - yTop)
@@ -1365,6 +1387,8 @@ export function FinanceWaterfallChart({ result }: { result: FinanceWaterfallResu
             const displayDelta = step.kind === 'subtotal' || step.kind === 'total'
               ? formatCompactVnd(step.endVnd)
               : `${step.deltaVnd >= 0 ? '+' : '−'}${formatCompactVnd(Math.abs(step.deltaVnd))}`
+            const placeLabelBelow = step.endVnd < 0 && step.startVnd <= 0
+            const valueLabelY = placeLabelBelow ? yBot + 14 : Math.max(15, yTop - 8)
 
             return (
               <g
@@ -1384,20 +1408,20 @@ export function FinanceWaterfallChart({ result }: { result: FinanceWaterfallResu
                     y1={yOf(step.endVnd)}
                     x2={x + colW}
                     y2={yOf(step.endVnd)}
-                    stroke="#98ADB9"
+                    stroke="var(--border, #718391)"
                     strokeDasharray="3 3"
                   />
                 )}
                 <rect
-                  x={x - 6}
+                  x={x - 8}
                   y={padTop - 10}
-                  width={barW + 12}
-                  height={plotH + 18}
+                  width={barW + 16}
+                  height={plotH + 22}
                   rx="6"
-                  fill={isFocused ? '#F0F7F8' : 'transparent'}
+                  fill={isFocused ? 'var(--surface-tinted, #EDF5F5)' : 'transparent'}
                 />
                 <rect x={x} y={yTop} width={barW} height={barH} rx="4" fill={fillForStep(step)} />
-                <text x={x + barW / 2} y={Math.max(15, yTop - 8)} textAnchor="middle" className={styles.svgValueTop}>
+                <text x={x + barW / 2} y={valueLabelY} textAnchor="middle" className={styles.svgValueTop}>
                   {displayDelta}
                 </text>
                 <text x={x + barW / 2} y={chartH - 24} textAnchor="middle" className={styles.svgXLabel}>
@@ -1454,7 +1478,7 @@ export function CheckinProgressRing({
     >
       <div className={styles.checkinRingGraphic}>
         <svg viewBox="0 0 112 112" className={styles.checkinRingSvg} role="img" aria-hidden="true">
-          <circle cx="56" cy="56" r={radius} fill="none" stroke="#E6EEF2" strokeWidth="12" />
+          <circle cx="56" cy="56" r={radius} fill="none" stroke="var(--border-soft, #D5E0E4)" strokeWidth="12" />
           <circle
             cx="56"
             cy="56"
@@ -1490,7 +1514,7 @@ export function CheckinProgressRing({
             <span>Đã làm thủ tục: <strong>{checkedIn} khách</strong></span>
           </span>
           <span className={styles.legendStaticItem}>
-            <span className={styles.legendDot} style={{ background: '#D5E0E4' }} aria-hidden="true" />
+            <span className={styles.legendDot} style={{ background: 'var(--border-soft, #D5E0E4)' }} aria-hidden="true" />
             <span>Chưa làm thủ tục: <strong>{remaining} khách</strong></span>
           </span>
           <span className={styles.legendStaticItem}>

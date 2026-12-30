@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
-import { Navigate, useNavigate, useParams } from 'react-router'
-import { Badge, Button, CleanCoreDateInput, Field, Loading, Notice, Panel } from '@/shared/ui'
+import { Navigate, useBlocker, useNavigate, useParams } from 'react-router'
+import { Badge, Button, CleanCoreDateInput, Field, Loading, Modal, Notice, Panel } from '@/shared/ui'
 import { CLEAN_CORE_COUNTRIES, getCleanCoreCountryLabel } from '@/shared/lib/clean-core-countries'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
+import { getCleanCoreAccessToken } from '@/shared/api/clean-core-session'
 import {
   getPublicCruiseAvailableCabins,
   getPublicCruiseDetail,
@@ -29,7 +30,7 @@ import {
   type BookingSubmitOutcome,
   type PendingBookingReadback,
 } from '../lib/booking-submit-orchestrator'
-import { formatDateTimeIct, formatLocalDateVn, formatVnd, isUuid, maskEmail } from '../lib/clean-core-format'
+import { formatDateTimeIct, formatDeckLabelVi, formatLocalDateVn, formatVnd, isUuid, maskEmail } from '../lib/clean-core-format'
 import { useCleanCoreBookingSession } from '../state/booking-session-hooks'
 import styles from './CleanCoreBooking.module.css'
 
@@ -70,6 +71,7 @@ export function CleanCoreCheckoutPage({
   const [createdPendingReadback, setCreatedPendingReadback] = useState<PendingBookingReadback | null>(null)
 
   const submitAbortRef = useRef<AbortController | null>(null)
+  const quoteCheckAbortRef = useRef<AbortController | null>(null)
   const submitOrchestratorRef = useRef(
     createBookingSubmitOrchestrator({
       recheckQuote: requestPublicCruiseQuote,
@@ -101,6 +103,7 @@ export function CleanCoreCheckoutPage({
     return () => {
       cancelled = true
       submitAbortRef.current?.abort()
+      quoteCheckAbortRef.current?.abort()
     }
   }, [cruiseId, isAuthenticated])
 
@@ -112,6 +115,55 @@ export function CleanCoreCheckoutPage({
   }, [cruiseId, dispatch, state.cruiseId, state.rooms.length])
 
   const validCruiseId = isUuid(cruiseId)
+  // Warn before accidental browser reload/close while filling passenger details (keeps zero-PII storage intact)
+  const hasEnteredCheckoutDraft = useMemo(
+    () =>
+      !createdPendingReadback
+      && (Boolean(state.bookerContactEmail.trim())
+        || state.passengers.some(
+          p =>
+            Boolean(p.fullName.trim())
+            || Boolean(p.dateOfBirth.trim())
+            || Boolean(p.identityDocumentNumber.trim())
+            || Boolean(p.contactPhone.trim()),
+        )),
+    [createdPendingReadback, state.bookerContactEmail, state.passengers],
+  )
+
+  const canRenderCheckoutWorkspace = Boolean(
+    isAuthenticated
+      && validCruiseId
+      && state.cruiseId === cruiseId
+      && state.rooms.length > 0
+      && state.servicePackageId,
+  )
+
+  const checkoutBlocker = useBlocker(({ nextLocation }) => {
+    if (!getCleanCoreAccessToken()) return false
+    if (!canRenderCheckoutWorkspace) return false
+    if (/^\/my-bookings\/[0-9a-f-]{36}$/i.test(nextLocation.pathname)) return false
+    if (nextLocation.pathname === '/my-bookings' && (ambiguousSubmit || createdPendingReadback)) return false
+    if (
+      cruiseId
+      && nextLocation.pathname === `/cruises/${cruiseId}`
+      && !ambiguousSubmit
+      && !createdPendingReadback
+    ) {
+      return false
+    }
+    return Boolean(ambiguousSubmit || createdPendingReadback || (hasEnteredCheckoutDraft && !submitting))
+  })
+
+  useEffect(() => {
+    if (!hasEnteredCheckoutDraft && !ambiguousSubmit && !createdPendingReadback) return
+    const onBeforeUnload = (event: BeforeUnloadEvent) => {
+      event.preventDefault()
+      event.returnValue = ''
+    }
+    window.addEventListener('beforeunload', onBeforeUnload)
+    return () => window.removeEventListener('beforeunload', onBeforeUnload)
+  }, [ambiguousSubmit, createdPendingReadback, hasEnteredCheckoutDraft])
+
   const detailRequestKey = `${cruiseId ?? ''}|${isAuthenticated ? username : ''}`
   const loadingDetail = Boolean(validCruiseId && isAuthenticated) && detailSettledKey !== detailRequestKey
 
@@ -403,6 +455,10 @@ export function CleanCoreCheckoutPage({
     }
 
     const submission = buildBookingCreateSubmissionFromState(state)
+    const previousTotalVnd = reviewedQuote?.totalAmountVnd ?? state.quote?.totalAmountVnd ?? null
+    quoteCheckAbortRef.current?.abort()
+    const quoteController = new AbortController()
+    quoteCheckAbortRef.current = quoteController
     setRefreshingQuote(true)
     try {
       const freshQuote = await requestPublicCruiseQuote({
@@ -411,11 +467,27 @@ export function CleanCoreCheckoutPage({
           servicePackageId: state.servicePackageId,
           rooms: state.rooms.map(r => ({ cruiseCabinId: r.cruiseCabinId, passengerCount: r.passengerCount })),
         },
+        signal: quoteController.signal,
       })
+      if (quoteController.signal.aborted) return
       dispatch({ type: 'SET_QUOTE', quote: freshQuote, forVersion: state.selectionVersion })
       setReviewedQuote(freshQuote)
+      if (!freshQuote.sellable || !freshQuote.transactionReady) {
+        setFormSummaryError(
+          'Chuyến du thuyền hiện tạm dừng nhận giữ chỗ mới hoặc chỉ hỗ trợ xem giá tham khảo. Lựa chọn của bạn vẫn được giữ nguyên.',
+        )
+        return
+      }
+      if (previousTotalVnd !== null && freshQuote.totalAmountVnd !== previousTotalVnd) {
+        const diffVnd = freshQuote.totalAmountVnd - previousTotalVnd
+        setPriceChangedNotice(
+          `Tổng tiền vừa cập nhật ${diffVnd > 0 ? '+' : ''}${formatVnd(diffVnd)} (từ ${formatVnd(previousTotalVnd)} sang ${formatVnd(freshQuote.totalAmountVnd)}). Vui lòng kiểm tra kỹ trước khi xác nhận giữ chỗ.`,
+        )
+      }
       setStep('review')
     } catch (err) {
+      if (quoteController.signal.aborted) return
+      if (err instanceof CleanCoreApiError && err.kind === 'abort') return
       if (err instanceof CleanCoreApiError) {
         handleStructuredBookingError({
           code: err.code,
@@ -427,7 +499,10 @@ export function CleanCoreCheckoutPage({
         setFormSummaryError('Không thể kiểm tra lại báo giá trước khi xem lại.')
       }
     } finally {
-      setRefreshingQuote(false)
+      if (quoteCheckAbortRef.current === quoteController) {
+        quoteCheckAbortRef.current = null
+      }
+      if (!quoteController.signal.aborted) setRefreshingQuote(false)
     }
   }
 
@@ -554,10 +629,55 @@ export function CleanCoreCheckoutPage({
     }
   }
 
+  const profileHasAutofillData = Boolean(
+    profile && (
+      profile.fullName?.trim()
+      || profile.dateOfBirth?.trim()
+      || profile.nationality?.trim()
+      || profile.normalizedPhone?.trim()
+    ),
+  )
+
+  function clearPassengerFieldError(slotId: string, field: keyof PassengerFieldErrors) {
+    setPassengerErrors(prev => {
+      let changed = false
+      const nextAll: Record<string, PassengerFieldErrors> = { ...prev }
+      const current = prev[slotId]
+      if (current && current[field]) {
+        const nextSlot: PassengerFieldErrors = { ...current }
+        delete nextSlot[field]
+        if (field === 'identityDocumentType') delete nextSlot.identityDocumentNumber
+        if (field === 'identityDocumentNumber') delete nextSlot.identityDocumentType
+        if (Object.keys(nextSlot).length === 0) delete nextAll[slotId]
+        else nextAll[slotId] = nextSlot
+        changed = true
+      }
+      if (field === 'contactPhone') {
+        for (const [otherId, otherErrs] of Object.entries(nextAll)) {
+          if (otherErrs.contactPhone?.includes('trùng với hành khách khác')) {
+            const cleaned: PassengerFieldErrors = { ...otherErrs }
+            delete cleaned.contactPhone
+            if (Object.keys(cleaned).length === 0) delete nextAll[otherId]
+            else nextAll[otherId] = cleaned
+            changed = true
+          }
+        }
+      }
+      return changed ? nextAll : prev
+    })
+  }
+
   function handleApplyMyProfile() {
-    if (!profile || state.passengers.length === 0) return
+    if (!profile || !profileHasAutofillData || state.passengers.length === 0) return
+    const firstSlotId = state.passengers[0].slotId
     dispatch({ type: 'SET_BOOKER_IS_PASSENGER', value: true })
-    dispatch({ type: 'APPLY_PROFILE_TO_PASSENGER', slotId: state.passengers[0].slotId, profile })
+    dispatch({ type: 'APPLY_PROFILE_TO_PASSENGER', slotId: firstSlotId, profile })
+    setPassengerErrors(prev => {
+      if (!prev[firstSlotId]) return prev
+      const next = { ...prev }
+      delete next[firstSlotId]
+      return next
+    })
     setProfileApplied(true)
   }
 
@@ -615,7 +735,26 @@ export function CleanCoreCheckoutPage({
           >
             ← Sửa chọn phòng / gói
           </Button>
-          <Badge label={step === 'passengers' ? 'Bước 1/2: Nhập hành khách' : 'Bước 2/2: Xem lại & giữ chỗ'} tone="info" />
+          <ol className={styles.checkoutSteps} aria-label="Tiến trình đặt chỗ">
+            <li className={`${styles.checkoutStep} ${styles.checkoutStepDone}`}>
+              <span className={styles.checkoutStepIndex} aria-hidden="true">1</span>
+              <span>Chọn phòng &amp; báo giá</span>
+            </li>
+            <li
+              className={`${styles.checkoutStep} ${step === 'passengers' ? styles.checkoutStepActive : styles.checkoutStepDone}`}
+              aria-current={step === 'passengers' ? 'step' : undefined}
+            >
+              <span className={styles.checkoutStepIndex} aria-hidden="true">2</span>
+              <span>Nhập hành khách</span>
+            </li>
+            <li
+              className={`${styles.checkoutStep} ${step === 'review' ? styles.checkoutStepActive : ''}`}
+              aria-current={step === 'review' ? 'step' : undefined}
+            >
+              <span className={styles.checkoutStepIndex} aria-hidden="true">3</span>
+              <span>Xem lại &amp; giữ chỗ</span>
+            </li>
+          </ol>
         </div>
         <h1 className={styles.pageHeading}>Thông tin đặt chỗ</h1>
         <p className={styles.pageCruiseTitle}>{detail.title}</p>
@@ -688,9 +827,14 @@ export function CleanCoreCheckoutPage({
                     id="cc-booker-email"
                     type="email"
                     autoComplete="email"
+                    maxLength={254}
                     placeholder="vidu@email.com"
                     value={state.bookerContactEmail}
-                    onChange={e => dispatch({ type: 'SET_BOOKER_EMAIL', email: e.target.value })}
+                    onChange={e => {
+                      dispatch({ type: 'SET_BOOKER_EMAIL', email: e.target.value })
+                      if (bookerEmailError) setBookerEmailError(undefined)
+                      if (formSummaryError) setFormSummaryError(null)
+                    }}
                   />
                 </Field>
 
@@ -707,7 +851,7 @@ export function CleanCoreCheckoutPage({
                     />
                     <span>Tôi cũng là một trong các hành khách tham gia chuyến này</span>
                   </label>
-                  {state.bookerIsPassenger && profile && !profileApplied && (
+                  {state.bookerIsPassenger && profileHasAutofillData && !profileApplied && (
                     <Button type="button" tone="secondary" size="compact" autoWidth onClick={handleApplyMyProfile}>
                       Điền từ hồ sơ của tôi vào Hành khách 1
                     </Button>
@@ -715,7 +859,12 @@ export function CleanCoreCheckoutPage({
                 </div>
                 {state.bookerIsPassenger && profileApplied && (
                   <p className={styles.mutedText}>
-                    Đã điền thông tin từ hồ sơ cá nhân vào Hành khách 1. Bạn có thể chỉnh sửa lại nếu cần.
+                    Đã điền thông tin có sẵn từ hồ sơ cá nhân vào Hành khách 1. Bạn có thể chỉnh sửa lại nếu cần.
+                  </p>
+                )}
+                {state.bookerIsPassenger && profile && !profileHasAutofillData && (
+                  <p className={styles.mutedText}>
+                    Hồ sơ cá nhân của bạn chưa có sẵn họ tên, ngày sinh hoặc SĐT — vui lòng điền trực tiếp ở Hành khách 1 bên dưới.
                   </p>
                 )}
                 {state.bookerIsPassenger && !profile?.normalizedPhone && (
@@ -745,7 +894,7 @@ export function CleanCoreCheckoutPage({
 
             {state.rooms.map(room => {
               const roomPassengers = state.passengers.filter(p => p.cruiseCabinId === room.cruiseCabinId)
-              const deckLabel = room.deckName || room.deckCode
+              const deckLabel = formatDeckLabelVi(room.deckName, room.deckCode)
               return (
                 <Panel
                   key={room.cruiseCabinId}
@@ -828,8 +977,12 @@ export function CleanCoreCheckoutPage({
                                 <input
                                   id={`${slot.slotId}-name`}
                                   type="text"
+                                  maxLength={200}
                                   value={slot.fullName}
-                                  onChange={e => dispatch({ type: 'UPDATE_PASSENGER', slotId: slot.slotId, patch: { fullName: e.target.value } })}
+                                  onChange={e => {
+                                    dispatch({ type: 'UPDATE_PASSENGER', slotId: slot.slotId, patch: { fullName: e.target.value } })
+                                    clearPassengerFieldError(slot.slotId, 'fullName')
+                                  }}
                                 />
                               </Field>
 
@@ -837,7 +990,10 @@ export function CleanCoreCheckoutPage({
                                 <CleanCoreDateInput
                                   id={`${slot.slotId}-dob`}
                                   value={slot.dateOfBirth}
-                                  onChangeIso={nextIso => dispatch({ type: 'UPDATE_PASSENGER', slotId: slot.slotId, patch: { dateOfBirth: nextIso } })}
+                                  onChangeIso={nextIso => {
+                                    dispatch({ type: 'UPDATE_PASSENGER', slotId: slot.slotId, patch: { dateOfBirth: nextIso } })
+                                    clearPassengerFieldError(slot.slotId, 'dateOfBirth')
+                                  }}
                                 />
                               </Field>
 
@@ -845,7 +1001,10 @@ export function CleanCoreCheckoutPage({
                                 <select
                                   id={`${slot.slotId}-nat`}
                                   value={slot.nationality}
-                                  onChange={e => dispatch({ type: 'UPDATE_PASSENGER', slotId: slot.slotId, patch: { nationality: e.target.value } })}
+                                  onChange={e => {
+                                    dispatch({ type: 'UPDATE_PASSENGER', slotId: slot.slotId, patch: { nationality: e.target.value } })
+                                    clearPassengerFieldError(slot.slotId, 'nationality')
+                                  }}
                                 >
                                   {CLEAN_CORE_COUNTRIES.map(c => (
                                     <option key={c.code} value={c.code}>{c.label} ({c.code})</option>
@@ -860,7 +1019,10 @@ export function CleanCoreCheckoutPage({
                                 <select
                                   id={`${slot.slotId}-doc-type`}
                                   value={slot.identityDocumentType}
-                                  onChange={e => dispatch({ type: 'UPDATE_PASSENGER', slotId: slot.slotId, patch: { identityDocumentType: e.target.value } })}
+                                  onChange={e => {
+                                    dispatch({ type: 'UPDATE_PASSENGER', slotId: slot.slotId, patch: { identityDocumentType: e.target.value } })
+                                    clearPassengerFieldError(slot.slotId, 'identityDocumentType')
+                                  }}
                                 >
                                   <option value="">Chưa cung cấp</option>
                                   <option value="CCCD">CCCD</option>
@@ -872,17 +1034,30 @@ export function CleanCoreCheckoutPage({
                                 <input
                                   id={`${slot.slotId}-doc-num`}
                                   type="text"
+                                  maxLength={80}
                                   value={slot.identityDocumentNumber}
-                                  onChange={e => dispatch({ type: 'UPDATE_PASSENGER', slotId: slot.slotId, patch: { identityDocumentNumber: e.target.value } })}
+                                  onChange={e => {
+                                    dispatch({ type: 'UPDATE_PASSENGER', slotId: slot.slotId, patch: { identityDocumentNumber: e.target.value } })
+                                    clearPassengerFieldError(slot.slotId, 'identityDocumentNumber')
+                                  }}
                                 />
                               </Field>
 
-                              <Field htmlFor={`${slot.slotId}-phone`} label="Số điện thoại hành khách (không bắt buộc)" error={errs.contactPhone}>
+                              <Field
+                                htmlFor={`${slot.slotId}-phone`}
+                                label="Số điện thoại hành khách (không bắt buộc)"
+                                hint="Nhập SĐT riêng để hành khách tự động nhận lịch trình và mã lên tàu. Trẻ em dưới 18 tuổi có thể để trống để người đặt quản lý trực tiếp; không dùng trùng SĐT giữa 2 hành khách."
+                                error={errs.contactPhone}
+                              >
                                 <input
                                   id={`${slot.slotId}-phone`}
                                   type="tel"
+                                  maxLength={40}
                                   value={slot.contactPhone}
-                                  onChange={e => dispatch({ type: 'UPDATE_PASSENGER', slotId: slot.slotId, patch: { contactPhone: e.target.value } })}
+                                  onChange={e => {
+                                    dispatch({ type: 'UPDATE_PASSENGER', slotId: slot.slotId, patch: { contactPhone: e.target.value } })
+                                    clearPassengerFieldError(slot.slotId, 'contactPhone')
+                                  }}
                                 />
                               </Field>
                             </div>
@@ -903,29 +1078,39 @@ export function CleanCoreCheckoutPage({
           </div>
 
           <aside className={styles.stickyAside}>
-            <Panel title="Tóm tắt báo giá">
-              {reviewedQuote ? (
-                <ul className={styles.summaryList}>
-                  <li className={styles.summaryRow}>
-                    <span>Gói dịch vụ</span>
-                    <strong>{reviewedQuote.packageName}</strong>
+            <Panel title="Tóm tắt lựa chọn & báo giá">
+              <ul className={styles.summaryList}>
+                {state.rooms.map(room => (
+                  <li key={room.cruiseCabinId} className={styles.summaryRow}>
+                    <span>Phòng {room.cabinCode} ({room.passengerCount} khách)</span>
+                    <span className={styles.priceValue}>{formatVnd(room.approvedRoomPriceVnd)}</span>
                   </li>
-                  <li className={styles.summaryRow}>
-                    <span>Tổng tiền phòng</span>
-                    <span className={styles.priceValue}>{formatVnd(reviewedQuote.roomTotalVnd)}</span>
+                ))}
+                {reviewedQuote ? (
+                  <>
+                    <li className={styles.summaryRow}>
+                      <span>Gói dịch vụ</span>
+                      <strong>{reviewedQuote.packageName}</strong>
+                    </li>
+                    <li className={styles.summaryRow}>
+                      <span>Tổng tiền phòng</span>
+                      <span className={styles.priceValue}>{formatVnd(reviewedQuote.roomTotalVnd)}</span>
+                    </li>
+                    <li className={styles.summaryRow}>
+                      <span>Gói ({formatVnd(reviewedQuote.packageUnitPriceVnd)} × {reviewedQuote.passengerCount})</span>
+                      <span className={styles.priceValue}>{formatVnd(reviewedQuote.packageTotalVnd)}</span>
+                    </li>
+                    <li className={`${styles.summaryRow} ${styles.summaryTotal}`}>
+                      <span>Tổng dự kiến</span>
+                      <span className={styles.tabular}>{formatVnd(reviewedQuote.totalAmountVnd)}</span>
+                    </li>
+                  </>
+                ) : (
+                  <li className={styles.mutedText} style={{ paddingTop: 6 }}>
+                    Hệ thống sẽ cập nhật lại báo giá chính xác khi bạn bấm <strong>Xem lại thông tin</strong>.
                   </li>
-                  <li className={styles.summaryRow}>
-                    <span>Gói ({formatVnd(reviewedQuote.packageUnitPriceVnd)} × {reviewedQuote.passengerCount})</span>
-                    <span className={styles.priceValue}>{formatVnd(reviewedQuote.packageTotalVnd)}</span>
-                  </li>
-                  <li className={`${styles.summaryRow} ${styles.summaryTotal}`}>
-                    <span>Tổng dự kiến</span>
-                    <span className={styles.tabular}>{formatVnd(reviewedQuote.totalAmountVnd)}</span>
-                  </li>
-                </ul>
-              ) : (
-                <p className={styles.mutedText}>Hệ thống sẽ kiểm tra lại báo giá chính xác khi bạn sang bước xem lại.</p>
-              )}
+                )}
+              </ul>
               <p className={styles.priceNote} style={{ marginTop: 10 }}>
                 Chưa giữ phòng ở bước nhập thông tin.
               </p>
@@ -1012,7 +1197,7 @@ export function CleanCoreCheckoutPage({
 
             <Panel title="Hành trình & gói dịch vụ">
               <div style={{ display: 'grid', gap: 6 }}>
-                <div><strong>{detail.title}</strong> ({detail.code})</div>
+                <div><strong>{detail.title}</strong></div>
                 <div className={styles.mutedText}>
                   Tàu: {detail.shipSummary?.name ?? '—'} · Khởi hành: {formatDateTimeIct(detail.departureAt)} → {formatDateTimeIct(detail.returnAt)}
                 </div>
@@ -1041,7 +1226,7 @@ export function CleanCoreCheckoutPage({
               <div style={{ display: 'grid', gap: 12 }}>
                 {state.rooms.map(room => {
                   const pax = state.passengers.filter(p => p.cruiseCabinId === room.cruiseCabinId)
-                  const deckLabel = room.deckName || room.deckCode
+                  const deckLabel = formatDeckLabelVi(room.deckName, room.deckCode)
                   return (
                     <div key={room.cruiseCabinId} className={styles.passengerCard}>
                       <div className={styles.metaRow}>
@@ -1049,12 +1234,24 @@ export function CleanCoreCheckoutPage({
                         <span className={styles.priceValue}>{formatVnd(room.approvedRoomPriceVnd)}</span>
                       </div>
                       <ul className={styles.benefitList}>
-                        {pax.map(p => (
-                          <li key={p.slotId}>
-                            <strong>{p.fullName}</strong> · Sinh ngày {formatLocalDateVn(p.dateOfBirth)} · Quốc tịch {getCleanCoreCountryLabel(p.nationality)}
-                            {p.identityDocumentNumber ? ` · Giấy tờ đã cung cấp` : ''}
-                          </li>
-                        ))}
+                        {pax.map(p => {
+                          const docRaw = p.identityDocumentNumber.trim()
+                          const docTypeLabel = p.identityDocumentType === 'PASSPORT' ? 'Hộ chiếu' : p.identityDocumentType === 'CCCD' ? 'CCCD' : 'Giấy tờ'
+                          const docMasked = docRaw
+                            ? (docRaw.length > 4 ? `${docTypeLabel} ••••${docRaw.slice(-4)}` : `${docTypeLabel} ${docRaw}`)
+                            : ''
+                          const phoneRaw = p.contactPhone.trim()
+                          const phoneMasked = phoneRaw
+                            ? (phoneRaw.length > 4 ? `SĐT ••••${phoneRaw.slice(-4)}` : `SĐT ${phoneRaw}`)
+                            : ''
+                          return (
+                            <li key={p.slotId}>
+                              <strong>{p.fullName}</strong> · Sinh ngày {formatLocalDateVn(p.dateOfBirth)} · Quốc tịch {getCleanCoreCountryLabel(p.nationality)}
+                              {docMasked ? ` · ${docMasked}` : ''}
+                              {phoneMasked ? ` · ${phoneMasked}` : ''}
+                            </li>
+                          )
+                        })}
                       </ul>
                     </div>
                   )
@@ -1104,6 +1301,34 @@ export function CleanCoreCheckoutPage({
             </Panel>
           </aside>
         </div>
+      )}
+
+      {checkoutBlocker.state === 'blocked' && (
+        <Modal
+          title={
+            ambiguousSubmit || createdPendingReadback
+              ? 'Xác nhận rời trang khi đang theo dõi kết quả đặt chỗ?'
+              : 'Rời trang đặt chỗ khi chưa hoàn tất?'
+          }
+          protectChanges={false}
+          onClose={() => checkoutBlocker.reset()}
+          footer={
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, width: '100%', flexWrap: 'wrap' }}>
+              <Button type="button" tone="secondary" autoWidth onClick={() => checkoutBlocker.reset()}>
+                Ở lại trang đặt chỗ
+              </Button>
+              <Button type="button" tone="danger" autoWidth onClick={() => checkoutBlocker.proceed()}>
+                Vẫn rời trang
+              </Button>
+            </div>
+          }
+        >
+          <p style={{ margin: 0 }}>
+            {ambiguousSubmit || createdPendingReadback
+              ? 'Đơn đặt chỗ của bạn vừa được gửi hoặc đã tạo nhưng chưa tải xong chi tiết. Bạn nên kiểm tra "Đơn tôi đặt" để tránh đặt trùng.'
+              : 'Thông tin hành khách bạn vừa nhập sẽ chỉ giữ tạm trong phiên hiện tại. Nếu muốn chỉnh sửa phòng hoặc gói dịch vụ, hãy dùng nút "Sửa chọn phòng / gói".'}
+          </p>
+        </Modal>
       )}
     </div>
   )

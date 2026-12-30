@@ -85,6 +85,8 @@ export type ActualStopEventView = {
   publicNotice: string | null
   recordedAt: string | null
   recordedBy: string | null
+  exceedsMaxSpeed?: boolean
+  discrepancyNote?: string | null
 }
 
 export type AffectedOperationalActivityView = {
@@ -287,8 +289,10 @@ function decodeOperationalStop(raw: unknown): OperationalStopTimelineView {
   }
 }
 
-function decodeActualStopEvent(raw: unknown): ActualStopEventView | null {
+export function decodeActualStopEvent(raw: unknown): ActualStopEventView | null {
   if (!isRecord(raw)) return null
+  const exceedsMaxSpeed = raw.exceedsMaxSpeedFlag === true || raw.exceedsMaxSpeed === true
+  const discrepancyNote = optStr(raw, 'discrepancyNote')
   return {
     id: str(raw, 'id'),
     stopId: str(raw, 'cruisePortId', str(raw, 'stopId')),
@@ -300,6 +304,8 @@ function decodeActualStopEvent(raw: unknown): ActualStopEventView | null {
     publicNotice: optStr(raw, 'publicNotice'),
     recordedAt: optStr(raw, 'recordedAt') ?? optStr(raw, 'createdAt'),
     recordedBy: optStr(raw, 'recordedBy'),
+    ...(exceedsMaxSpeed ? { exceedsMaxSpeed: true } : {}),
+    ...(discrepancyNote ? { discrepancyNote } : {}),
   }
 }
 
@@ -1245,4 +1251,19 @@ export function markSyncSourceDiagnostic(params: {
     },
     fetchImpl: params.fetchImpl,
   })
+}
+
+/**
+ * Normalizes operational timeline/conflict/warning text from BE so internal role abbreviations
+ * (OPS, ASM/Staff Manager) or raw conflict code prefixes never leak into user-facing UI (P01–P07).
+ */
+export function sanitizeOpsNarrativeVi(raw: string | null | undefined): string {
+  if (!raw) return ''
+  let text = raw.trim()
+  if (!text) return ''
+  text = text.replace(/^(RETURN_BOUNDARY_EXCEEDED|NEXT_VOYAGE_TURNAROUND_CONFLICT):\s*/i, '')
+  text = text.replace(/ASM\/Staff Manager/gi, 'Quản lý dịch vụ và nhân sự chuyến')
+  text = text.replace(/\bOPS\b/g, 'Quản lý vận hành')
+  text = text.replace(/\bASM\b/g, 'Quản lý dịch vụ & hoạt động')
+  return text.trim()
 }

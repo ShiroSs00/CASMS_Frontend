@@ -13,8 +13,10 @@ import {
   Notice,
   PageHeader,
   Panel,
+  Tabs,
 } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
+import { formatDeckCodeOrFallback } from '@/shared/lib/clean-core-labels'
 import {
   FLEET_AREA_TYPE_LABELS,
   FLEET_STANDARD_ELIGIBILITY_LABELS,
@@ -183,6 +185,17 @@ export function ShipModelsPage({
   const [govCabinTypes, setGovCabinTypes] = useState<readonly FleetCabinType[]>([])
   const [govEligibilityTarget, setGovEligibilityTarget] = useState<'STANDARD_APPROVED' | 'STANDARD_DRAFT' | 'LEGACY_RESTRICTED'>('STANDARD_DRAFT')
   const [govProfileDrafts, setGovProfileDrafts] = useState<Record<string, { defaultCabinTypeId: string; displayRoomLabel: string; approvalStatus: 'PENDING_APPROVAL' | 'APPROVED' | 'RETIRED' }>>({})
+  const govAbortRef = useRef<AbortController | null>(null)
+  const govSeqRef = useRef(0)
+
+  function closeGovernanceModal() {
+    if (govBusy) return
+    govAbortRef.current?.abort()
+    govAbortRef.current = null
+    govSeqRef.current += 1
+    setGovModalOpen(false)
+    setGovLoading(false)
+  }
 
   const loadingList = settledKey !== listKey
 
@@ -649,9 +662,15 @@ export function ShipModelsPage({
   }
 
   async function openGovernanceModal(modelId: string, ver: FleetModelVersion) {
+    govAbortRef.current?.abort()
+    const controller = new AbortController()
+    govAbortRef.current = controller
+    const seq = ++govSeqRef.current
     setGovError(null)
     setGovLoading(true)
     setGovModalOpen(true)
+    setGovProfiles([])
+    setGovProfileDrafts({})
     setGovEligibilityTarget(
       ver.standardEligibility === 'STANDARD_APPROVED' || ver.standardEligibility === 'LEGACY_RESTRICTED'
         ? ver.standardEligibility
@@ -659,11 +678,17 @@ export function ShipModelsPage({
     )
     try {
       const [profiles, cabinTypes] = await Promise.all([
-        listModelVersionCabinProfiles({ modelId, versionId: ver.id }),
-        listCabinTypes(),
+        listModelVersionCabinProfiles({ modelId, versionId: ver.id, signal: controller.signal }),
+        listCabinTypes({ signal: controller.signal }),
       ])
+      if (controller.signal.aborted || seq !== govSeqRef.current) return
+      const referencedTypeIds = new Set(profiles.map(p => p.defaultCabinTypeId))
+      // Preserve ACTIVE cabin types PLUS any INACTIVE cabin type already referenced by an existing profile
+      const availableCabinTypes = cabinTypes.filter(
+        ct => ct.status === 'ACTIVE' || referencedTypeIds.has(ct.id),
+      )
       setGovProfiles(profiles)
-      setGovCabinTypes(cabinTypes.filter(ct => ct.status === 'ACTIVE'))
+      setGovCabinTypes(availableCabinTypes)
       const drafts: Record<string, { defaultCabinTypeId: string; displayRoomLabel: string; approvalStatus: 'PENDING_APPROVAL' | 'APPROVED' | 'RETIRED' }> = {}
       for (const p of profiles) {
         drafts[p.modelCabinCode] = {
@@ -674,9 +699,11 @@ export function ShipModelsPage({
       }
       setGovProfileDrafts(drafts)
     } catch (err) {
+      if (controller.signal.aborted || seq !== govSeqRef.current) return
+      if (err instanceof CleanCoreApiError && err.kind === 'abort') return
       setGovError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải cấu hình chuẩn hóa phiên bản mô hình.')
     } finally {
-      setGovLoading(false)
+      if (seq === govSeqRef.current) setGovLoading(false)
     }
   }
 
@@ -732,9 +759,12 @@ export function ShipModelsPage({
         versionId: activeVersionForModel.id,
         standardEligibility: govEligibilityTarget,
       })
+      const eligibilityLabel =
+        (FLEET_STANDARD_ELIGIBILITY_LABELS as Record<string, string>)[res.standardEligibility]
+        ?? 'Trạng thái chuẩn hóa mới'
       setFeedback({
         title: 'Đã cập nhật trạng thái chuẩn hóa mô hình',
-        message: `Phiên bản v${activeVersionForModel.version} đã chuyển sang ${(FLEET_STANDARD_ELIGIBILITY_LABELS as Record<string, string>)[res.standardEligibility] ?? res.standardEligibility} (${res.approvedProfileCount}/${res.cabinCount} phòng đạt duyệt).`,
+        message: `Phiên bản v${activeVersionForModel.version} đã chuyển sang ${eligibilityLabel} (${res.approvedProfileCount}/${res.cabinCount} phòng đạt duyệt).`,
       })
       setGovModalOpen(false)
       setDetailReloadTick(t => t + 1)
@@ -1061,7 +1091,7 @@ export function ShipModelsPage({
               )}
               {!activeDetailForbidden && activeVersionForModel?.standardEligibility && (
                 <Badge
-                  label={FLEET_STANDARD_ELIGIBILITY_LABELS[activeVersionForModel.standardEligibility]}
+                  label={FLEET_STANDARD_ELIGIBILITY_LABELS[activeVersionForModel.standardEligibility] ?? 'Đang cập nhật'}
                   tone={
                     activeVersionForModel.standardEligibility === 'STANDARD_APPROVED'
                       ? 'success'
@@ -1183,28 +1213,26 @@ export function ShipModelsPage({
 
               {!loadingVersions && !versionsError && visibleVersions.length > 0 && (
                 <>
-                  <div className={styles.tabBar} role="tablist" aria-label="Phiên bản mô hình">
-                    {visibleVersions.map(v => {
+                  <Tabs<string>
+                    id="ship-model-versions"
+                    label="Phiên bản mô hình"
+                    value={activeVersionForModel?.id ?? visibleVersions[0].id}
+                    onChange={versionId => {
+                      const matched = visibleVersions.find(v => v.id === versionId)
+                      if (matched) {
+                        setSelectedVersion(matched)
+                        setSelectedNode('')
+                        setSelectedAreaKey('')
+                      }
+                    }}
+                    items={visibleVersions.map(v => {
                       const isCurrent = confirmedLatestVersion?.id === v.id
-                      const isViewing = activeVersionForModel?.id === v.id
-                      return (
-                        <button
-                          key={v.id}
-                          type="button"
-                          role="tab"
-                          aria-selected={isViewing}
-                          className={`${styles.tabButton} ${isViewing ? styles.tabButtonActive : ''}`.trim()}
-                          onClick={() => {
-                            setSelectedVersion(v)
-                            setSelectedNode('')
-                            setSelectedAreaKey('')
-                          }}
-                        >
-                          Phiên bản {v.version}{isCurrent ? ' (Hiện hành)' : ''}
-                        </button>
-                      )
+                      return {
+                        key: v.id,
+                        label: `Phiên bản ${v.version}${isCurrent ? ' (Hiện hành)' : ''}`,
+                      }
                     })}
-                  </div>
+                  />
 
                   {totalVersionPages > 1 && (
                     <div className={styles.versionHeaderRow}>
@@ -1248,7 +1276,7 @@ export function ShipModelsPage({
               actions={
                 activeVersionForModel.standardEligibility ? (
                   <Badge
-                    label={FLEET_STANDARD_ELIGIBILITY_LABELS[activeVersionForModel.standardEligibility]}
+                    label={FLEET_STANDARD_ELIGIBILITY_LABELS[activeVersionForModel.standardEligibility] ?? 'Đang cập nhật'}
                     tone={
                       activeVersionForModel.standardEligibility === 'STANDARD_APPROVED'
                         ? 'success'
@@ -1268,7 +1296,7 @@ export function ShipModelsPage({
                     <span className={styles.metaLabel}>Trạng thái chuẩn hóa</span>
                     <span className={styles.metaValue}>
                       {activeVersionForModel.standardEligibility
-                        ? FLEET_STANDARD_ELIGIBILITY_LABELS[activeVersionForModel.standardEligibility]
+                        ? (FLEET_STANDARD_ELIGIBILITY_LABELS[activeVersionForModel.standardEligibility] ?? 'Đang cập nhật')
                         : 'Chưa phân loại'}
                     </span>
                   </div>
@@ -1333,35 +1361,17 @@ export function ShipModelsPage({
                   </div>
 
                   <div className={styles.stack}>
-                    <div className={styles.tabBar} role="tablist" aria-label="Thành phần cấu trúc phiên bản">
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={structureTab === 'areas'}
-                        className={`${styles.tabButton} ${structureTab === 'areas' ? styles.tabButtonActive : ''}`.trim()}
-                        onClick={() => setStructureTab('areas')}
-                      >
-                        Khu vực ({activeManifest.areas.length})
-                      </button>
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={structureTab === 'decks'}
-                        className={`${styles.tabButton} ${structureTab === 'decks' ? styles.tabButtonActive : ''}`.trim()}
-                        onClick={() => setStructureTab('decks')}
-                      >
-                        Boong ({activeManifest.decks.length})
-                      </button>
-                      <button
-                        type="button"
-                        role="tab"
-                        aria-selected={structureTab === 'cabins'}
-                        className={`${styles.tabButton} ${structureTab === 'cabins' ? styles.tabButtonActive : ''}`.trim()}
-                        onClick={() => setStructureTab('cabins')}
-                      >
-                        Phòng tham khảo ({activeManifest.cabins.length})
-                      </button>
-                    </div>
+                    <Tabs<'areas' | 'decks' | 'cabins'>
+                      id="ship-model-structure"
+                      label="Thành phần cấu trúc phiên bản"
+                      value={structureTab}
+                      onChange={setStructureTab}
+                      items={[
+                        { key: 'areas', label: `Khu vực (${activeManifest.areas.length})` },
+                        { key: 'decks', label: `Boong (${activeManifest.decks.length})` },
+                        { key: 'cabins', label: `Phòng tham khảo (${activeManifest.cabins.length})` },
+                      ]}
+                    />
 
                     {structureTab === 'areas' && (
                       activeManifest.areas.length === 0 ? (
@@ -1387,9 +1397,9 @@ export function ShipModelsPage({
                                     <strong>{area.name}</strong>
                                   </span>
                                   <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexShrink: 0 }}>
-                                    <span className={styles.deckCodeBadge}>{area.deckCode}</span>
+                                    <span className={styles.deckCodeBadge}>{formatDeckCodeOrFallback(area.deckCode)}</span>
                                     <span className={styles.inspectorTypeTag}>
-                                      {FLEET_AREA_TYPE_LABELS[area.areaType]}
+                                      {FLEET_AREA_TYPE_LABELS[area.areaType] ?? 'Khu vực khác'}
                                     </span>
                                   </span>
                                 </button>
@@ -1455,7 +1465,7 @@ export function ShipModelsPage({
                                   <span className={styles.inspectorPrimary}>
                                     <strong>{cabin.name}</strong>
                                   </span>
-                                  <span className={styles.deckCodeBadge}>{cabin.deckCode}</span>
+                                  <span className={styles.deckCodeBadge}>{formatDeckCodeOrFallback(cabin.deckCode)}</span>
                                 </button>
                               </li>
                             )
@@ -1608,24 +1618,56 @@ export function ShipModelsPage({
         </Modal>
       )}
 
-      {govModalOpen && selectedModel && activeVersionForModel && (
+      {govModalOpen && selectedModel && activeVersionForModel && (() => {
+        const hasUnsavedGovProfileDrafts = govProfiles.some(p => {
+          const d = govProfileDrafts[p.modelCabinCode]
+          if (!d) return false
+          const savedStatus = p.approvalStatus === 'APPROVED' || p.approvalStatus === 'RETIRED' ? p.approvalStatus : 'PENDING_APPROVAL'
+          return (
+            d.defaultCabinTypeId !== p.defaultCabinTypeId
+            || d.displayRoomLabel.trim() !== p.displayRoomLabel.trim()
+            || d.approvalStatus !== savedStatus
+          )
+        })
+        const savedApprovedCount = govProfiles.filter(p => p.approvalStatus === 'APPROVED').length
+        const draftApprovedCount = govProfiles.filter(p => (govProfileDrafts[p.modelCabinCode]?.approvalStatus ?? p.approvalStatus) === 'APPROVED').length
+        const pendingApprovalDraftCount = govProfiles.filter(p => (govProfileDrafts[p.modelCabinCode]?.approvalStatus ?? p.approvalStatus) === 'PENDING_APPROVAL').length
+        const blockStandardApprove =
+          govEligibilityTarget === 'STANDARD_APPROVED'
+          && (hasUnsavedGovProfileDrafts || (govProfiles.length > 0 && savedApprovedCount < govProfiles.length))
+        return (
         <Modal
           title={`Hồ sơ phòng & chuẩn hóa — ${selectedModel.code} v${activeVersionForModel.version}`}
-          description="Cấu hình ánh xạ hạng phòng chuẩn cho từng phòng mô hình và trạng thái đủ điều kiện khởi tạo tàu."
+          description={`Đã lưu duyệt: ${savedApprovedCount}/${govProfiles.length} phòng${hasUnsavedGovProfileDrafts ? ` (bản nháp hiện tại: ${draftApprovedCount}/${govProfiles.length} phòng)` : ''}.`}
           wide
-          onClose={() => { if (!govBusy) setGovModalOpen(false) }}
+          dirty={hasUnsavedGovProfileDrafts}
+          onClose={closeGovernanceModal}
           busy={govBusy}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={govBusy} onClick={() => setGovModalOpen(false)}>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={govBusy} onClick={closeGovernanceModal}>
                 Đóng
               </Button>
               {govProfiles.length > 0 && (
-                <Button type="button" tone="secondary" autoWidth busy={govBusy} onClick={() => void handleSaveGovernanceProfiles()}>
+                <Button
+                  type="button"
+                  tone={hasUnsavedGovProfileDrafts ? 'primary' : 'secondary'}
+                  autoWidth
+                  busy={govBusy}
+                  disabled={govBusy || !hasUnsavedGovProfileDrafts}
+                  onClick={() => void handleSaveGovernanceProfiles()}
+                >
                   Lưu hồ sơ phòng ({govProfiles.length})
                 </Button>
               )}
-              <Button type="button" tone="primary" autoWidth busy={govBusy} onClick={() => void handleUpdateEligibility()}>
+              <Button
+                type="button"
+                tone={hasUnsavedGovProfileDrafts ? 'secondary' : 'primary'}
+                autoWidth
+                busy={govBusy}
+                disabled={govBusy || govLoading || blockStandardApprove}
+                onClick={() => void handleUpdateEligibility()}
+              >
                 Cập nhật chuẩn hóa
               </Button>
             </div>
@@ -1633,7 +1675,20 @@ export function ShipModelsPage({
         >
           <div className={styles.formStack}>
             {govError && <Notice tone="error" title="Không thể cập nhật">{govError}</Notice>}
-            <Field htmlFor="gov-eligibility-select" label="Trạng thái chuẩn hóa phiên bản mô hình">
+            {hasUnsavedGovProfileDrafts && (
+              <Notice tone="warning" title="Có thay đổi hồ sơ phòng chưa lưu">
+                Hãy bấm <strong>Lưu hồ sơ phòng</strong> trước khi cập nhật trạng thái chuẩn hóa sang <strong>Chuẩn đã phê duyệt</strong> để hệ thống xác nhận đúng số phòng đạt duyệt.
+              </Notice>
+            )}
+            <Field
+              htmlFor="gov-eligibility-select"
+              label="Trạng thái chuẩn hóa phiên bản mô hình"
+              hint={
+                govEligibilityTarget === 'STANDARD_APPROVED' && govProfiles.length > 0 && savedApprovedCount < govProfiles.length
+                  ? `Cần duyệt và lưu đủ ${govProfiles.length}/${govProfiles.length} hồ sơ phòng trước khi chuyển sang Chuẩn đã phê duyệt (đã lưu duyệt: ${savedApprovedCount}/${govProfiles.length}).`
+                  : `Tiến độ hồ sơ phòng đã lưu duyệt: ${savedApprovedCount}/${govProfiles.length} phòng.`
+              }
+            >
               <select
                 id="gov-eligibility-select"
                 value={govEligibilityTarget}
@@ -1650,59 +1705,97 @@ export function ShipModelsPage({
             ) : govProfiles.length === 0 ? (
               <Empty title="Phiên bản này chưa có hồ sơ phòng được khởi tạo" />
             ) : (
-              <DataTable label="Hồ sơ phòng phiên bản mô hình" headers={['Boong / Mã phòng', 'Tên hiển thị', 'Hạng phòng mặc định', 'Trạng thái duyệt']} compact>
-                {govProfiles.map(p => {
-                  const d = govProfileDrafts[p.modelCabinCode] ?? {
-                    defaultCabinTypeId: p.defaultCabinTypeId,
-                    displayRoomLabel: p.displayRoomLabel,
-                    approvalStatus: p.approvalStatus === 'APPROVED' || p.approvalStatus === 'RETIRED' ? p.approvalStatus : 'PENDING_APPROVAL',
-                  }
-                  return (
-                    <tr key={p.id}>
-                      <td className={styles.nowrap}>
-                        <strong>{p.modelCabinCode}</strong> · Boong {p.deckCode}
-                      </td>
-                      <td>
-                        <input
-                          type="text"
-                          maxLength={40}
-                          value={d.displayRoomLabel}
-                          disabled={govBusy}
-                          onChange={e => setGovProfileDrafts(prev => ({ ...prev, [p.modelCabinCode]: { ...d, displayRoomLabel: e.target.value } }))}
-                        />
-                      </td>
-                      <td>
-                        <select
-                          value={d.defaultCabinTypeId}
-                          disabled={govBusy}
-                          onChange={e => setGovProfileDrafts(prev => ({ ...prev, [p.modelCabinCode]: { ...d, defaultCabinTypeId: e.target.value } }))}
-                        >
-                          {govCabinTypes.map(ct => (
-                            <option key={ct.id} value={ct.id}>
-                              {ct.name} ({ct.code} · {ct.minOccupancy}–{ct.maxOccupancy} khách)
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td>
-                        <select
-                          value={d.approvalStatus}
-                          disabled={govBusy}
-                          onChange={e => setGovProfileDrafts(prev => ({ ...prev, [p.modelCabinCode]: { ...d, approvalStatus: e.target.value as 'PENDING_APPROVAL' | 'APPROVED' | 'RETIRED' } }))}
-                        >
-                          <option value="PENDING_APPROVAL">Chờ duyệt</option>
-                          <option value="APPROVED">Đã phê duyệt</option>
-                          <option value="RETIRED">Ngừng dùng</option>
-                        </select>
-                      </td>
-                    </tr>
-                  )
-                })}
-              </DataTable>
+              <div className={styles.stack} style={{ gap: 8 }}>
+                {pendingApprovalDraftCount > 0 && (
+                  <div className={styles.actionRow} style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span className={styles.metaText}>
+                      Còn <strong>{pendingApprovalDraftCount}</strong> phòng đang ở trạng thái Chờ duyệt.
+                    </span>
+                    <Button
+                      type="button"
+                      tone="secondary"
+                      size="compact"
+                      autoWidth
+                      disabled={govBusy}
+                      onClick={() => {
+                        setGovProfileDrafts(prev => {
+                          const next = { ...prev }
+                          for (const p of govProfiles) {
+                            const cur = next[p.modelCabinCode] ?? {
+                              defaultCabinTypeId: p.defaultCabinTypeId,
+                              displayRoomLabel: p.displayRoomLabel,
+                              approvalStatus: p.approvalStatus === 'APPROVED' || p.approvalStatus === 'RETIRED' ? p.approvalStatus : 'PENDING_APPROVAL',
+                            }
+                            if (cur.approvalStatus === 'PENDING_APPROVAL') {
+                              next[p.modelCabinCode] = { ...cur, approvalStatus: 'APPROVED' }
+                            }
+                          }
+                          return next
+                        })
+                      }}
+                    >
+                      Phê duyệt tất cả phòng chờ duyệt ({pendingApprovalDraftCount})
+                    </Button>
+                  </div>
+                )}
+                <DataTable label="Hồ sơ phòng phiên bản mô hình" headers={['Boong / Mã phòng', 'Tên hiển thị', 'Hạng phòng mặc định', 'Trạng thái duyệt']} compact>
+                  {govProfiles.map(p => {
+                    const d = govProfileDrafts[p.modelCabinCode] ?? {
+                      defaultCabinTypeId: p.defaultCabinTypeId,
+                      displayRoomLabel: p.displayRoomLabel,
+                      approvalStatus: p.approvalStatus === 'APPROVED' || p.approvalStatus === 'RETIRED' ? p.approvalStatus : 'PENDING_APPROVAL',
+                    }
+                    return (
+                      <tr key={p.id}>
+                        <td className={styles.nowrap}>
+                          <strong>{p.modelCabinCode}</strong> · {formatDeckCodeOrFallback(p.deckCode)}
+                        </td>
+                        <td>
+                          <input
+                            type="text"
+                            maxLength={40}
+                            aria-label={`Tên hiển thị cho phòng ${p.modelCabinCode}`}
+                            value={d.displayRoomLabel}
+                            disabled={govBusy}
+                            onChange={e => setGovProfileDrafts(prev => ({ ...prev, [p.modelCabinCode]: { ...d, displayRoomLabel: e.target.value } }))}
+                          />
+                        </td>
+                        <td>
+                          <select
+                            aria-label={`Hạng phòng mặc định cho phòng ${p.modelCabinCode}`}
+                            value={d.defaultCabinTypeId}
+                            disabled={govBusy}
+                            onChange={e => setGovProfileDrafts(prev => ({ ...prev, [p.modelCabinCode]: { ...d, defaultCabinTypeId: e.target.value } }))}
+                          >
+                            {govCabinTypes.map(ct => (
+                              <option key={ct.id} value={ct.id}>
+                                {ct.name} ({ct.code} · {ct.minOccupancy}–{ct.maxOccupancy} khách{ct.status !== 'ACTIVE' ? ' · Tạm ngưng' : ''})
+                              </option>
+                            ))}
+                          </select>
+                        </td>
+                        <td>
+                          <select
+                            aria-label={`Trạng thái duyệt cho phòng ${p.modelCabinCode}`}
+                            value={d.approvalStatus}
+                            disabled={govBusy}
+                            onChange={e => setGovProfileDrafts(prev => ({ ...prev, [p.modelCabinCode]: { ...d, approvalStatus: e.target.value as 'PENDING_APPROVAL' | 'APPROVED' | 'RETIRED' } }))}
+                          >
+                            <option value="PENDING_APPROVAL">Chờ duyệt</option>
+                            <option value="APPROVED">Đã phê duyệt</option>
+                            <option value="RETIRED">Ngừng dùng</option>
+                          </select>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </DataTable>
+              </div>
             )}
           </div>
         </Modal>
-      )}
+        )
+      })()}
     </div>
   )
 }

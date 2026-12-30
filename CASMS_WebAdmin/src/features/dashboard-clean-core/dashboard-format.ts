@@ -5,6 +5,7 @@
  */
 
 export const VN_TIME_ZONE = 'Asia/Ho_Chi_Minh'
+export { formatOfflineReviewReasonLabel } from '../../shared/lib/clean-core-labels.ts'
 export const VN_OFFSET_MS = 7 * 60 * 60 * 1000
 export const DAY_MS = 24 * 60 * 60 * 1000
 
@@ -478,52 +479,6 @@ export function formatOfflineEventTypeLabel(eventType: string): string {
       return 'Xuống bờ'
     default:
       return 'Bản ghi ngoại tuyến'
-  }
-}
-
-export function formatOfflineReviewReasonLabel(reasonCode: string | null): string {
-  if (!reasonCode) return 'Cần đối chiếu thủ công'
-  switch (reasonCode) {
-    case 'UPLOAD_OUTSIDE_GRACE_PERIOD':
-      return 'Đồng bộ quá thời hạn cho phép sau chuyến'
-    case 'FUTURE_OCCURRENCE_TIMESTAMP':
-      return 'Thời điểm ghi nhận vượt quá giờ hiện tại của máy chủ'
-    case 'OCCURRENCE_BEFORE_CAPTURE_AUTHORIZATION':
-      return 'Thời điểm ghi nhận trước mốc mở phiên thiết bị'
-    case 'OCCURRENCE_OUTSIDE_VOYAGE_WINDOW':
-      return 'Thời điểm ghi nhận nằm ngoài khung vận hành chuyến'
-    case 'OCCURRENCE_BEFORE_VOYAGE_START':
-      return 'Thời điểm ghi nhận trước khi chuyến khởi hành'
-    case 'OCCURRENCE_BEFORE_CHECKIN_WINDOW':
-      return 'Thời điểm ghi nhận trước khung giờ làm thủ tục'
-    case 'INVALID_PAYLOAD':
-      return 'Dữ liệu bản ghi ngoại tuyến không hợp lệ'
-    case 'INVALID_CREDENTIAL_OR_QR':
-      return 'Mã hành khách hoặc khóa thiết bị không hợp lệ'
-    case 'NOT_ENTITLED_OR_FORBIDDEN':
-      return 'Hành khách không có quyền lợi hoặc vượt phạm vi thiết bị'
-    case 'RESOURCE_NOT_FOUND':
-      return 'Không tìm thấy hành khách, dịch vụ hoặc khung giờ tương ứng'
-    case 'STATE_CONFLICT':
-      return 'Xung đột trạng thái khi đồng bộ (trùng hoặc đã hủy)'
-    case 'BUSINESS_RULE_VIOLATION':
-      return 'Chưa đáp ứng quy tắc nghiệp vụ của chuyến đi'
-    case 'DATA_INTEGRITY_CONFLICT':
-      return 'Xung đột toàn vẹn dữ liệu khi đồng bộ'
-    case 'VALIDATION_FAILED':
-      return 'Dữ liệu không vượt qua kiểm tra hợp lệ'
-    case 'STALE_SNAPSHOT':
-      return 'Dữ liệu đồng bộ từ bản chụp cũ'
-    case 'DUPLICATE_CONFLICT':
-      return 'Trùng sự kiện cần xác minh'
-    case 'ENTITLEMENT_MISMATCH':
-      return 'Quyền lợi không khớp tại thời điểm đồng bộ'
-    case 'WINDOW_OUT_OF_RANGE':
-      return 'Thời điểm ghi nhận lệch khung giờ hoạt động'
-    case 'INVALID_CREDENTIAL':
-      return 'Mã hành khách hoặc phiên thiết bị cần xác minh'
-    default:
-      return 'Cần nhân sự phụ trách đối chiếu'
   }
 }
 

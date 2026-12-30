@@ -13,6 +13,7 @@ import {
   type ReferencePickerOption,
 } from '@/shared/ui'
 import { addMinutesToVnDatetimeLocal } from '@/shared/lib/smart-data-entry'
+import { formatDeckLabelVi } from '@/shared/lib/clean-core-labels'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import { isIncompleteOrInvalidDateSentinel } from '@/shared/lib/clean-core-date-input'
 import {
@@ -28,6 +29,7 @@ import {
   deleteOfferingWindow,
   formatDurationVi,
   formatFeasibilityIssueVi,
+  formatLocalDateVi,
   formatSlackVi,
   formatVnDateTime,
   formatVndAmount,
@@ -59,14 +61,16 @@ import {
   formatWeatherDecisionVi,
 } from './planning-api'
 import {
+  canAssignCruiseRoleForStatus,
   computeNextOfferingWindowSeq,
   evaluateOnboardRateCoverageForCruise,
+  formatCrewTeamPlanningBlockerVi,
   resolveDefaultWindowStopId,
   resolveDiscoveryDefaultHeadcount,
   resolveInitialTourWindowCapacity,
   resolveShoreConfirmationOfferingName,
 } from './planning-integrity'
-import { toIctOffsetTimestamp } from './draft-leg-preview-helpers'
+import { toIctDateTimeLocal, toIctOffsetTimestamp } from './draft-leg-preview-helpers'
 import styles from './PlanningWorkspace.module.css'
 
 export type PlanningCandidatePickerRenderer = (props: {
@@ -90,23 +94,13 @@ export type EligibleCrewTeamOption = {
   teamType: TeamRole
   headcount: number
   pricePerDayVnd: number | null
+  eligible?: boolean | null
+  planningEligible?: boolean | null
+  planningBlockerReason?: string | null
 }
 
-function isoToVnDatetimeLocal(iso: string | null | undefined): string {
-  if (!iso) return ''
-  const d = new Date(iso)
-  if (Number.isNaN(d.getTime())) return ''
-  const parts = new Intl.DateTimeFormat('en-GB', {
-    timeZone: 'Asia/Ho_Chi_Minh',
-    year: 'numeric',
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    hourCycle: 'h23',
-  }).formatToParts(d)
-  const get = (t: string) => parts.find(p => p.type === t)?.value ?? ''
-  return `${get('year')}-${get('month')}-${get('day')}T${get('hour')}:${get('minute')}`
+function formatDeckCodeLabelVi(deckCode: string | null | undefined): string | null {
+  return formatDeckLabelVi(null, deckCode)
 }
 
 function isoToVnDateYmd(iso: string | null | undefined, subtractMicrosecond = false): string {
@@ -161,6 +155,7 @@ export type OnboardOfferingCandidateOption = {
   shipId: string
   shipAreaId: string | null
   shipAreaName: string | null
+  shipAreaStatus?: string | null
   deckCode: string | null
   supplierId: string | null
   supplierName: string | null
@@ -170,12 +165,43 @@ export type OnboardOfferingCandidateOption = {
   menus: readonly OnboardOfferingMenuOption[]
 }
 
+const WEATHER_METRIC_LABELS_VI: Readonly<Record<string, string>> = {
+  temperature_2m: 'Nhiệt độ',
+  temperature: 'Nhiệt độ',
+  wind_speed_10m: 'Gió',
+  wind_speed: 'Gió',
+  windSpeed: 'Gió',
+  wind_gusts_10m: 'Gió giật',
+  wave_height: 'Sóng',
+  waveHeight: 'Sóng',
+  precipitation: 'Lượng mưa',
+  precipitation_probability: 'Khả năng mưa',
+  visibility: 'Tầm nhìn',
+}
+
+function formatWeatherValuesVi(
+  values: Record<string, unknown>,
+  units: Record<string, string>,
+): string | null {
+  const parts: string[] = []
+  for (const [key, val] of Object.entries(values)) {
+    const label = WEATHER_METRIC_LABELS_VI[key]
+    if (!label) continue
+    if (typeof val !== 'number' && typeof val !== 'string') continue
+    if (typeof val === 'number' && !Number.isFinite(val)) continue
+    const unit = units[key] ? ` ${units[key]}` : ''
+    parts.push(`${label}: ${val}${unit}`)
+  }
+  return parts.length > 0 ? parts.join(' · ') : null
+}
+
 export function StudioResourcesTab({
   mode,
   actorMode = 'cm',
   initialStopId,
   cruise,
   itinerary,
+  ports = [],
   assignments,
   offerings,
   windows,
@@ -205,6 +231,7 @@ export function StudioResourcesTab({
   initialStopId?: string | null
   cruise: CruiseDetail
   itinerary: CruiseItineraryView | null
+  ports?: readonly { id: string; code: string; name: string }[]
   assignments: readonly CruiseManagerView[]
   offerings: readonly CruiseOfferingView[]
   windows: readonly OfferingWindowView[]
@@ -232,6 +259,15 @@ export function StudioResourcesTab({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [conflictWindowIds, setConflictWindowIds] = useState<readonly string[]>([])
+
+  const portNameById = new Map(ports.map(p => [p.id, p.name]))
+  const portNameByCode = new Map(ports.map(p => [p.code.trim().toUpperCase(), p.name]))
+  const formatStopPortName = (stop: { portId?: string | null; portCode: string }): string => {
+    const byId = stop.portId ? portNameById.get(stop.portId) : undefined
+    const byCode = portNameByCode.get(stop.portCode.trim().toUpperCase())
+    const name = byId ?? byCode
+    return name ? `${name} (${stop.portCode})` : stop.portCode
+  }
 
   // ASM & OPS manager assignments (scoped by cruise.id without setState in useEffect)
   const [asmSelection, setAsmSelection] = useState<{ cruiseId: string; id: string; username: string } | null>(null)
@@ -288,6 +324,7 @@ export function StudioResourcesTab({
   const [discovering, setDiscovering] = useState(false)
   const discoverySeqRef = useRef(0)
   const discoveryAbortRef = useRef<AbortController | null>(null)
+  const discoveryDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
 
   // Integrated contextual tour add + window schedule modal (with partial-save recovery)
   const [scheduleTourTarget, setScheduleTourTarget] = useState<EligibleActivityItem | null>(null)
@@ -308,13 +345,20 @@ export function StudioResourcesTab({
   const [confCapacity, setConfCapacity] = useState('')
   const [confSourceRef, setConfSourceRef] = useState('')
   const [confError, setConfError] = useState<string | null>(null)
-  const candidatesReqKey = confirmModalOpen && confStopId ? `${cruise.id}|${confStopId}` : ''
-  const [candidatesState, setCandidatesState] = useState<{ key: string; items: readonly ShoreConfirmationCandidateView[] }>({
+  const [candidatesReloadTick, setCandidatesReloadTick] = useState(0)
+  const candidatesReqKey = confirmModalOpen && confStopId ? `${cruise.id}|${confStopId}|${candidatesReloadTick}` : ''
+  const [candidatesState, setCandidatesState] = useState<{
+    key: string
+    items: readonly ShoreConfirmationCandidateView[]
+    error: string | null
+  }>({
     key: '',
     items: [],
+    error: null,
   })
   const [candidatesSettledKey, setCandidatesSettledKey] = useState('')
   const stopShoreCandidates = candidatesReqKey && candidatesState.key === candidatesReqKey ? candidatesState.items : []
+  const stopShoreCandidatesError = candidatesReqKey && candidatesState.key === candidatesReqKey ? candidatesState.error : null
   const stopShoreCandidatesLoading = Boolean(candidatesReqKey) && candidatesSettledKey !== candidatesReqKey
 
   useEffect(() => {
@@ -323,20 +367,23 @@ export function StudioResourcesTab({
     listShoreConfirmationCandidates({ cruiseId: cruise.id, stopId: confStopId, signal: controller.signal })
       .then(items => {
         if (!controller.signal.aborted) {
-          setCandidatesState({ key: candidatesReqKey, items })
+          setCandidatesState({ key: candidatesReqKey, items, error: null })
           setCandidatesSettledKey(candidatesReqKey)
         }
       })
-      .catch(() => {
+      .catch(err => {
         if (!controller.signal.aborted) {
-          setCandidatesState({ key: candidatesReqKey, items: [] })
+          const message = err instanceof CleanCoreApiError
+            ? err.message
+            : 'Không thể tải danh sách hoạt động trên bờ tương thích tại điểm dừng.'
+          setCandidatesState({ key: candidatesReqKey, items: [], error: message })
           setCandidatesSettledKey(candidatesReqKey)
         }
       })
     return () => controller.abort()
   }, [candidatesReqKey, confStopId, cruise.id])
 
-  // FE-PLAN-01: Add ONBOARD commercial / SHIP_INCLUDED offering modal + Reassign placement modal
+  // FE-PLAN-01: Add ONBOARD commercial / SHIP_INCLUDED offering modal + Reassign placement & Edit rate/menu modals
   const [addOnboardOpen, setAddOnboardOpen] = useState(false)
   const [onboardKindFilter, setOnboardKindFilter] = useState<'ALL' | 'COMMERCIAL' | 'SHIP_INCLUDED'>('ALL')
   const [selectedOnboardPlacementId, setSelectedOnboardPlacementId] = useState('')
@@ -347,6 +394,10 @@ export function StudioResourcesTab({
   const [reassignPlacementTarget, setReassignPlacementTarget] = useState<CruiseOfferingView | null>(null)
   const [reassignPlacementId, setReassignPlacementId] = useState('')
   const [reassignPlacementError, setReassignPlacementError] = useState<string | null>(null)
+  const [editOfferingTarget, setEditOfferingTarget] = useState<CruiseOfferingView | null>(null)
+  const [editOfferingRateId, setEditOfferingRateId] = useState('')
+  const [editOfferingMenuId, setEditOfferingMenuId] = useState('')
+  const [editOfferingError, setEditOfferingError] = useState<string | null>(null)
 
   // Window modal error state (in-modal feedback instead of only top banner)
   const [winModalError, setWinModalError] = useState<string | null>(null)
@@ -392,10 +443,18 @@ export function StudioResourcesTab({
   useEffect(() => {
     return () => {
       discoveryAbortRef.current?.abort()
+      if (discoveryDebounceRef.current !== null) {
+        clearTimeout(discoveryDebounceRef.current)
+        discoveryDebounceRef.current = null
+      }
     }
   }, [])
 
   function invalidateDiscovery() {
+    if (discoveryDebounceRef.current !== null) {
+      clearTimeout(discoveryDebounceRef.current)
+      discoveryDebounceRef.current = null
+    }
     discoveryAbortRef.current?.abort()
     discoverySeqRef.current += 1
     setDiscoveryResult(null)
@@ -418,9 +477,31 @@ export function StudioResourcesTab({
   const [wxImpact, setWxImpact] = useState('')
   const [wxDecision, setWxDecision] = useState('MONITOR')
   const [wxReason, setWxReason] = useState('')
+  const [weatherModalError, setWeatherModalError] = useState<string | null>(null)
+
+  // R2-P0: Unified confirmation modal for irreversible/destructive program & resource actions
+  const [confirmDestructive, setConfirmDestructive] = useState<
+    | { kind: 'team'; teamRole: TeamRole }
+    | { kind: 'shore-confirmation'; confirmation: ShoreTripConfirmationView; offeringName: string }
+    | { kind: 'offering'; offering: CruiseOfferingView }
+    | { kind: 'window'; windowItem: OfferingWindowView; offeringName: string }
+    | null
+  >(null)
 
   const shipCrewOptions = crewTeamOptions.filter(t => t.teamType === 'SHIP_CREW')
   const housekeepingOptions = crewTeamOptions.filter(t => t.teamType === 'HOUSEKEEPING_CREW')
+  const crewTeamById = new Map(crewTeamOptions.map(t => [t.id, t]))
+  const windowInferredShoreOfferingIds = windows
+    .filter(w => Boolean(w.cruisePortId))
+    .map(w => offerings.find(o => o.id === w.cruiseOfferingId)?.offeringId)
+    .filter((id): id is string => Boolean(id))
+  const shoreOfferingIds = new Set<string>([
+    ...shoreOfferingCandidates.map(c => c.offeringId),
+    ...shoreConfirmations.map(sc => sc.offeringId),
+    ...windowInferredShoreOfferingIds,
+    ...(discoveryResult?.activities.map(a => a.offeringId) ?? []),
+  ])
+  const onboardOfferingIds = new Set<string>(onboardOfferingCandidates.map(c => c.offeringId))
 
   async function executeConfirmedAssignment() {
     if (!confirmAssign || assignLockRef.current || busy || activeAssignSyncPending) return
@@ -430,11 +511,7 @@ export function StudioResourcesTab({
       setConfirmAssignState(null)
       return
     }
-    const isNonTerminalCruise = cruise.status !== 'CANCELLED' && cruise.status !== 'COMPLETED'
-    const allowedForActor =
-      (actorMode === 'cm' && assignmentType === 'ACTIVITY_SERVICE_MANAGER' && isNonTerminalCruise)
-      || (actorMode === 'ops' && assignmentType === 'CRUISE_MANAGER' && isNonTerminalCruise)
-      || (actorMode === 'ops' && assignmentType === 'STAFF_MANAGER' && isNonTerminalCruise)
+    const allowedForActor = canAssignCruiseRoleForStatus(actorMode, assignmentType, cruise.status)
     if (!allowedForActor) {
       setError('Vai trò phân công không hợp lệ với quyền hoặc trạng thái hiện tại của chuyến.')
       setConfirmAssignState(null)
@@ -488,10 +565,25 @@ export function StudioResourcesTab({
   if (sc) selectedTeams.push({ teamRole: 'SHIP_CREW', supplierTeamId: sc.id, contractId: sc.contractId })
   if (hk) selectedTeams.push({ teamRole: 'HOUSEKEEPING_CREW', supplierTeamId: hk.id, contractId: hk.contractId })
   const pending = pendingCruiseTeams(selectedTeams, cruise.teams)
+  const pendingHasIneligibleTeam = pending.some(p => {
+    const opt = crewTeamOptions.find(t => t.id === p.supplierTeamId)
+    return opt?.planningEligible === false
+  })
+  const assignedIneligibleTeams = cruise.teams
+    .map(ct => crewTeamOptions.find(o => o.id === ct.supplierTeamId))
+    .filter((o): o is EligibleCrewTeamOption => Boolean(o && o.planningEligible === false))
+  const assignedMissingTeams =
+    canEditTeamsAndAssign && !crewTeamsError
+      ? cruise.teams.filter(ct => !crewTeamById.has(ct.supplierTeamId))
+      : []
 
   async function handleSaveTeams(e: FormEvent) {
     e.preventDefault()
     if (busy || !canEditTeamsAndAssign || pending.length === 0) return
+    if (pendingHasIneligibleTeam) {
+      setError('Đội ngũ thuê ngoài bạn chọn chưa đáp ứng điều kiện hợp đồng cho khung ngày chuyến. Vui lòng chọn đội khác.')
+      return
+    }
     setBusy(true)
     setError(null)
     try {
@@ -558,8 +650,8 @@ export function StudioResourcesTab({
     const endIso = startIso
       ? new Date(new Date(startIso).getTime() + durMin * 60_000).toISOString()
       : item.feasibleIntervalEnd
-    setTourWinStart(isoToVnDatetimeLocal(startIso))
-    setTourWinEnd(isoToVnDatetimeLocal(endIso))
+    setTourWinStart(toIctDateTimeLocal(startIso))
+    setTourWinEnd(toIctDateTimeLocal(endIso))
     setTourWinCap(resolveInitialTourWindowCapacity(item.confirmedCapacity, requestedHeadcount))
   }
 
@@ -713,6 +805,11 @@ export function StudioResourcesTab({
       setConfError('Vui lòng chọn điểm dừng, hoạt động và khung giờ xác nhận.')
       return
     }
+    const targetStop = stops.find(s => s.id === confStopId) ?? null
+    if (targetStop && (!targetStop.earliestDisembarkAt || !targetStop.allAboardDeadlineAt)) {
+      setConfError('Điểm dừng này chưa cấu hình đầy đủ giờ xuống bờ và hạn trở lại tàu.')
+      return
+    }
     if (isIncompleteOrInvalidDateSentinel(confStartsLocal) || isIncompleteOrInvalidDateSentinel(confEndsLocal)) {
       setConfError('Mốc thời gian bắt đầu hoặc kết thúc xác nhận không hợp lệ theo giờ Việt Nam.')
       return
@@ -733,8 +830,21 @@ export function StudioResourcesTab({
       setConfError('Sức chứa xác nhận phải là số nguyên dương.')
       return
     }
-    if (!confSourceRef.trim()) {
+    const candidateCapLimit =
+      stopShoreCandidates.find(c => c.offeringId === confOfferingId)?.capacity
+      ?? shoreOfferingCandidates.find(c => c.offeringId === confOfferingId)?.capacity
+      ?? null
+    if (candidateCapLimit !== null && cap > candidateCapLimit) {
+      setConfError(`Sức chứa xác nhận (${cap}) vượt quá mức khai báo của hoạt động (${candidateCapLimit} khách).`)
+      return
+    }
+    const trimmedRef = confSourceRef.trim()
+    if (!trimmedRef) {
       setConfError('Vui lòng nhập nguồn xác nhận (email / văn bản).')
+      return
+    }
+    if (trimmedRef.length > 500) {
+      setConfError('Nguồn xác nhận không được vượt quá 500 ký tự.')
       return
     }
     setBusy(true)
@@ -748,7 +858,7 @@ export function StudioResourcesTab({
           confirmedStartsAt: startsIso,
           confirmedEndsAt: endsIso,
           confirmedCapacity: cap,
-          sourceReference: confSourceRef.trim(),
+          sourceReference: trimmedRef,
         },
       })
       setConfirmModalOpen(false)
@@ -849,6 +959,66 @@ export function StudioResourcesTab({
     }
   }
 
+  async function handleSaveOfferingRateMenu(e: FormEvent) {
+    e.preventDefault()
+    if (busy || !canEditCommercial || !editOfferingTarget) return
+    const cand = onboardOfferingCandidates.find(c => c.placementId === editOfferingTarget.placementId) ?? null
+    if (!cand || cand.sourceKind !== 'COMMERCIAL') {
+      setEditOfferingError('Không tìm thấy thông tin biểu giá khả dụng cho dịch vụ này.')
+      return
+    }
+    const selectedRate = cand.rates.find(r => r.rateId === editOfferingRateId) ?? null
+    if (!selectedRate) {
+      setEditOfferingError('Vui lòng chọn biểu giá thương mại đã phê duyệt.')
+      return
+    }
+    const depDateVn = isoToVnDateYmd(cruise.departureAt)
+    const retDateVn = isoToVnDateYmd(cruise.returnAt, true)
+    if (depDateVn && retDateVn) {
+      const cov = evaluateOnboardRateCoverageForCruise({
+        effectiveFrom: selectedRate.effectiveFrom,
+        effectiveTo: selectedRate.effectiveTo,
+        contractValidFrom: selectedRate.contractValidFrom,
+        contractValidTo: selectedRate.contractValidTo,
+        cruiseDepartureDateVn: depDateVn,
+        cruiseReturnDateVn: retDateVn,
+        coverageMode: editOfferingTarget.coverageMode,
+      })
+      if (!cov.compatible) {
+        setEditOfferingError(cov.reason ?? 'Biểu giá không tương thích với chế độ bao phủ hiện tại.')
+        return
+      }
+    }
+    setBusy(true)
+    setEditOfferingError(null)
+    setConflictWindowIds([])
+    const menuChanged = editOfferingMenuId !== (editOfferingTarget.menuId ?? '')
+    try {
+      await patchCruiseOffering({
+        cruiseId: cruise.id,
+        cruiseOfferingId: editOfferingTarget.id,
+        rateId: selectedRate.rateId,
+        ...(menuChanged && editOfferingMenuId ? { menuId: editOfferingMenuId } : {}),
+        revision: cruise.revision,
+      })
+      const offName = editOfferingTarget.offeringName
+      setEditOfferingTarget(null)
+      setEditOfferingRateId('')
+      setEditOfferingMenuId('')
+      await onMutated(`Đã cập nhật biểu giá và thực đơn cho "${offName}". Giá các gói dịch vụ liên quan đã được hệ thống tính lại tự động.`)
+    } catch (err) {
+      if (err instanceof CleanCoreApiError && err.code === 'OFFERING_UPDATE_WINDOW_CONFLICT') {
+        const ids = (err.blockers ?? []).map(b => b.entityId).filter((id): id is string => Boolean(id))
+        setConflictWindowIds(ids)
+        setEditOfferingError('Không thể đổi biểu giá vì có khung phục vụ hiện tại nằm ngoài thời hạn hiệu lực của biểu giá mới.')
+      } else {
+        setEditOfferingError(err instanceof CleanCoreApiError ? err.message : 'Không thể cập nhật biểu giá hoặc thực đơn.')
+      }
+    } finally {
+      setBusy(false)
+    }
+  }
+
   async function handleRevokeShoreConfirmation(confId: string) {
     if (busy) return
     setBusy(true)
@@ -906,6 +1076,10 @@ export function StudioResourcesTab({
 
   async function handlePreviewWindow() {
     if (!windowModalOffering || busy) return
+    if (shoreOfferingIds.has(windowModalOffering.offeringId) && !winStopId) {
+      setWinModalError('Hoạt động trên bờ bắt buộc gắn với một điểm dừng trên hải trình.')
+      return
+    }
     if (!winStartsLocal || !winEndsLocal || isIncompleteOrInvalidDateSentinel(winStartsLocal) || isIncompleteOrInvalidDateSentinel(winEndsLocal)) {
       setWinModalError('Vui lòng nhập đầy đủ giờ bắt đầu và giờ kết thúc hợp lệ theo giờ Việt Nam.')
       return
@@ -949,6 +1123,10 @@ export function StudioResourcesTab({
   async function handleSaveWindow(e: FormEvent) {
     e.preventDefault()
     if (!windowModalOffering || busy) return
+    if (shoreOfferingIds.has(windowModalOffering.offeringId) && !winStopId) {
+      setWinModalError('Hoạt động trên bờ bắt buộc gắn với một điểm dừng trên hải trình.')
+      return
+    }
     if (!winStartsLocal || !winEndsLocal || isIncompleteOrInvalidDateSentinel(winStartsLocal) || isIncompleteOrInvalidDateSentinel(winEndsLocal)) {
       setWinModalError('Vui lòng nhập đầy đủ giờ bắt đầu và giờ kết thúc hợp lệ theo giờ Việt Nam.')
       return
@@ -1042,12 +1220,14 @@ export function StudioResourcesTab({
 
   async function handleCreateWeatherReview(e: FormEvent) {
     e.preventDefault()
-    if (busy || !wxImpact.trim() || !wxReason.trim()) {
-      setError('Vui lòng nhập nhận định ảnh hưởng và lý do quyết định đánh giá thời tiết.')
+    if (busy) return
+    if (!wxImpact.trim() || !wxReason.trim()) {
+      setWeatherModalError('Vui lòng nhập nhận định ảnh hưởng và lý do quyết định đánh giá thời tiết.')
       return
     }
     setBusy(true)
     setError(null)
+    setWeatherModalError(null)
     try {
       await createWeatherReview({
         cruiseId: cruise.id,
@@ -1058,9 +1238,10 @@ export function StudioResourcesTab({
         revision: cruise.revision,
       })
       setOpenWeatherReview(false)
+      setWeatherModalError(null)
       await onMutated('Đã ghi nhận đánh giá thời tiết theo thẩm quyền.')
     } catch (err) {
-      setError(err instanceof CleanCoreApiError ? err.message : 'Không thể lưu đánh giá thời tiết.')
+      setWeatherModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể lưu đánh giá thời tiết.')
     } finally {
       setBusy(false)
     }
@@ -1136,13 +1317,14 @@ export function StudioResourcesTab({
       {mode === 'resources' && (() => {
         const activeCmAssignment = assignments.find(a => a.assignmentType === 'CRUISE_MANAGER' && a.active) ?? null
         const activeStaffAssignment = assignments.find(a => a.assignmentType === 'STAFF_MANAGER' && a.active) ?? null
-        const isNonTerminalCruise = cruise.status !== 'CANCELLED' && cruise.status !== 'COMPLETED'
-        const canCmAssignAsm = actorMode === 'cm' && isNonTerminalCruise
-        const canOpsAssignCm = actorMode === 'ops' && isNonTerminalCruise
-        const canOpsAssignStaff = actorMode === 'ops' && isNonTerminalCruise
+        const canCmAssignAsm = canAssignCruiseRoleForStatus(actorMode, 'ACTIVITY_SERVICE_MANAGER', cruise.status)
+        const canOpsAssignCm = canAssignCruiseRoleForStatus(actorMode, 'CRUISE_MANAGER', cruise.status)
+        const canOpsAssignStaff = canAssignCruiseRoleForStatus(actorMode, 'STAFF_MANAGER', cruise.status)
         const effectiveOpsRole: 'CRUISE_MANAGER' | 'STAFF_MANAGER' =
           opsAssignRole === 'CRUISE_MANAGER' && !canOpsAssignCm ? 'STAFF_MANAGER' : opsAssignRole
         const assignedTeamCount = cruise.teams.length
+        const isPostDraftEditableStaffOnly =
+          cruise.status !== 'DRAFT' && cruise.status !== 'CANCELLED' && cruise.status !== 'COMPLETED'
 
         return (
       <>
@@ -1174,17 +1356,44 @@ export function StudioResourcesTab({
           <div className={styles.actionRow} style={{ flexWrap: 'wrap', gap: 10 }}>
             <span>
               <strong>Quản lý chuyến: </strong>
-              {activeCmAssignment ? <Badge label="Đã phân công" tone="success" /> : <Badge label="Chưa phân công" tone="warning" />}
+              {activeCmAssignment ? (
+                <>
+                  <Badge label="Đã phân công" tone="success" />{' '}
+                  <span className={styles.metaText}>({formatVnDateTime(activeCmAssignment.assignedAt)})</span>
+                </>
+              ) : (
+                <Badge label="Chưa phân công" tone="warning" />
+              )}
             </span>
             <span>
               <strong>Quản lý hoạt động & dịch vụ: </strong>
-              {activeAsmAssignment ? <Badge label="Đã phân công" tone="success" /> : <Badge label="Chưa phân công" tone="warning" />}
+              {activeAsmAssignment ? (
+                <>
+                  <Badge label="Đã phân công" tone="success" />{' '}
+                  <span className={styles.metaText}>({formatVnDateTime(activeAsmAssignment.assignedAt)})</span>
+                </>
+              ) : (
+                <Badge label="Chưa phân công" tone="warning" />
+              )}
             </span>
             <span>
               <strong>Quản lý nhân sự chuyến: </strong>
-              {activeStaffAssignment ? <Badge label="Đã phân công" tone="success" /> : <Badge label="Chưa phân công" tone="neutral" />}
+              {activeStaffAssignment ? (
+                <>
+                  <Badge label="Đã phân công" tone="success" />{' '}
+                  <span className={styles.metaText}>({formatVnDateTime(activeStaffAssignment.assignedAt)})</span>
+                </>
+              ) : (
+                <Badge label="Chưa phân công" tone="neutral" />
+              )}
             </span>
           </div>
+
+          {isPostDraftEditableStaffOnly && (actorMode === 'cm' || actorMode === 'ops') && (
+            <p className={styles.metaText} style={{ margin: 0 }}>
+              Chuyến không còn ở trạng thái Bản nháp nên không thể đổi Quản lý chuyến hoặc Quản lý hoạt động & dịch vụ. Quản lý vận hành vẫn có thể phân công hoặc cập nhật Quản lý nhân sự chuyến.
+            </p>
+          )}
 
           {activeAssignSyncPending && (
             <Notice tone="warning" title="Đã ghi nhận phân công nhưng chưa đồng bộ danh sách">
@@ -1376,9 +1585,16 @@ export function StudioResourcesTab({
               headers={['Vai trò đội ngũ', 'Số nhân sự', 'Số ngày tính công', 'Đơn giá / ngày', 'Tổng chi phí', '']}
               numericColumns={[1, 2, 3, 4]}
             >
-              {cruise.teams.map(t => (
+              {cruise.teams.map(t => {
+                const matchedTeam = crewTeamById.get(t.supplierTeamId) ?? null
+                return (
                 <tr key={t.id}>
-                  <td className={styles.nowrap}><strong>{TEAM_ROLE_LABELS[t.teamRole]}</strong></td>
+                  <td className={styles.nowrap}>
+                    <strong>{TEAM_ROLE_LABELS[t.teamRole]}</strong>
+                    {matchedTeam && (
+                      <div className={styles.metaText}>{matchedTeam.name} ({matchedTeam.code})</div>
+                    )}
+                  </td>
                   <td className={styles.numericCell}>{t.headcountInfo} người</td>
                   <td className={styles.numericCell}>{t.billableDays} ngày</td>
                   <td className={styles.numericCell}>{formatVndAmount(t.dayRateVnd)}</td>
@@ -1391,15 +1607,34 @@ export function StudioResourcesTab({
                         size="compact"
                         autoWidth
                         disabled={busy}
-                        onClick={() => void handleDeleteTeam(t.teamRole)}
+                        onClick={() => setConfirmDestructive({ kind: 'team', teamRole: t.teamRole })}
                       >
                         Gỡ đội
                       </Button>
                     )}
                   </td>
                 </tr>
-              ))}
+                )
+              })}
             </DataTable>
+          )}
+
+          {assignedMissingTeams.length > 0 && (
+            <Notice tone="warning" title="Đội thuê ngoài đang gán không còn trong danh sách khả dụng">
+              Một hoặc nhiều đội đã gán ({assignedMissingTeams.map(t => TEAM_ROLE_LABELS[t.teamRole]).join(', ')}) đã ngừng áp dụng hoặc đối tác đã ngừng hoạt động. Vui lòng chọn đội thay thế hoặc gỡ đội trước khi gửi duyệt.
+            </Notice>
+          )}
+
+          {assignedIneligibleTeams.length > 0 && (
+            <Notice tone="warning" title="Đội ngũ thuê ngoài đang gán không còn bao phủ khung ngày chuyến">
+              <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+                {assignedIneligibleTeams.map(t => (
+                  <li key={t.id}>
+                    <strong>{t.name}</strong> ({TEAM_ROLE_LABELS[t.teamType]}): {formatCrewTeamPlanningBlockerVi(t.planningBlockerReason)}
+                  </li>
+                ))}
+              </ul>
+            </Notice>
           )}
 
           {canEditTeamsAndAssign && (
@@ -1408,25 +1643,52 @@ export function StudioResourcesTab({
                 <Field htmlFor="team-ship" label="Đội thuyền viên vận hành (bao phủ suốt chuyến)">
                   <select id="team-ship" disabled={busy} value={shipCrewTeamId} onChange={e => setShipCrewTeamId(e.target.value)}>
                     <option value="">— Chọn đội thuyền viên —</option>
-                    {shipCrewOptions.map(t => (
-                      <option key={t.id} value={t.id}>{t.name} ({t.headcount} người · {t.pricePerDayVnd === null ? 'Chưa công bố giá' : `${formatVndAmount(t.pricePerDayVnd)}/ngày`})</option>
-                    ))}
+                    {serverShipCrewId && !shipCrewOptions.some(t => t.id === serverShipCrewId) && (
+                      <option value={serverShipCrewId} disabled>
+                        Đội hiện đang gán (không còn khả dụng — hãy chọn đội thay thế)
+                      </option>
+                    )}
+                    {shipCrewOptions.map(t => {
+                      const ineligible = t.planningEligible === false
+                      return (
+                        <option key={t.id} value={t.id} disabled={ineligible && t.id !== serverShipCrewId}>
+                          {t.name} ({t.headcount} người · {t.pricePerDayVnd === null ? 'Chưa công bố giá' : `${formatVndAmount(t.pricePerDayVnd)}/ngày`}
+                          {ineligible ? ` · Chưa đủ điều kiện: ${formatCrewTeamPlanningBlockerVi(t.planningBlockerReason)}` : ''})
+                        </option>
+                      )
+                    })}
                   </select>
                 </Field>
                 <Field htmlFor="team-hk" label="Đội buồng phòng & phục vụ (bao phủ suốt chuyến)">
                   <select id="team-hk" disabled={busy} value={housekeepingTeamId} onChange={e => setHousekeepingTeamId(e.target.value)}>
                     <option value="">— Chọn đội buồng phòng —</option>
-                    {housekeepingOptions.map(t => (
-                      <option key={t.id} value={t.id}>{t.name} ({t.headcount} người · {t.pricePerDayVnd === null ? 'Chưa công bố giá' : `${formatVndAmount(t.pricePerDayVnd)}/ngày`})</option>
-                    ))}
+                    {serverHousekeepingId && !housekeepingOptions.some(t => t.id === serverHousekeepingId) && (
+                      <option value={serverHousekeepingId} disabled>
+                        Đội hiện đang gán (không còn khả dụng — hãy chọn đội thay thế)
+                      </option>
+                    )}
+                    {housekeepingOptions.map(t => {
+                      const ineligible = t.planningEligible === false
+                      return (
+                        <option key={t.id} value={t.id} disabled={ineligible && t.id !== serverHousekeepingId}>
+                          {t.name} ({t.headcount} người · {t.pricePerDayVnd === null ? 'Chưa công bố giá' : `${formatVndAmount(t.pricePerDayVnd)}/ngày`}
+                          {ineligible ? ` · Chưa đủ điều kiện: ${formatCrewTeamPlanningBlockerVi(t.planningBlockerReason)}` : ''})
+                        </option>
+                      )
+                    })}
                   </select>
                 </Field>
               </div>
+              {((shipCrewTeamId === '' && Boolean(serverShipCrewId)) || (housekeepingTeamId === '' && Boolean(serverHousekeepingId))) && (
+                <p className={styles.metaText} style={{ margin: 0 }}>
+                  Để gỡ đội đang gán khỏi chuyến, hãy bấm nút <strong>Gỡ đội</strong> ở bảng phía trên.
+                </p>
+              )}
               <div className={styles.actionRow}>
-                <Button type="submit" tone="primary" size="compact" autoWidth busy={busy} disabled={!pending.length}>
+                <Button type="submit" tone="primary" size="compact" autoWidth busy={busy} disabled={!pending.length || pendingHasIneligibleTeam}>
                   Lưu đội ngũ thuê ngoài
                 </Button>
-                {pending.length === 1 && <span role="status">Chưa lưu lựa chọn cho {TEAM_ROLE_LABELS[pending[0].teamRole]}.</span>}
+                {pending.length === 1 && !pendingHasIneligibleTeam && <span role="status">Chưa lưu lựa chọn cho {TEAM_ROLE_LABELS[pending[0].teamRole]}.</span>}
               </div>
             </form>
           )}
@@ -1451,12 +1713,6 @@ export function StudioResourcesTab({
         </Notice>
       )}
       {mode === 'program' && !programError && (() => {
-        const shoreOfferingIds = new Set<string>([
-          ...shoreOfferingCandidates.map(c => c.offeringId),
-          ...shoreConfirmations.map(sc => sc.offeringId),
-          ...(discoveryResult?.activities.map(a => a.offeringId) ?? []),
-        ])
-        const onboardOfferingIds = new Set<string>(onboardOfferingCandidates.map(c => c.offeringId))
         return (
       <Panel
         title={`Chương trình đã bố trí (${offerings.length} dịch vụ · ${windows.length} khung giờ)`}
@@ -1513,7 +1769,7 @@ export function StudioResourcesTab({
                         <div className={styles.cardHeaderRow}>
                           <div>
                             <strong>{parent?.offeringName ?? 'Dịch vụ chương trình'}</strong>{' '}
-                            {stop && <span className={styles.metaText}>· Điểm dừng #{stop.seq} ({stop.portCode})</span>}
+                            {stop && <span className={styles.metaText}>· Điểm dừng #{stop.seq} — {formatStopPortName(stop)}</span>}
                           </div>
                           <div className={styles.actionRow}>
                             <Badge
@@ -1539,8 +1795,8 @@ export function StudioResourcesTab({
                                   setWindowModalOffering(parent)
                                   setEditingWindow(w)
                                   setWinStopId(w.cruisePortId ?? '')
-                                  setWinStartsLocal(isoToVnDatetimeLocal(w.startsAt))
-                                  setWinEndsLocal(isoToVnDatetimeLocal(w.endsAt))
+                                  setWinStartsLocal(toIctDateTimeLocal(w.startsAt))
+                                  setWinEndsLocal(toIctDateTimeLocal(w.endsAt))
                                   setWinCapacity(String(w.capacity))
                                   setWinPreview(null)
                                   setWinModalError(null)
@@ -1548,7 +1804,18 @@ export function StudioResourcesTab({
                               >
                                 Sửa khung giờ
                               </Button>
-                              <Button type="button" tone="danger" size="compact" autoWidth disabled={busy} onClick={() => void handleDeleteWindow(w)}>
+                              <Button
+                                type="button"
+                                tone="danger"
+                                size="compact"
+                                autoWidth
+                                disabled={busy}
+                                onClick={() => setConfirmDestructive({
+                                  kind: 'window',
+                                  windowItem: w,
+                                  offeringName: parent?.offeringName ?? 'Dịch vụ chương trình',
+                                })}
+                              >
                                 Xóa khung giờ
                               </Button>
                             </div>
@@ -1566,6 +1833,7 @@ export function StudioResourcesTab({
                 label="Dịch vụ và hoạt động trong chuyến"
                 headers={['Dịch vụ / Hoạt động', 'Nguồn', 'Chế độ bao phủ', 'Đơn giá / khách', 'Khung phục vụ', '']}
                 numericColumns={[3]}
+                compact
               >
                 {offerings.map(off => {
                   const offWindows = windows.filter(w => w.cruiseOfferingId === off.id)
@@ -1573,16 +1841,33 @@ export function StudioResourcesTab({
                   const matchedPlacement = off.placementId
                     ? onboardOfferingCandidates.find(c => c.placementId === off.placementId) ?? null
                     : null
+                  const linkedMenuName = off.menuId
+                    ? matchedPlacement?.menus.find(m => m.menuId === off.menuId)?.name ?? 'Thực đơn riêng'
+                    : null
                   const missingOnboardPlacement = !off.placementId && !shoreOfferingIds.has(off.offeringId)
                   const matchingShipPlacements = onboardOfferingCandidates.filter(c => c.offeringId === off.offeringId)
+                  const canEditRateMenu = Boolean(
+                    canEditCommercial
+                    && !off.frozen
+                    && off.sourceKind === 'COMMERCIAL'
+                    && matchedPlacement
+                    && (matchedPlacement.rates.length > 0 || matchedPlacement.menus.length > 0),
+                  )
                   return (
                     <tr key={off.id}>
-                      <td className={styles.nowrap}>
+                      <td>
                         <strong>{off.offeringName}</strong>
                         {matchedPlacement?.shipAreaName && (
                           <div className={styles.metaText}>
-                            {matchedPlacement.shipAreaName}{matchedPlacement.deckCode ? ` · Tầng ${matchedPlacement.deckCode}` : ''}
+                            {matchedPlacement.shipAreaName}
+                            {(() => {
+                              const deckLabel = formatDeckCodeLabelVi(matchedPlacement.deckCode)
+                              return deckLabel ? ` · ${deckLabel}` : ''
+                            })()}
                           </div>
+                        )}
+                        {linkedMenuName && (
+                          <div className={styles.metaText}>Thực đơn: {linkedMenuName}</div>
                         )}
                         {missingOnboardPlacement && (
                           <div style={{ marginTop: 4 }}>
@@ -1597,7 +1882,7 @@ export function StudioResourcesTab({
                         />
                       </td>
                       <td className={styles.nowrap}>
-                        {canEditCommercial && !off.frozen && off.sourceKind === 'COMMERCIAL' ? (
+                        {canEditCommercial && !off.frozen && !shoreOfferingIds.has(off.offeringId) ? (
                           <select
                             aria-label={`Chế độ bao phủ ${off.offeringName}`}
                             value={off.coverageMode}
@@ -1612,7 +1897,14 @@ export function StudioResourcesTab({
                         )}
                       </td>
                       <td className={styles.numericCell}>
-                        {off.sourceKind === 'SHIP_INCLUDED' ? 'Bao gồm theo tàu' : formatVndAmount(off.pricePerPassengerVnd)}
+                        {off.sourceKind === 'SHIP_INCLUDED' ? (
+                          'Bao gồm theo tàu'
+                        ) : (
+                          <>
+                            <div><strong>{formatVndAmount(off.pricePerPassengerVnd)}</strong></div>
+                            <div className={styles.metaText}>Hoa hồng {(off.commissionRate * 100).toFixed(1)}%</div>
+                          </>
+                        )}
                       </td>
                       <td className={styles.nowrap}>
                         {needsWindow ? (
@@ -1624,6 +1916,22 @@ export function StudioResourcesTab({
                       <td>
                         {canEditCommercial && !off.frozen && (
                           <div className={styles.actionRow}>
+                            {canEditRateMenu && (
+                              <Button
+                                type="button"
+                                tone="secondary"
+                                size="compact"
+                                autoWidth
+                                onClick={() => {
+                                  setEditOfferingTarget(off)
+                                  setEditOfferingRateId(off.rateId ?? matchedPlacement?.rates[0]?.rateId ?? '')
+                                  setEditOfferingMenuId(off.menuId ?? '')
+                                  setEditOfferingError(null)
+                                }}
+                              >
+                                Đổi giá / thực đơn
+                              </Button>
+                            )}
                             {missingOnboardPlacement && (
                               <Button
                                 type="button"
@@ -1665,7 +1973,14 @@ export function StudioResourcesTab({
                             >
                               Thêm khung giờ
                             </Button>
-                            <Button type="button" tone="danger" size="compact" autoWidth disabled={busy} onClick={() => void handleDeleteOffering(off)}>
+                            <Button
+                              type="button"
+                              tone="danger"
+                              size="compact"
+                              autoWidth
+                              disabled={busy}
+                              onClick={() => setConfirmDestructive({ kind: 'offering', offering: off })}
+                            >
                               Gỡ dịch vụ
                             </Button>
                           </div>
@@ -1698,7 +2013,7 @@ export function StudioResourcesTab({
                 >
                   {stops.map(s => (
                     <option key={s.id} value={s.id}>
-                      Điểm dừng #{s.seq} · {s.portCode} ({formatVnDateTime(s.arrivalAt)} → {formatVnDateTime(s.departureAt)})
+                      Điểm dừng #{s.seq} · {formatStopPortName(s)} ({formatVnDateTime(s.arrivalAt)} → {formatVnDateTime(s.departureAt)})
                     </option>
                   ))}
                 </select>
@@ -1726,7 +2041,11 @@ export function StudioResourcesTab({
                     invalidateDiscovery()
                     const parsed = Number(nextVal)
                     if (Number.isInteger(parsed) && parsed >= 1 && activeDiscoveryStopId) {
-                      void runDiscovery(activeDiscoveryStopId, nextVal)
+                      const stopIdSnapshot = activeDiscoveryStopId
+                      discoveryDebounceRef.current = setTimeout(() => {
+                        discoveryDebounceRef.current = null
+                        void runDiscovery(stopIdSnapshot, nextVal)
+                      }, 300)
                     }
                   }}
                 />
@@ -1741,7 +2060,10 @@ export function StudioResourcesTab({
             {isDiscoveryCurrent && discoveryResult && (
               <div className={styles.stack}>
                 <p className={styles.metaText} style={{ margin: 0 }}>
-                  Điểm dừng đang tra cứu: <strong>#{stops.find(s => s.id === discoveryResult.stopId)?.seq ?? '—'} {stops.find(s => s.id === discoveryResult.stopId)?.portCode ?? ''}</strong> ·{' '}
+                  Điểm dừng đang tra cứu: <strong>{(() => {
+                    const matched = stops.find(s => s.id === discoveryResult.stopId)
+                    return matched ? `#${matched.seq} ${formatStopPortName(matched)}` : '—'
+                  })()}</strong> ·{' '}
                   Số khách đang kiểm tra: <strong>{requestedHeadcount} khách</strong> ·{' '}
                   Khung xuống bờ → hạn trở lại tàu: {formatVnDateTime(discoveryResult.earliestDisembarkAt)} → {formatVnDateTime(discoveryResult.allAboardDeadlineAt)} ·{' '}
                   Thời gian khả dụng trên bờ: <strong>{formatDurationVi(discoveryResult.shoreAvailableMinutes)}</strong>
@@ -1820,8 +2142,8 @@ export function StudioResourcesTab({
                                       setWindowModalOffering(existingOff)
                                       setEditingWindow(null)
                                       setWinStopId(activeDiscoveryStopId)
-                                      setWinStartsLocal(isoToVnDatetimeLocal(startIso))
-                                      setWinEndsLocal(isoToVnDatetimeLocal(endIso))
+                                      setWinStartsLocal(toIctDateTimeLocal(startIso))
+                                      setWinEndsLocal(toIctDateTimeLocal(endIso))
                                       setWinCapacity(resolveInitialTourWindowCapacity(act.confirmedCapacity, requestedHeadcount))
                                       setWinPreview(null)
                                       setWinModalError(null)
@@ -1861,11 +2183,11 @@ export function StudioResourcesTab({
       <Panel
         title={`Tham chiếu thời tiết & đánh giá (${weatherRefs.length} điểm tham chiếu · ${weatherReviews.length} đánh giá)`}
         actions={
-          <div className={styles.actionRow}>
-            <Button type="button" tone="secondary" size="compact" autoWidth disabled={busy} onClick={() => void handleRefreshWeather()}>
-              Làm mới thời tiết
-            </Button>
-            {cruise.status !== 'COMPLETED' && cruise.status !== 'CANCELLED' && (
+          cruise.status !== 'COMPLETED' && cruise.status !== 'CANCELLED' ? (
+            <div className={styles.actionRow}>
+              <Button type="button" tone="secondary" size="compact" autoWidth disabled={busy} onClick={() => void handleRefreshWeather()}>
+                Làm mới thời tiết
+              </Button>
               <Button
                 type="button"
                 tone="primary"
@@ -1876,13 +2198,14 @@ export function StudioResourcesTab({
                   setWxImpact('')
                   setWxDecision('MONITOR')
                   setWxReason('')
+                  setWeatherModalError(null)
                   setOpenWeatherReview(true)
                 }}
               >
                 Ghi nhận đánh giá thời tiết
               </Button>
-            )}
-          </div>
+            </div>
+          ) : undefined
         }
       >
         <div className={styles.stack}>
@@ -1909,7 +2232,7 @@ export function StudioResourcesTab({
                     <td className={styles.nowrap}>
                       <strong>{wx.locationLabel || 'Chưa xác định khu vực'}</strong>
                       {stopMatch && (
-                        <div className={styles.metaText}>Điểm dừng #{stopMatch.seq} ({stopMatch.portCode})</div>
+                        <div className={styles.metaText}>Điểm dừng #{stopMatch.seq} · {formatStopPortName(stopMatch)}</div>
                       )}
                     </td>
                     <td className={styles.nowrap}>{wx.providerSource || '—'}</td>
@@ -1920,7 +2243,19 @@ export function StudioResourcesTab({
                     <td className={styles.nowrap}>
                       <Badge label={avail.label} tone={avail.tone} />
                     </td>
-                    <td>{wx.sourceWarning ?? '—'}</td>
+                    <td>
+                      {(() => {
+                        const metrics = formatWeatherValuesVi(wx.values, wx.units)
+                        return (
+                          <>
+                            {metrics && <div>{metrics}</div>}
+                            {wx.sourceWarning ? (
+                              <div className={styles.metaText}>{wx.sourceWarning}</div>
+                            ) : !metrics ? '—' : null}
+                          </>
+                        )
+                      })()}
+                    </td>
                   </tr>
                 )
               })}
@@ -1955,6 +2290,7 @@ export function StudioResourcesTab({
           title={`Bố trí khung giờ — ${scheduleTourTarget.offeringName}`}
           onClose={() => { if (!busy) { setScheduleTourTarget(null); setPartialSavedOffering(null) } }}
           busy={busy}
+          dirty={Boolean(partialSavedOffering || tourWinStart || tourWinEnd || tourWinCap)}
           footer={
             <div className={styles.modalFooter}>
               {partialSavedOffering ? (
@@ -2006,11 +2342,22 @@ export function StudioResourcesTab({
       )}
 
       {/* Add / Edit Offering Window Modal */}
-      {windowModalOffering && (
+      {windowModalOffering && (() => {
+        const isOnshoreModalOffering = shoreOfferingIds.has(windowModalOffering.offeringId)
+        const windowModalDirty = editingWindow
+          ? (
+            winStopId !== (editingWindow.cruisePortId ?? '')
+            || winStartsLocal !== toIctDateTimeLocal(editingWindow.startsAt)
+            || winEndsLocal !== toIctDateTimeLocal(editingWindow.endsAt)
+            || winCapacity !== String(editingWindow.capacity)
+          )
+          : Boolean(winStartsLocal || winEndsLocal || winPreview)
+        return (
         <Modal
           title={`${editingWindow ? 'Chỉnh sửa khung phục vụ' : 'Thêm khung phục vụ'} — ${windowModalOffering.offeringName}`}
           onClose={() => { if (!busy) { setWindowModalOffering(null); setEditingWindow(null) } }}
           busy={busy}
+          dirty={windowModalDirty}
           footer={
             <div className={styles.modalFooter}>
               <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={busy} onClick={() => { setWindowModalOffering(null); setEditingWindow(null) }}>Hủy</Button>
@@ -2023,33 +2370,64 @@ export function StudioResourcesTab({
         >
           <form id="cc-win-form" className={styles.formStack} onSubmit={handleSaveWindow} noValidate>
             {winModalError && <Notice tone="error" title="Chưa thể lưu khung phục vụ">{winModalError}</Notice>}
-            <Field htmlFor="win-stop" label="Điểm dừng gắn liền (nếu là hoạt động bờ)">
-              <select id="win-stop" value={winStopId} onChange={e => setWinStopId(e.target.value)}>
-                <option value="">— Hoạt động trên tàu / không gắn điểm dừng —</option>
-                {stops.map(s => <option key={s.id} value={s.id}>#{s.seq} {s.portCode}</option>)}
+            <Field
+              htmlFor="win-stop"
+              label={isOnshoreModalOffering ? 'Điểm dừng trên hải trình *' : 'Điểm dừng gắn liền (nếu là hoạt động bờ)'}
+              hint={isOnshoreModalOffering ? 'Hoạt động trên bờ bắt buộc gắn với một điểm dừng.' : undefined}
+            >
+              <select
+                id="win-stop"
+                value={winStopId}
+                onChange={e => { setWinStopId(e.target.value); setWinPreview(null); setWinModalError(null) }}
+              >
+                <option value="">
+                  {isOnshoreModalOffering ? '— Chọn điểm dừng * —' : '— Hoạt động trên tàu / không gắn điểm dừng —'}
+                </option>
+                {stops.map(s => (
+                  <option key={s.id} value={s.id} disabled={!s.shoreAccessApplicable}>
+                    #{s.seq} {formatStopPortName(s)}{!s.shoreAccessApplicable ? ' (không hỗ trợ lên bờ)' : ''}
+                  </option>
+                ))}
               </select>
             </Field>
             <div className={styles.formGrid}>
               <Field htmlFor="win-start" label="Bắt đầu *">
-                <CleanCoreDateTimeInput id="win-start" emitSentinels value={winStartsLocal} onChangeLocal={setWinStartsLocal} />
+                <CleanCoreDateTimeInput
+                  id="win-start"
+                  emitSentinels
+                  value={winStartsLocal}
+                  onChangeLocal={v => { setWinStartsLocal(v); setWinPreview(null); setWinModalError(null) }}
+                />
               </Field>
               <Field htmlFor="win-end" label="Kết thúc *">
-                <CleanCoreDateTimeInput id="win-end" emitSentinels value={winEndsLocal} onChangeLocal={setWinEndsLocal} />
+                <CleanCoreDateTimeInput
+                  id="win-end"
+                  emitSentinels
+                  value={winEndsLocal}
+                  onChangeLocal={v => { setWinEndsLocal(v); setWinPreview(null); setWinModalError(null) }}
+                />
               </Field>
             </div>
             <Field htmlFor="win-cap" label="Sức chứa khung phục vụ (khách) *">
-              <input id="win-cap" type="number" min={1} value={winCapacity} onChange={e => setWinCapacity(e.target.value)} />
+              <input
+                id="win-cap"
+                type="number"
+                min={1}
+                value={winCapacity}
+                onChange={e => { setWinCapacity(e.target.value); setWinPreview(null); setWinModalError(null) }}
+              />
             </Field>
             {winPreview && (
               <Notice tone={winPreview.status === 'FEASIBLE' ? 'success' : 'warning'} title={`Kết quả kiểm tra: ${winPreview.status === 'FEASIBLE' ? 'Khả thi' : 'Cần điều chỉnh'}`}>
                 {winPreview.issues.length === 0
                   ? 'Khung thời gian phù hợp với lịch dừng cảng, sức chứa và hiệu lực đơn giá.'
-                  : winPreview.issues.map(i => i.message).join('; ')}
+                  : winPreview.issues.map(i => formatFeasibilityIssueVi(i)).join('; ')}
               </Notice>
             )}
           </form>
         </Modal>
-      )}
+        )
+      })()}
 
       {/* 02C: Trip-specific Shore Confirmations (Program workspace; ASM write per BE V37) */}
       {mode === 'program' && (
@@ -2108,7 +2486,7 @@ export function StudioResourcesTab({
                   return (
                     <tr key={sc.id}>
                       <td className={styles.nowrap}>
-                        {stop ? `#${stop.seq} ${stop.portCode}` : 'Điểm dừng thuộc chuyến'}
+                        {stop ? `#${stop.seq} ${formatStopPortName(stop)}` : 'Điểm dừng thuộc chuyến'}
                       </td>
                       <td className={styles.nowrap}>
                         <strong>{offeringDisplayName}</strong>
@@ -2132,7 +2510,11 @@ export function StudioResourcesTab({
                             size="compact"
                             autoWidth
                             disabled={busy}
-                            onClick={() => void handleRevokeShoreConfirmation(sc.id)}
+                            onClick={() => setConfirmDestructive({
+                              kind: 'shore-confirmation',
+                              confirmation: sc,
+                              offeringName: offeringDisplayName,
+                            })}
                           >
                             Thu hồi
                           </Button>
@@ -2151,24 +2533,36 @@ export function StudioResourcesTab({
       {openWeatherReview && (
         <Modal
           title="Ghi nhận đánh giá thời tiết"
-          onClose={() => { if (!busy) setOpenWeatherReview(false) }}
+          onClose={() => { if (!busy) { setOpenWeatherReview(false); setWeatherModalError(null) } }}
           busy={busy}
+          dirty={Boolean(wxImpact.trim() || wxReason.trim() || wxDecision !== 'MONITOR')}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={busy} onClick={() => setOpenWeatherReview(false)}>Hủy</Button>
+              <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={busy} onClick={() => { setOpenWeatherReview(false); setWeatherModalError(null) }}>Hủy</Button>
               <Button type="submit" form="cc-wx-review-form" tone="primary" autoWidth busy={busy}>Lưu đánh giá</Button>
             </div>
           }
         >
           <form id="cc-wx-review-form" className={styles.formStack} onSubmit={handleCreateWeatherReview} noValidate>
+            {weatherModalError && (
+              <Notice tone="error" title="Không thể lưu đánh giá thời tiết">
+                {weatherModalError}
+              </Notice>
+            )}
             <Field htmlFor="wx-ref" label="Điểm tham chiếu thời tiết">
               <select id="wx-ref" value={wxRefId} onChange={e => setWxRefId(e.target.value)}>
                 <option value="">— Đánh giá chung toàn chuyến —</option>
                 {weatherRefs.map(wx => <option key={wx.id} value={wx.id}>{wx.locationLabel} ({formatVnDateTime(wx.forecastValidAt)})</option>)}
               </select>
             </Field>
-            <Field htmlFor="wx-impact" label="Ảnh hưởng quan sát được *">
-              <input id="wx-impact" type="text" value={wxImpact} onChange={e => setWxImpact(e.target.value)} />
+            <Field htmlFor="wx-impact" label="Ảnh hưởng quan sát được *" hint={`${wxImpact.length} / 1.000 ký tự`}>
+              <input
+                id="wx-impact"
+                type="text"
+                maxLength={1000}
+                value={wxImpact}
+                onChange={e => { setWxImpact(e.target.value); if (weatherModalError) setWeatherModalError(null) }}
+              />
             </Field>
             <Field htmlFor="wx-dec" label="Quyết định xử lý *">
               <select id="wx-dec" value={wxDecision} onChange={e => setWxDecision(e.target.value)}>
@@ -2177,10 +2571,72 @@ export function StudioResourcesTab({
                 <option value="ADJUST_SCHEDULE">Đề xuất điều chỉnh lịch</option>
               </select>
             </Field>
-            <Field htmlFor="wx-reason" label="Lý do & căn cứ *">
-              <input id="wx-reason" type="text" value={wxReason} onChange={e => setWxReason(e.target.value)} />
+            <Field htmlFor="wx-reason" label="Lý do & căn cứ *" hint={`${wxReason.length} / 1.000 ký tự`}>
+              <input
+                id="wx-reason"
+                type="text"
+                maxLength={1000}
+                value={wxReason}
+                onChange={e => { setWxReason(e.target.value); if (weatherModalError) setWeatherModalError(null) }}
+              />
             </Field>
           </form>
+        </Modal>
+      )}
+
+      {/* R2-P0: Unified confirmation modal for destructive program/resource actions */}
+      {confirmDestructive && (
+        <Modal
+          title={
+            confirmDestructive.kind === 'team'
+              ? 'Xác nhận gỡ đội ngũ thuê ngoài'
+              : confirmDestructive.kind === 'shore-confirmation'
+                ? 'Xác nhận thu hồi xác nhận cung ứng trên bờ'
+                : confirmDestructive.kind === 'offering'
+                  ? 'Xác nhận gỡ dịch vụ khỏi chương trình'
+                  : 'Xác nhận xóa khung giờ phục vụ'
+          }
+          onClose={() => { if (!busy) setConfirmDestructive(null) }}
+          busy={busy}
+          protectChanges={false}
+          footer={
+            <div className={styles.modalFooter}>
+              <Button type="button" tone="secondary" autoWidth disabled={busy} onClick={() => setConfirmDestructive(null)}>
+                Hủy
+              </Button>
+              <Button
+                type="button"
+                tone="danger"
+                autoWidth
+                busy={busy}
+                onClick={async () => {
+                  const target = confirmDestructive
+                  setConfirmDestructive(null)
+                  if (target.kind === 'team') await handleDeleteTeam(target.teamRole)
+                  else if (target.kind === 'shore-confirmation') await handleRevokeShoreConfirmation(target.confirmation.id)
+                  else if (target.kind === 'offering') await handleDeleteOffering(target.offering)
+                  else await handleDeleteWindow(target.windowItem)
+                }}
+              >
+                {confirmDestructive.kind === 'shore-confirmation' ? 'Xác nhận thu hồi' : 'Xác nhận xóa'}
+              </Button>
+            </div>
+          }
+        >
+          <p style={{ margin: 0 }}>
+            {confirmDestructive.kind === 'team' && (
+              <>Gỡ <strong>{TEAM_ROLE_LABELS[confirmDestructive.teamRole]}</strong> khỏi chuyến <strong>{cruise.code}</strong>? Dự toán chi phí đội ngũ và trạng thái sẵn sàng sẽ tự động cập nhật lại.</>
+            )}
+            {confirmDestructive.kind === 'shore-confirmation' && (
+              <>Thu hồi xác nhận cung ứng cho <strong>{confirmDestructive.offeringName}</strong> ({formatVnDateTime(confirmDestructive.confirmation.confirmedStartsAt)} → {formatVnDateTime(confirmDestructive.confirmation.confirmedEndsAt)})? Thao tác này không thể hoàn tác và kết quả tra cứu khả thi trên bờ cần được kiểm tra lại.</>
+            )}
+            {confirmDestructive.kind === 'offering' && (
+              <>Gỡ <strong>{confirmDestructive.offering.offeringName}</strong> khỏi chương trình chuyến <strong>{cruise.code}</strong>? Nếu dịch vụ đang nằm trong gói nghỉ dưỡng hoặc có khung phục vụ, bạn cần gỡ liên kết trước.</>
+            )}
+            {confirmDestructive.kind === 'window' && (
+              <>Xóa khung phục vụ của <strong>{confirmDestructive.offeringName}</strong> ({formatVnDateTime(confirmDestructive.windowItem.startsAt)} → {formatVnDateTime(confirmDestructive.windowItem.endsAt)})?</>
+            )}
+          </p>
         </Modal>
       )}
 
@@ -2195,8 +2651,9 @@ export function StudioResourcesTab({
         )
         const durationByOfferingId = new Map<string, number>()
         const mergedMap = new Map<string, ReferencePickerOption>()
-        // Prefer BE stop-filtered candidates (/stops/{stopId}/shore-confirmation-candidates)
-        if (stopShoreCandidates.length > 0) {
+        // GĐ4-R2-P0-06: Strictly use BE stop-filtered candidates (/stops/{stopId}/shore-confirmation-candidates);
+        // never fall back to global cross-port shoreOfferingCandidates (which triggers BE 422/409).
+        if (!stopShoreCandidatesError) {
           for (const c of stopShoreCandidates) {
             if (c.durationMinutes != null) durationByOfferingId.set(c.offeringId, c.durationMinutes)
             const exceedsStopWindow = stopShoreMin !== null && c.durationMinutes != null && c.durationMinutes > stopShoreMin
@@ -2216,27 +2673,9 @@ export function StudioResourcesTab({
               badgeTone: exceedsStopWindow ? 'warning' : hasExistingConf ? 'success' : c.confirmationRequired ? 'warning' : 'neutral',
             })
           }
-        } else {
-          for (const c of shoreOfferingCandidates) {
-            if (c.durationMinutes != null) durationByOfferingId.set(c.offeringId, c.durationMinutes)
-            const exceedsStopWindow = stopShoreMin !== null && c.durationMinutes != null && c.durationMinutes > stopShoreMin
-            const hasExistingConf = activeConfOfferingIdsAtStop.has(c.offeringId)
-            mergedMap.set(c.offeringId, {
-              id: c.offeringId,
-              name: c.name,
-              code: c.code,
-              meta: `${c.supplierName}${c.durationMinutes ? ` · ${formatDurationVi(c.durationMinutes)}` : ''}${c.capacity ? ` · Tối đa ${c.capacity} khách` : ''}${hasExistingConf ? ' · Đã có xác nhận tại điểm dừng này' : ''}`,
-              badgeLabel: exceedsStopWindow
-                ? 'Vượt thời gian dừng'
-                : hasExistingConf
-                  ? 'Đã có xác nhận'
-                  : 'Hoạt động bờ',
-              badgeTone: exceedsStopWindow ? 'warning' : hasExistingConf ? 'success' : 'neutral',
-            })
-          }
         }
         // Only merge discovery activities when discovery result matches the currently selected confirmation stop!
-        const discoveryMatchesConfStop = Boolean(discoveryResult && discoveryResult.cruiseId === cruise.id && discoveryResult.stopId === confStopId)
+        const discoveryMatchesConfStop = Boolean(!stopShoreCandidatesError && discoveryResult && discoveryResult.cruiseId === cruise.id && discoveryResult.stopId === confStopId)
         if (discoveryMatchesConfStop && discoveryResult) {
           for (const a of discoveryResult.activities) {
             if (a.requiredTourMinutes != null && !durationByOfferingId.has(a.offeringId)) {
@@ -2291,6 +2730,20 @@ export function StudioResourcesTab({
             const e = Date.parse(sc.confirmedEndsAt)
             return !Number.isNaN(s) && !Number.isNaN(e) && confStartMs < e && confEndMs > s
           })
+        const selectedStopMissingWindow = Boolean(
+          selectedStop
+          && selectedStop.shoreAccessApplicable
+          && (!selectedStop.earliestDisembarkAt || !selectedStop.allAboardDeadlineAt),
+        )
+        const selectedCandidateCapLimit =
+          stopShoreCandidates.find(c => c.offeringId === confOfferingId)?.capacity
+          ?? shoreOfferingCandidates.find(c => c.offeringId === confOfferingId)?.capacity
+          ?? null
+        const confCapExceedsOffering = Boolean(
+          selectedCandidateCapLimit !== null
+          && /^\d+$/.test(confCapacity.trim())
+          && Number(confCapacity.trim()) > selectedCandidateCapLimit,
+        )
         const outsideStopWindow = Boolean(
           selectedStop
             && !Number.isNaN(confStartMs)
@@ -2298,12 +2751,14 @@ export function StudioResourcesTab({
             && ((selectedStop.earliestDisembarkAt && confStartMs < Date.parse(selectedStop.earliestDisembarkAt))
               || (selectedStop.allAboardDeadlineAt && confEndMs > Date.parse(selectedStop.allAboardDeadlineAt))),
         )
+        const confDirty = Boolean(confOfferingId || confStartsLocal || confEndsLocal || confCapacity || confSourceRef.trim())
 
         return (
         <Modal
           title="Ghi nhận xác nhận cung ứng trên bờ cho chuyến"
           onClose={() => { if (!busy) setConfirmModalOpen(false) }}
           busy={busy}
+          dirty={confDirty}
           footer={
             <div className={styles.modalFooter}>
               <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={busy} onClick={() => setConfirmModalOpen(false)}>Hủy</Button>
@@ -2314,16 +2769,19 @@ export function StudioResourcesTab({
                 autoWidth
                 busy={busy}
                 disabled={
-                  shorePickerOptions.length === 0
+                  Boolean(stopShoreCandidatesError)
+                  || shorePickerOptions.length === 0
                   || !confOfferingId
                   || !confStartsLocal
                   || !confEndsLocal
                   || confHasInvalidDate
                   || confTimeInverted
                   || !confCapacity
+                  || confCapExceedsOffering
                   || !confSourceRef.trim()
                   || durationExceedsStop
                   || selectedStopInapplicable
+                  || selectedStopMissingWindow
                   || overlapsExistingConfirmation
                   || outsideStopWindow
                 }
@@ -2349,14 +2807,14 @@ export function StudioResourcesTab({
               >
                 {stops.map(s => (
                   <option key={s.id} value={s.id}>
-                    #{s.seq} {s.portCode} ({formatDurationVi(s.shoreAvailableMinutes)} lên bờ)
+                    #{s.seq} {formatStopPortName(s)} ({formatDurationVi(s.shoreAvailableMinutes)} lên bờ)
                   </option>
                 ))}
               </select>
             </Field>
             {selectedStop && (
               <p className={styles.metaText} style={{ margin: 0 }}>
-                Điểm dừng đang chọn: <strong>#{selectedStop.seq} {selectedStop.portCode}</strong> · Khung xuống bờ → hạn trở lại tàu:{' '}
+                Điểm dừng đang chọn: <strong>#{selectedStop.seq} {formatStopPortName(selectedStop)}</strong> · Khung xuống bờ → hạn trở lại tàu:{' '}
                 <strong>{formatVnDateTime(selectedStop.earliestDisembarkAt)} → {formatVnDateTime(selectedStop.allAboardDeadlineAt)}</strong> ({formatDurationVi(selectedStop.shoreAvailableMinutes)}).
                 {' '}Vui lòng nhập chính xác khung giờ do đối tác xác nhận bên trong khoảng này (không tự lấy toàn bộ thời gian tàu đậu).
               </p>
@@ -2366,11 +2824,32 @@ export function StudioResourcesTab({
                 Điểm dừng này không mở hoạt động lên bờ nên không thể ghi nhận xác nhận cung ứng trên bờ.
               </Notice>
             )}
+            {selectedStopMissingWindow && (
+              <Notice tone="error" title="Điểm dừng chưa cấu hình cửa sổ xuống bờ">
+                Điểm dừng này chưa có đủ mốc giờ xuống bờ sớm nhất và hạn trở lại tàu. Hãy cập nhật thời gian điểm dừng ở mục Hải trình trước khi ghi nhận xác nhận cung ứng.
+              </Notice>
+            )}
+            {stopShoreCandidatesError && (
+              <Notice tone="error" title="Không tải được danh sách hoạt động trên bờ tại điểm dừng">
+                <div className={styles.cardHeaderRow}>
+                  <span>{stopShoreCandidatesError}</span>
+                  <Button
+                    type="button"
+                    tone="secondary"
+                    size="compact"
+                    autoWidth
+                    onClick={() => setCandidatesReloadTick(v => v + 1)}
+                  >
+                    Thử lại
+                  </Button>
+                </div>
+              </Notice>
+            )}
             {stopShoreCandidatesLoading ? (
               <p className={styles.metaText}>Đang tải danh sách hoạt động trên bờ tương thích tại điểm dừng…</p>
-            ) : shorePickerOptions.length === 0 ? (
-              <Notice tone="warning" title="Chưa có danh sách hoạt động trên bờ trong phạm vi đọc">
-                Chưa có danh sách hoạt động trên bờ tương thích từ nhà cung cấp trước khi ghi nhận xác nhận cung ứng.
+            ) : stopShoreCandidatesError ? null : shorePickerOptions.length === 0 ? (
+              <Notice tone="warning" title="Điểm dừng này chưa có hoạt động trên bờ tương thích">
+                Hiện chưa có hoạt động trên bờ đã phê duyệt biểu giá và gắn địa điểm tại cảng của điểm dừng này. Hãy kiểm tra phần Địa điểm tổ chức bờ hoặc hợp đồng đối tác.
               </Notice>
             ) : (
               <ReferencePicker
@@ -2382,8 +2861,10 @@ export function StudioResourcesTab({
                 onChange={nextOffId => {
                   setConfOfferingId(nextOffId)
                   setConfError(null)
-                  const cand = shoreOfferingCandidates.find(c => c.offeringId === nextOffId)
-                  if (cand?.capacity) setConfCapacity(String(cand.capacity))
+                  const stopCand = stopShoreCandidates.find(c => c.offeringId === nextOffId)
+                  const catalogCand = shoreOfferingCandidates.find(c => c.offeringId === nextOffId)
+                  const resolvedCap = stopCand?.capacity ?? catalogCand?.capacity ?? null
+                  if (resolvedCap) setConfCapacity(String(resolvedCap))
                 }}
               />
             )}
@@ -2391,8 +2872,8 @@ export function StudioResourcesTab({
               <Notice tone={overlapsExistingConfirmation ? 'error' : 'warning'} title={`Đã có ${existingConfirmationsForPair.length} xác nhận đang hiệu lực tại điểm dừng này`}>
                 {existingConfirmationsForPair.map(sc => `${formatVnDateTime(sc.confirmedStartsAt)} → ${formatVnDateTime(sc.confirmedEndsAt)} (${sc.confirmedCapacity} khách)`).join('; ')}.
                 {overlapsExistingConfirmation
-                  ? ' Khung giờ bạn nhập đang trùng/giao nhau với xác nhận hiện có. Hãy thu hồi xác nhận cũ hoặc nhập khung giờ không trùng lặp.'
-                  : ' Nếu cần cập nhật lại cùng khung giờ, hãy thu hồi xác nhận cũ trước khi tạo mới để tránh trùng lặp.'}
+                  ? ' Khung giờ bạn nhập đang trùng/giao nhau với xác nhận hiện có. Hãy thu hồi xác nhận cũ và nhập khung giờ mới không trùng lặp.'
+                  : ' Nếu cần điều chỉnh mốc giờ, hãy thu hồi xác nhận cũ và tạo xác nhận mới với khung giờ khác (không lặp lại đúng khung giờ đã thu hồi).'}
               </Notice>
             )}
             {outsideStopWindow && (
@@ -2403,8 +2884,13 @@ export function StudioResourcesTab({
             {durationExceedsStop && selectedStop && (
               <Notice tone="error" title="Thời lượng hoạt động vượt quá thời gian lên bờ tại điểm dừng">
                 Hoạt động đã chọn cần <strong>{formatDurationVi(selectedDurationMin)}</strong> nhưng điểm dừng{' '}
-                <strong>#{selectedStop.seq} {selectedStop.portCode}</strong> chỉ có{' '}
+                <strong>#{selectedStop.seq} {formatStopPortName(selectedStop)}</strong> chỉ có{' '}
                 <strong>{formatDurationVi(stopShoreMin)}</strong> lên bờ. Hãy chọn điểm dừng khác hoặc hoạt động phù hợp hơn.
+              </Notice>
+            )}
+            {confCapExceedsOffering && selectedCandidateCapLimit !== null && (
+              <Notice tone="error" title="Sức chứa vượt giới hạn hoạt động">
+                Sức chứa xác nhận vượt quá sức chứa khai báo của hoạt động (tối đa <strong>{selectedCandidateCapLimit} khách</strong>).
               </Notice>
             )}
             {confHasInvalidDate && (
@@ -2417,6 +2903,24 @@ export function StudioResourcesTab({
                 Giờ kết thúc phục vụ xác nhận phải sau giờ bắt đầu.
               </Notice>
             )}
+            {selectedStop?.earliestDisembarkAt && selectedStop?.allAboardDeadlineAt && (
+              <div className={styles.actionRow}>
+                <Button
+                  type="button"
+                  tone="secondary"
+                  size="compact"
+                  autoWidth
+                  disabled={busy}
+                  onClick={() => {
+                    setConfStartsLocal(toIctDateTimeLocal(selectedStop.earliestDisembarkAt))
+                    setConfEndsLocal(toIctDateTimeLocal(selectedStop.allAboardDeadlineAt))
+                    setConfError(null)
+                  }}
+                >
+                  Điền theo cửa sổ xuống bờ
+                </Button>
+              </div>
+            )}
             <div className={styles.formGrid}>
               <Field htmlFor="conf-start" label="Bắt đầu phục vụ xác nhận *">
                 <CleanCoreDateTimeInput id="conf-start" emitSentinels value={confStartsLocal} onChangeLocal={setConfStartsLocal} />
@@ -2426,11 +2930,15 @@ export function StudioResourcesTab({
               </Field>
             </div>
             <div className={styles.formGrid}>
-              <Field htmlFor="conf-cap" label="Sức chứa xác nhận (khách) *">
-                <input id="conf-cap" type="number" min={1} value={confCapacity} onChange={e => setConfCapacity(e.target.value)} />
+              <Field
+                htmlFor="conf-cap"
+                label="Sức chứa xác nhận (khách) *"
+                hint={selectedCandidateCapLimit !== null ? `Tối đa ${selectedCandidateCapLimit} khách theo khai báo hoạt động.` : undefined}
+              >
+                <input id="conf-cap" type="number" min={1} max={selectedCandidateCapLimit ?? undefined} value={confCapacity} onChange={e => setConfCapacity(e.target.value)} />
               </Field>
-              <Field htmlFor="conf-ref" label="Nguồn xác nhận (email / văn bản) *">
-                <input id="conf-ref" type="text" value={confSourceRef} onChange={e => setConfSourceRef(e.target.value)} placeholder="VD: EMAIL-CONF-01" />
+              <Field htmlFor="conf-ref" label="Nguồn xác nhận (email / văn bản) *" hint={`${confSourceRef.length} / 500 ký tự`}>
+                <input id="conf-ref" type="text" maxLength={500} value={confSourceRef} onChange={e => setConfSourceRef(e.target.value)} placeholder="VD: EMAIL-CONF-01" />
               </Field>
             </div>
           </form>
@@ -2446,8 +2954,9 @@ export function StudioResourcesTab({
         )
         const pickerOptions: ReferencePickerOption[] = filteredCandidates.map(c => {
           const alreadyAdded = addedOfferingIds.has(c.offeringId)
+          const areaNotReady = !c.operationallyEligible || Boolean(c.shipAreaStatus && c.shipAreaStatus !== 'ACTIVE')
           const areaMeta = c.shipAreaName
-            ? `${c.shipAreaName}${c.deckCode ? ` (Tầng ${c.deckCode})` : ''}`
+            ? `${c.shipAreaName}${c.deckCode ? ` (${formatDeckCodeLabelVi(c.deckCode)})` : ''}`
             : 'Vị trí trên tàu'
           const sourceMeta = c.sourceKind === 'SHIP_INCLUDED'
             ? 'Bao gồm theo tàu'
@@ -2461,24 +2970,35 @@ export function StudioResourcesTab({
             meta: `${areaMeta} · ${sourceMeta}`,
             badgeLabel: alreadyAdded
               ? 'Đã có trong chuyến'
-              : c.sourceKind === 'SHIP_INCLUDED'
-                ? 'Hoạt động tàu'
-                : c.rates.length > 0
-                  ? 'Dịch vụ thương mại'
-                  : 'Chưa có biểu giá duyệt',
+              : areaNotReady
+                ? 'Khu vực chưa sẵn sàng'
+                : c.sourceKind === 'SHIP_INCLUDED'
+                  ? 'Hoạt động tàu'
+                  : c.rates.length > 0
+                    ? 'Dịch vụ thương mại'
+                    : 'Chưa có biểu giá duyệt',
             badgeTone: alreadyAdded
               ? 'neutral'
-              : c.sourceKind === 'SHIP_INCLUDED'
-                ? 'neutral'
-                : c.rates.length > 0
-                  ? 'success'
-                  : 'warning',
+              : areaNotReady
+                ? 'warning'
+                : c.sourceKind === 'SHIP_INCLUDED'
+                  ? 'neutral'
+                  : c.rates.length > 0
+                    ? 'success'
+                    : 'warning',
           }
         })
         const selectedCandidate = onboardOfferingCandidates.find(c => c.placementId === selectedOnboardPlacementId) ?? null
+        const selectedAreaNotReady = Boolean(
+          selectedCandidate && (!selectedCandidate.operationallyEligible || (selectedCandidate.shipAreaStatus && selectedCandidate.shipAreaStatus !== 'ACTIVE')),
+        )
         const alreadyInCruise = Boolean(selectedCandidate && addedOfferingIds.has(selectedCandidate.offeringId))
         const depDateVn = isoToVnDateYmd(cruise.departureAt)
         const retDateVn = isoToVnDateYmd(cruise.returnAt, true)
+        const selectedMenu = selectedCandidate?.menus.find(m => m.menuId === onboardMenuId) ?? null
+        const menuOutsideVoyage = Boolean(
+          selectedMenu && depDateVn && retDateVn && (selectedMenu.effectiveFrom > retDateVn || selectedMenu.effectiveTo < depDateVn),
+        )
         const selectedRate = selectedCandidate?.rates.find(r => r.rateId === onboardRateId) ?? null
         const rateCoverage =
           selectedCandidate?.sourceKind === 'COMMERCIAL' && selectedRate && depDateVn && retDateVn
@@ -2503,6 +3023,7 @@ export function StudioResourcesTab({
             description="Chọn dịch vụ thương mại hoặc hoạt động chung đã được bố trí khu vực trên tàu của chuyến."
             onClose={() => { if (!busy) setAddOnboardOpen(false) }}
             busy={busy}
+            dirty={Boolean(selectedOnboardPlacementId || onboardRateId || onboardMenuId)}
             large
             footer={
               <div className={styles.modalFooter}>
@@ -2583,6 +3104,11 @@ export function StudioResourcesTab({
 
               {selectedCandidate && !alreadyInCruise && (
                 <>
+                  {selectedAreaNotReady && (
+                    <Notice tone="warning" title="Khu vực bố trí trên tàu hiện chưa sẵn sàng vận hành">
+                      Khu vực bố trí của dịch vụ này đang tạm ngưng hoặc chưa đạt điều kiện vận hành; việc thêm khung giờ phục vụ sau đó có thể bị chặn cho đến khi khu vực được kích hoạt lại.
+                    </Notice>
+                  )}
                   {selectedCandidate.operatingConditions && (
                     <p className={styles.metaText} style={{ margin: 0 }}>
                       Điều kiện vận hành tại khu vực: {selectedCandidate.operatingConditions}
@@ -2617,7 +3143,7 @@ export function StudioResourcesTab({
                             <option value="">— Chọn biểu giá —</option>
                             {selectedCandidate.rates.map(r => (
                               <option key={r.rateId} value={r.rateId}>
-                                {formatVndAmount(r.priceVnd)}/khách · Hoa hồng {(r.commissionRate * 100).toFixed(1)}% · HĐ {r.contractCode} ({r.effectiveFrom} → {r.effectiveTo})
+                                {formatVndAmount(r.priceVnd)}/khách · Hoa hồng {(r.commissionRate * 100).toFixed(1)}% · HĐ {r.contractCode} ({formatLocalDateVi(r.effectiveFrom)} → {formatLocalDateVi(r.effectiveTo)})
                               </option>
                             ))}
                           </select>
@@ -2639,15 +3165,127 @@ export function StudioResourcesTab({
                             <option value="">— Không gắn thực đơn riêng —</option>
                             {selectedCandidate.menus.map(m => (
                               <option key={m.menuId} value={m.menuId}>
-                                {m.name} ({m.effectiveFrom} → {m.effectiveTo})
+                                {m.name} ({formatLocalDateVi(m.effectiveFrom)} → {formatLocalDateVi(m.effectiveTo)})
                               </option>
                             ))}
                           </select>
                         </Field>
                       )}
+                      {menuOutsideVoyage && (
+                        <Notice tone="warning" title="Thực đơn nằm ngoài khung ngày chuyến">
+                          Thời hạn hiệu lực của thực đơn đã chọn không giao với khoảng ngày khởi hành → trở về của chuyến. Vui lòng chọn thực đơn phù hợp hơn.
+                        </Notice>
+                      )}
                     </>
                   )}
                 </>
+              )}
+            </form>
+          </Modal>
+        )
+      })()}
+
+      {/* GĐ4-P1-02: Edit commercial offering rate & menu modal */}
+      {editOfferingTarget && (() => {
+        const matchedCand = onboardOfferingCandidates.find(c => c.placementId === editOfferingTarget.placementId) ?? null
+        const depDateVn = isoToVnDateYmd(cruise.departureAt)
+        const retDateVn = isoToVnDateYmd(cruise.returnAt, true)
+        const pickedRate = matchedCand?.rates.find(r => r.rateId === editOfferingRateId) ?? null
+        const rateCov =
+          pickedRate && depDateVn && retDateVn
+            ? evaluateOnboardRateCoverageForCruise({
+                effectiveFrom: pickedRate.effectiveFrom,
+                effectiveTo: pickedRate.effectiveTo,
+                contractValidFrom: pickedRate.contractValidFrom,
+                contractValidTo: pickedRate.contractValidTo,
+                cruiseDepartureDateVn: depDateVn,
+                cruiseReturnDateVn: retDateVn,
+                coverageMode: editOfferingTarget.coverageMode,
+              })
+            : null
+        const editOfferingDirty =
+          editOfferingRateId !== (editOfferingTarget.rateId ?? '')
+          || editOfferingMenuId !== (editOfferingTarget.menuId ?? '')
+        const pickedEditMenu = matchedCand?.menus.find(m => m.menuId === editOfferingMenuId) ?? null
+        const editMenuOutsideVoyage = Boolean(
+          pickedEditMenu && depDateVn && retDateVn && (pickedEditMenu.effectiveFrom > retDateVn || pickedEditMenu.effectiveTo < depDateVn),
+        )
+        const hasExistingMenu = Boolean(editOfferingTarget.menuId)
+        return (
+          <Modal
+            title={`Đổi biểu giá & thực đơn — ${editOfferingTarget.offeringName}`}
+            description="Thay đổi biểu giá sẽ tự động cập nhật lại đơn giá, hoa hồng và phần trả đối tác của các gói nghỉ dưỡng liên quan."
+            onClose={() => { if (!busy) setEditOfferingTarget(null) }}
+            busy={busy}
+            dirty={editOfferingDirty}
+            footer={
+              <div className={styles.modalFooter}>
+                <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={busy} onClick={() => setEditOfferingTarget(null)}>Hủy</Button>
+                <Button
+                  type="submit"
+                  form="cc-edit-offering-rate-form"
+                  tone="primary"
+                  autoWidth
+                  busy={busy}
+                  disabled={!pickedRate || Boolean(rateCov && !rateCov.compatible)}
+                >
+                  Lưu thay đổi
+                </Button>
+              </div>
+            }
+          >
+            <form id="cc-edit-offering-rate-form" className={styles.formStack} onSubmit={handleSaveOfferingRateMenu} noValidate>
+              {editOfferingError && <Notice tone="error" title="Không thể cập nhật dịch vụ">{editOfferingError}</Notice>}
+              <p className={styles.metaText} style={{ margin: 0 }}>
+                Chế độ bao phủ hiện tại: <strong>{COVERAGE_MODE_LABELS[editOfferingTarget.coverageMode]}</strong>
+              </p>
+              <Field htmlFor="edit-offering-rate" label="Biểu giá thương mại đã duyệt *">
+                <select
+                  id="edit-offering-rate"
+                  value={editOfferingRateId}
+                  disabled={busy}
+                  onChange={e => { setEditOfferingRateId(e.target.value); setEditOfferingError(null) }}
+                >
+                  <option value="">— Chọn biểu giá —</option>
+                  {(matchedCand?.rates ?? []).map(r => (
+                    <option key={r.rateId} value={r.rateId}>
+                      {formatVndAmount(r.priceVnd)}/khách · Hoa hồng {(r.commissionRate * 100).toFixed(1)}% · HĐ {r.contractCode} ({formatLocalDateVi(r.effectiveFrom)} → {formatLocalDateVi(r.effectiveTo)})
+                    </option>
+                  ))}
+                </select>
+              </Field>
+              {rateCov && !rateCov.compatible && (
+                <Notice tone="warning" title="Biểu giá chưa khớp chế độ bao phủ">
+                  {rateCov.reason}
+                </Notice>
+              )}
+              {(matchedCand?.menus.length ?? 0) > 0 && (
+                <Field
+                  htmlFor="edit-offering-menu"
+                  label="Thực đơn áp dụng (tùy chọn)"
+                  hint={hasExistingMenu ? 'Dịch vụ đã gắn thực đơn; để gỡ hẳn thực đơn, hãy gỡ dịch vụ và thêm lại sau khi hoàn tất điều chỉnh.' : undefined}
+                >
+                  <select
+                    id="edit-offering-menu"
+                    value={editOfferingMenuId}
+                    disabled={busy}
+                    onChange={e => setEditOfferingMenuId(e.target.value)}
+                  >
+                    <option value="" disabled={hasExistingMenu}>
+                      {hasExistingMenu ? '— Giữ nguyên thực đơn hiện tại —' : '— Không gắn thực đơn riêng —'}
+                    </option>
+                    {(matchedCand?.menus ?? []).map(m => (
+                      <option key={m.menuId} value={m.menuId}>
+                        {m.name} ({formatLocalDateVi(m.effectiveFrom)} → {formatLocalDateVi(m.effectiveTo)})
+                      </option>
+                    ))}
+                  </select>
+                </Field>
+              )}
+              {editMenuOutsideVoyage && (
+                <Notice tone="warning" title="Thực đơn nằm ngoài khung ngày chuyến">
+                  Thời hạn hiệu lực của thực đơn đã chọn không giao với khoảng ngày của chuyến.
+                </Notice>
               )}
             </form>
           </Modal>
@@ -2663,6 +3301,7 @@ export function StudioResourcesTab({
             description="Sau khi thay tàu hoặc thay đổi khu vực, cần chọn vị trí bố trí hợp lệ thuộc tàu hiện tại trước khi gửi phê duyệt."
             onClose={() => { if (!busy) setReassignPlacementTarget(null) }}
             busy={busy}
+            dirty={Boolean(reassignPlacementId && reassignPlacementId !== (reassignPlacementTarget.placementId ?? ''))}
             footer={
               <div className={styles.modalFooter}>
                 <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={busy} onClick={() => setReassignPlacementTarget(null)}>Hủy</Button>
@@ -2696,7 +3335,7 @@ export function StudioResourcesTab({
                     <option value="">— Chọn khu vực bố trí —</option>
                     {matchingPlacements.map(p => (
                       <option key={p.placementId} value={p.placementId}>
-                        {p.shipAreaName ?? 'Khu vực trên tàu'}{p.deckCode ? ` · Tầng ${p.deckCode}` : ''} ({p.offeringCode})
+                        {p.shipAreaName ?? 'Khu vực trên tàu'}{p.deckCode ? ` · ${formatDeckCodeLabelVi(p.deckCode)}` : ''} ({p.offeringCode})
                       </option>
                     ))}
                   </select>

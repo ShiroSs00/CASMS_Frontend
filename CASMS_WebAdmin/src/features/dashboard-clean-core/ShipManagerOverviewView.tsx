@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { Badge, Button, DataTable, Empty, Icon, Loading, Modal, Notice } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
+import { getCleanCoreServerNowMs } from '@/shared/api/clean-core-session'
 import type { DashboardMaintenanceBlockPort, DashboardPorts } from './dashboard-ports'
 import {
   getShipManagerDashboard,
@@ -57,7 +58,7 @@ export function ShipManagerOverviewView({ actorId, ports }: { actorId: string; p
   const SHIP_PAGE_SIZE = 6
   const [maintReloadTick, setMaintReloadTick] = useState(0)
   const [maintSnap, setMaintSnap] = useState<MaintSnap | null>(null)
-  const [nowMs] = useState(() => Date.now())
+  const [nowMs, setNowMs] = useState(() => getCleanCoreServerNowMs())
 
   const reqSeqRef = useRef(0)
   const maintSeqRef = useRef(0)
@@ -75,6 +76,7 @@ export function ShipManagerOverviewView({ actorId, ports }: { actorId: string; p
     getShipManagerDashboard({ signal: controller.signal })
       .then(res => {
         if (controller.signal.aborted || seq !== reqSeqRef.current) return
+        setNowMs(getCleanCoreServerNowMs())
         setDashSnap({ reqKey, data: res, error: null, staleNotice: null })
       })
       .catch(err => {
@@ -102,6 +104,7 @@ export function ShipManagerOverviewView({ actorId, ports }: { actorId: string; p
     ports.loadShipMaintenanceBlocks(selectedShip.shipId, controller.signal)
       .then(list => {
         if (controller.signal.aborted || seq !== maintSeqRef.current) return
+        setNowMs(getCleanCoreServerNowMs())
         setMaintSnap({ key: maintKey, items: list, error: null })
       })
       .catch(err => {
@@ -146,8 +149,18 @@ export function ShipManagerOverviewView({ actorId, ports }: { actorId: string; p
         icon: 'clipboardCheck',
         label: 'Kiểm tra tàu đang chờ',
         value: String(data.pendingInspectionsCount),
-        caption: data.pendingInspectionsCount > 0 ? 'Cần hoàn tất trước giờ khởi hành' : 'Chưa có phiếu kiểm tra chờ',
+        caption: data.pendingInspectionsCount > 0 ? 'Bấm để mở ngay phiếu kiểm tra T-3' : 'Chưa có phiếu kiểm tra chờ',
         tone: data.pendingInspectionsCount > 0 ? 'warning' : 'success',
+        onClick: data.pendingInspectionsCount > 0
+          ? () => {
+              const firstPendingShip = sortedShips.find(s => s.pendingInspections > 0)
+              if (firstPendingShip) {
+                navigate(`/ship/fleet/${firstPendingShip.shipId}?tab=inspections`)
+              } else {
+                navigate('/ship/fleet')
+              }
+            }
+          : undefined,
       },
       {
         id: 'cabins',
@@ -166,7 +179,7 @@ export function ShipManagerOverviewView({ actorId, ports }: { actorId: string; p
         tone: 'neutral',
       },
     ]
-  }, [data])
+  }, [data, navigate, sortedShips])
 
   return (
     <div className={styles.dashboardRoot}>
@@ -400,30 +413,36 @@ export function ShipManagerOverviewView({ actorId, ports }: { actorId: string; p
                       )}
 
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                        <button
+                        <Button
                           type="button"
-                          className={`${styles.shipCardActionBtn} ${styles.shipCardBtnTeal}`}
+                          tone="secondary"
+                          size="compact"
+                          autoWidth
                           onClick={() => navigate(`/ship/fleet/${ship.shipId}`)}
                         >
                           <Icon name="ship" size={14} />
                           <span>Hồ sơ tàu</span>
-                        </button>
-                        <button
+                        </Button>
+                        <Button
                           type="button"
-                          className={`${styles.shipCardActionBtn} ${ship.pendingInspections > 0 ? styles.shipCardBtnWarn : styles.shipCardBtnNavy}`}
+                          tone={ship.pendingInspections > 0 ? 'primary' : 'secondary'}
+                          size="compact"
+                          autoWidth
                           onClick={() => navigate(`/ship/fleet/${ship.shipId}?tab=inspections`)}
                         >
                           <Icon name="clipboardCheck" size={14} />
                           <span>Kiểm tra T-3 ({ship.pendingInspections})</span>
-                        </button>
-                        <button
+                        </Button>
+                        <Button
                           type="button"
-                          className={`${styles.shipCardActionBtn} ${styles.shipCardBtnNavy}`}
+                          tone="secondary"
+                          size="compact"
+                          autoWidth
                           onClick={() => setSelectedShip(ship)}
                         >
                           <Icon name="calendarDays" size={14} />
                           <span>Lịch bảo trì ({ship.scheduledMaintenanceCount})</span>
-                        </button>
+                        </Button>
                       </div>
                     </div>
                   </section>
@@ -508,6 +527,7 @@ export function ShipManagerOverviewView({ actorId, ports }: { actorId: string; p
                   )}
                   <DataTable
                     label={`Lịch bảo trì tàu ${selectedShip.name}`}
+                    compact
                     headers={['Phạm vi', 'Trạng thái', 'Thời gian (giờ VN)', 'Lý do']}
                   >
                     {activeScheduledBlocks.map(block => (

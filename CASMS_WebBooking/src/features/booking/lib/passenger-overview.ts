@@ -9,6 +9,7 @@ import type {
   TripEntitlementDetail,
   TripStopSchedule,
 } from '../api/clean-core-passenger-api.ts'
+import { formatDeckLabelVi, localizeVenueSummary } from './clean-core-format.ts'
 
 export type PassengerOverviewFocus =
   | 'CONFLICT'
@@ -51,6 +52,7 @@ export type ActiveStopHighlight = {
   arrivalAt: string | null
   departureAt: string | null
   allAboardDeadlineAt: string | null
+  overdueAllAboardDeadlineAt: string | null
 }
 
 /**
@@ -72,11 +74,20 @@ export function selectRelevantTripStop(
   })
   const chosen = ordered.find(s => resolveJourneyStopPhase(s, nowMs) === 'ARRIVED') ?? upcomingOrActive
   if (!chosen) return null
+  const chosenPhase = resolveJourneyStopPhase(chosen, nowMs)
+  const allAboardMs = Date.parse(chosen.allAboardDeadlineAt ?? '')
+  const hasFutureAllAboard = Number.isFinite(allAboardMs) && allAboardMs > nowMs
+  const hasOverdueAllAboard =
+    chosenPhase === 'ARRIVED'
+    && !chosen.actualDepartedAt
+    && Number.isFinite(allAboardMs)
+    && allAboardMs <= nowMs
   return {
     stop: chosen,
     arrivalAt: chosen.actualArrivedAt ?? chosen.effectiveArrivalAt ?? chosen.plannedArrivalAt,
     departureAt: chosen.effectiveDepartureAt ?? chosen.plannedDepartureAt,
-    allAboardDeadlineAt: Date.parse(chosen.allAboardDeadlineAt ?? '') > nowMs ? chosen.allAboardDeadlineAt : null,
+    allAboardDeadlineAt: hasFutureAllAboard ? chosen.allAboardDeadlineAt : null,
+    overdueAllAboardDeadlineAt: hasOverdueAllAboard ? chosen.allAboardDeadlineAt : null,
   }
 }
 
@@ -105,7 +116,13 @@ export function extractScheduledEntitlementHighlights(
         && (!ent.validFrom || end > Date.parse(ent.validFrom))
     })
     if (!nextWin) continue
-    const meetingParts = [ent.locationSummary, ent.deckCode ? `Tầng ${ent.deckCode}` : null].filter(Boolean)
+    const localizedVenue = localizeVenueSummary(ent.locationSummary)
+    const deckLabel = formatDeckLabelVi(null, ent.deckCode)
+    const meetingParts: string[] = []
+    if (localizedVenue) meetingParts.push(localizedVenue)
+    if (deckLabel && (!localizedVenue || !localizedVenue.toLowerCase().includes(deckLabel.toLowerCase()))) {
+      meetingParts.push(deckLabel)
+    }
     out.push({
       entitlement: ent,
       nextWindowStart: nextWin?.startsAt ?? null,
@@ -125,6 +142,12 @@ export function resolveJourneyStopPhase(stop: TripStopSchedule, nowMs: number = 
   const departure = Date.parse(stop.effectiveDepartureAt ?? stop.plannedDepartureAt ?? '')
   if (arrival <= nowMs || departure <= nowMs) return 'AWAITING'
   return Number.isFinite(arrival) || Number.isFinite(departure) ? 'UPCOMING' : 'AWAITING'
+}
+
+export function isPassengerEntitlementRevoked(
+  ent: Pick<TripEntitlementDetail, 'status' | 'entitlementState'>,
+): boolean {
+  return ent.status?.toUpperCase() === 'REVOKED' || ent.entitlementState?.toUpperCase() === 'REVOKED'
 }
 
 export function passengerBenefitState(ent: TripEntitlementDetail, nowMs: number) {
@@ -150,6 +173,7 @@ export type PassengerEntitlementProgressSummary = {
   usedCount: number
   scheduledNowCount: number
   availableCount: number
+  revokedCount: number
   expiredCount: number
   futureCount: number
   otherCount: number
@@ -167,19 +191,24 @@ export function buildPassengerEntitlementSummary(
   let usedCount = 0
   let scheduledNowCount = 0
   let availableCount = 0
+  let revokedCount = 0
   let expiredCount = 0
   let futureCount = 0
   let otherCount = 0
   const catMap = new Map<string, number>()
 
   for (const ent of detail.entitlements) {
-    const state = passengerBenefitState(ent, nowMs)
-    if (state === 'used') usedCount += 1
-    else if (state === 'scheduled') scheduledNowCount += 1
-    else if (state === 'available') availableCount += 1
-    else if (state === 'future') futureCount += 1
-    else if (state === 'expired') expiredCount += 1
-    else otherCount += 1
+    if (isPassengerEntitlementRevoked(ent)) {
+      revokedCount += 1
+    } else {
+      const state = passengerBenefitState(ent, nowMs)
+      if (state === 'used') usedCount += 1
+      else if (state === 'scheduled') scheduledNowCount += 1
+      else if (state === 'available') availableCount += 1
+      else if (state === 'future') futureCount += 1
+      else if (state === 'expired') expiredCount += 1
+      else otherCount += 1
+    }
     const cat = ent.benefitCategory || 'OTHER'
     catMap.set(cat, (catMap.get(cat) ?? 0) + 1)
   }
@@ -193,6 +222,7 @@ export function buildPassengerEntitlementSummary(
     usedCount,
     scheduledNowCount,
     availableCount,
+    revokedCount,
     expiredCount,
     futureCount,
     otherCount,

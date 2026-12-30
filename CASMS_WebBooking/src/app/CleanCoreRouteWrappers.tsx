@@ -1,4 +1,5 @@
 import { Component, lazy, Suspense, type ReactNode } from 'react'
+import { useParams } from 'react-router'
 import { Button, Loading, Notice } from '@/shared/ui'
 import { useCleanCoreCustomerAuth } from '@/features/customer-auth/clean-core'
 import {
@@ -30,13 +31,21 @@ export function CleanCoreCruisesCatalogRoute() {
 
 export function CleanCoreCruiseDetailRoute() {
   const { status, session } = useCleanCoreCustomerAuth()
-  return <CleanCoreCruiseDetailPage isAuthenticated={status === 'authenticated' && session !== null} />
+  const { cruiseId } = useParams()
+  return (
+    <CleanCoreCruiseDetailPage
+      key={`${session?.identity.id ?? 'anon'}:${cruiseId ?? ''}`}
+      isAuthenticated={status === 'authenticated' && session !== null}
+    />
+  )
 }
 
 export function CleanCoreCheckoutRoute() {
   const { status, session } = useCleanCoreCustomerAuth()
+  const { cruiseId } = useParams()
   return (
     <CleanCoreCheckoutPage
+      key={`${session?.identity.id ?? 'anon'}:${cruiseId ?? ''}`}
       isAuthenticated={status === 'authenticated' && session !== null}
       username={session?.identity.username ?? ''}
     />
@@ -45,17 +54,33 @@ export function CleanCoreCheckoutRoute() {
 
 export function CleanCoreMyBookingsRoute() {
   const { status, session } = useCleanCoreCustomerAuth()
-  return <CleanCoreMyBookingsPage isAuthenticated={status === 'authenticated' && session !== null} />
+  return (
+    <CleanCoreMyBookingsPage
+      key={session?.identity.id ?? 'anon'}
+      isAuthenticated={status === 'authenticated' && session !== null}
+    />
+  )
 }
 
 export function CleanCoreBookingDetailRoute() {
   const { status, session } = useCleanCoreCustomerAuth()
-  return <CleanCoreBookingDetailPage isAuthenticated={status === 'authenticated' && session !== null} />
+  const { bookingId } = useParams()
+  return (
+    <CleanCoreBookingDetailPage
+      key={`${session?.identity.id ?? 'anon'}:${bookingId ?? ''}`}
+      isAuthenticated={status === 'authenticated' && session !== null}
+    />
+  )
 }
 
 export function CleanCoreMyTripsRoute() {
   const { status, session } = useCleanCoreCustomerAuth()
-  return <CleanCoreMyTripsPage key={session?.identity.id} isAuthenticated={status === 'authenticated' && session !== null} />
+  return (
+    <CleanCoreMyTripsPage
+      key={session?.identity.id ?? 'anon'}
+      isAuthenticated={status === 'authenticated' && session !== null}
+    />
+  )
 }
 
 class ShipMap3DErrorBoundary extends Component<
@@ -103,8 +128,10 @@ class ShipMap3DErrorBoundary extends Component<
 
 export function CleanCorePersonalTripRoute() {
   const { status, session } = useCleanCoreCustomerAuth()
+  const { bookingId } = useParams()
   return (
     <CleanCorePersonalTripPage
+      key={`${session?.identity.id ?? 'anon'}:${bookingId ?? ''}`}
       isAuthenticated={status === 'authenticated' && session !== null}
       username={session?.identity.username ?? ''}
       render3DShipMap={({ bookingId, modelVersionId, selectedNode, onPickNode }) => (

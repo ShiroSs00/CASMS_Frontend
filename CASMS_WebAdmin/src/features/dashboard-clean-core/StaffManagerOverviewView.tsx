@@ -371,14 +371,14 @@ export function StaffManagerOverviewView({ actorId, ports }: { actorId: string; 
                             selectedCruise.confirmedPassengers === 0
                               ? 'info'
                               : selectedCruise.notCheckedInPassengers > 0
-                                ? 'warning'
+                                ? 'info'
                                 : 'success'
                           }
                           title={
                             selectedCruise.confirmedPassengers === 0
                               ? 'Chưa có hành khách xác nhận trên chuyến này'
                               : selectedCruise.notCheckedInPassengers > 0
-                                ? `Còn ${selectedCruise.notCheckedInPassengers} hành khách chưa làm thủ tục đầu chuyến`
+                                ? `${selectedCruise.notCheckedInPassengers}/${selectedCruise.confirmedPassengers} hành khách sẽ làm thủ tục khi đến ngày khởi hành`
                                 : 'Tất cả hành khách xác nhận đã hoàn tất thủ tục'
                           }
                         >
@@ -570,12 +570,14 @@ export function StaffManagerOverviewView({ actorId, ports }: { actorId: string; 
         <Modal
           variant="drawer"
           large
-          protectChanges={false}
+          protectChanges={Boolean(resolveTarget)}
+          dirty={Boolean(resolveTarget && resolveNote.trim())}
+          busy={resolveBusy}
           title={`Bản ghi ngoại tuyến cần rà soát · ${selectedCruise.code}`}
           description="Danh sách các sự kiện đang ở trạng thái chờ đối chiếu — có thể chấp nhận xử lý lại hoặc từ chối & đóng"
           onClose={() => { if (!resolveBusy) { setReviewsOpen(false); setResolveTarget(null); setResolveSuccess(null) } }}
           footer={
-            <Button type="button" tone="secondary" autoWidth disabled={resolveBusy} onClick={() => { setReviewsOpen(false); setResolveTarget(null); setResolveSuccess(null) }}>
+            <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={resolveBusy} onClick={() => { setReviewsOpen(false); setResolveTarget(null); setResolveSuccess(null) }}>
               Đóng
             </Button>
           }
@@ -622,10 +624,10 @@ export function StaffManagerOverviewView({ actorId, ports }: { actorId: string; 
                     <option value="REJECT_CLOSE">Từ chối và đóng bản ghi</option>
                   </select>
                 </Field>
-                <Field htmlFor="resolve-offline-note" label="Ghi chú lý do xử lý (bắt buộc) *">
-                  <input
+                <Field htmlFor="resolve-offline-note" label="Ghi chú lý do xử lý (bắt buộc) *" hint={`${resolveNote.length} / 500 ký tự`}>
+                  <textarea
                     id="resolve-offline-note"
-                    type="text"
+                    rows={3}
                     maxLength={500}
                     value={resolveNote}
                     onChange={e => { setResolveNote(e.target.value); if (resolveError) setResolveError(null) }}
@@ -651,6 +653,8 @@ export function StaffManagerOverviewView({ actorId, ports }: { actorId: string; 
               ) : (
                 <DataTable
                   label="Danh sách bản ghi ngoại tuyến chờ rà soát"
+                  compact
+                  stickyLastColumn
                   headers={['Loại sự kiện', 'Thời điểm ghi nhận (VN)', 'Lý do cần đối chiếu', 'Ghi chú', 'Thao tác']}
                 >
                   {reviews.map(item => (

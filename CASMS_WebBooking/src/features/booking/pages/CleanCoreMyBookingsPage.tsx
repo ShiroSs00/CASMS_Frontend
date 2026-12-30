@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Navigate, useNavigate } from 'react-router'
 import { Badge, Button, Empty, Field, Loading, Notice } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
@@ -15,7 +15,7 @@ import {
   type BookingStatus,
   type PaymentStatus,
 } from '../api/clean-core-bookings-api'
-import { formatDateTimeIct, formatVnd } from '../lib/clean-core-format'
+import { formatCruiseStatusCustomerBadge, formatDateTimeIct, formatVnd } from '../lib/clean-core-format'
 import styles from './CleanCoreBooking.module.css'
 
 const PAGE_SIZE = 12
@@ -50,6 +50,8 @@ export function CleanCoreMyBookingsPage({ isAuthenticated }: { isAuthenticated: 
   const [error, setError] = useState<string | null>(null)
   const [reloadTick, setReloadTick] = useState(0)
   const [nowMs, setNowMs] = useState(() => getCleanCoreServerNowMs())
+  const requestSeqRef = useRef(0)
+  const loadMoreControllerRef = useRef<AbortController | null>(null)
 
   useEffect(() => {
     const timer = window.setTimeout(() => setDebouncedQ(q), 300)
@@ -61,7 +63,10 @@ export function CleanCoreMyBookingsPage({ isAuthenticated }: { isAuthenticated: 
 
   useEffect(() => {
     if (!isAuthenticated) return
+    loadMoreControllerRef.current?.abort()
+    loadMoreControllerRef.current = null
     const controller = new AbortController()
+    const seq = ++requestSeqRef.current
 
     listMyCleanCoreBookings({
       bookingStatus: (bookingStatus || undefined) as BookingStatus | undefined,
@@ -73,22 +78,28 @@ export function CleanCoreMyBookingsPage({ isAuthenticated }: { isAuthenticated: 
       signal: controller.signal,
     })
       .then(list => {
-        if (controller.signal.aborted) return
+        if (controller.signal.aborted || seq !== requestSeqRef.current) return
         setBookings(list)
         setPage(0)
         setHasMore(list.length >= PAGE_SIZE)
+        setLoadingMore(false)
         setError(null)
         setNowMs(getCleanCoreServerNowMs())
         setSettledKey(requestKey)
       })
       .catch(err => {
-        if (controller.signal.aborted) return
+        if (controller.signal.aborted || seq !== requestSeqRef.current) return
         if (err instanceof CleanCoreApiError && err.kind === 'abort') return
+        setLoadingMore(false)
         setError(err instanceof CleanCoreApiError ? err.message : 'Không thể tải danh sách đơn đặt chỗ.')
         setSettledKey(requestKey)
       })
 
-    return () => controller.abort()
+    return () => {
+      controller.abort()
+      loadMoreControllerRef.current?.abort()
+      loadMoreControllerRef.current = null
+    }
   }, [bookingStatus, cruisePhase, debouncedQ, isAuthenticated, paymentStatus, requestKey])
 
   // Sync booking list when returning to the tab (bounded: triggers only on hidden -> visible transition)
@@ -115,9 +126,23 @@ export function CleanCoreMyBookingsPage({ isAuthenticated }: { isAuthenticated: 
     return <Navigate to="/login?next=%2Fmy-bookings" replace />
   }
 
+  const hasActiveFilters = Boolean(q.trim() || debouncedQ.trim() || bookingStatus || paymentStatus || cruisePhase)
+
+  function clearAllFilters() {
+    setQ('')
+    setDebouncedQ('')
+    setBookingStatus('')
+    setPaymentStatus('')
+    setCruisePhase('')
+  }
+
   async function handleLoadMore() {
-    if (loadingMore || !hasMore) return
+    if (loadingMore || loading || !hasMore) return
     const nextPage = page + 1
+    const seq = requestSeqRef.current
+    loadMoreControllerRef.current?.abort()
+    const controller = new AbortController()
+    loadMoreControllerRef.current = controller
     setLoadingMore(true)
     try {
       const list = await listMyCleanCoreBookings({
@@ -127,7 +152,9 @@ export function CleanCoreMyBookingsPage({ isAuthenticated }: { isAuthenticated: 
         q: debouncedQ.trim() || undefined,
         page: nextPage,
         size: PAGE_SIZE,
+        signal: controller.signal,
       })
+      if (controller.signal.aborted || seq !== requestSeqRef.current) return
       setBookings(prev => {
         const seen = new Set(prev.map(b => b.id))
         const merged = [...prev]
@@ -143,11 +170,17 @@ export function CleanCoreMyBookingsPage({ isAuthenticated }: { isAuthenticated: 
       setHasMore(list.length >= PAGE_SIZE)
       setNowMs(getCleanCoreServerNowMs())
     } catch (err) {
+      if (controller.signal.aborted || seq !== requestSeqRef.current) return
       if (err instanceof CleanCoreApiError && err.kind !== 'abort') {
         setError(err.message)
       }
     } finally {
-      setLoadingMore(false)
+      if (loadMoreControllerRef.current === controller) {
+        loadMoreControllerRef.current = null
+      }
+      if (!controller.signal.aborted && seq === requestSeqRef.current) {
+        setLoadingMore(false)
+      }
     }
   }
 
@@ -155,7 +188,7 @@ export function CleanCoreMyBookingsPage({ isAuthenticated }: { isAuthenticated: 
     <div className={styles.container}>
       <header style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', flexWrap: 'wrap', gap: 12 }}>
         <div>
-          <h1 style={{ margin: 0, fontFamily: 'var(--font-display)' }}>Đơn tôi đặt</h1>
+          <h1 className={styles.pageHeading}>Đơn tôi đặt</h1>
           <p className={styles.mutedText} style={{ marginTop: 6 }}>
             Theo dõi trạng thái giữ chỗ, trạng thái thanh toán và chi tiết phòng cho các đơn do bạn đặt.
           </p>
@@ -171,6 +204,7 @@ export function CleanCoreMyBookingsPage({ isAuthenticated }: { isAuthenticated: 
             <input
               id="cc-mb-q"
               type="search"
+              maxLength={120}
               placeholder="Mã đơn, tên chuyến…"
               value={q}
               onChange={e => setQ(e.target.value)}
@@ -180,20 +214,18 @@ export function CleanCoreMyBookingsPage({ isAuthenticated }: { isAuthenticated: 
           <Field htmlFor="cc-mb-status" label="Trạng thái đơn">
             <select id="cc-mb-status" value={bookingStatus} onChange={e => setBookingStatus(e.target.value)}>
               <option value="">Tất cả</option>
-              <option value="PENDING_PAYMENT">Đang giữ chỗ · Chờ thanh toán</option>
-              <option value="CONFIRMED">Đã xác nhận</option>
-              <option value="EXPIRED">Đã hết hạn giữ chỗ</option>
-              <option value="CANCELLED">Đã hủy</option>
+              {(Object.entries(BOOKING_STATUS_LABELS) as [BookingStatus, string][]).map(([val, label]) => (
+                <option key={val} value={val}>{label}</option>
+              ))}
             </select>
           </Field>
 
           <Field htmlFor="cc-mb-pay" label="Trạng thái thanh toán">
             <select id="cc-mb-pay" value={paymentStatus} onChange={e => setPaymentStatus(e.target.value)}>
               <option value="">Tất cả</option>
-              <option value="UNPAID">Chưa thanh toán</option>
-              <option value="PAID">Đã thanh toán</option>
-              <option value="EXCEPTION">Cần đối soát</option>
-              <option value="REFUND_REQUIRED">Cần hoàn tiền</option>
+              {(Object.entries(PAYMENT_STATUS_LABELS) as [PaymentStatus, string][]).map(([val, label]) => (
+                <option key={val} value={val}>{label}</option>
+              ))}
             </select>
           </Field>
 
@@ -205,6 +237,13 @@ export function CleanCoreMyBookingsPage({ isAuthenticated }: { isAuthenticated: 
             </select>
           </Field>
         </div>
+        {hasActiveFilters && (
+          <div className={styles.actionRow} style={{ marginTop: 10, justifyContent: 'flex-end' }}>
+            <Button type="button" tone="text" size="compact" autoWidth onClick={clearAllFilters}>
+              Xóa bộ lọc
+            </Button>
+          </div>
+        )}
       </div>
 
       {error && (
@@ -219,19 +258,14 @@ export function CleanCoreMyBookingsPage({ isAuthenticated }: { isAuthenticated: 
       {loading && bookings.length === 0 ? (
         <Loading label="Đang tải danh sách đơn đặt chỗ…" />
       ) : error && bookings.length === 0 ? null : bookings.length === 0 ? (
-        <Empty title={(q.trim() || bookingStatus || paymentStatus || cruisePhase) ? 'Không có đơn đặt chỗ khớp bộ lọc hiện tại' : 'Bạn chưa có đơn đặt chỗ nào phù hợp'}>
+        <Empty title={hasActiveFilters ? 'Không có đơn đặt chỗ khớp bộ lọc hiện tại' : 'Bạn chưa có đơn đặt chỗ nào phù hợp'}>
           <div className={styles.actionRow} style={{ marginTop: 12, justifyContent: 'center' }}>
-            {(q.trim() || bookingStatus || paymentStatus || cruisePhase) && (
+            {hasActiveFilters && (
               <Button
                 type="button"
                 tone="secondary"
                 autoWidth
-                onClick={() => {
-                  setQ('')
-                  setBookingStatus('')
-                  setPaymentStatus('')
-                  setCruisePhase('')
-                }}
+                onClick={clearAllFilters}
               >
                 Xóa bộ lọc
               </Button>
@@ -247,6 +281,8 @@ export function CleanCoreMyBookingsPage({ isAuthenticated }: { isAuthenticated: 
             {bookings.map(b => {
               const canShowPaymentCta = evaluatePaymentActionGuard(b, nowMs).canPay
               const showSeparatePaymentBadge = !(b.bookingStatus === 'PENDING_PAYMENT' && b.paymentStatus === 'UNPAID')
+              const voyageBadge = formatCruiseStatusCustomerBadge(b.cruiseStatus)
+              const cruiseCancelled = b.cruiseStatus.toUpperCase() === 'CANCELLED'
               const earliestDeadlineMs = computeEarliestHoldDeadlineMs(b)
               const holdDeadlineMs = getBookingHoldDeadlineMs(b)
               const paymentExpiresEarlier =
@@ -265,6 +301,9 @@ export function CleanCoreMyBookingsPage({ isAuthenticated }: { isAuthenticated: 
                         <Badge label={BOOKING_STATUS_LABELS[b.bookingStatus]} tone={bookingTone(b.bookingStatus)} />
                         {showSeparatePaymentBadge && (
                           <Badge label={PAYMENT_STATUS_LABELS[b.paymentStatus]} tone={paymentTone(b.paymentStatus)} />
+                        )}
+                        {voyageBadge && (
+                          <Badge label={voyageBadge.label} tone={voyageBadge.tone} />
                         )}
                       </div>
                       <div>
@@ -294,6 +333,15 @@ export function CleanCoreMyBookingsPage({ isAuthenticated }: { isAuthenticated: 
                       >
                         {canShowPaymentCta ? 'Xem hướng dẫn thanh toán' : 'Xem chi tiết đơn'}
                       </Button>
+                      {b.bookingStatus === 'CONFIRMED' && b.paymentStatus === 'PAID' && (
+                        <Button
+                          type="button"
+                          tone={cruiseCancelled ? 'secondary' : 'primary'}
+                          onClick={() => navigate(`/my-trips/${b.id}`)}
+                        >
+                          {cruiseCancelled ? 'Xem hồ sơ chuyến đã hủy' : 'Xem chuyến tham gia'}
+                        </Button>
+                      )}
                     </div>
                   </article>
                 )
@@ -304,6 +352,9 @@ export function CleanCoreMyBookingsPage({ isAuthenticated }: { isAuthenticated: 
                     <Badge label={BOOKING_STATUS_LABELS[b.bookingStatus]} tone={bookingTone(b.bookingStatus)} />
                     {showSeparatePaymentBadge && (
                       <Badge label={PAYMENT_STATUS_LABELS[b.paymentStatus]} tone={paymentTone(b.paymentStatus)} />
+                    )}
+                    {voyageBadge && (
+                      <Badge label={voyageBadge.label} tone={voyageBadge.tone} />
                     )}
                   </div>
                   <div className={styles.cardTop}>
@@ -325,13 +376,24 @@ export function CleanCoreMyBookingsPage({ isAuthenticated }: { isAuthenticated: 
                     )}
                   </div>
 
-                  <Button
-                    type="button"
-                    tone={canShowPaymentCta ? 'primary' : 'secondary'}
-                    onClick={() => navigate(`/my-bookings/${b.id}`)}
-                  >
-                    {canShowPaymentCta ? 'Xem hướng dẫn thanh toán' : 'Xem chi tiết đơn'}
-                  </Button>
+                  <div style={{ display: 'grid', gap: 8 }}>
+                    {b.bookingStatus === 'CONFIRMED' && b.paymentStatus === 'PAID' && (
+                      <Button
+                        type="button"
+                        tone={cruiseCancelled ? 'secondary' : 'primary'}
+                        onClick={() => navigate(`/my-trips/${b.id}`)}
+                      >
+                        {cruiseCancelled ? 'Xem hồ sơ chuyến đã hủy' : 'Xem chuyến tham gia'}
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      tone={canShowPaymentCta ? 'primary' : 'secondary'}
+                      onClick={() => navigate(`/my-bookings/${b.id}`)}
+                    >
+                      {canShowPaymentCta ? 'Xem hướng dẫn thanh toán' : 'Xem chi tiết đơn'}
+                    </Button>
+                  </div>
                 </article>
               )
             })}

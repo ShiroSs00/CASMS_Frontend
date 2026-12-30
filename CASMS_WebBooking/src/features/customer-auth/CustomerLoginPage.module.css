@@ -16,3 +16,9 @@
 .help p { margin: 0; line-height: 1.65; }
 .page input[type="password"]::-ms-reveal,
 .page input[type="password"]::-ms-clear { display: none; }
+.authTabs { display: flex; flex-wrap: nowrap; gap: 4px; margin: 14px 0; border-bottom: 1px solid var(--border-soft, #d5e0e4); }
+.authTab { flex: 1 1 0; min-height: var(--ocevie-control-height-compact, 36px); padding: 8px 12px; border: 0; border-bottom: 2px solid transparent; border-radius: var(--radius-sm, 6px) var(--radius-sm, 6px) 0 0; background: transparent; color: var(--muted, #506777); font: 600 var(--text-sm, 13px)/var(--leading-body, 1.5) var(--font-body); cursor: pointer; text-align: center; transition: background-color var(--motion-fast, 150ms) var(--ease-standard), color var(--motion-fast, 150ms) var(--ease-standard); }
+.authTab:hover { background: var(--surface-warm, #f3ebdd); color: var(--fg, #0b2a4a); }
+.authTab[aria-selected="true"] { border-bottom-color: var(--fg-2, #0e6b7a); background: rgba(14, 107, 122, 0.07); color: var(--fg, #0b2a4a); }
+.authTab:focus-visible { outline: none; box-shadow: var(--focus-ring); }
+.authHint { margin: 0 0 12px; font-size: var(--text-xs, 12px); color: var(--muted, #506777); line-height: 1.5; }

@@ -16,7 +16,7 @@ import {
   Panel,
 } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
-import { registerCleanCoreCleanupHook } from '@/shared/api/clean-core-session'
+import { getCleanCoreServerNowMs, registerCleanCoreCleanupHook } from '@/shared/api/clean-core-session'
 import {
   CRUISE_STATUS_LABELS,
   SALE_STATE_LABELS,
@@ -27,6 +27,7 @@ import {
   type SaleState,
 } from './planning-api'
 import {
+  cruiseStatusTone,
   formatCruiseEffectiveCapacity,
   getActiveReturnedPlanEvent,
   isReturnedReviewDecision,
@@ -36,20 +37,19 @@ import {
 import styles from './PlanningWorkspace.module.css'
 
 const VALID_STATUS_FILTERS = new Set<string>(['ALL', 'DRAFT', 'PENDING_APPROVAL', 'APPROVED', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'])
-const VALID_SALE_FILTERS = new Set<string>(['ALL', ...Object.keys(SALE_STATE_LABELS)])
-
-function statusTone(status: CruiseStatus): 'success' | 'warning' | 'error' | 'neutral' {
-  if (status === 'APPROVED' || status === 'IN_PROGRESS' || status === 'COMPLETED') return 'success'
-  if (status === 'PENDING_APPROVAL') return 'warning'
-  if (status === 'CANCELLED') return 'error'
-  return 'neutral'
-}
+const VALID_SALE_FILTERS = new Set<string>([
+  'ALL',
+  ...Object.keys(SALE_STATE_LABELS).filter(k => k !== 'SOLD_OUT'),
+])
 
 function formatCapacityCell(c: CruiseDetail): string {
   return formatCruiseEffectiveCapacity(c)
 }
 
 function formatReviewNote(c: CruiseDetail): string {
+  if (c.status === 'CANCELLED' || c.status === 'COMPLETED') {
+    return '—'
+  }
   const ev = c.latestReviewEvent
   if (c.status === 'DRAFT' && isReturnedReviewDecision(ev?.decision) && ev?.reason) {
     return `Trả về: ${ev.reason}`
@@ -88,7 +88,7 @@ export function CruisesListPage({
   const [settledKey, setSettledKey] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [reloadTick, setReloadTick] = useState(0)
-  const [renderNowMs] = useState(() => Date.now())
+  const [renderNowMs, setRenderNowMs] = useState(() => getCleanCoreServerNowMs())
   const [params, setParams] = useSearchParams()
   const requestSeqRef = useRef(0)
   const requestKey = `${actorMode}|${reloadTick}`
@@ -129,6 +129,7 @@ export function CruisesListPage({
         if (controller.signal.aborted || seq !== requestSeqRef.current) return
         setCruises(items)
         setLoadedActor(actorMode)
+        setRenderNowMs(getCleanCoreServerNowMs())
         setError(null)
         setSettledKey(requestKey)
       })
@@ -316,8 +317,8 @@ export function CruisesListPage({
           {error ? null : loading ? (
             <Loading label="Đang tải danh sách chuyến du thuyền…" />
           ) : filtered.length === 0 ? (
-            <Empty title={cruises.length ? 'Không có chuyến phù hợp bộ lọc hiện tại' : 'Chưa có chuyến trong phạm vi phụ trách'}>
-              {cruises.length > 0 && (
+            <Empty title={visibleCruises.length ? 'Không có chuyến phù hợp bộ lọc hiện tại' : 'Chưa có chuyến trong phạm vi phụ trách'}>
+              {visibleCruises.length > 0 && (
                 <p style={{ margin: '8px 0 0' }}>Chọn “Đặt lại” để xem lại toàn bộ danh sách chuyến trong phạm vi của bạn.</p>
               )}
             </Empty>
@@ -350,7 +351,7 @@ export function CruisesListPage({
                       <td className={styles.numericCell}>{formatCapacityCell(c)}</td>
                       <td>
                         <div className={styles.actionRow} style={{ gap: 4 }}>
-                          <Badge label={CRUISE_STATUS_LABELS[c.status]} tone={statusTone(c.status)} />
+                          <Badge label={CRUISE_STATUS_LABELS[c.status]} tone={cruiseStatusTone(c.status)} />
                           {returnedEv && <Badge label="Cần chỉnh sửa" tone="warning" />}
                         </div>
                       </td>
@@ -385,12 +386,17 @@ export function CruisesListPage({
                 {pageRows.map(c => {
                   const returnedEv = getActiveReturnedPlanEvent(c)
                   const noteText = formatReviewNote(c)
+                  const saleOverdue =
+                    c.status === 'APPROVED'
+                    && c.saleState === 'NOT_YET_OPEN'
+                    && Boolean(c.saleOpenAt)
+                    && Date.parse(c.saleOpenAt) <= renderNowMs
                   return (
                   <div key={c.id} className={styles.readinessCard}>
                     <div className={styles.cardHeaderRow}>
                       <EntityIdentity name={c.title} code={c.code} />
                       <div className={styles.actionRow} style={{ gap: 4 }}>
-                        <Badge label={CRUISE_STATUS_LABELS[c.status]} tone={statusTone(c.status)} />
+                        <Badge label={CRUISE_STATUS_LABELS[c.status]} tone={cruiseStatusTone(c.status)} />
                         {returnedEv && <Badge label="Cần chỉnh sửa" tone="warning" />}
                       </div>
                     </div>
@@ -405,6 +411,7 @@ export function CruisesListPage({
                     <div className={styles.actionRow} style={{ marginTop: 8, justifyContent: 'space-between' }}>
                       <div className={styles.actionRow}>
                         <Badge label={`Bán: ${SALE_STATE_LABELS[c.saleState]}`} tone={c.saleState === 'OPEN' ? 'success' : 'neutral'} />
+                        {saleOverdue && <Badge label="Quá giờ mở bán" tone="warning" />}
                         <span className={styles.metaText}>{formatCapacityCell(c)}</span>
                       </div>
                       <Button

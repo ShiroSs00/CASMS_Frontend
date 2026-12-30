@@ -32,6 +32,7 @@ import {
 import {
   createCruiseTemplate,
   createTemplateVersion,
+  formatLocalDateVi,
   formatPlanningSourceVi,
   formatRelativeOffsetVi,
   listCruiseTemplates,
@@ -52,6 +53,7 @@ import type { PlanningPortOption } from './RouteLegsPage'
 import styles from './PlanningWorkspace.module.css'
 
 type DraftStopRow = {
+  clientKey: string
   portId: string
   arrivalDay: number
   arrivalTime: string
@@ -60,6 +62,12 @@ type DraftStopRow = {
   disembarkPrepMinutes: string
   allAboardBufferMinutes: string
   shipPortFeeVnd: string
+}
+
+let draftStopKeySeq = 0
+function nextDraftStopKey(): string {
+  draftStopKeySeq += 1
+  return `tpl-stop-${draftStopKeySeq}`
 }
 
 function makeDraftStopFromOffsets(params: {
@@ -75,25 +83,31 @@ function makeDraftStopFromOffsets(params: {
   const stayMin = Math.max(0, params.departureOffsetMinutes - params.arrivalOffsetMinutes)
   const pad = (n: number) => String(n).padStart(2, '0')
   return {
+    clientKey: nextDraftStopKey(),
     portId: params.portId,
     arrivalDay: arr.day,
     arrivalTime: `${pad(arr.hours)}:${pad(arr.minutes)}`,
     departureDay: dep.day,
     departureTime: `${pad(dep.hours)}:${pad(dep.minutes)}`,
     disembarkPrepMinutes:
-      params.disembarkPrepMinutes != null
-        ? String(params.disembarkPrepMinutes)
-        : stayMin >= 45
-          ? '15'
-          : '',
+      stayMin > 0
+        ? (params.disembarkPrepMinutes != null ? String(params.disembarkPrepMinutes) : stayMin >= 45 ? '15' : '')
+        : '',
     allAboardBufferMinutes:
-      params.allAboardBufferMinutes != null
-        ? String(params.allAboardBufferMinutes)
-        : stayMin >= 45
-          ? '30'
-          : '',
+      stayMin > 0
+        ? (params.allAboardBufferMinutes != null ? String(params.allAboardBufferMinutes) : stayMin >= 45 ? '30' : '')
+        : '',
     shipPortFeeVnd: params.shipPortFeeVnd != null ? String(params.shipPortFeeVnd) : '2000000',
   }
+}
+
+function sanitizeStopRowTiming(row: DraftStopRow): DraftStopRow {
+  const arrMin = parseClockToOffset(row.arrivalDay, row.arrivalTime)
+  const depMin = parseClockToOffset(row.departureDay, row.departureTime)
+  if (depMin <= arrMin && (row.disembarkPrepMinutes !== '' || row.allAboardBufferMinutes !== '')) {
+    return { ...row, disembarkPrepMinutes: '', allAboardBufferMinutes: '' }
+  }
+  return row
 }
 
 function parseStrictClockToOffset(day: number, hhmm: string): number | null {
@@ -109,12 +123,18 @@ function parseClockToOffset(day: number, hhmm: string): number {
 }
 
 export function TemplatesPage({
+  actorMode,
   loadPorts,
 }: {
+  actorMode?: 'ops' | 'cm'
   loadPorts: (signal?: AbortSignal) => Promise<readonly PlanningPortOption[]>
 }) {
   const navigate = useNavigate()
   const location = useLocation()
+  const basePath = actorMode === 'ops' || (!actorMode && location.pathname.startsWith('/ops/templates'))
+    ? '/ops/templates'
+    : '/cm/templates'
+  const canLaunchCruiseFromTemplate = basePath === '/cm/templates'
   const { templateId: rawRouteTemplateId } = useParams<{ templateId?: string }>()
   const invalidRouteTemplateId = Boolean(rawRouteTemplateId && !isCleanCoreUuid(rawRouteTemplateId))
   const routeTemplateId = invalidRouteTemplateId ? undefined : rawRouteTemplateId
@@ -143,7 +163,7 @@ export function TemplatesPage({
   const pageIndex = Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 0
   const templatesReturnTo = sanitizeInternalReturnPath(
     (location.state as { returnTo?: string } | null)?.returnTo,
-    '/cm/templates',
+    basePath,
   )
   const [showRawOffsets, setShowRawOffsets] = useState(false)
   const [saving, setSaving] = useState(false)
@@ -172,10 +192,11 @@ export function TemplatesPage({
     setSearchParams(next, { replace: true })
   }
 
-  // Template create form
+  // Template create/edit form
   const [tplCode, setTplCode] = useState('')
   const [tplName, setTplName] = useState('')
   const [tplDays, setTplDays] = useState('3')
+  const [tplFieldErrors, setTplFieldErrors] = useState<{ code?: string; name?: string; days?: string }>({})
 
   // Template version create form
   const [verDays, setVerDays] = useState('3')
@@ -184,9 +205,12 @@ export function TemplatesPage({
   const [selectedRegulationIds, setSelectedRegulationIds] = useState<string[]>([])
   const [stopRows, setStopRows] = useState<DraftStopRow[]>([])
   const [legRouteIds, setLegRouteIds] = useState<string[]>([])
+  const [versionDraftTouched, setVersionDraftTouched] = useState(false)
+  const [confirmCloneVersion, setConfirmCloneVersion] = useState(false)
 
   const loading = settledTick !== reloadTick
   const portById = new Map(ports.map(p => [p.id, p]))
+  const activePorts = ports.filter(p => p.status !== 'RETIRED' && p.pointKind !== 'WAYPOINT')
   const selectedTemplate = routeTemplateId ? templates.find(t => t.id === routeTemplateId) ?? null : null
 
   useEffect(() => {
@@ -251,22 +275,36 @@ export function TemplatesPage({
   async function handleCreateTemplate(e: FormEvent) {
     e.preventDefault()
     if (saveLockRef.current || saving) return
-    const days = Number(tplDays)
-    if (!tplCode.trim() || !tplName.trim() || !Number.isInteger(days) || days < 1) {
-      setFormError('Vui lòng nhập mã khung chuyến, tên khung chuyến và số ngày hợp lệ.')
+    const days = Number(tplDays.trim())
+    const nextErrors: { code?: string; name?: string; days?: string } = {}
+    if (!tplCode.trim()) nextErrors.code = 'Vui lòng nhập mã khung chuyến.'
+    if (!tplName.trim()) nextErrors.name = 'Vui lòng nhập tên khung chuyến.'
+    if (!/^\d+$/.test(tplDays.trim()) || !Number.isInteger(days) || days < 1 || days > 30) {
+      nextErrors.days = 'Số ngày dự kiến phải là số nguyên từ 1 đến 30.'
+    }
+    if (nextErrors.code || nextErrors.name || nextErrors.days) {
+      setTplFieldErrors(nextErrors)
+      setFormError('Vui lòng kiểm tra lại các trường đánh dấu lỗi trước khi lưu.')
       return
     }
     saveLockRef.current = true
     setSaving(true)
+    setTplFieldErrors({})
     setFormError(null)
     try {
       const created = await createCruiseTemplate({ code: tplCode, name: tplName, durationDays: days })
       setFeedback(`Đã tạo khung chuyến ${created.name} (${created.code}). Tiếp theo hãy tạo phiên bản lịch trình chuẩn.`)
       setModal(null)
       setReloadTick(t => t + 1)
-      navigate(`/cm/templates/${created.id}`)
+      navigate(`${basePath}/${created.id}`)
     } catch (err) {
-      setFormError(err instanceof CleanCoreApiError ? err.message : 'Không thể tạo khung chuyến.')
+      if (err instanceof CleanCoreApiError && (err.code === 'TEMPLATE_CODE_EXISTS' || err.field === 'code')) {
+        setTplFieldErrors({ code: err.message })
+        setFormError(err.message)
+        window.requestAnimationFrame(() => document.getElementById('tpl-code')?.focus())
+      } else {
+        setFormError(err instanceof CleanCoreApiError ? err.message : 'Không thể tạo khung chuyến.')
+      }
     } finally {
       saveLockRef.current = false
       setSaving(false)
@@ -300,13 +338,17 @@ export function TemplatesPage({
         }),
       )
       const cloneRegIds = cloneFrom.standardRegulationIds ?? []
-      setSelectedRegulationIds(cloneRegIds.length > 0 ? [...cloneRegIds] : regulations.map(r => r.regulationId))
+      setSelectedRegulationIds(
+        cloneRegIds.length > 0
+          ? [...cloneRegIds]
+          : regulations.filter(r => r.scopeKind === 'COMMON').map(r => r.regulationId),
+      )
     } else {
       const days = Math.max(1, Math.min(30, selectedTemplate.durationDays))
       setVerDays(String(days))
       setVerNights(String(Math.max(0, days - 1)))
       setVerSourceRef('')
-      const defaultStopSpecs = resolveDefaultTemplateVersionStops(ports, days)
+      const defaultStopSpecs = resolveDefaultTemplateVersionStops(activePorts, days)
       const draftStops = defaultStopSpecs.map(s => makeDraftStopFromOffsets(s))
       setStopRows(draftStops)
       // FE-PLAN-04: Pre-select ONLY confirmed route legs matching each adjacent port pair (never arbitrary routeLegs[0]/[1])
@@ -316,8 +358,10 @@ export function TemplatesPage({
           return findMatchingConfirmedRouteLegs(routeLegs, fromRow.portId, toRow.portId)[0]?.id ?? ''
         }),
       )
-      setSelectedRegulationIds(regulations.map(r => r.regulationId))
+      setSelectedRegulationIds(regulations.filter(r => r.scopeKind === 'COMMON').map(r => r.regulationId))
     }
+    setVersionDraftTouched(false)
+    setConfirmCloneVersion(false)
     setFormError(null)
     setModal('create-version')
   }
@@ -328,14 +372,19 @@ export function TemplatesPage({
     const validation = validateTemplateVersionDraft({
       durationDaysRaw: verDays,
       durationNightsRaw: verNights,
-      stops: stopRows.map(row => ({
-        portId: row.portId,
-        arrivalOffsetMinutes: parseStrictClockToOffset(row.arrivalDay, row.arrivalTime),
-        departureOffsetMinutes: parseStrictClockToOffset(row.departureDay, row.departureTime),
-        disembarkPrepRaw: row.disembarkPrepMinutes,
-        allAboardBufferRaw: row.allAboardBufferMinutes,
-        shipPortFeeRaw: row.shipPortFeeVnd,
-      })),
+      stops: stopRows.map(row => {
+        const arrOffset = parseStrictClockToOffset(row.arrivalDay, row.arrivalTime)
+        const depOffset = parseStrictClockToOffset(row.departureDay, row.departureTime)
+        const hasStay = arrOffset !== null && depOffset !== null && depOffset > arrOffset
+        return {
+          portId: row.portId,
+          arrivalOffsetMinutes: arrOffset,
+          departureOffsetMinutes: depOffset,
+          disembarkPrepRaw: hasStay ? row.disembarkPrepMinutes : '',
+          allAboardBufferRaw: hasStay ? row.allAboardBufferMinutes : '',
+          shipPortFeeRaw: row.shipPortFeeVnd,
+        }
+      }),
       legRouteIds,
       routeLegs,
     })
@@ -415,12 +464,12 @@ export function TemplatesPage({
       <div className={styles.stack}>
         <PageHeader
           title="Mã khung chuyến không hợp lệ"
-          breadcrumbItems={[{ label: 'Thư viện khung chuyến', to: '/cm/templates' }]}
+          breadcrumbItems={[{ label: 'Thư viện khung chuyến', to: basePath }]}
         />
         <Panel>
           <Empty title="Đường dẫn khung chuyến không hợp lệ">
             <p style={{ margin: '0 0 12px' }}>Mã khung chuyến trên đường dẫn không đúng định dạng. Vui lòng chọn một khung chuyến từ thư viện.</p>
-            <Button type="button" tone="secondary" autoWidth onClick={() => navigate('/cm/templates')}>
+            <Button type="button" tone="secondary" autoWidth onClick={() => navigate(basePath)}>
               Quay lại thư viện khung chuyến
             </Button>
           </Empty>
@@ -445,6 +494,7 @@ export function TemplatesPage({
                   setTplCode('')
                   setTplName('')
                   setTplDays('3')
+                  setTplFieldErrors({})
                   setFormError(null)
                   setModal('create-template')
                 }}
@@ -510,24 +560,24 @@ export function TemplatesPage({
               return (
                 <>
                   <div className={styles.desktopTableOnly}>
-                    <DataTable label="Danh sách khung chuyến" headers={['Khung chuyến', 'Thời lượng', 'Trạng thái', '']} numericColumns={[1]}>
+                    <DataTable label="Danh sách khung chuyến" headers={['Khung chuyến', 'Thời lượng', 'Trạng thái', '']} numericColumns={[1]} compact stickyLastColumn>
                       {tplPageRows.map(t => (
                         <tr key={t.id}>
-                          <td className={styles.nowrap}>
+                          <td>
                             <EntityIdentity name={t.name} code={t.code} />
                           </td>
                           <td className={styles.numericCell}>{t.durationDays} ngày {Math.max(0, t.durationDays - 1)} đêm</td>
                           <td className={styles.nowrap}>
                             <Badge label={t.status === 'ACTIVE' ? 'Đang áp dụng' : 'Ngừng áp dụng'} tone={t.status === 'ACTIVE' ? 'success' : 'neutral'} />
                           </td>
-                          <td>
+                          <td className={styles.nowrap}>
                             <div className={styles.actionRow}>
                               <Button
                                 type="button"
                                 tone="secondary"
                                 size="compact"
                                 autoWidth
-                                onClick={() => navigate(`/cm/templates/${t.id}`, { state: { returnTo: `/cm/templates${location.search}` } })}
+                                onClick={() => navigate(`${basePath}/${t.id}`, { state: { returnTo: `${basePath}${location.search}` } })}
                               >
                                 Mở chi tiết
                               </Button>
@@ -554,7 +604,7 @@ export function TemplatesPage({
                             tone="secondary"
                             size="compact"
                             autoWidth
-                            onClick={() => navigate(`/cm/templates/${t.id}`, { state: { returnTo: `/cm/templates${location.search}` } })}
+                            onClick={() => navigate(`${basePath}/${t.id}`, { state: { returnTo: `${basePath}${location.search}` } })}
                           >
                             Mở chi tiết
                           </Button>
@@ -594,6 +644,7 @@ export function TemplatesPage({
                           onClick={() => {
                             setTplName(selectedTemplate.name)
                             setTplDays(String(selectedTemplate.durationDays))
+                            setTplFieldErrors({})
                             setFormError(null)
                             setModal('edit-template')
                           }}
@@ -673,19 +724,21 @@ export function TemplatesPage({
                               >
                                 Ngừng phiên bản
                               </Button>
-                              <Button
-                                type="button"
-                                tone="primary"
-                                size="compact"
-                                autoWidth
-                                onClick={() =>
-                                  navigate(`/cm/cruises/new?templateId=${selectedTemplate.id}&versionId=${ver.id}`, {
-                                    state: { returnTo: `/cm/templates/${selectedTemplate.id}` },
-                                  })
-                                }
-                              >
-                                Lập chuyến từ phiên bản này
-                              </Button>
+                              {canLaunchCruiseFromTemplate && (
+                                <Button
+                                  type="button"
+                                  tone="primary"
+                                  size="compact"
+                                  autoWidth
+                                  onClick={() =>
+                                    navigate(`/cm/cruises/new?templateId=${selectedTemplate.id}&versionId=${ver.id}`, {
+                                      state: { returnTo: `${basePath}/${selectedTemplate.id}` },
+                                    })
+                                  }
+                                >
+                                  Lập chuyến từ phiên bản này
+                                </Button>
+                              )}
                             </>
                           )}
                         </div>
@@ -705,8 +758,9 @@ export function TemplatesPage({
                       {ver.stops.length > 0 && (
                         <DataTable
                           label={`Điểm dừng phiên bản ${ver.version}`}
-                          headers={['Thứ tự', 'Cảng dừng', 'Mốc đến dự kiến', 'Mốc rời dự kiến', 'Phí cảng dự kiến']}
-                          numericColumns={[0, 4]}
+                          headers={['Thứ tự', 'Cảng dừng', 'Mốc đến dự kiến', 'Mốc rời dự kiến', 'Đệm xuống / lên tàu', 'Phí cảng dự kiến']}
+                          numericColumns={[0, 5]}
+                          compact
                         >
                           {ver.stops.map(s => {
                             const port = portById.get(s.portId)
@@ -714,14 +768,23 @@ export function TemplatesPage({
                               const full = formatRelativeOffsetVi(min)
                               return showRawOffsets ? full : full.replace(/\s*\([^)]*\)$/, '')
                             }
+                            const bufferParts = [
+                              s.disembarkPrepMinutes != null ? `Xuống: ${s.disembarkPrepMinutes}p` : null,
+                              s.allAboardBufferMinutes != null ? `Lên tàu: ${s.allAboardBufferMinutes}p` : null,
+                            ].filter(Boolean)
                             return (
                               <tr key={s.seq}>
                                 <td className={styles.numericCell}>#{s.seq}</td>
-                                <td className={styles.nowrap}>
+                                <td>
                                   <EntityIdentity name={port?.name ?? 'Cảng dừng'} code={port?.code ?? '—'} />
                                 </td>
                                 <td className={styles.nowrap}>{fmtDay(s.arrivalOffsetMinutes)}</td>
                                 <td className={styles.nowrap}>{fmtDay(s.departureOffsetMinutes)}</td>
+                                <td className={styles.nowrap}>
+                                  <span className={styles.metaText}>
+                                    {bufferParts.length > 0 ? bufferParts.join(' · ') : '—'}
+                                  </span>
+                                </td>
                                 <td className={styles.numericCell}>{formatVndAmount(s.shipPortFeeVnd ?? 0)}</td>
                               </tr>
                             )
@@ -751,6 +814,17 @@ export function TemplatesPage({
                           })}
                         </div>
                       )}
+                      {(ver.standardRegulationIds?.length ?? 0) > 0 && (
+                        <div className={styles.metaText} style={{ marginTop: 8 }}>
+                          <strong>Quy định tiêu chuẩn áp dụng ({ver.standardRegulationIds!.length}):</strong>{' '}
+                          {ver.standardRegulationIds!
+                            .map(regId => {
+                              const reg = regulations.find(r => r.regulationId === regId)
+                              return reg ? `${reg.title} (${reg.code})` : 'Quy định chuẩn'
+                            })
+                            .join(' · ')}
+                        </div>
+                      )}
                     </div>
                   ))}
                 </div>
@@ -760,15 +834,20 @@ export function TemplatesPage({
         </>
       )}
 
-      {modal === 'edit-template' && selectedTemplate && (
+      {modal === 'edit-template' && selectedTemplate && (() => {
+        const editTemplateDirty =
+          tplName.trim() !== selectedTemplate.name
+          || tplDays.trim() !== String(selectedTemplate.durationDays)
+        return (
         <Modal
           title={`Chỉnh sửa thông tin khung — ${selectedTemplate.code}`}
           onClose={() => { if (!saving) setModal(null) }}
           busy={saving}
+          dirty={editTemplateDirty}
           footer={
             <div className={styles.modalFooter}>
               <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={saving} onClick={() => setModal(null)}>Hủy</Button>
-              <Button type="submit" form="cc-edit-tpl-form" tone="primary" autoWidth busy={saving}>Lưu thông tin khung</Button>
+              <Button type="submit" form="cc-edit-tpl-form" tone="primary" autoWidth busy={saving} disabled={saving || !editTemplateDirty}>Lưu thông tin khung</Button>
             </div>
           }
         >
@@ -778,13 +857,22 @@ export function TemplatesPage({
             noValidate
             onSubmit={async (e: FormEvent) => {
               e.preventDefault()
-              if (saving) return
-              const days = Number(tplDays)
-              if (!tplName.trim() || !Number.isInteger(days) || days < 1) {
-                setFormError('Vui lòng nhập tên khung và số ngày hợp lệ.')
+              if (saveLockRef.current || saving) return
+              const days = Number(tplDays.trim())
+              const nextErrors: { name?: string; days?: string } = {}
+              if (!tplName.trim()) nextErrors.name = 'Vui lòng nhập tên khung chuyến.'
+              if (!/^\d+$/.test(tplDays.trim()) || !Number.isInteger(days) || days < 1 || days > 30) {
+                nextErrors.days = 'Số ngày tham chiếu phải là số nguyên từ 1 đến 30.'
+              }
+              if (nextErrors.name || nextErrors.days) {
+                setTplFieldErrors(nextErrors)
+                setFormError('Vui lòng kiểm tra lại các trường đánh dấu lỗi trước khi lưu.')
                 return
               }
+              if (!editTemplateDirty) return
+              saveLockRef.current = true
               setSaving(true)
+              setTplFieldErrors({})
               setFormError(null)
               try {
                 await patchCruiseTemplate({
@@ -799,6 +887,7 @@ export function TemplatesPage({
               } catch (err) {
                 setFormError(err instanceof CleanCoreApiError ? err.message : 'Không thể cập nhật khung chuyến.')
               } finally {
+                saveLockRef.current = false
                 setSaving(false)
               }
             }}
@@ -807,21 +896,44 @@ export function TemplatesPage({
             <p className={styles.metaText} style={{ margin: 0 }}>
               Chỉnh sửa tên hoặc thời lượng tham chiếu không làm thay đổi lịch trình các phiên bản cũ hay các chuyến đã lập. Tạo phiên bản mới khi cần đổi cấu trúc điểm dừng/chặng.
             </p>
-            <Field htmlFor="edit-tpl-name" label="Tên khung chuyến *">
-              <input id="edit-tpl-name" type="text" value={tplName} onChange={e => setTplName(e.target.value)} disabled={saving} />
+            <Field htmlFor="edit-tpl-name" label="Tên khung chuyến *" error={tplFieldErrors.name}>
+              <input
+                id="edit-tpl-name"
+                type="text"
+                maxLength={200}
+                value={tplName}
+                onChange={e => {
+                  setTplName(e.target.value)
+                  if (tplFieldErrors.name) setTplFieldErrors(prev => ({ ...prev, name: undefined }))
+                }}
+                disabled={saving}
+              />
             </Field>
-            <Field htmlFor="edit-tpl-days" label="Số ngày tham chiếu *">
-              <input id="edit-tpl-days" type="number" min={1} value={tplDays} onChange={e => setTplDays(e.target.value)} disabled={saving} />
+            <Field htmlFor="edit-tpl-days" label="Số ngày tham chiếu *" hint="Từ 1 đến 30 ngày" error={tplFieldErrors.days}>
+              <input
+                id="edit-tpl-days"
+                type="number"
+                min={1}
+                max={30}
+                value={tplDays}
+                onChange={e => {
+                  setTplDays(e.target.value)
+                  if (tplFieldErrors.days) setTplFieldErrors(prev => ({ ...prev, days: undefined }))
+                }}
+                disabled={saving}
+              />
             </Field>
           </form>
         </Modal>
-      )}
+        )
+      })()}
 
       {modal === 'create-template' && (
         <Modal
           title="Tạo khung chuyến mới"
           onClose={() => { if (!saving) setModal(null) }}
           busy={saving}
+          dirty={Boolean(tplCode.trim() || tplName.trim() || tplDays.trim() !== '2')}
           footer={
             <div className={styles.modalFooter}>
               <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={saving} onClick={() => setModal(null)}>Hủy</Button>
@@ -831,26 +943,62 @@ export function TemplatesPage({
         >
           <form id="cc-tpl-create-form" className={styles.formStack} onSubmit={handleCreateTemplate} noValidate>
             {formError && <Notice tone="error" title="Không thể tạo khung chuyến">{formError}</Notice>}
-            <Field htmlFor="tpl-name" label="Tên khung chuyến *">
-              <input id="tpl-name" type="text" value={tplName} onChange={e => setTplName(e.target.value)} disabled={saving} placeholder="VD: Hạ Long 3 ngày 2 đêm" />
+            <Field htmlFor="tpl-name" label="Tên khung chuyến *" error={tplFieldErrors.name}>
+              <input
+                id="tpl-name"
+                type="text"
+                maxLength={200}
+                value={tplName}
+                onChange={e => {
+                  setTplName(e.target.value)
+                  if (tplFieldErrors.name) setTplFieldErrors(prev => ({ ...prev, name: undefined }))
+                }}
+                disabled={saving}
+                placeholder="VD: Hạ Long 3 ngày 2 đêm"
+              />
             </Field>
-            <Field htmlFor="tpl-code" label="Mã khung chuyến *" hint="Ví dụ: TPL-HA-LONG-3N2D">
+            <Field htmlFor="tpl-code" label="Mã khung chuyến *" hint="Ví dụ: TPL-HA-LONG-3N2D" error={tplFieldErrors.code}>
               <div className={styles.actionRow}>
-                <input id="tpl-code" type="text" value={tplCode} onChange={e => setTplCode(e.target.value)} disabled={saving} style={{ flex: 1 }} />
+                <input
+                  id="tpl-code"
+                  type="text"
+                  maxLength={64}
+                  value={tplCode}
+                  onChange={e => {
+                    setTplCode(e.target.value.toUpperCase())
+                    if (tplFieldErrors.code) setTplFieldErrors(prev => ({ ...prev, code: undefined }))
+                  }}
+                  disabled={saving}
+                  style={{ flex: 1 }}
+                />
                 <Button
                   type="button"
                   tone="secondary"
                   size="compact"
                   autoWidth
                   disabled={saving || !tplName.trim()}
-                  onClick={() => setTplCode(suggestBusinessCode(tplName, 'TPL'))}
+                  onClick={() => {
+                    setTplCode(suggestBusinessCode(tplName, 'TPL'))
+                    if (tplFieldErrors.code) setTplFieldErrors(prev => ({ ...prev, code: undefined }))
+                  }}
                 >
                   Gợi ý mã
                 </Button>
               </div>
             </Field>
-            <Field htmlFor="tpl-days" label="Số ngày dự kiến *">
-              <input id="tpl-days" type="number" min={1} value={tplDays} onChange={e => setTplDays(e.target.value)} disabled={saving} />
+            <Field htmlFor="tpl-days" label="Số ngày dự kiến *" hint="Từ 1 đến 30 ngày" error={tplFieldErrors.days}>
+              <input
+                id="tpl-days"
+                type="number"
+                min={1}
+                max={30}
+                value={tplDays}
+                onChange={e => {
+                  setTplDays(e.target.value)
+                  if (tplFieldErrors.days) setTplFieldErrors(prev => ({ ...prev, days: undefined }))
+                }}
+                disabled={saving}
+              />
             </Field>
           </form>
         </Modal>
@@ -861,6 +1009,7 @@ export function TemplatesPage({
           title={`Tạo phiên bản lịch trình — ${selectedTemplate.code}`}
           onClose={() => { if (!saving) setModal(null) }}
           busy={saving}
+          dirty={versionDraftTouched}
           large
           footer={
             <div className={styles.modalFooter}>
@@ -871,6 +1020,11 @@ export function TemplatesPage({
         >
           <form id="cc-tpl-ver-form" className={styles.formStack} onSubmit={handleCreateVersion} noValidate>
             {formError && <Notice tone="error" title="Không thể tạo phiên bản">{formError}</Notice>}
+            {activePorts.length === 0 && (
+              <Notice tone="warning" title="Chưa có cảng dừng khả dụng">
+                Danh mục cảng hiện chưa có cảng hoặc điểm neo đậu nào đang hoạt động (không bao gồm điểm trung chuyển hành trình). Vui lòng bổ sung cảng trước khi phát hành phiên bản.
+              </Notice>
+            )}
             {versions.length > 0 && (
               <div className={styles.actionRow} style={{ justifyContent: 'space-between', alignItems: 'center' }}>
                 <span className={styles.metaText}>
@@ -882,21 +1036,32 @@ export function TemplatesPage({
                   size="compact"
                   autoWidth
                   disabled={saving}
-                  onClick={() => openCreateVersionModal(versions[0])}
+                  onClick={() => {
+                    if (versionDraftTouched && !confirmCloneVersion) {
+                      setConfirmCloneVersion(true)
+                      return
+                    }
+                    openCreateVersionModal(versions[0])
+                  }}
                 >
-                  Kế thừa từ v{versions[0].version}
+                  {confirmCloneVersion ? `Xác nhận ghi đè từ v${versions[0].version}` : `Kế thừa từ v${versions[0].version}`}
                 </Button>
               </div>
             )}
+            {confirmCloneVersion && (
+              <Notice tone="warning" title="Xác nhận thay thế bản nháp hiện tại">
+                Bạn đã chỉnh sửa dữ liệu trong biểu mẫu. Bấm <strong>Xác nhận ghi đè từ v{versions[0]?.version}</strong> lần nữa nếu muốn thay toàn bộ điểm dừng, chặng và quy định bằng bản sao từ phiên bản trước.
+              </Notice>
+            )}
             <div className={styles.formGrid}>
               <Field htmlFor="ver-days" label="Số ngày *">
-                <input id="ver-days" type="number" min={1} value={verDays} onChange={e => setVerDays(e.target.value)} disabled={saving} />
+                <input id="ver-days" type="number" min={1} max={30} value={verDays} onChange={e => { setVerDays(e.target.value); setVersionDraftTouched(true); setConfirmCloneVersion(false) }} disabled={saving} />
               </Field>
               <Field htmlFor="ver-nights" label="Số đêm *">
-                <input id="ver-nights" type="number" min={0} value={verNights} onChange={e => setVerNights(e.target.value)} disabled={saving} />
+                <input id="ver-nights" type="number" min={0} max={30} value={verNights} onChange={e => { setVerNights(e.target.value); setVersionDraftTouched(true); setConfirmCloneVersion(false) }} disabled={saving} />
               </Field>
               <Field htmlFor="ver-src" label="Nguồn tham chiếu">
-                <input id="ver-src" type="text" value={verSourceRef} onChange={e => setVerSourceRef(e.target.value)} disabled={saving} placeholder="VD: Phương án tuyến 2026" />
+                <input id="ver-src" type="text" maxLength={500} value={verSourceRef} onChange={e => { setVerSourceRef(e.target.value); setVersionDraftTouched(true); setConfirmCloneVersion(false) }} disabled={saving} placeholder="VD: Phương án tuyến 2026" />
               </Field>
             </div>
 
@@ -910,7 +1075,7 @@ export function TemplatesPage({
                 : []
               const matchedLeg = compatibleLegs.find(rl => rl.id === legRouteIds[idx])
               return (
-                <div key={idx} className={styles.readinessCard}>
+                <div key={row.clientKey} className={styles.readinessCard}>
                   <div className={styles.cardHeaderRow}>
                     <strong>
                       Điểm dừng #{idx + 1} · Lưu cảng {stayMin > 0 ? formatDurationHmVi(stayMin) : 'Điểm xuất phát / kết thúc'}
@@ -923,6 +1088,8 @@ export function TemplatesPage({
                         autoWidth
                         disabled={saving}
                         onClick={() => {
+                          setVersionDraftTouched(true)
+                          setConfirmCloneVersion(false)
                           const nextStops = stopRows.filter((_, i) => i !== idx)
                           setStopRows(nextStops)
                           setLegRouteIds(prev => {
@@ -953,6 +1120,8 @@ export function TemplatesPage({
                         id={`stop-port-${idx}`}
                         value={row.portId}
                         onChange={e => {
+                          setVersionDraftTouched(true)
+                          setConfirmCloneVersion(false)
                           const nextPortId = e.target.value
                           const updatedStops = stopRows.map((r, i) => (i === idx ? { ...r, portId: nextPortId } : r))
                           setStopRows(updatedStops)
@@ -969,7 +1138,11 @@ export function TemplatesPage({
                           )
                         }}
                       >
-                        {ports.map(p => <option key={p.id} value={p.id}>{p.name} ({p.code})</option>)}
+                        {activePorts.length === 0 && <option value="">-- Chưa có cảng hợp lệ --</option>}
+                        {activePorts.map(p => <option key={p.id} value={p.id}>{p.name} ({p.code})</option>)}
+                        {row.portId && !activePorts.some(p => p.id === row.portId) && portById.get(row.portId) && (
+                          <option value={row.portId}>{portById.get(row.portId)!.name} ({portById.get(row.portId)!.code})</option>
+                        )}
                       </select>
                     </Field>
                     <Field htmlFor={`stop-arr-day-${idx}`} label="Mốc đến tương đối (Ngày · +HH:mm 24h)" hint={`Cách giờ xuất phát: ${formatDurationHmVi(arrMin)}`}>
@@ -980,7 +1153,15 @@ export function TemplatesPage({
                           min={1}
                           aria-label={`Ngày đến điểm dừng ${idx + 1}`}
                           value={row.arrivalDay}
-                          onChange={e => setStopRows(prev => prev.map((r, i) => (i === idx ? { ...r, arrivalDay: Math.max(1, Number(e.target.value) || 1) } : r)))}
+                          onChange={e => {
+                            setVersionDraftTouched(true)
+                            setConfirmCloneVersion(false)
+                            setStopRows(prev =>
+                              prev.map((r, i) =>
+                                i === idx ? sanitizeStopRowTiming({ ...r, arrivalDay: Math.max(1, Number(e.target.value) || 1) }) : r,
+                              ),
+                            )
+                          }}
                           style={{ width: 72 }}
                         />
                         <input
@@ -991,7 +1172,15 @@ export function TemplatesPage({
                           placeholder="00:00"
                           aria-label={`Giờ tương đối đến điểm dừng ${idx + 1} (định dạng 24h HH:mm)`}
                           value={row.arrivalTime}
-                          onChange={e => setStopRows(prev => prev.map((r, i) => (i === idx ? { ...r, arrivalTime: e.target.value } : r)))}
+                          onChange={e => {
+                            setVersionDraftTouched(true)
+                            setConfirmCloneVersion(false)
+                            setStopRows(prev =>
+                              prev.map((r, i) =>
+                                i === idx ? sanitizeStopRowTiming({ ...r, arrivalTime: e.target.value }) : r,
+                              ),
+                            )
+                          }}
                           style={{ flex: 1 }}
                         />
                       </div>
@@ -1004,7 +1193,15 @@ export function TemplatesPage({
                           min={1}
                           aria-label={`Ngày rời điểm dừng ${idx + 1}`}
                           value={row.departureDay}
-                          onChange={e => setStopRows(prev => prev.map((r, i) => (i === idx ? { ...r, departureDay: Math.max(1, Number(e.target.value) || 1) } : r)))}
+                          onChange={e => {
+                            setVersionDraftTouched(true)
+                            setConfirmCloneVersion(false)
+                            setStopRows(prev =>
+                              prev.map((r, i) =>
+                                i === idx ? sanitizeStopRowTiming({ ...r, departureDay: Math.max(1, Number(e.target.value) || 1) }) : r,
+                              ),
+                            )
+                          }}
                           style={{ width: 72 }}
                         />
                         <input
@@ -1015,7 +1212,15 @@ export function TemplatesPage({
                           placeholder="00:00"
                           aria-label={`Giờ tương đối rời điểm dừng ${idx + 1} (định dạng 24h HH:mm)`}
                           value={row.departureTime}
-                          onChange={e => setStopRows(prev => prev.map((r, i) => (i === idx ? { ...r, departureTime: e.target.value } : r)))}
+                          onChange={e => {
+                            setVersionDraftTouched(true)
+                            setConfirmCloneVersion(false)
+                            setStopRows(prev =>
+                              prev.map((r, i) =>
+                                i === idx ? sanitizeStopRowTiming({ ...r, departureTime: e.target.value }) : r,
+                              ),
+                            )
+                          }}
                           style={{ flex: 1 }}
                         />
                       </div>
@@ -1066,7 +1271,7 @@ export function TemplatesPage({
                         matchedLeg
                           ? `Hành trình chuẩn: ${formatDurationHmVi(matchedLeg.requiredSailingMinutes)} (di chuyển ${matchedLeg.confirmedTravelMinutes}p + dự phòng ${matchedLeg.planningBufferMinutes}p).${
                               matchedLeg.effectiveFrom || matchedLeg.effectiveTo
-                                ? ` Cần ngày khởi hành để kiểm tra hiệu lực (${matchedLeg.effectiveFrom ?? 'không giới hạn'} → ${matchedLeg.effectiveTo ?? 'không giới hạn'}).`
+                                ? ` Cần ngày khởi hành để kiểm tra hiệu lực (${matchedLeg.effectiveFrom ? formatLocalDateVi(matchedLeg.effectiveFrom) : 'không giới hạn'} → ${matchedLeg.effectiveTo ? formatLocalDateVi(matchedLeg.effectiveTo) : 'không giới hạn'}).`
                                 : ''
                             }`
                           : compatibleLegs.length === 0
@@ -1083,7 +1288,7 @@ export function TemplatesPage({
                         {compatibleLegs.map(rl => (
                           <option key={rl.id} value={rl.id}>
                             {portById.get(rl.originPortId)?.name ?? rl.originPortCode} ({rl.originPortCode}) → {portById.get(rl.destinationPortId)?.name ?? rl.destinationPortCode} ({rl.destinationPortCode}) — Phiên bản {rl.version}, {formatDurationHmVi(rl.requiredSailingMinutes)}
-                            {rl.effectiveFrom || rl.effectiveTo ? ` (${rl.effectiveFrom ?? '…'} → ${rl.effectiveTo ?? '…'})` : ''}
+                            {rl.effectiveFrom || rl.effectiveTo ? ` (${rl.effectiveFrom ? formatLocalDateVi(rl.effectiveFrom) : '…'} → ${rl.effectiveTo ? formatLocalDateVi(rl.effectiveTo) : '…'})` : ''}
                           </option>
                         ))}
                       </select>
@@ -1101,9 +1306,12 @@ export function TemplatesPage({
                 autoWidth
                 disabled={saving}
                 onClick={() => {
+                  setVersionDraftTouched(true)
+                  setConfirmCloneVersion(false)
                   const last = stopRows[stopRows.length - 1]
                   const nextDay = last ? last.departureDay + 1 : 1
-                  const nextPortId = ports[0]?.id ?? ''
+                  const portPool = activePorts
+                  const nextPortId = (last ? portPool.find(p => p.id !== last.portId)?.id : null) ?? portPool[0]?.id ?? ''
                   const autoLeg = last
                     ? findMatchingConfirmedRouteLegs(routeLegs, last.portId, nextPortId)[0]?.id ?? ''
                     : ''
@@ -1135,6 +1343,8 @@ export function TemplatesPage({
                           type="checkbox"
                           checked={checked}
                           onChange={e => {
+                            setVersionDraftTouched(true)
+                            setConfirmCloneVersion(false)
                             setSelectedRegulationIds(prev =>
                               e.target.checked
                                 ? [...prev, reg.regulationId]
@@ -1143,7 +1353,10 @@ export function TemplatesPage({
                           }}
                         />
                         <span>
-                          <strong>{reg.title}</strong> <span className={styles.metaText}>({reg.code} · Phiên bản {reg.version})</span>
+                          <strong>{reg.title}</strong>{' '}
+                          <span className={styles.metaText}>
+                            ({reg.code} · Phiên bản {reg.version} · {reg.scopeKind === 'COMMON' ? 'Quy định chung' : 'Quy định riêng'})
+                          </span>
                         </span>
                       </label>
                     )

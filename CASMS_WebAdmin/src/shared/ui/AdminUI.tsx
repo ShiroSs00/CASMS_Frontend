@@ -1,5 +1,6 @@
 import { Icon } from './Icon'
-import { Children, Fragment, cloneElement, isValidElement, useEffect, useId, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode } from 'react'
+import { Children, Fragment, cloneElement, isValidElement, useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { FieldContext, type FieldAccessibilityContext } from './field-context'
 import { Link } from 'react-router'
 import { PermissionLink } from './PermissionLink'
@@ -104,16 +105,62 @@ export function ActionOverflowMenu({
   align?: 'end' | 'start'
 }) {
   const [open, setOpen] = useState(false)
-  const [openUp, setOpenUp] = useState(false)
+  const [menuPos, setMenuPos] = useState<{ top: number; left: number } | null>(null)
+  const [portalTarget, setPortalTarget] = useState<Element | null>(null)
   const menuId = useId()
   const wrapRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
   const itemRefs = useRef<Array<HTMLButtonElement | null>>([])
+
+  const updatePosition = useCallback(() => {
+    const trigger = triggerRef.current
+    if (!trigger) return
+    const rect = trigger.getBoundingClientRect()
+    const viewportW = window.innerWidth
+    const viewportH = window.innerHeight
+    const margin = 8
+    const gap = 4
+
+    // Close if trigger scrolled completely outside the viewport
+    if (rect.bottom < 0 || rect.top > viewportH || rect.right < 0 || rect.left > viewportW) {
+      setOpen(false)
+      return
+    }
+
+    const menuEl = menuRef.current
+    const menuWidth = menuEl?.offsetWidth || 220
+    const menuHeight = menuEl?.offsetHeight || Math.min(items.length * 40 + 16, viewportH - margin * 2)
+
+    const spaceBelow = viewportH - rect.bottom - margin
+    const spaceAbove = rect.top - margin
+    let top: number
+    if (spaceBelow >= menuHeight + gap || spaceBelow >= spaceAbove) {
+      top = Math.min(rect.bottom + gap, viewportH - menuHeight - margin)
+    } else {
+      top = Math.max(margin, rect.top - gap - menuHeight)
+    }
+    top = Math.max(margin, top)
+
+    let left = align === 'start' ? rect.left : rect.right - menuWidth
+    left = Math.max(margin, Math.min(left, viewportW - menuWidth - margin))
+
+    setMenuPos({ top, left })
+  }, [align, items.length])
+
+  useLayoutEffect(() => {
+    if (!open) return
+    updatePosition()
+  }, [open, updatePosition])
 
   useEffect(() => {
     if (!open) return
     const onPointerDown = (event: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(event.target as Node)) {
+      const target = event.target as Node
+      if (
+        wrapRef.current && !wrapRef.current.contains(target)
+        && (!menuRef.current || !menuRef.current.contains(target))
+      ) {
         setOpen(false)
       }
     }
@@ -124,13 +171,18 @@ export function ActionOverflowMenu({
         triggerRef.current?.focus()
       }
     }
+    const onReposition = () => updatePosition()
     document.addEventListener('mousedown', onPointerDown)
     document.addEventListener('keydown', onKeyDown)
+    window.addEventListener('scroll', onReposition, true)
+    window.addEventListener('resize', onReposition)
     return () => {
       document.removeEventListener('mousedown', onPointerDown)
       document.removeEventListener('keydown', onKeyDown)
+      window.removeEventListener('scroll', onReposition, true)
+      window.removeEventListener('resize', onReposition)
     }
-  }, [open])
+  }, [open, updatePosition])
 
   if (items.length === 0) return null
 
@@ -164,6 +216,45 @@ export function ActionOverflowMenu({
     }
   }
 
+  const menuContent = open ? (
+    <div
+      ref={menuRef}
+      id={menuId}
+      role="menu"
+      aria-label={label}
+      className={`${styles.overflowMenu} ${styles.overflowMenuPortal}`.trim()}
+      style={
+        menuPos
+          ? { top: `${menuPos.top}px`, left: `${menuPos.left}px` }
+          : { top: '-9999px', left: '-9999px', visibility: 'hidden' }
+      }
+      onKeyDown={handleMenuKeyDown}
+    >
+      {items.map((item, idx) => {
+        const showDivider = Boolean(item.dividerBefore) || (Boolean(item.danger) && idx > 0 && !items[idx - 1]?.danger)
+        return (
+          <Fragment key={item.id}>
+            {showDivider && <hr role="separator" className={styles.overflowDivider} />}
+            <button
+              ref={el => { itemRefs.current[idx] = el }}
+              type="button"
+              role="menuitem"
+              disabled={item.disabled}
+              className={`${styles.overflowItem} ${item.danger ? styles.overflowItemDanger : ''}`.trim()}
+              onClick={() => {
+                setOpen(false)
+                triggerRef.current?.focus()
+                item.onSelect()
+              }}
+            >
+              {item.label}
+            </button>
+          </Fragment>
+        )
+      })}
+    </div>
+  ) : null
+
   return (
     <div ref={wrapRef} className={styles.overflowWrap}>
       <button
@@ -178,14 +269,11 @@ export function ActionOverflowMenu({
         aria-busy={busy || undefined}
         onClick={() => {
           const next = !open
-          if (next && triggerRef.current) {
-            const rect = triggerRef.current.getBoundingClientRect()
-            const estimatedHeight = items.length * 40 + 24
-            const scrollRegion = triggerRef.current.closest<HTMLElement>('[role="region"]')
-            const bottomBound = scrollRegion
-              ? Math.min(window.innerHeight, scrollRegion.getBoundingClientRect().bottom)
-              : window.innerHeight
-            setOpenUp(rect.bottom + estimatedHeight > bottomBound && rect.top - estimatedHeight > 40)
+          if (next) {
+            setPortalTarget(wrapRef.current?.closest('dialog') ?? (typeof document !== 'undefined' ? document.body : null))
+          } else {
+            setMenuPos(null)
+            setPortalTarget(null)
           }
           setOpen(next)
           if (next) {
@@ -195,38 +283,7 @@ export function ActionOverflowMenu({
       >
         {busy ? <span className={styles.btnSpinner} aria-hidden="true" /> : <span aria-hidden="true">⋯</span>}
       </button>
-      {open && (
-        <div
-          id={menuId}
-          role="menu"
-          aria-label={label}
-          className={`${styles.overflowMenu} ${align === 'start' ? styles.overflowMenuStart : ''} ${openUp ? styles.overflowMenuUp : ''}`.trim()}
-          onKeyDown={handleMenuKeyDown}
-        >
-          {items.map((item, idx) => {
-            const showDivider = Boolean(item.dividerBefore) || (Boolean(item.danger) && idx > 0 && !items[idx - 1]?.danger)
-            return (
-              <Fragment key={item.id}>
-                {showDivider && <hr role="separator" className={styles.overflowDivider} />}
-                <button
-                  ref={el => { itemRefs.current[idx] = el }}
-                  type="button"
-                  role="menuitem"
-                  disabled={item.disabled}
-                  className={`${styles.overflowItem} ${item.danger ? styles.overflowItemDanger : ''}`.trim()}
-                  onClick={() => {
-                    setOpen(false)
-                    triggerRef.current?.focus()
-                    item.onSelect()
-                  }}
-                >
-                  {item.label}
-                </button>
-              </Fragment>
-            )
-          })}
-        </div>
-      )}
+      {menuContent && (typeof document !== 'undefined' ? createPortal(menuContent, portalTarget ?? document.body) : menuContent)}
     </div>
   )
 }

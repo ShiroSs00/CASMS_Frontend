@@ -632,6 +632,28 @@ export function todayIctIsoDate(now: Date = new Date()): string {
   return `${y}-${m}-${d}`
 }
 
+export function normalizePassengerContactPhone(raw: string): string | null {
+  const trimmed = raw.trim()
+  if (!trimmed) return null
+  if (trimmed.length < 8 || trimmed.length > 40 || !/^[0-9+\s().-]+$/.test(trimmed)) {
+    return null
+  }
+  const compact = trimmed.replace(/[\s().-]/g, '')
+  if (/^0[35789]\d{8}$/.test(compact)) {
+    return `+84${compact.slice(1)}`
+  }
+  if (/^84[35789]\d{8}$/.test(compact)) {
+    return `+${compact}`
+  }
+  if (/^\+[1-9]\d{7,14}$/.test(compact)) {
+    return compact
+  }
+  if (/^00[1-9]\d{7,14}$/.test(compact)) {
+    return `+${compact.slice(2)}`
+  }
+  return null
+}
+
 export function validatePassengerSlot(
   slot: Pick<
     CheckoutPassengerSlot,
@@ -671,9 +693,18 @@ export function validatePassengerSlot(
   if (docNum && codePointLength(docNum) > 80) {
     errors.identityDocumentNumber = 'Số giấy tờ không vượt quá 80 ký tự.'
   }
+  if (docType && !docNum) {
+    errors.identityDocumentNumber = 'Vui lòng nhập số giấy tờ tương ứng với loại giấy tờ đã chọn.'
+  } else if (docNum && !docType) {
+    errors.identityDocumentType = 'Vui lòng chọn loại giấy tờ tương ứng với số giấy tờ đã nhập.'
+  }
   const phone = (slot.contactPhone ?? '').trim()
-  if (phone && codePointLength(phone) > 40) {
-    errors.contactPhone = 'Số điện thoại không vượt quá 40 ký tự.'
+  if (phone) {
+    if (codePointLength(phone) > 40) {
+      errors.contactPhone = 'Số điện thoại không vượt quá 40 ký tự.'
+    } else if (!normalizePassengerContactPhone(phone)) {
+      errors.contactPhone = 'Số điện thoại chưa đúng định dạng (di động VN 10 số bắt đầu 03/05/07/08/09 hoặc mã quốc tế +...).'
+    }
   }
   return errors
 }
@@ -731,6 +762,7 @@ export function validateCheckoutForm(
     }
   }
 
+  const phoneSlots = new Map<string, string[]>()
   for (const slot of state.passengers) {
     const errs = validatePassengerSlot(slot, todayIso)
     if (
@@ -743,6 +775,26 @@ export function validateCheckoutForm(
     ) {
       passengerErrors[slot.slotId] = errs
       valid = false
+    }
+    if (!errs.contactPhone) {
+      const normalized = normalizePassengerContactPhone(slot.contactPhone)
+      if (normalized) {
+        const list = phoneSlots.get(normalized) ?? []
+        list.push(slot.slotId)
+        phoneSlots.set(normalized, list)
+      }
+    }
+  }
+
+  for (const collidingIds of phoneSlots.values()) {
+    if (collidingIds.length < 2) continue
+    valid = false
+    for (const slotId of collidingIds) {
+      passengerErrors[slotId] = {
+        ...passengerErrors[slotId],
+        contactPhone:
+          'Số điện thoại này đang trùng với hành khách khác trong cùng đơn. Mỗi hành khách cần dùng số riêng (trẻ em dưới 18 tuổi có thể để trống để người đặt quản lý trực tiếp).',
+      }
     }
   }
 

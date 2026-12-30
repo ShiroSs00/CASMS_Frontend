@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { useSearchParams } from 'react-router'
 import {
+  ActionOverflowMenu,
   Badge,
   Button,
   DataTable,
@@ -14,8 +15,9 @@ import {
   Notice,
   PageHeader,
   Panel,
+  type OverflowMenuItem,
 } from '@/shared/ui'
-import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
+import { CleanCoreApiError, type CleanCoreOperationalBlocker } from '@/shared/api/clean-core-errors'
 import {
   createOffering,
   editOffering,
@@ -28,6 +30,7 @@ import {
   type CatalogOffering,
   type CatalogPage,
 } from './catalog-api'
+import { formatCatalogBlockerStatusVi, isValidCatalogCode } from './catalog-stage3-helpers'
 import styles from './CatalogWorkspace.module.css'
 
 const PAGE_SIZE_OPTIONS = [20, 50] as const
@@ -61,7 +64,8 @@ export function ShipActivitiesPage() {
   }, [draftQuery, appliedQuery, pageSize, setSearchParams])
 
   const [reloadTick, setReloadTick] = useState(0)
-  const listKey = `${appliedQuery}|${page}|${pageSize}|${reloadTick}`
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'DRAFT' | 'ACTIVE' | 'RETIRED'>('ALL')
+  const listKey = `${appliedQuery}|${statusFilter}|${page}|${pageSize}|${reloadTick}`
   const [settledKey, setSettledKey] = useState('')
   const [activitiesPage, setActivitiesPage] = useState<CatalogPage<CatalogOffering> | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -73,15 +77,25 @@ export function ShipActivitiesPage() {
   const [editTarget, setEditTarget] = useState<CatalogOffering | null>(null)
   const [code, setCode] = useState('')
   const [name, setName] = useState('')
+  const [description, setDescription] = useState('')
   const [cap, setCap] = useState('')
   const [dur, setDur] = useState('')
   const [saving, setSaving] = useState(false)
   const savingRef = useRef(false)
   const [formError, setFormError] = useState<string | null>(null)
+  const [fieldErrors, setFieldErrors] = useState<{
+    code?: string
+    name?: string
+    description?: string
+    cap?: string
+    dur?: string
+  }>({})
   const [detailItem, setDetailItem] = useState<CatalogOffering | null>(null)
   const [detailError, setDetailError] = useState<string | null>(null)
   const [retireTarget, setRetireTarget] = useState<CatalogOffering | null>(null)
   const [retireBusy, setRetireBusy] = useState(false)
+  const [retireError, setRetireError] = useState<string | null>(null)
+  const [retireBlockers, setRetireBlockers] = useState<readonly CleanCoreOperationalBlocker[]>([])
   const detailSeqRef = useRef(0)
   const detailAbortRef = useRef<AbortController | null>(null)
   const lastDetailTriggerRef = useRef<HTMLButtonElement | null>(null)
@@ -132,7 +146,41 @@ export function ShipActivitiesPage() {
   useEffect(() => {
     const controller = new AbortController()
     const seq = ++listSeqRef.current
-    listOfferings({ scope: 'ship-included', q: appliedQuery, page, size: pageSize, signal: controller.signal })
+    const loadPromise: Promise<CatalogPage<CatalogOffering>> = statusFilter === 'ALL'
+      ? listOfferings({ scope: 'ship-included', q: appliedQuery, page, size: pageSize, signal: controller.signal })
+      : (async () => {
+          const collected: CatalogOffering[] = []
+          const seen = new Set<string>()
+          for (let pageIdx = 0; pageIdx < 20; pageIdx += 1) {
+            const batch = await listOfferings({
+              scope: 'ship-included',
+              q: appliedQuery,
+              page: pageIdx,
+              size: 100,
+              signal: controller.signal,
+            })
+            for (const item of batch.items) {
+              if (!seen.has(item.id)) {
+                seen.add(item.id)
+                collected.push(item)
+              }
+            }
+            if (collected.length >= batch.total || batch.items.length === 0) break
+          }
+          const filtered = collected.filter(it => it.status === statusFilter)
+          const total = filtered.length
+          const maxPage = Math.max(0, Math.ceil(total / pageSize) - 1)
+          const safePage = Math.min(page, maxPage)
+          const start = safePage * pageSize
+          return {
+            items: filtered.slice(start, start + pageSize),
+            total,
+            page: safePage,
+            size: pageSize,
+          }
+        })()
+
+    loadPromise
       .then(res => {
         if (controller.signal.aborted || seq !== listSeqRef.current) return
         setActivitiesPage(res)
@@ -147,7 +195,7 @@ export function ShipActivitiesPage() {
         setSettledKey(listKey)
       })
     return () => controller.abort()
-  }, [appliedQuery, page, pageSize, listKey])
+  }, [appliedQuery, statusFilter, page, pageSize, listKey])
 
   function handleSearchSubmit(e: FormEvent) {
     e.preventDefault()
@@ -162,6 +210,7 @@ export function ShipActivitiesPage() {
 
   function handleResetFilters() {
     setDraftQuery('')
+    setStatusFilter('ALL')
     updateListUrl('', 0, 20)
   }
 
@@ -169,8 +218,10 @@ export function ShipActivitiesPage() {
     setEditTarget(item)
     setCode(item.code)
     setName(item.name)
+    setDescription(item.description ?? '')
     setCap(item.capacity !== null ? String(item.capacity) : '')
     setDur(item.durationMinutes !== null ? String(item.durationMinutes) : '')
+    setFieldErrors({})
     setFormError(null)
     setOpenCreate(true)
   }
@@ -180,28 +231,35 @@ export function ShipActivitiesPage() {
     if (savingRef.current) return
     const trimmedCode = code.trim()
     const trimmedName = name.trim()
-    if (!editTarget && (!trimmedCode || trimmedCode.length > 64 || !/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(trimmedCode))) {
-      setFormError('Mã hoạt động gồm chữ, số, dấu gạch dưới hoặc gạch ngang (tối đa 64 ký tự).')
-      return
+    const trimmedDesc = description.trim()
+    const nextFieldErrors: { code?: string; name?: string; description?: string; cap?: string; dur?: string } = {}
+    if (!editTarget && !isValidCatalogCode(trimmedCode)) {
+      nextFieldErrors.code = 'Mã hoạt động bắt đầu bằng chữ/số, gồm A–Z, 0–9, _, ., - (tối đa 60 ký tự).'
     }
     if (!trimmedName || trimmedName.length > 200) {
-      setFormError('Tên hoạt động là bắt buộc và không vượt quá 200 ký tự.')
-      return
+      nextFieldErrors.name = 'Tên hoạt động là bắt buộc và không vượt quá 200 ký tự.'
+    }
+    if (trimmedDesc.length > 10000) {
+      nextFieldErrors.description = 'Mô tả chi tiết không vượt quá 10.000 ký tự.'
     }
     const capTrim = cap.trim()
     const durTrim = dur.trim()
     const capVal = capTrim ? Number(capTrim) : null
     const durVal = durTrim ? Number(durTrim) : null
     if (capTrim && (!/^[1-9]\d*$/.test(capTrim) || capVal === null || capVal > 10000)) {
-      setFormError('Sức chứa phải là số nguyên dương (tối đa 10.000 khách).')
-      return
+      nextFieldErrors.cap = 'Sức chứa phải là số nguyên dương (tối đa 10.000 khách).'
     }
     if (durTrim && (!/^[1-9]\d*$/.test(durTrim) || durVal === null || durVal > 1440)) {
-      setFormError('Thời lượng phải là số nguyên dương (tối đa 1.440 phút).')
+      nextFieldErrors.dur = 'Thời lượng phải là số nguyên dương (tối đa 1.440 phút).'
+    }
+    if (Object.keys(nextFieldErrors).length > 0) {
+      setFieldErrors(nextFieldErrors)
+      setFormError('Vui lòng kiểm tra lại các trường đánh dấu lỗi trước khi lưu.')
       return
     }
     savingRef.current = true
     setSaving(true)
+    setFieldErrors({})
     setFormError(null)
     try {
       if (editTarget) {
@@ -210,6 +268,7 @@ export function ShipActivitiesPage() {
           offeringId: editTarget.id,
           revision: editTarget.revision,
           name: trimmedName,
+          description: trimmedDesc || null,
           kind: 'ACTIVITY',
           locationType: 'ONBOARD',
           capacity: capVal,
@@ -222,6 +281,7 @@ export function ShipActivitiesPage() {
           shipIncluded: true,
           code: trimmedCode,
           name: trimmedName,
+          description: trimmedDesc || undefined,
           kind: 'ACTIVITY',
           locationType: 'ONBOARD',
           capacity: capVal,
@@ -234,6 +294,7 @@ export function ShipActivitiesPage() {
       setEditTarget(null)
       setCode('')
       setName('')
+      setDescription('')
       setCap('')
       setDur('')
       setReloadTick(t => t + 1)
@@ -245,10 +306,28 @@ export function ShipActivitiesPage() {
     }
   }
 
+  async function handleActivateActivity(item: CatalogOffering) {
+    if (saving) return
+    setSaving(true)
+    setActionError(null)
+    try {
+      await transitionOffering({ shipIncluded: true, offeringId: item.id, action: 'activate', revision: item.revision })
+      setFeedback(`Đã kích hoạt ${item.name}.`)
+      setReloadTick(t => t + 1)
+    } catch (err) {
+      setFeedback(null)
+      setActionError(err instanceof CleanCoreApiError ? err.message : 'Không thể kích hoạt.')
+    } finally {
+      setSaving(false)
+    }
+  }
+
   async function handleConfirmRetire() {
     if (!retireTarget || savingRef.current) return
     savingRef.current = true
     setRetireBusy(true)
+    setRetireError(null)
+    setRetireBlockers([])
     setActionError(null)
     try {
       await transitionOffering({
@@ -262,8 +341,10 @@ export function ShipActivitiesPage() {
       setReloadTick(t => t + 1)
     } catch (err) {
       setFeedback(null)
-      setActionError(err instanceof CleanCoreApiError ? err.message : 'Không thể ngừng áp dụng.')
-      setRetireTarget(null)
+      setRetireError(err instanceof CleanCoreApiError ? err.message : 'Không thể ngừng áp dụng.')
+      if (err instanceof CleanCoreApiError && err.blockers?.length) {
+        setRetireBlockers(err.blockers)
+      }
     } finally {
       savingRef.current = false
       setRetireBusy(false)
@@ -271,6 +352,12 @@ export function ShipActivitiesPage() {
   }
 
   const items = activitiesPage?.items ?? []
+  const activityFormDirty = editTarget
+    ? name.trim() !== editTarget.name
+      || description.trim() !== (editTarget.description ?? '')
+      || cap.trim() !== (editTarget.capacity !== null ? String(editTarget.capacity) : '')
+      || dur.trim() !== (editTarget.durationMinutes !== null ? String(editTarget.durationMinutes) : '')
+    : Boolean(code.trim() || name.trim() || description.trim() || cap.trim() || dur.trim())
 
   return (
     <div className={styles.stack}>
@@ -278,7 +365,7 @@ export function ShipActivitiesPage() {
         title="Hoạt động có sẵn trên tàu"
         description="Quản lý các hoạt động miễn phí đi kèm trên tàu (không tính giá thương mại riêng) để bố trí vào khu vực hoạt động."
         actions={
-          <Button type="button" tone="primary" autoWidth onClick={() => { setEditTarget(null); setCode(''); setName(''); setCap(''); setDur(''); setFormError(null); setOpenCreate(true) }}>
+          <Button type="button" tone="primary" autoWidth onClick={() => { setEditTarget(null); setCode(''); setName(''); setDescription(''); setCap(''); setDur(''); setFieldErrors({}); setFormError(null); setOpenCreate(true) }}>
             Tạo hoạt động
           </Button>
         }
@@ -296,7 +383,7 @@ export function ShipActivitiesPage() {
               <Button type="submit" tone="secondary" autoWidth>
                 Tìm kiếm
               </Button>
-              {(draftQuery || appliedQuery || page > 0 || pageSize !== 20) && (
+              {(draftQuery || appliedQuery || statusFilter !== 'ALL' || page > 0 || pageSize !== 20) && (
                 <Button type="button" tone="text" autoWidth onClick={handleResetFilters}>
                   Đặt lại
                 </Button>
@@ -314,14 +401,34 @@ export function ShipActivitiesPage() {
               onChange={e => setDraftQuery(e.target.value)}
             />
           </Field>
+          <Field htmlFor="ship-act-status" label="Trạng thái">
+            <select
+              id="ship-act-status"
+              value={statusFilter}
+              onChange={e => {
+                setStatusFilter(e.target.value as 'ALL' | 'DRAFT' | 'ACTIVE' | 'RETIRED')
+                if (page > 0) updateListUrl(appliedQuery, 0, pageSize)
+              }}
+            >
+              <option value="ALL">Tất cả trạng thái</option>
+              <option value="ACTIVE">Đang áp dụng</option>
+              <option value="DRAFT">Bản nháp</option>
+              <option value="RETIRED">Ngừng áp dụng</option>
+            </select>
+          </Field>
         </ListFilters>
 
-        {appliedQuery && !error && (
+        {(appliedQuery || statusFilter !== 'ALL') && !error && (
           <div className={styles.filterSummaryBar}>
             <div className={styles.filterChips}>
-              <span className={styles.filterChip}>Từ khóa: “{appliedQuery}”</span>
+              {appliedQuery && <span className={styles.filterChip}>Từ khóa: “{appliedQuery}”</span>}
+              {statusFilter !== 'ALL' && (
+                <span className={styles.filterChip}>
+                  Trạng thái: {formatCatalogStatusLabel(statusFilter)}
+                </span>
+              )}
             </div>
-            {activitiesPage && <span>{activitiesPage.total} kết quả</span>}
+            {activitiesPage && <span>{activitiesPage.total} kết quả phù hợp</span>}
           </div>
         )}
 
@@ -337,7 +444,7 @@ export function ShipActivitiesPage() {
         ) : loading && !activitiesPage ? (
           <Loading label="Đang tải danh sách hoạt động…" />
         ) : items.length === 0 ? (
-          appliedQuery ? (
+          appliedQuery || statusFilter !== 'ALL' ? (
             <Empty title="Không tìm thấy hoạt động phù hợp.">
               <div className={styles.inlineActions}>
                 <Button type="button" tone="secondary" size="compact" autoWidth onClick={handleResetFilters}>
@@ -351,16 +458,51 @@ export function ShipActivitiesPage() {
         ) : (
           <>
             <div className={styles.desktopTable}>
-              <DataTable label="Hoạt động có sẵn trên tàu" headers={['Hoạt động', 'Sức chứa', 'Thời lượng', 'Trạng thái', '']} numericColumns={[1]}>
-                {items.map(item => (
+              <DataTable
+                label="Hoạt động có sẵn trên tàu"
+                headers={['Hoạt động', 'Sức chứa', 'Thời lượng', 'Trạng thái', '']}
+                numericColumns={[1]}
+                compact
+                stickyLastColumn
+              >
+                {items.map(item => {
+                  const menuItems: OverflowMenuItem[] = []
+                  if (item.status === 'DRAFT') {
+                    menuItems.push({
+                      id: 'edit',
+                      label: 'Chỉnh sửa',
+                      onSelect: () => openEditModal(item),
+                    })
+                    menuItems.push({
+                      id: 'activate',
+                      label: 'Kích hoạt',
+                      disabled: saving,
+                      onSelect: () => {
+                        void handleActivateActivity(item)
+                      },
+                    })
+                  }
+                  if (item.status === 'ACTIVE') {
+                    menuItems.push({
+                      id: 'retire',
+                      label: 'Ngừng áp dụng',
+                      danger: true,
+                      disabled: retireBusy,
+                      onSelect: () => {
+                        setActionError(null)
+                        setRetireTarget(item)
+                      },
+                    })
+                  }
+                  return (
                   <tr key={item.id}>
-                    <td className={styles.nowrap}><EntityIdentity name={item.name} code={item.code} /></td>
+                    <td><EntityIdentity name={item.name} code={item.code} /></td>
                     <td className={styles.numericCell}>{item.capacity ?? '—'}</td>
                     <td className={styles.nowrap}>{item.durationMinutes ? `${item.durationMinutes} phút` : '—'}</td>
                     <td className={styles.nowrap}>
                       <Badge label={formatCatalogStatusLabel(item.status)} tone={item.status === 'ACTIVE' ? 'success' : 'neutral'} />
                     </td>
-                    <td>
+                    <td className={styles.nowrap}>
                       <div className={styles.actionRow}>
                         <Button
                           type="button"
@@ -371,61 +513,14 @@ export function ShipActivitiesPage() {
                         >
                           Chi tiết
                         </Button>
-                        {item.status === 'DRAFT' && (
-                          <>
-                            <Button
-                              type="button"
-                              tone="secondary"
-                              size="compact"
-                              autoWidth
-                              onClick={() => openEditModal(item)}
-                            >
-                              Chỉnh sửa
-                            </Button>
-                            <Button
-                              type="button"
-                              tone="secondary"
-                              size="compact"
-                              autoWidth
-                              onClick={async () => {
-                                if (savingRef.current) return
-                                savingRef.current = true
-                                setActionError(null)
-                                try {
-                                  await transitionOffering({ shipIncluded: true, offeringId: item.id, action: 'activate', revision: item.revision })
-                                  setFeedback(`Đã kích hoạt ${item.name}.`)
-                                  setReloadTick(t => t + 1)
-                                } catch (err) {
-                                  setFeedback(null)
-                                  setActionError(err instanceof CleanCoreApiError ? err.message : 'Không thể kích hoạt.')
-                                } finally {
-                                  savingRef.current = false
-                                }
-                              }}
-                            >
-                              Kích hoạt
-                            </Button>
-                          </>
-                        )}
-                        {item.status === 'ACTIVE' && (
-                          <Button
-                            type="button"
-                            tone="danger"
-                            size="compact"
-                            autoWidth
-                            disabled={retireBusy}
-                            onClick={() => {
-                              setActionError(null)
-                              setRetireTarget(item)
-                            }}
-                          >
-                            Ngừng áp dụng
-                          </Button>
+                        {menuItems.length > 0 && (
+                          <ActionOverflowMenu items={menuItems} label={`Thao tác cho ${item.name}`} />
                         )}
                       </div>
                     </td>
                   </tr>
-                ))}
+                  )
+                })}
               </DataTable>
             </div>
 
@@ -454,21 +549,9 @@ export function ShipActivitiesPage() {
                           tone="secondary"
                           size="compact"
                           autoWidth
-                          onClick={async () => {
-                            if (savingRef.current) return
-                            savingRef.current = true
-                            setActionError(null)
-                            try {
-                              await transitionOffering({ shipIncluded: true, offeringId: item.id, action: 'activate', revision: item.revision })
-                              setFeedback(`Đã kích hoạt ${item.name}.`)
-                              setReloadTick(t => t + 1)
-                            } catch (err) {
-                              setFeedback(null)
-                              setActionError(err instanceof CleanCoreApiError ? err.message : 'Không thể kích hoạt.')
-                            } finally {
-                              savingRef.current = false
-                            }
-                          }}
+                          busy={saving}
+                          disabled={saving || retireBusy}
+                          onClick={() => void handleActivateActivity(item)}
                         >
                           Kích hoạt
                         </Button>
@@ -514,10 +597,11 @@ export function ShipActivitiesPage() {
           title={editTarget ? `Chỉnh sửa hoạt động — ${editTarget.code}` : 'Tạo hoạt động có sẵn trên tàu'}
           onClose={() => { if (!saving) { setOpenCreate(false); setEditTarget(null) } }}
           busy={saving}
+          dirty={activityFormDirty}
           footer={
             <div className={styles.modalFooter}>
               <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={saving} onClick={() => { setOpenCreate(false); setEditTarget(null) }}>Hủy</Button>
-              <Button type="submit" form="cc-ship-act-form" tone="primary" autoWidth busy={saving}>
+              <Button type="submit" form="cc-ship-act-form" tone="primary" autoWidth busy={saving} disabled={Boolean(editTarget && !activityFormDirty)}>
                 {editTarget ? 'Lưu thay đổi' : 'Lưu hoạt động'}
               </Button>
             </div>
@@ -526,12 +610,78 @@ export function ShipActivitiesPage() {
           <form id="cc-ship-act-form" className={styles.formStack} onSubmit={handleCreate} noValidate>
             {formError && <Notice tone="error" title="Không thể lưu">{formError}</Notice>}
             {!editTarget && (
-              <Field htmlFor="sa-code" label="Mã hoạt động *"><input id="sa-code" type="text" value={code} onChange={e => setCode(e.target.value)} disabled={saving} /></Field>
+              <Field htmlFor="sa-code" label="Mã hoạt động *" hint="Chữ, số, dấu chấm, gạch dưới hoặc gạch ngang (tối đa 60 ký tự)" error={fieldErrors.code}>
+                <input
+                  id="sa-code"
+                  type="text"
+                  maxLength={60}
+                  value={code}
+                  onChange={e => {
+                    setCode(e.target.value.toUpperCase())
+                    if (fieldErrors.code) setFieldErrors(prev => ({ ...prev, code: undefined }))
+                  }}
+                  disabled={saving}
+                />
+              </Field>
             )}
-            <Field htmlFor="sa-name" label="Tên hoạt động *"><input id="sa-name" type="text" value={name} onChange={e => setName(e.target.value)} disabled={saving} /></Field>
+            <Field htmlFor="sa-name" label="Tên hoạt động *" error={fieldErrors.name}>
+              <input
+                id="sa-name"
+                type="text"
+                maxLength={200}
+                value={name}
+                onChange={e => {
+                  setName(e.target.value)
+                  if (fieldErrors.name) setFieldErrors(prev => ({ ...prev, name: undefined }))
+                }}
+                disabled={saving}
+              />
+            </Field>
+            <Field htmlFor="sa-desc" label="Mô tả chi tiết (tùy chọn)" error={fieldErrors.description}>
+              <textarea
+                id="sa-desc"
+                rows={3}
+                maxLength={10000}
+                value={description}
+                onChange={e => {
+                  setDescription(e.target.value)
+                  if (fieldErrors.description) setFieldErrors(prev => ({ ...prev, description: undefined }))
+                }}
+                disabled={saving}
+                placeholder="Mô tả nội dung hoạt động, lưu ý tham gia…"
+              />
+            </Field>
             <div className={styles.formGrid}>
-              <Field htmlFor="sa-cap" label="Sức chứa (khách)"><input id="sa-cap" type="number" min={1} value={cap} onChange={e => setCap(e.target.value)} disabled={saving} placeholder="Ví dụ: 30" /></Field>
-              <Field htmlFor="sa-dur" label="Thời lượng (phút)"><input id="sa-dur" type="number" min={1} value={dur} onChange={e => setDur(e.target.value)} disabled={saving} placeholder="Ví dụ: 60" /></Field>
+              <Field htmlFor="sa-cap" label="Sức chứa (khách)" hint="1 – 10.000 khách (tùy chọn)" error={fieldErrors.cap}>
+                <input
+                  id="sa-cap"
+                  type="number"
+                  min={1}
+                  max={10000}
+                  value={cap}
+                  onChange={e => {
+                    setCap(e.target.value)
+                    if (fieldErrors.cap) setFieldErrors(prev => ({ ...prev, cap: undefined }))
+                  }}
+                  disabled={saving}
+                  placeholder="Ví dụ: 30"
+                />
+              </Field>
+              <Field htmlFor="sa-dur" label="Thời lượng (phút)" hint="1 – 1.440 phút (tùy chọn)" error={fieldErrors.dur}>
+                <input
+                  id="sa-dur"
+                  type="number"
+                  min={1}
+                  max={1440}
+                  value={dur}
+                  onChange={e => {
+                    setDur(e.target.value)
+                    if (fieldErrors.dur) setFieldErrors(prev => ({ ...prev, dur: undefined }))
+                  }}
+                  disabled={saving}
+                  placeholder="Ví dụ: 60"
+                />
+              </Field>
             </div>
           </form>
         </Modal>
@@ -543,12 +693,12 @@ export function ShipActivitiesPage() {
         <Modal
           title={`Ngừng áp dụng: ${retireTarget.name}`}
           description="Thao tác ngừng áp dụng không thể khôi phục thành đang hoạt động."
-          onClose={() => { if (!retireBusy) setRetireTarget(null) }}
+          onClose={() => { if (!retireBusy) { setRetireTarget(null); setRetireError(null); setRetireBlockers([]) } }}
           busy={retireBusy}
           protectChanges={false}
           footer={
             <div className={styles.modalFooter}>
-              <Button type="button" tone="secondary" autoWidth disabled={retireBusy} onClick={() => setRetireTarget(null)}>
+              <Button type="button" tone="secondary" autoWidth disabled={retireBusy} onClick={() => { setRetireTarget(null); setRetireError(null); setRetireBlockers([]) }}>
                 Hủy
               </Button>
               <Button type="button" tone="danger" autoWidth busy={retireBusy} onClick={() => void handleConfirmRetire()}>
@@ -557,9 +707,25 @@ export function ShipActivitiesPage() {
             </div>
           }
         >
-          <Notice tone="warning" title="Lưu ý trước khi ngừng áp dụng">
-            Hoạt động <strong>{retireTarget.name}</strong> ({retireTarget.code}) sẽ không còn xuất hiện khi bố trí mới cho các tàu hoặc chuyến sắp tạo.
-          </Notice>
+          <div className={styles.stack}>
+            {retireError && (
+              <Notice tone="error" title="Không thể ngừng áp dụng">
+                <div>{retireError}</div>
+                {retireBlockers.length > 0 && (
+                  <ul className={styles.blockerList}>
+                    {retireBlockers.map(b => (
+                      <li key={`${b.entityType}-${b.entityId}`}>
+                        Chuyến <strong>{b.entityCode}</strong> ({formatCatalogBlockerStatusVi(b.entityStatus)})
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </Notice>
+            )}
+            <Notice tone="warning" title="Lưu ý trước khi ngừng áp dụng">
+              Hoạt động <strong>{retireTarget.name}</strong> ({retireTarget.code}) sẽ không còn xuất hiện khi bố trí mới cho các tàu hoặc chuyến sắp tạo.
+            </Notice>
+          </div>
         </Modal>
       )}
 
@@ -583,6 +749,7 @@ export function ShipActivitiesPage() {
               <dt>Sức chứa</dt><dd style={{ margin: 0 }}>{detailItem.capacity !== null ? detailItem.capacity + ' khách' : 'Chưa giới hạn'}</dd>
               <dt>Thời lượng</dt><dd style={{ margin: 0 }}>{detailItem.durationMinutes !== null ? detailItem.durationMinutes + ' phút' : '—'}</dd>
               <dt>Đặt trước</dt><dd style={{ margin: 0 }}>{detailItem.requiresReservation ? 'Bắt buộc' : 'Không bắt buộc'}</dd>
+              <dt>Mô tả</dt><dd style={{ margin: 0 }}>{detailItem.description ?? 'Chưa cập nhật'}</dd>
             </dl>
             <p className={styles.metaText}>
               Phạm vi: Hoạt động chung miễn phí đi kèm trên tàu — không tính giá thương mại riêng, không cộng vào giá gói nghỉ dưỡng và không yêu cầu hợp đồng/đơn giá nhà cung cấp.

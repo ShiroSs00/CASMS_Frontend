@@ -142,9 +142,7 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
       shouldLoadTimeline
         ? ports.loadOperationalTimeline(cid, controller.signal)
         : Promise.resolve(null),
-      shouldLoadUsage
-        ? ports.loadCruiseOfferings(cid, controller.signal)
-        : Promise.resolve([]),
+      ports.loadCruiseOfferings(cid, controller.signal),
       shouldLoadUsage
         ? listCruiseUsageMetrics({ cruiseId: cid, signal: controller.signal })
         : Promise.resolve([] as readonly OfferingUsageMetric[]),
@@ -483,6 +481,7 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
                         <h3 className={styles.drawerSectionTitle}>Xung đột giờ hoạt động với lịch cảng</h3>
                         <DataTable
                           label="Cảnh báo xung đột giờ hoạt động"
+                          compact
                           headers={['Hoạt động', 'Khung giờ hoạt động', 'Thời gian tàu ở cảng (hiệu lực)', 'Ảnh hưởng']}
                         >
                           {activeWarnings.map((w, idx) => {
@@ -503,6 +502,28 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
                             )
                           })}
                         </DataTable>
+                      </div>
+                    )}
+
+                    {(selectedCruise.status === 'DRAFT' || selectedCruise.status === 'PENDING_APPROVAL' || selectedCruise.status === 'APPROVED') && (
+                      <div style={{ display: 'grid', gap: 8, marginBottom: 14 }}>
+                        <h3 className={styles.drawerSectionTitle}>
+                          Chuẩn bị chương trình dịch vụ ({detailBundle.offerings.length} dịch vụ đã bố trí)
+                        </h3>
+                        {detailBundle.offerings.length === 0 ? (
+                          <Notice tone="info" title="Chưa bố trí dịch vụ / hoạt động nào cho chuyến này">
+                            Mở hồ sơ chuyến để bố trí dịch vụ trên tàu, xác nhận hoạt động bờ và thiết lập khung phục vụ trước khi trình duyệt.
+                          </Notice>
+                        ) : (
+                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                            {detailBundle.offerings.slice(0, 8).map(off => (
+                              <Badge key={off.id} label={off.offeringName} tone="info" />
+                            ))}
+                            {detailBundle.offerings.length > 8 && (
+                              <Badge label={`+${detailBundle.offerings.length - 8} mục khác`} tone="neutral" />
+                            )}
+                          </div>
+                        )}
                       </div>
                     )}
 
@@ -556,6 +577,7 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
                           <DataTable
                             label="Sử dụng dịch vụ theo quyền lợi"
                             numericColumns={[1, 3, 4]}
+                            compact
                             headers={['Dịch vụ & đối tác', 'Khách có quyền', 'Khách đã dùng', 'Lượt sử dụng', 'Tỷ lệ dùng']}
                           >
                             {detailBundle.usageMetrics.map(m => {

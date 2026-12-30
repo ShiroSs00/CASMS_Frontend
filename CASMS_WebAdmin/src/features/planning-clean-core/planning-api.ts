@@ -617,6 +617,7 @@ export type CruiseCostView = {
   revision?: number | null
   returnReason?: string | null
   returnedAt?: string | null
+  evidenceRef?: string | null
 }
 
 export type OccupancyScenario = {
@@ -778,7 +779,9 @@ export function formatVnDateTime(iso: string | null | undefined): string {
     hourCycle: 'h23',
   }).formatToParts(d)
   const get = (t: string) => parts.find(p => p.type === t)?.value ?? ''
-  return `${get('day')}/${get('month')}/${get('year')} ${get('hour')}:${get('minute')}`
+  const rawHour = get('hour')
+  const safeHour = rawHour === '24' ? '00' : rawHour
+  return `${get('day')}/${get('month')}/${get('year')} ${safeHour}:${get('minute')}`
 }
 
 export function formatDurationVi(minutes: number | null | undefined): string {
@@ -833,7 +836,23 @@ export function formatBreakEvenStatusLabel(status: string | null | undefined): s
 }
 
 export function formatUnavailabilityReason(reason: string): string {
-  switch (reason) {
+  const trimmed = reason.trim()
+  if (trimmed.startsWith('SHIP_NOT_ACTIVE:')) {
+    const status = trimmed.slice('SHIP_NOT_ACTIVE:'.length).trim().toUpperCase()
+    switch (status) {
+      case 'MAINTENANCE':
+        return 'Tàu đang ở trạng thái bảo trì'
+      case 'INACTIVE':
+        return 'Tàu đang tạm ngưng khai thác'
+      case 'DECOMMISSIONED':
+        return 'Tàu đã ngừng hoạt động vĩnh viễn'
+      case 'DRAFT':
+        return 'Hồ sơ tàu đang ở bản nháp, chưa sẵn sàng khai thác'
+      default:
+        return 'Tàu hiện không ở trạng thái đang khai thác'
+    }
+  }
+  switch (trimmed) {
     case 'SHIP_MAINTENANCE_OVERLAP':
       return 'Tàu có lịch bảo trì trùng khung ngày khởi hành'
     case 'COMMITTED_CRUISE_OVERLAP':
@@ -843,9 +862,9 @@ export function formatUnavailabilityReason(reason: string): string {
     case 'SHIP_NOT_ACTIVE':
       return 'Tàu hiện không ở trạng thái đang khai thác'
     default:
-      return /^[A-Z0-9_]+$/.test(reason.trim())
+      return /^[A-Z0-9_]+(?::[A-Z0-9_-]+)?$/.test(trimmed)
         ? 'Tàu tạm thời chưa đủ điều kiện khai thác trong khung thời gian này'
-        : reason
+        : trimmed
   }
 }
 
@@ -979,6 +998,23 @@ export const FEASIBILITY_ISSUE_COPY_VI: Readonly<Record<string, string>> = {
   TEAM_NOT_APPROVED: 'Gói đội nhân sự thuê ngoài chưa được phê duyệt.',
   TEAM_CONTRACT_EXPIRED: 'Hợp đồng đội nhân sự không bao phủ thời gian chuyến.',
   SERVICE_PACKAGE_REQUIRED: 'Cần cấu hình tối thiểu 1 gói nghỉ dưỡng đang hoạt động.',
+  SHORE_WINDOW_INCOMPLETE: 'Điểm dừng chưa có đủ mốc giờ xuống bờ và hạn trở lại tàu bắt buộc.',
+  SHORE_TERMS_MISSING: 'Hoạt động trên bờ chưa được đối tác khai báo điều kiện tổ chức bắt buộc.',
+  SHORE_TERMS_EXPIRED: 'Điều kiện tổ chức hoạt động trên bờ đã hết hiệu lực vào ngày dự kiến.',
+  SUPPLIER_AVAILABILITY_UNCONFIRMED: 'Đối tác chưa có khung giờ khả dụng hoặc xác nhận theo chuyến bao phủ khung giờ và sức chứa này.',
+  AREA_NOT_ACTIVE: 'Khu vực bố trí trên tàu hiện không ở trạng thái đang hoạt động.',
+  AREA_MAINTENANCE_CONFLICT: 'Khu vực trên tàu có lịch bảo trì trùng khung giờ hoạt động.',
+  WEATHER_ALERTS_UNREVIEWED: 'Có cảnh báo thời tiết tham chiếu chưa được Quản lý vận hành rà soát (thông tin khuyến nghị, không tự động chặn kế hoạch).',
+  SHORE_WINDOW_INVALID: 'Mốc xuống bờ sớm nhất và hạn trở lại tàu phải nằm trong khoảng giờ đến và giờ rời cảng.',
+  ORPHANED_OFFERING_WINDOW: 'Còn khung giờ phục vụ gắn với điểm dừng đã gỡ hoặc thay đổi cần được gán lại điểm dừng hoặc gỡ bỏ.',
+  TEAM_CONTRACT_EXPIRED_AFTER_SHIFT: 'Hợp đồng của đội nhân sự thuê ngoài không còn bao phủ lịch trình mới sau khi điều chỉnh.',
+  SALE_CLOSE_AFTER_DEPARTURE: 'Thời điểm đóng bán hiện nằm sau giờ khởi hành mới. Cần điều chỉnh thời điểm đóng bán hoặc giờ khởi hành.',
+  ITINERARY_LEG_MISSING: 'Thiếu thông tin chặng di chuyển nối giữa hai điểm dừng liên tiếp trên hải trình.',
+  ITINERARY_LEG_DUPLICATE: 'Phát hiện chặng di chuyển bị trùng lặp thứ tự trên hải trình.',
+  ITINERARY_LEG_TIME_MISMATCH: 'Thời gian chặng di chuyển không khớp với mốc rời cảng và đến cảng của hai điểm dừng liên tiếp.',
+  ITINERARY_LEG_DISCONNECTED: 'Chặng di chuyển không nối liền đúng thứ tự điểm dừng trên hải trình.',
+  CONTRACT_OUT_OF_RANGE: 'Thời hạn hợp đồng dịch vụ thương mại không bao phủ toàn bộ lịch trình chuyến.',
+  RATE_OUT_OF_RANGE: 'Thời hạn hiệu lực biểu giá thương mại không bao phủ lịch trình chuyến.',
 }
 
 export function formatFeasibilityIssueVi(issue: FeasibilityIssue): string {
@@ -1068,7 +1104,9 @@ export function formatInstantVi24h(iso: string | null | undefined): string {
     minute: '2-digit',
   }).formatToParts(new Date(ms))
   const get = (t: string) => parts.find(p => p.type === t)?.value ?? ''
-  return `${get('hour')}:${get('minute')} ${get('day')}/${get('month')}/${get('year')}`
+  const rawHour = get('hour')
+  const safeHour = rawHour === '24' ? '00' : rawHour
+  return `${safeHour}:${get('minute')} ${get('day')}/${get('month')}/${get('year')}`
 }
 
 export function formatPlanningSourceVi(raw: string | null | undefined): { label: string; isSimulated: boolean } {
@@ -1652,6 +1690,7 @@ export function decodeCruiseCost(raw: unknown): CruiseCostView {
     revision,
     returnReason: optStr(raw, 'returnReason'),
     returnedAt: optStr(raw, 'returnedAt'),
+    evidenceRef: optStr(raw, 'evidenceRef') ?? optStr(raw, 'submissionEvidenceRef'),
   }
 }
 
@@ -2004,7 +2043,7 @@ export function createCruiseTemplate(params: {
       code: params.code.trim().toUpperCase(),
       name: params.name.trim(),
       durationDays: params.durationDays,
-      itinerarySnapshot: {},
+      itinerarySnapshot: [],
       standardRegulationIds: params.standardRegulationIds ?? [],
     },
     signal: params.signal,
@@ -2313,7 +2352,7 @@ export function buildDraftLegsPreviewPayload(input: DraftLegsPreviewRequest): {
  * SC-FE-R1 Draft itinerary leg preview (POST /api/itinerary/legs/preview).
  * Works with or without cruiseId; never calls /api/route-legs/estimate.
  */
-export function previewDraftLegs(params: {
+export async function previewDraftLegs(params: {
   request: DraftLegsPreviewRequest
   signal?: AbortSignal
   fetchImpl?: typeof fetch
@@ -3256,6 +3295,53 @@ export function listCruiseCosts(params: { cruiseId: string; signal?: AbortSignal
       return raw.map(decodeCruiseCost)
     },
     fetchImpl: params.fetchImpl,
+  })
+}
+
+/**
+ * GĐ4-R2-P0-01: Fetch cost verification metadata (verificationStatus, revision, evidenceRef, returnReason)
+ * from GET /api/internal/finance/costs?cruiseId=... (authorized for OPERATIONS_MANAGER & FINANCE_OFFICER).
+ */
+export function listCruiseFinanceCostsForStudio(params: {
+  cruiseId: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'GET',
+    path: `/internal/finance/costs?cruiseId=${encodeURIComponent(params.cruiseId)}`,
+    auth: 'required',
+    signal: params.signal,
+    decode: raw => {
+      if (!Array.isArray(raw)) malformed('INVALID_FINANCE_COST_LIST')
+      return raw.map(decodeCruiseCost)
+    },
+    fetchImpl: params.fetchImpl,
+  })
+}
+
+/**
+ * GĐ4-R2-P0-01: Merge verification metadata from /internal/finance/costs onto /cruises/{id}/costs
+ * while preserving derivedSource from the planning endpoint.
+ */
+export function mergeCruiseCostsWithVerification(
+  planningCosts: readonly CruiseCostView[],
+  verificationCosts: readonly CruiseCostView[],
+): readonly CruiseCostView[] {
+  if (verificationCosts.length === 0) return planningCosts
+  const byId = new Map(verificationCosts.map(v => [v.id, v]))
+  return planningCosts.map(base => {
+    const ver = byId.get(base.id)
+    if (!ver) return base
+    return {
+      ...base,
+      actualVnd: ver.actualVnd ?? base.actualVnd,
+      verificationStatus: ver.verificationStatus ?? base.verificationStatus,
+      revision: ver.revision ?? base.revision,
+      returnReason: ver.returnReason ?? base.returnReason,
+      returnedAt: ver.returnedAt ?? base.returnedAt,
+      evidenceRef: ver.evidenceRef ?? base.evidenceRef,
+    }
   })
 }
 

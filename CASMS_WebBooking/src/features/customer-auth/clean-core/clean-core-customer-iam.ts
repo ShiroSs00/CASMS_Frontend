@@ -418,7 +418,7 @@ export async function registerCleanCorePassengerByPhone(params: {
     method: 'POST',
     path: '/auth/register-phone',
     auth: 'public',
-    context: 'register',
+    context: 'phone-auth',
     body,
     signal: params.signal,
     decode: (raw, status): PhoneRegistrationResponse => {

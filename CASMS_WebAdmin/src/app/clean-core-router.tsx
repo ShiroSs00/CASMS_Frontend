@@ -99,9 +99,9 @@ export function createCleanCoreAdminRouter() {
         { path: '/finance/contracts', Component: CleanCoreFinanceContractsRoute },
         { path: '/finance/contracts/:supplierId', Component: CleanCoreFinanceContractsRoute },
         { path: '/finance/operations', Component: CleanCoreFinanceOperationsRoute },
-        // SUPPLIER (hierarchical submenu routes + /workspace redirect)
-        { path: '/supplier', element: <Navigate to="/supplier/offerings" replace /> },
-        { path: '/supplier/workspace', element: <Navigate to="/supplier/offerings" replace /> },
+        // SUPPLIER (hierarchical submenu routes + role-adaptive /overview redirect so CREW suppliers are not sent to /offerings)
+        { path: '/supplier', element: <Navigate to="/overview" replace /> },
+        { path: '/supplier/workspace', element: <Navigate to="/overview" replace /> },
         { path: '/supplier/offerings', element: <CleanCoreSupplierSectionRoute section="offerings" /> },
         { path: '/supplier/products', element: <CleanCoreSupplierSectionRoute section="products" /> },
         { path: '/supplier/menus', element: <CleanCoreSupplierSectionRoute section="menus" /> },

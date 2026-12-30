@@ -60,6 +60,10 @@ export function safeNextPath(raw: string | null | undefined): string {
   if (
     pathname === '/login'
     || pathname.startsWith('/login/')
+    || pathname === '/activate'
+    || pathname.startsWith('/activate/')
+    || pathname === '/activate-passenger'
+    || pathname.startsWith('/activate-passenger/')
     || pathname === '/activate-booking-account'
     || pathname.startsWith('/activate-booking-account/')
   ) {

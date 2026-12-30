@@ -203,7 +203,8 @@
 
 .shell[data-collapsed='true'] .sidebarBody {
   padding: var(--space-3) var(--space-2);
-  overflow: visible;
+  overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .navigationSearch {
@@ -308,14 +309,10 @@
   white-space: nowrap;
 }
 
-.shell[data-collapsed='true'] .navItem[data-tooltip]:hover::after,
-.shell[data-collapsed='true'] .navItem[data-tooltip]:focus-visible::after {
-  content: attr(data-tooltip);
-  position: absolute;
-  inset-inline-start: calc(100% + 12px);
-  top: 50%;
+.floatingNavTooltip {
+  position: fixed;
   transform: translateY(-50%);
-  z-index: 60;
+  z-index: 80;
   padding: 6px 10px;
   border-radius: var(--radius-control);
   background: var(--brand-navy);
