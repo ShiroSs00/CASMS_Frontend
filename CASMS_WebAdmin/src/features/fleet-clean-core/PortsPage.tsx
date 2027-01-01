@@ -686,7 +686,7 @@ export function PortsPage({ canManage = false }: { canManage?: boolean }) {
               <div className={styles.desktopTable}>
                 <DataTable label="Danh mục cảng" headers={['Cảng', 'Quốc gia', 'Phân loại & sẵn sàng', '']} compact stickyLastColumn>
                   {portsPage.items.map(port => (
-                    <tr key={port.id}>
+                    <tr key={port.id} className={selectedPort?.id === port.id ? styles.selectedTableRow : undefined}>
                       <td>
                         <EntityIdentity name={port.name} code={port.code} />
                         {port.status === 'RETIRED' && (
@@ -793,6 +793,13 @@ export function PortsPage({ canManage = false }: { canManage?: boolean }) {
                             setDestPageIdx(0)
                             setSelectedPort(port)
                           }
+                          if (typeof window !== 'undefined' && window.innerWidth <= 1024) {
+                            const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+                            document.getElementById('port-destinations-panel')?.scrollIntoView({
+                              behavior: reduced ? 'auto' : 'smooth',
+                              block: 'start',
+                            })
+                          }
                         }}
                       >
                         {selectedPort?.id === port.id ? 'Đang xem' : 'Điểm đến'}
@@ -821,6 +828,8 @@ export function PortsPage({ canManage = false }: { canManage?: boolean }) {
         </Panel>
 
         <Panel
+          id="port-destinations-panel"
+          className={styles.stickySidePanel}
           title={
             selectedPort
               ? `Điểm đến thuộc ${selectedPort.name} (${selectedPort.code})${destinationsPage && destReady ? ` · ${destinationsPage.total}` : ''}`

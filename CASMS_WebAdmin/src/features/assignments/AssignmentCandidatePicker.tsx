@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
   Badge,
   Button,
@@ -24,8 +24,10 @@ const DEFAULT_PAGE_SIZE = 20
 export type AssignmentCandidatePickerProps = {
   allowedRoles: readonly AssignmentTargetRole[]
   selectedId?: string | null
+  currentAssignedUserId?: string | null
   onSelect?: (candidate: AssignmentCandidate) => void
   onSelectionInvalidated?: () => void
+  renderRowAction?: (candidate: AssignmentCandidate) => ReactNode
   pageSize?: number
 }
 
@@ -36,8 +38,10 @@ export type AssignmentCandidatePickerProps = {
 export function AssignmentCandidatePicker({
   allowedRoles,
   selectedId = null,
+  currentAssignedUserId = null,
   onSelect,
   onSelectionInvalidated,
+  renderRowAction,
   pageSize = DEFAULT_PAGE_SIZE,
 }: AssignmentCandidatePickerProps) {
   const initialRole: AssignmentTargetRole | 'ALL' | null =
@@ -328,19 +332,31 @@ export function AssignmentCandidatePicker({
         <>
           <DataTable
             label="Danh sách nhân viên phân công"
-            headers={onSelect ? ['Tên đăng nhập', 'Vai trò', 'Trạng thái vai trò', ''] : ['Tên đăng nhập', 'Vai trò', 'Trạng thái vai trò']}
+            headers={onSelect || renderRowAction ? ['Tên đăng nhập', 'Vai trò', 'Trạng thái vai trò', 'Thao tác'] : ['Tên đăng nhập', 'Vai trò', 'Trạng thái vai trò']}
             compact
-            stickyLastColumn={Boolean(onSelect)}
+            stickyLastColumn={Boolean(onSelect || renderRowAction)}
           >
             {data.items.map(candidate => {
               const isSelected = selectedId === candidate.id
+              const isCurrentAssignee = Boolean(currentAssignedUserId && currentAssignedUserId === candidate.id)
               const roleMatched = activeRole === 'ALL'
                 ? allowedRoles.some(r => r === candidate.role)
                 : candidate.role === activeRole
-              const selectable = candidate.eligible && roleMatched && !loading
+              const selectable = candidate.eligible && roleMatched && !loading && !isCurrentAssignee
+              const rowBg = isSelected
+                ? 'color-mix(in srgb, var(--brand-teal, #0e6b7a) 10%, var(--surface-default, #ffffff))'
+                : isCurrentAssignee
+                  ? 'color-mix(in srgb, var(--success, #167347) 6%, var(--surface-default, #ffffff))'
+                  : undefined
               return (
-                <tr key={candidate.id}>
-                  <td><strong>{candidate.username}</strong></td>
+                <tr key={candidate.id} style={rowBg ? { background: rowBg } : undefined}>
+                  <td>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
+                      <strong>{candidate.username}</strong>
+                      {isCurrentAssignee && <Badge label="Đang phụ trách" tone="info" />}
+                      {isSelected && !isCurrentAssignee && <Badge label="Đang chọn" tone="success" />}
+                    </div>
+                  </td>
                   <td style={{ whiteSpace: 'normal', minWidth: '180px' }}>{CLEAN_CORE_ROLE_LABELS[candidate.role]}</td>
                   <td>
                     <Badge
@@ -348,19 +364,23 @@ export function AssignmentCandidatePicker({
                       tone={candidate.eligible ? 'success' : 'warning'}
                     />
                   </td>
-                  {onSelect && (
+                  {(onSelect || renderRowAction) && (
                     <td style={{ textAlign: 'right' }}>
-                      <Button
-                        type="button"
-                        tone={isSelected ? 'primary' : 'secondary'}
-                        size="compact"
-                        autoWidth
-                        aria-pressed={isSelected}
-                        disabled={!selectable}
-                        onClick={() => handleSelectCandidate(candidate)}
-                      >
-                        {isSelected ? '✓ Đã chọn' : 'Chọn nhân viên'}
-                      </Button>
+                      {renderRowAction ? (
+                        renderRowAction(candidate)
+                      ) : (
+                        <Button
+                          type="button"
+                          tone={isSelected ? 'primary' : 'secondary'}
+                          size="compact"
+                          autoWidth
+                          aria-pressed={isSelected}
+                          disabled={!selectable}
+                          onClick={() => handleSelectCandidate(candidate)}
+                        >
+                          {isCurrentAssignee ? 'Đang phụ trách' : isSelected ? '✓ Đã chọn' : 'Chọn nhân viên'}
+                        </Button>
+                      )}
                     </td>
                   )}
                 </tr>

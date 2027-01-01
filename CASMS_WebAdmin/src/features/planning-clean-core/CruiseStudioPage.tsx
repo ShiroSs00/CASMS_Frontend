@@ -129,6 +129,22 @@ const VALID_SECTIONS: readonly StudioSectionKey[] = [
   'review',
 ]
 
+const OPS_REVIEW_STEPS: readonly {
+  key: StudioSectionKey
+  shortLabel: string
+  summary: string
+  checkGroups: readonly string[]
+}[] = [
+  { key: 'overview', shortLabel: 'Tổng quan', summary: 'Thông tin chính và bức tranh tổng thể hồ sơ chuyến', checkGroups: ['REGULATIONS', 'DEPARTURE_INSPECTION'] },
+  { key: 'ship-time', shortLabel: 'Tàu & thời gian', summary: 'Tàu khai thác, sức chứa và cửa sổ mở bán', checkGroups: ['SHIP_AND_ASSIGNMENT'] },
+  { key: 'itinerary', shortLabel: 'Hải trình', summary: 'Điểm dừng, thời gian dự kiến và chặng di chuyển', checkGroups: ['ROUTE_AND_ITINERARY', 'PORT_AND_SHORE_WINDOW'] },
+  { key: 'resources', shortLabel: 'Nguồn lực', summary: 'Phân công nhân sự, đội thuê ngoài và tham chiếu thời tiết', checkGroups: ['RENTAL_TEAMS', 'WEATHER_REFERENCE'] },
+  { key: 'program', shortLabel: 'Chương trình', summary: 'Dịch vụ trên tàu và hoạt động bờ theo điểm dừng', checkGroups: ['ACTIVITY_AND_SERVICE', 'SUPPLIER_CONTRACT_AND_RATE'] },
+  { key: 'packages', shortLabel: 'Gói nghỉ dưỡng', summary: 'Cấu trúc gói dịch vụ và sức chứa phục vụ', checkGroups: ['PACKAGE_CAPACITY'] },
+  { key: 'pricing-economics', shortLabel: 'Giá & dự toán', summary: 'Bảng giá phòng, chi phí và phương án tài chính', checkGroups: ['CABIN_AND_PRICING', 'COST_COMPLETENESS', 'PAYMENT_READINESS'] },
+  { key: 'review', shortLabel: 'Phê duyệt', summary: 'Kiểm tra sẵn sàng và ra quyết định phê duyệt / mở bán', checkGroups: [] },
+]
+
 function parseSection(raw: string | null, fallback: StudioSectionKey): StudioSectionKey {
   if (raw && (VALID_SECTIONS as readonly string[]).includes(raw)) {
     return raw as StudioSectionKey
@@ -266,9 +282,20 @@ export function CruiseStudioPage({
         ? 'Chuyến được phân công'
         : 'Phê duyệt kế hoạch'
 
-  const defaultSection: StudioSectionKey = actorMode === 'ops' ? 'review' : actorMode === 'asm' ? 'program' : 'itinerary'
+  const defaultSection: StudioSectionKey = actorMode === 'ops' ? 'overview' : actorMode === 'asm' ? 'program' : 'itinerary'
   const section = parseSection(searchParams.get('section') ?? searchParams.get('tab'), defaultSection)
   const programStopId = searchParams.get('stopId')
+
+  // Item 9: Track sections reviewed by OPS during the current review session (starts on Overview)
+  const [visitedByCruise, setVisitedByCruise] = useState<{
+    cruiseId: string
+    sections: readonly StudioSectionKey[]
+  }>({ cruiseId: cruiseId ?? '', sections: [section] })
+  const activeVisitedSections: readonly StudioSectionKey[] =
+    visitedByCruise.cruiseId === (cruiseId ?? '')
+      ? (visitedByCruise.sections.includes(section) ? visitedByCruise.sections : [...visitedByCruise.sections, section])
+      : [section]
+  const [showOverviewWarnings, setShowOverviewWarnings] = useState(false)
 
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -389,6 +416,12 @@ export function CruiseStudioPage({
   const [reconcileBusy, setReconcileBusy] = useState(false)
 
   function selectSection(next: StudioSectionKey, stopId?: string) {
+    setVisitedByCruise(prev => {
+      const currentCruiseId = cruiseId ?? ''
+      const base = prev.cruiseId === currentCruiseId ? prev.sections : [section]
+      const merged = base.includes(next) ? base : [...base, next]
+      return { cruiseId: currentCruiseId, sections: merged }
+    })
     const nextParams = new URLSearchParams(searchParams)
     nextParams.set('section', next)
     if (stopId) nextParams.set('stopId', stopId)
@@ -841,10 +874,7 @@ export function CruiseStudioPage({
       ],
       onSelect: key => {
         const next = parseSection(key, defaultSection)
-        const nextParams = new URLSearchParams(searchParams)
-        nextParams.set('section', next)
-        if (next !== 'program') nextParams.delete('stopId')
-        setSearchParams(nextParams)
+        selectSection(next)
       },
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1127,6 +1157,33 @@ export function CruiseStudioPage({
         )
       })()}
 
+      {/* Item 9: OPS Progressive Review Stepper (Overview → Section-by-Section → Final Approval) */}
+      {actorMode === 'ops' && (
+        <nav className={styles.reviewStepperBar} aria-label="Trình tự rà soát và phê duyệt kế hoạch">
+          {OPS_REVIEW_STEPS.map((step, idx) => {
+            const isCurrent = section === step.key
+            const isVisited = activeVisitedSections.includes(step.key)
+            return (
+              <button
+                key={step.key}
+                type="button"
+                aria-current={isCurrent ? 'step' : undefined}
+                className={`${styles.reviewStepBtn} ${isCurrent ? styles.reviewStepBtnActive : isVisited ? styles.reviewStepBtnVisited : ''}`.trim()}
+                onClick={() => selectSection(step.key)}
+              >
+                <span
+                  className={`${styles.reviewStepNum} ${isCurrent ? styles.reviewStepNumActive : isVisited ? styles.reviewStepNumDone : ''}`.trim()}
+                  aria-hidden="true"
+                >
+                  {isVisited && !isCurrent ? '✓' : idx + 1}
+                </span>
+                <span>{step.shortLabel}</span>
+              </button>
+            )
+          })}
+        </nav>
+      )}
+
       {activeSyncPending && (
         <Notice
           tone="warning"
@@ -1237,6 +1294,61 @@ export function CruiseStudioPage({
                 </div>
               </div>
             </Panel>
+
+            {/* Item 9: OPS Guided Section-by-Section Review Map on Overview */}
+            {actorMode === 'ops' && (
+              <Panel
+                title="Lộ trình rà soát từng phần trước khi phê duyệt"
+                subtitle="Xem tổng quan hồ sơ, lần lượt kiểm tra từng hạng mục chi tiết bên dưới rồi chuyển sang bước cuối để Phê duyệt & mở bán."
+                actions={
+                  <div className={styles.actionRow}>
+                    <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => selectSection('review')}>
+                      Đi tới Phê duyệt & mở bán
+                    </Button>
+                    <Button type="button" tone="primary" size="compact" autoWidth onClick={() => selectSection('ship-time')}>
+                      Bắt đầu xem từng phần →
+                    </Button>
+                  </div>
+                }
+              >
+                <div className={styles.kpiGrid3}>
+                  {OPS_REVIEW_STEPS.filter(step => step.key !== 'overview' && step.key !== 'review').map((step, idx) => {
+                    const stepChecks = readiness
+                      ? readiness.checks.filter(c => step.checkGroups.includes(c.group))
+                      : []
+                    const blockers = stepChecks.reduce((sum, c) => sum + c.blockerCount, 0)
+                    const warns = stepChecks.reduce((sum, c) => sum + c.warningCount, 0)
+                    const visited = activeVisitedSections.includes(step.key)
+                    const badgeLabel =
+                      blockers > 0
+                        ? `${blockers} điểm chặn`
+                        : warns > 0
+                          ? `${warns} lưu ý`
+                          : visited
+                            ? 'Đã xem ✓'
+                            : stepChecks.length > 0
+                              ? 'Đạt'
+                              : 'Chưa xem'
+                    const badgeTone: 'error' | 'warning' | 'success' | 'neutral' =
+                      blockers > 0 ? 'error' : warns > 0 ? 'warning' : visited || stepChecks.length > 0 ? 'success' : 'neutral'
+                    return (
+                      <div key={step.key} className={styles.kpiCard}>
+                        <div className={styles.cardHeaderRow}>
+                          <span className={styles.kpiLabel}>Bước {idx + 2} · {step.shortLabel}</span>
+                          <Badge label={badgeLabel} tone={badgeTone} />
+                        </div>
+                        <span className={styles.metaText}>{step.summary}</span>
+                        <div style={{ marginTop: 4 }}>
+                          <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => selectSection(step.key)}>
+                            {visited ? 'Xem lại phần này' : 'Xem phần này'} →
+                          </Button>
+                        </div>
+                      </div>
+                    )
+                  })}
+                </div>
+              </Panel>
+            )}
 
             {/* Khu vực C — Việc cần xử lý & Điều kiện hoàn thiện */}
             <Panel
@@ -1366,16 +1478,28 @@ export function CruiseStudioPage({
                     )}
 
                     {warningItems.length > 0 && (
-                      <div className={styles.stack} style={{ gap: 6 }}>
-                        <strong>Lưu ý tham khảo ({warningItems.length})</strong>
-                        {warningItems.map((w, idx) => (
-                          <div key={`warn-${w.code}-${idx}`} className={styles.readinessCard}>
-                            <div className={styles.actionRow}>
-                              <Badge label="Cần kiểm tra" tone="warning" />
-                              <span>{formatFeasibilityIssueVi(w)}</span>
-                            </div>
-                          </div>
-                        ))}
+                      <div className={styles.stack} style={{ gap: 8 }}>
+                        <div className={styles.alertToggleBar}>
+                          <button
+                            type="button"
+                            className={`${styles.alertToggleBtn} ${styles.alertToggleBtnWarning} ${showOverviewWarnings ? styles.alertToggleBtnActive : ''}`.trim()}
+                            aria-expanded={showOverviewWarnings}
+                            onClick={() => setShowOverviewWarnings(prev => !prev)}
+                          >
+                            <span>Lưu ý tham khảo</span>
+                            <span className={styles.alertToggleCount}>{warningItems.length}</span>
+                            <span className={styles.alertToggleChevron} aria-hidden="true">{showOverviewWarnings ? '▴' : '▾'}</span>
+                          </button>
+                        </div>
+                        {showOverviewWarnings && (
+                          <Notice tone="warning" title={`Lưu ý tham khảo (${warningItems.length})`}>
+                            <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+                              {warningItems.map((w, idx) => (
+                                <li key={`warn-${w.code}-${idx}`}>{formatFeasibilityIssueVi(w)}</li>
+                              ))}
+                            </ul>
+                          </Notice>
+                        )}
                       </div>
                     )}
 
@@ -1752,8 +1876,54 @@ export function CruiseStudioPage({
           onReload={() => { void reloadStudio() }}
           onNavigateSection={next => selectSection(next)}
           onMutated={handleMutated}
+          visitedSections={actorMode === 'ops' ? activeVisitedSections : undefined}
         />
       )}
+
+      {/* Item 9: OPS Sequential Footer Navigation Bar */}
+      {actorMode === 'ops' && (() => {
+        const currentIdx = OPS_REVIEW_STEPS.findIndex(s => s.key === section)
+        if (currentIdx < 0) return null
+        const prevStep = currentIdx > 0 ? OPS_REVIEW_STEPS[currentIdx - 1] : null
+        const nextStep = currentIdx < OPS_REVIEW_STEPS.length - 1 ? OPS_REVIEW_STEPS[currentIdx + 1] : null
+        const contentStepsCount = OPS_REVIEW_STEPS.length - 1
+        const reviewedContentCount = OPS_REVIEW_STEPS.slice(0, contentStepsCount).filter(s => activeVisitedSections.includes(s.key)).length
+        return (
+          <div className={styles.reviewFlowFooter} aria-label="Điều hướng tuần tự các bước rà soát">
+            <div>
+              {prevStep ? (
+                <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => selectSection(prevStep.key)}>
+                  ← Quay lại: {prevStep.shortLabel}
+                </Button>
+              ) : (
+                <span className={styles.metaText}>Bước đầu tiên · Tổng quan hồ sơ</span>
+              )}
+            </div>
+            <span className={styles.metaText}>
+              Bước <strong>{currentIdx + 1}/{OPS_REVIEW_STEPS.length}</strong> · Đã xem <strong>{reviewedContentCount}/{contentStepsCount}</strong> phần hồ sơ
+            </span>
+            <div>
+              {nextStep ? (
+                <Button
+                  type="button"
+                  tone="primary"
+                  size="compact"
+                  autoWidth
+                  onClick={() => selectSection(nextStep.key)}
+                >
+                  {nextStep.key === 'review'
+                    ? 'Hoàn tất xem → Phê duyệt & mở bán'
+                    : `Tiếp theo: ${nextStep.shortLabel} →`}
+                </Button>
+              ) : (
+                <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => selectSection('overview')}>
+                  ← Quay lại Tổng quan
+                </Button>
+              )}
+            </div>
+          </div>
+        )
+      })()}
 
       {/* Batch 02E: Draft Cruise Editing Modal (PATCH /api/cruises/{id} with mandatory If-Match) */}
       {draftEditOpen && (

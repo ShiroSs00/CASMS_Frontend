@@ -96,13 +96,34 @@ function reviewDecisionLabel(decision: string): string {
   }
 }
 
-function severityLabel(severity: string): string {
-  switch (severity.toUpperCase()) {
-    case 'EMERGENCY': return 'Khẩn cấp'
-    case 'WARNING': return 'Cảnh báo'
-    case 'ADVISORY': return 'Tin theo dõi'
-    case 'WATCH': return 'Cảnh giác'
-    default: return 'Đang theo dõi'
+function severityBadgeMeta(severity: string): { label: string; tone: 'error' | 'warning' | 'info' | 'success' | 'neutral' } {
+  switch (severity.trim().toUpperCase()) {
+    case 'EMERGENCY': return { label: 'Khẩn cấp', tone: 'error' }
+    case 'WARNING': return { label: 'Cảnh báo', tone: 'warning' }
+    case 'WATCH': return { label: 'Cảnh giác', tone: 'warning' }
+    case 'ADVISORY': return { label: 'Theo dõi', tone: 'info' }
+    case 'NORMAL':
+    case 'CLEAR':
+    case 'GOOD':
+    case 'SAFE': return { label: 'Ổn định / Tốt', tone: 'success' }
+    default: return { label: 'Đang theo dõi', tone: 'neutral' }
+  }
+}
+
+function formatWeatherRegionVi(regionCode: string | null | undefined): string | null {
+  const code = (regionCode ?? '').trim().toUpperCase()
+  if (!code) return null
+  switch (code) {
+    case 'VN_COASTAL':
+    case 'VN-MARITIME': return 'Vùng biển Việt Nam'
+    case 'VINH-BAC-BO': return 'Vịnh Bắc Bộ'
+    case 'BAC-TRUNG-BO': return 'Bắc Trung Bộ'
+    case 'TRUNG-TRUNG-BO': return 'Trung Trung Bộ'
+    case 'NAM-TRUNG-BO': return 'Nam Trung Bộ'
+    case 'BIEN-NAM-BO': return 'Biển Nam Bộ'
+    case 'VINH-THAI-LAN': return 'Vịnh Thái Lan'
+    case 'BIEN-DONG': return 'Biển Đông'
+    default: return regionCode?.trim() || null
   }
 }
 
@@ -199,6 +220,8 @@ export function WeatherMonitoringPage({
   // Modals
   const [busy, setBusy] = useState(false)
   const [modalError, setModalError] = useState<string | null>(null)
+  const [detailBulletin, setDetailBulletin] = useState<WeatherBulletinView | null>(null)
+  const [detailAlert, setDetailAlert] = useState<WeatherAlertView | null>(null)
   const [ackTarget, setAckTarget] = useState<WeatherAlertView | null>(null)
   const [ackNote, setAckNote] = useState('')
   const [reviewTarget, setReviewTarget] = useState<WeatherAlertView | null>(null)
@@ -707,7 +730,13 @@ export function WeatherMonitoringPage({
                 {alertsPage.items.map(al => {
                   const actionable = isWeatherAlertActionable(al.alertStatus)
                   const srcMeta = sourceClassificationLabel(al.sourceClassification)
-                  const overflowItems: OverflowMenuItem[] = []
+                  const overflowItems: OverflowMenuItem[] = [
+                    {
+                      id: 'detail',
+                      label: 'Xem chi tiết cảnh báo',
+                      onSelect: () => setDetailAlert(al),
+                    },
+                  ]
                   if (al.alertStatus === 'OPEN' || al.alertStatus === 'REVIEW_REQUIRED') {
                     overflowItems.push({
                       id: 'ack',
@@ -732,6 +761,7 @@ export function WeatherMonitoringPage({
                     label: 'Lịch sử cảnh báo',
                     onSelect: () => { handleOpenHistory(al) },
                   })
+                  const cleanReason = sanitizeWeatherTextVi(al.reason)
                   return (
                   <tr key={al.id}>
                     <td>
@@ -751,11 +781,21 @@ export function WeatherMonitoringPage({
                         <strong>{formatWeatherHazardTypeVi(al.hazardType)}</strong>
                         <Badge label={srcMeta.label} tone={srcMeta.tone} />
                         {al.alertRevision > 1 && (
-                          <Badge label={`Cập nhật v${al.alertRevision}`} tone="neutral" />
+                          <Badge label={`v${al.alertRevision}`} tone="neutral" />
                         )}
                       </div>
-                      <div className={styles.metaText}>{sanitizeWeatherTextVi(al.reason)}</div>
-                      {al.reviewDecision && <div className={styles.metaText}>Quyết định: {reviewDecisionLabel(al.reviewDecision)}{al.reviewRationale ? ` — ${al.reviewRationale}` : ''}</div>}
+                      <div
+                        className={styles.metaText}
+                        style={{
+                          display: '-webkit-box',
+                          WebkitLineClamp: 2,
+                          WebkitBoxOrient: 'vertical',
+                          overflow: 'hidden',
+                        }}
+                      >
+                        {cleanReason}
+                      </div>
+                      {al.reviewDecision && <div className={styles.metaText}>Quyết định: {reviewDecisionLabel(al.reviewDecision)}</div>}
                     </td>
                     <td><Badge label={formatWeatherPriorityVi(al.reviewPriority)} tone={priorityTone(al.reviewPriority)} /></td>
                     <td className={styles.nowrap}>
@@ -764,13 +804,12 @@ export function WeatherMonitoringPage({
                     <td><Badge label={formatWeatherAlertStatusVi(al.alertStatus)} tone={alertStatusTone(al.alertStatus)} /></td>
                     <td className={styles.nowrap}>
                       <div className={styles.actionRow}>
-                        {actionable ? (
+                        <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setDetailAlert(al)}>
+                          Xem chi tiết
+                        </Button>
+                        {actionable && (
                           <Button type="button" tone="primary" size="compact" autoWidth onClick={() => { setReviewTarget(al); setReviewDecision('MONITOR'); setReviewRationale(''); setModalError(null) }}>
                             Ghi quyết định
-                          </Button>
-                        ) : (
-                          <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate(`/ops/cruises/${al.cruiseId}`)}>
-                            Mở chuyến
                           </Button>
                         )}
                         <ActionOverflowMenu items={overflowItems} label={`Thao tác cảnh báo ${al.cruiseCode}`} />
@@ -830,24 +869,26 @@ export function WeatherMonitoringPage({
           ) : bulletinsError && bulletins.length === 0 ? null : bulletins.length === 0 ? (
             <Empty title={bulletinStatusFilter ? 'Không có bản tin nào khớp trạng thái đã chọn' : 'Chưa có bản tin chính thức nào được lưu'} />
           ) : (
-            <DataTable label="Bản tin khí tượng chính thức" headers={['Tiêu đề & cơ quan', 'Nguy cơ / Mức độ', 'Hiệu lực', 'Chuyến bị ảnh hưởng', 'Trạng thái', '']} compact stickyLastColumn>
-              {bulletins.map(b => (
+            <DataTable label="Bản tin khí tượng chính thức" headers={['Tiêu đề & cơ quan', 'Mức độ & nguy cơ', 'Hiệu lực', 'Chuyến ảnh hưởng', 'Trạng thái', 'Thao tác']} numericColumns={[3]} compact stickyLastColumn>
+              {bulletins.map(b => {
+                const sev = severityBadgeMeta(b.officialSeverity)
+                const regionLabel = formatWeatherRegionVi(b.regionCode)
+                const canRetract = b.status === 'ACTIVE' || b.status === 'UNMAPPED_REGION_REQUIRES_OPS_MAPPING'
+                return (
                 <tr key={b.id}>
                   <td>
                     <strong>{b.title}</strong>
                     <div className={styles.metaText}>
                       {b.issuer} · Phiên bản {b.bulletinVersion}
-                      {b.regionCode ? ` · Vùng ${b.regionCode}` : ''}
+                      {regionLabel ? ` · ${regionLabel}` : ''}
                     </div>
-                    {b.sourceReference && <div className={styles.metaText}>Nguồn dẫn chiếu: {b.sourceReference}</div>}
-                    <div className={styles.metaText}>{b.summary}</div>
-                    {b.status === 'RETRACTED' && (b.retractionReason || b.retractedAt) && (
-                      <div className={styles.metaText} style={{ color: 'var(--warn, #995700)', marginTop: 4 }}>
-                        Thu hồi{b.retractedAt ? ` lúc ${formatVnDateTime(b.retractedAt)}` : ''}: {b.retractionReason ?? 'Theo cập nhật mới nhất'}
-                      </div>
-                    )}
                   </td>
-                  <td>{formatWeatherHazardTypeVi(b.hazardType)} · {severityLabel(b.officialSeverity)}</td>
+                  <td>
+                    <div className={styles.actionRow} style={{ gap: 6 }}>
+                      <Badge label={sev.label} tone={sev.tone} />
+                      <span className={styles.metaText}>{formatWeatherHazardTypeVi(b.hazardType)}</span>
+                    </div>
+                  </td>
                   <td>
                     <div className={styles.nowrap}>Từ: {formatVnDateTime(b.effectiveFrom)}</div>
                     <div className={styles.nowrap}>Đến: {formatVnDateTime(b.expiresAt)}</div>
@@ -857,18 +898,220 @@ export function WeatherMonitoringPage({
                     <Badge label={bulletinStatusLabel(b.status)} tone={bulletinStatusTone(b.status)} />
                   </td>
                   <td className={styles.nowrap}>
-                    {(b.status === 'ACTIVE' || b.status === 'UNMAPPED_REGION_REQUIRES_OPS_MAPPING') && (
-                      <Button type="button" tone="danger" size="compact" autoWidth onClick={() => { setRetractTarget(b); setRetractReason(''); setModalError(null) }}>
-                        Thu hồi
+                    <div className={styles.actionRow}>
+                      <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setDetailBulletin(b)}>
+                        Xem chi tiết
                       </Button>
-                    )}
+                      {canRetract && (
+                        <Button type="button" tone="danger" size="compact" autoWidth onClick={() => { setRetractTarget(b); setRetractReason(''); setModalError(null) }}>
+                          Thu hồi
+                        </Button>
+                      )}
+                    </div>
                   </td>
                 </tr>
-              ))}
+                )
+              })}
             </DataTable>
           )}
         </Panel>
       )}
+
+      {detailBulletin && (() => {
+        const sev = severityBadgeMeta(detailBulletin.officialSeverity)
+        const regionLabel = formatWeatherRegionVi(detailBulletin.regionCode)
+        const portNames = detailBulletin.affectedPortIds
+          .map(pid => {
+            const p = ports.find(item => item.id === pid)
+            return p ? `${p.name} (${p.code})` : null
+          })
+          .filter((v): v is string => Boolean(v))
+        const canRetract = detailBulletin.status === 'ACTIVE' || detailBulletin.status === 'UNMAPPED_REGION_REQUIRES_OPS_MAPPING'
+        return (
+          <Modal
+            title="Chi tiết bản tin khí tượng chính thức"
+            description={`${detailBulletin.issuer} · Phiên bản ${detailBulletin.bulletinVersion}`}
+            wide
+            protectChanges={false}
+            onClose={() => setDetailBulletin(null)}
+            footer={
+              <div className={styles.modalFooter}>
+                <Button type="button" tone="secondary" autoWidth onClick={() => setDetailBulletin(null)}>Đóng</Button>
+                {canRetract && (
+                  <Button
+                    type="button"
+                    tone="danger"
+                    autoWidth
+                    onClick={() => {
+                      const target = detailBulletin
+                      setDetailBulletin(null)
+                      setRetractTarget(target)
+                      setRetractReason('')
+                      setModalError(null)
+                    }}
+                  >
+                    Thu hồi bản tin
+                  </Button>
+                )}
+              </div>
+            }
+          >
+            <div className={styles.stack} style={{ gap: 12 }}>
+              <div className={styles.actionRow} style={{ gap: 8 }}>
+                <Badge label={sev.label} tone={sev.tone} />
+                <Badge label={formatWeatherHazardTypeVi(detailBulletin.hazardType)} tone="neutral" />
+                <Badge label={bulletinStatusLabel(detailBulletin.status)} tone={bulletinStatusTone(detailBulletin.status)} />
+              </div>
+              <h3 style={{ margin: 0, fontSize: '1.05rem', color: 'var(--fg, #0b2a4a)' }}>{detailBulletin.title}</h3>
+              <div className={styles.kpiGrid}>
+                <div className={styles.kpiCard}>
+                  <span className={styles.kpiLabel}>Thời gian hiệu lực</span>
+                  <span className={styles.metaText} style={{ color: 'var(--fg, #0b2a4a)', fontWeight: 600 }}>
+                    {formatVnDateTime(detailBulletin.effectiveFrom)} → {formatVnDateTime(detailBulletin.expiresAt)}
+                  </span>
+                </div>
+                <div className={styles.kpiCard}>
+                  <span className={styles.kpiLabel}>Khu vực & ảnh hưởng</span>
+                  <span className={styles.metaText} style={{ color: 'var(--fg, #0b2a4a)', fontWeight: 600 }}>
+                    {regionLabel ?? 'Chưa chỉ định vùng'} · {detailBulletin.impactedCruiseAlertCount} cảnh báo chuyến
+                  </span>
+                </div>
+              </div>
+              <div className={styles.readinessCard}>
+                <strong>Nội dung chi tiết</strong>
+                <p style={{ margin: '4px 0 0', whiteSpace: 'pre-wrap' }}>
+                  {sanitizeWeatherTextVi(detailBulletin.summary) || 'Không có mô tả chi tiết bổ sung.'}
+                </p>
+              </div>
+              {portNames.length > 0 && (
+                <div className={styles.readinessCard}>
+                  <strong>Cảng chịu ảnh hưởng ({portNames.length})</strong>
+                  <div className={styles.metaText} style={{ marginTop: 4 }}>{portNames.join(' · ')}</div>
+                </div>
+              )}
+              {(detailBulletin.sourceReference || detailBulletin.sourceUrl) && (
+                <div className={styles.readinessCard}>
+                  <strong>Nguồn dẫn chiếu</strong>
+                  {detailBulletin.sourceReference && (
+                    <div className={styles.metaText} style={{ marginTop: 4 }}>
+                      {sanitizeWeatherTextVi(detailBulletin.sourceReference)}
+                    </div>
+                  )}
+                  {detailBulletin.sourceUrl && (
+                    <div style={{ marginTop: 4 }}>
+                      <a href={detailBulletin.sourceUrl} target="_blank" rel="noreferrer">
+                        Mở đường dẫn bản tin gốc
+                      </a>
+                    </div>
+                  )}
+                </div>
+              )}
+              {detailBulletin.status === 'RETRACTED' && (detailBulletin.retractionReason || detailBulletin.retractedAt) && (
+                <Notice tone="warning" title="Bản tin đã được thu hồi">
+                  {detailBulletin.retractedAt ? `Thời điểm thu hồi: ${formatVnDateTime(detailBulletin.retractedAt)}. ` : ''}
+                  Lý do: {detailBulletin.retractionReason ?? 'Theo cập nhật mới nhất'}.
+                </Notice>
+              )}
+            </div>
+          </Modal>
+        )
+      })()}
+
+      {detailAlert && (() => {
+        const srcMeta = sourceClassificationLabel(detailAlert.sourceClassification)
+        const actionable = isWeatherAlertActionable(detailAlert.alertStatus)
+        return (
+          <Modal
+            title={`Chi tiết cảnh báo thời tiết — ${detailAlert.cruiseCode}`}
+            description={detailAlert.cruiseTitle}
+            wide
+            protectChanges={false}
+            onClose={() => setDetailAlert(null)}
+            footer={
+              <div className={styles.modalFooter}>
+                <Button type="button" tone="secondary" autoWidth onClick={() => setDetailAlert(null)}>Đóng</Button>
+                <Button
+                  type="button"
+                  tone="secondary"
+                  autoWidth
+                  onClick={() => {
+                    const target = detailAlert
+                    setDetailAlert(null)
+                    navigate(`/ops/cruises/${target.cruiseId}`)
+                  }}
+                >
+                  Mở hồ sơ chuyến
+                </Button>
+                {actionable && (
+                  <Button
+                    type="button"
+                    tone="primary"
+                    autoWidth
+                    onClick={() => {
+                      const target = detailAlert
+                      setDetailAlert(null)
+                      setReviewTarget(target)
+                      setReviewDecision('MONITOR')
+                      setReviewRationale('')
+                      setModalError(null)
+                    }}
+                  >
+                    Ghi quyết định rà soát
+                  </Button>
+                )}
+              </div>
+            }
+          >
+            <div className={styles.stack} style={{ gap: 12 }}>
+              <div className={styles.actionRow} style={{ gap: 8 }}>
+                <Badge label={formatWeatherPriorityVi(detailAlert.reviewPriority)} tone={priorityTone(detailAlert.reviewPriority)} />
+                <Badge label={formatWeatherAlertStatusVi(detailAlert.alertStatus)} tone={alertStatusTone(detailAlert.alertStatus)} />
+                <Badge label={srcMeta.label} tone={srcMeta.tone} />
+                {detailAlert.alertRevision > 1 && <Badge label={`Phiên bản v${detailAlert.alertRevision}`} tone="neutral" />}
+              </div>
+              <div className={styles.kpiGrid}>
+                <div className={styles.kpiCard}>
+                  <span className={styles.kpiLabel}>Loại nguy cơ</span>
+                  <span className={styles.metaText} style={{ color: 'var(--fg, #0b2a4a)', fontWeight: 600 }}>
+                    {formatWeatherHazardTypeVi(detailAlert.hazardType)}
+                  </span>
+                </div>
+                <div className={styles.kpiCard}>
+                  <span className={styles.kpiLabel}>Khung thời gian ảnh hưởng</span>
+                  <span className={styles.metaText} style={{ color: 'var(--fg, #0b2a4a)', fontWeight: 600 }}>
+                    {formatVnDateTime(detailAlert.affectedStartsAt)} → {formatVnDateTime(detailAlert.affectedEndsAt)}
+                  </span>
+                </div>
+              </div>
+              <div className={styles.readinessCard}>
+                <strong>Diễn giải & nguyên nhân cảnh báo</strong>
+                <p style={{ margin: '4px 0 0', whiteSpace: 'pre-wrap' }}>
+                  {sanitizeWeatherTextVi(detailAlert.reason) || 'Không có ghi chú bổ sung.'}
+                </p>
+              </div>
+              {detailAlert.acknowledgementNote && (
+                <div className={styles.readinessCard}>
+                  <strong>Ghi chú tiếp nhận</strong>
+                  <div className={styles.metaText} style={{ marginTop: 4 }}>
+                    {detailAlert.acknowledgedAt ? `${formatVnDateTime(detailAlert.acknowledgedAt)} · ` : ''}
+                    {detailAlert.acknowledgementNote}
+                  </div>
+                </div>
+              )}
+              {detailAlert.reviewDecision && (
+                <div className={styles.readinessCard}>
+                  <strong>Quyết định rà soát hiện tại</strong>
+                  <div className={styles.metaText} style={{ marginTop: 4 }}>
+                    <strong>{reviewDecisionLabel(detailAlert.reviewDecision)}</strong>
+                    {detailAlert.reviewedAt ? ` (${formatVnDateTime(detailAlert.reviewedAt)})` : ''}
+                    {detailAlert.reviewRationale ? ` — ${detailAlert.reviewRationale}` : ''}
+                  </div>
+                </div>
+              )}
+            </div>
+          </Modal>
+        )
+      })()}
 
       {ackTarget && (
         <Modal

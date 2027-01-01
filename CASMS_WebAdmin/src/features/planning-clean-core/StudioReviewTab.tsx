@@ -200,6 +200,7 @@ export function StudioReviewTab({
   onReload,
   onNavigateSection,
   onMutated,
+  visitedSections,
 }: {
   cruise: CruiseDetail
   costs?: readonly CruiseCostView[]
@@ -226,9 +227,11 @@ export function StudioReviewTab({
   onReload?: () => void
   onNavigateSection: (section: StudioSectionKey) => void
   onMutated: (feedback: string) => Promise<void>
+  visitedSections?: readonly StudioSectionKey[]
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [openAlertPanel, setOpenAlertPanel] = useState<'inspection' | 'weather' | 'blockers' | 'attention' | null>(null)
   const [submitModalRev, setSubmitModalRev] = useState<number | null>(null)
   const [submitNote, setSubmitNote] = useState('')
   const [submitError, setSubmitError] = useState<string | null>(null)
@@ -990,40 +993,51 @@ export function StudioReviewTab({
               </p>
             )}
 
-            {(attentionChecks.length > 0 || attentionIssues.length > 0) && (
-              <div className={styles.readinessCard}>
-                <div className={styles.cardHeaderRow}>
-                  <strong>Các mục lưu ý & thông tin chờ bổ sung trước khi ra quyết định</strong>
-                  <span className={styles.metaText}>Không tự chặn phê duyệt</span>
-                </div>
-                <div className={styles.stack} style={{ gap: 6, marginTop: 8 }}>
-                  {attentionChecks.map(c => (
-                    <div key={c.group} className={styles.cardHeaderRow}>
-                      <span className={styles.metaText}>
-                        <Badge label={c.status === 'WARNING' ? 'Lưu ý' : 'Chưa có thông tin'} tone={c.status === 'WARNING' ? 'warning' : 'neutral'} />{' '}
-                        <strong>{READINESS_GROUP_LABELS[c.group] ?? 'Hạng mục kiểm tra khác'}</strong>
-                      </span>
-                      <Button
-                        type="button"
-                        tone="secondary"
-                        size="compact"
-                        autoWidth
-                        onClick={() => onNavigateSection(checkSectionMap[c.group] ?? 'overview')}
-                      >
-                        Xem chi tiết
-                      </Button>
-                    </div>
-                  ))}
-                  {attentionIssues.length > 0 && (
-                    <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
-                      {attentionIssues.map((iss, idx) => (
-                        <li key={`${iss.code}-${idx}`} className={styles.metaText}>{formatFeasibilityIssueVi(iss)}</li>
+            {actorMode === 'ops' && visitedSections && cruise.status === 'PENDING_APPROVAL' && (() => {
+              const reviewableOrder: readonly { key: StudioSectionKey; label: string }[] = [
+                { key: 'overview', label: 'Tổng quan' },
+                { key: 'ship-time', label: 'Tàu & thời gian' },
+                { key: 'itinerary', label: 'Hải trình' },
+                { key: 'resources', label: 'Nguồn lực & thời tiết' },
+                { key: 'program', label: 'Chương trình' },
+                { key: 'packages', label: 'Gói nghỉ dưỡng' },
+                { key: 'pricing-economics', label: 'Giá & dự toán' },
+              ]
+              const visitedSet = new Set(visitedSections)
+              const reviewedCount = reviewableOrder.filter(s => visitedSet.has(s.key)).length
+              const unreviewed = reviewableOrder.filter(s => !visitedSet.has(s.key))
+              return (
+                <div className={styles.readinessCard}>
+                  <div className={styles.cardHeaderRow}>
+                    <span className={styles.metaText}>
+                      <strong>Tiến độ rà soát hồ sơ trong phiên này:</strong> Đã xem <strong>{reviewedCount}/{reviewableOrder.length}</strong> phần
+                      {unreviewed.length === 0 ? ' — Đã xem đầy đủ các phần trước khi duyệt.' : '.'}
+                    </span>
+                    <Badge
+                      label={unreviewed.length === 0 ? 'Đã rà soát đủ' : `Còn ${unreviewed.length} phần chưa mở`}
+                      tone={unreviewed.length === 0 ? 'success' : 'info'}
+                    />
+                  </div>
+                  {unreviewed.length > 0 && (
+                    <div className={styles.actionRow} style={{ marginTop: 4 }}>
+                      <span className={styles.metaText}>Mở nhanh:</span>
+                      {unreviewed.map(item => (
+                        <Button
+                          key={item.key}
+                          type="button"
+                          tone="secondary"
+                          size="compact"
+                          autoWidth
+                          onClick={() => onNavigateSection(item.key)}
+                        >
+                          {item.label}
+                        </Button>
                       ))}
-                    </ul>
+                    </div>
                   )}
                 </div>
-              </div>
-            )}
+              )
+            })()}
           </div>
         </Panel>
       ) : cruise.status === 'CANCELLED' ? (
@@ -1123,7 +1137,7 @@ export function StudioReviewTab({
       {readiness && (
         <Panel title="Tình trạng sẵn sàng triển khai & kiểm tra điều kiện hồ sơ">
           <div className={styles.stack}>
-            <div className={styles.kpiGrid}>
+            <div className={styles.kpiGrid3}>
               <div className={styles.kpiCard}>
                 <span className={styles.kpiLabel}>Sẵn sàng lập kế hoạch</span>
                 <span className={styles.kpiValue}>
@@ -1221,65 +1235,186 @@ export function StudioReviewTab({
               </Notice>
             )}
 
-            {cruise.status !== 'CANCELLED' && cruise.status !== 'COMPLETED' && departureReadiness && !departureReadiness.departureReady && (
-              <Notice
-                tone={departureReadiness.inspectionStatus === 'PENDING' ? 'warning' : 'error'}
-                title={
-                  departureReadiness.inspectionReady === false
-                    ? 'Hồ sơ kiểm tra tàu trước khởi hành chưa hoàn tất'
-                    : 'Chưa đủ điều kiện khởi hành'
-                }
-              >
-                {departureReadiness.inspectionReady === false && (
-                  <p style={{ margin: '4px 0 0' }}>
-                    Tàu chưa hoàn tất kiểm tra trước khởi hành. Điều kiện khởi hành được theo dõi độc lập với phê duyệt kế hoạch.
-                  </p>
-                )}
-                {(departureReadiness.confirmedPassengers !== null || departureReadiness.checkedInPassengers !== null || departureReadiness.pendingHoldsCount !== null) && (
-                  <p className={styles.metaText} style={{ margin: '4px 0 0' }}>
-                    Hành khách xác nhận: <strong>{departureReadiness.confirmedPassengers ?? 0}</strong> · Đã làm thủ tục: <strong>{departureReadiness.checkedInPassengers ?? 0}</strong> · Giữ chỗ đang chờ thanh toán: <strong>{departureReadiness.pendingHoldsCount ?? 0}</strong>
-                  </p>
-                )}
-                {departureReadiness.blockers.length > 0 && (
-                  <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
-                    {departureReadiness.blockers.map((b, idx) => (
-                      <li key={`${b.code}-${idx}`}>
-                        {formatFeasibilityIssueVi({ code: b.code, severity: 'ERROR', message: b.message, entityId: b.entityId })}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </Notice>
-            )}
+            {(() => {
+              const hasInspectionAlert =
+                cruise.status !== 'CANCELLED'
+                && cruise.status !== 'COMPLETED'
+                && Boolean(departureReadiness && !departureReadiness.departureReady)
+              const hasWeatherAlert =
+                cruise.status !== 'CANCELLED'
+                && cruise.status !== 'COMPLETED'
+                && Boolean(departureReadiness?.weatherAdvisory)
+              const hasBlockersAlert = readinessPresentation.blockers.length > 0
+              const hasAttentionAlert = attentionChecks.length > 0 || attentionIssues.length > 0
+              const hasAnyToggle = hasInspectionAlert || hasWeatherAlert || hasBlockersAlert || hasAttentionAlert
+              if (!hasAnyToggle) return null
 
-            {cruise.status !== 'CANCELLED' && cruise.status !== 'COMPLETED' && departureReadiness?.weatherAdvisory && (
-              <Notice
-                tone={departureReadiness.weatherAdvisory.unreviewedAlertCount > 0 || departureReadiness.weatherAdvisory.staleOrMissingData ? 'warning' : 'info'}
-                title="Khuyến nghị thời tiết trước khởi hành"
-              >
-                <div>
-                  Cảnh báo hoạt động: <strong>{departureReadiness.weatherAdvisory.activeAlertCount}</strong> · Chưa rà soát: <strong>{departureReadiness.weatherAdvisory.unreviewedAlertCount}</strong>
-                  {departureReadiness.weatherAdvisory.staleOrMissingData ? ' · Dữ liệu thời tiết cũ hoặc chưa đầy đủ' : ''}
-                  {departureReadiness.weatherAdvisory.lastFetchedAt ? ` · Cập nhật lúc ${formatVnDateTime(departureReadiness.weatherAdvisory.lastFetchedAt)}` : ''}
+              const togglePanel = (key: 'inspection' | 'weather' | 'blockers' | 'attention') => {
+                setOpenAlertPanel(prev => (prev === key ? null : key))
+              }
+              const inspectionToneClass =
+                departureReadiness?.inspectionStatus === 'PENDING'
+                  ? styles.alertToggleBtnWarning
+                  : styles.alertToggleBtnError
+              const weatherAdvisory = departureReadiness?.weatherAdvisory
+              const weatherIsWarning = Boolean(
+                weatherAdvisory && (weatherAdvisory.unreviewedAlertCount > 0 || weatherAdvisory.staleOrMissingData),
+              )
+
+              return (
+                <div className={styles.stack} style={{ gap: 10 }}>
+                  <div className={styles.alertToggleBar} role="region" aria-label="Thông báo & lưu ý điều kiện hồ sơ">
+                    {hasBlockersAlert && (
+                      <button
+                        type="button"
+                        className={`${styles.alertToggleBtn} ${styles.alertToggleBtnError} ${openAlertPanel === 'blockers' ? styles.alertToggleBtnActive : ''}`.trim()}
+                        aria-expanded={openAlertPanel === 'blockers'}
+                        onClick={() => togglePanel('blockers')}
+                      >
+                        <span>Điểm chặn hồ sơ</span>
+                        <span className={styles.alertToggleCount}>{readinessPresentation.blockers.length}</span>
+                        <span className={styles.alertToggleChevron} aria-hidden="true">{openAlertPanel === 'blockers' ? '▴' : '▾'}</span>
+                      </button>
+                    )}
+                    {hasInspectionAlert && departureReadiness && (
+                      <button
+                        type="button"
+                        className={`${styles.alertToggleBtn} ${inspectionToneClass} ${openAlertPanel === 'inspection' ? styles.alertToggleBtnActive : ''}`.trim()}
+                        aria-expanded={openAlertPanel === 'inspection'}
+                        onClick={() => togglePanel('inspection')}
+                      >
+                        <span>Kiểm tra trước khởi hành</span>
+                        <span className={styles.alertToggleCount}>
+                          {departureReadiness.blockers.length > 0 ? `${departureReadiness.blockers.length} lưu ý` : 'Chưa hoàn tất'}
+                        </span>
+                        <span className={styles.alertToggleChevron} aria-hidden="true">{openAlertPanel === 'inspection' ? '▴' : '▾'}</span>
+                      </button>
+                    )}
+                    {hasWeatherAlert && weatherAdvisory && (
+                      <button
+                        type="button"
+                        className={`${styles.alertToggleBtn} ${weatherIsWarning ? styles.alertToggleBtnWarning : styles.alertToggleBtnInfo} ${openAlertPanel === 'weather' ? styles.alertToggleBtnActive : ''}`.trim()}
+                        aria-expanded={openAlertPanel === 'weather'}
+                        onClick={() => togglePanel('weather')}
+                      >
+                        <span>Khuyến nghị thời tiết</span>
+                        <span className={styles.alertToggleCount}>
+                          {weatherAdvisory.activeAlertCount > 0
+                            ? `${weatherAdvisory.activeAlertCount} cảnh báo`
+                            : weatherAdvisory.staleOrMissingData
+                              ? 'Dữ liệu cũ/thiếu'
+                              : 'Tham khảo'}
+                        </span>
+                        <span className={styles.alertToggleChevron} aria-hidden="true">{openAlertPanel === 'weather' ? '▴' : '▾'}</span>
+                      </button>
+                    )}
+                    {hasAttentionAlert && (
+                      <button
+                        type="button"
+                        className={`${styles.alertToggleBtn} ${styles.alertToggleBtnWarning} ${openAlertPanel === 'attention' ? styles.alertToggleBtnActive : ''}`.trim()}
+                        aria-expanded={openAlertPanel === 'attention'}
+                        onClick={() => togglePanel('attention')}
+                      >
+                        <span>Lưu ý tham khảo</span>
+                        <span className={styles.alertToggleCount}>{Math.max(attentionChecks.length, attentionIssues.length)}</span>
+                        <span className={styles.alertToggleChevron} aria-hidden="true">{openAlertPanel === 'attention' ? '▴' : '▾'}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {openAlertPanel === 'blockers' && hasBlockersAlert && (
+                    <Notice tone="error" title={`Còn ${readinessPresentation.blockers.length} điểm chặn cần xử lý`}>
+                      <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+                        {readinessPresentation.blockers.map((b, idx) => (
+                          <li key={`${b.code}-${b.entityId ?? idx}`}>{formatFeasibilityIssueVi(b)}</li>
+                        ))}
+                      </ul>
+                    </Notice>
+                  )}
+
+                  {openAlertPanel === 'inspection' && hasInspectionAlert && departureReadiness && (
+                    <Notice
+                      tone={departureReadiness.inspectionStatus === 'PENDING' ? 'warning' : 'error'}
+                      title={
+                        departureReadiness.inspectionReady === false
+                          ? 'Hồ sơ kiểm tra tàu trước khởi hành chưa hoàn tất'
+                          : 'Chưa đủ điều kiện khởi hành'
+                      }
+                    >
+                      {departureReadiness.inspectionReady === false && (
+                        <p style={{ margin: '4px 0 0' }}>
+                          Tàu chưa hoàn tất kiểm tra trước khởi hành. Điều kiện khởi hành được theo dõi độc lập với phê duyệt kế hoạch.
+                        </p>
+                      )}
+                      {(departureReadiness.confirmedPassengers !== null || departureReadiness.checkedInPassengers !== null || departureReadiness.pendingHoldsCount !== null) && (
+                        <p className={styles.metaText} style={{ margin: '4px 0 0' }}>
+                          Hành khách xác nhận: <strong>{departureReadiness.confirmedPassengers ?? 0}</strong> · Đã làm thủ tục: <strong>{departureReadiness.checkedInPassengers ?? 0}</strong> · Giữ chỗ đang chờ thanh toán: <strong>{departureReadiness.pendingHoldsCount ?? 0}</strong>
+                        </p>
+                      )}
+                      {departureReadiness.blockers.length > 0 && (
+                        <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+                          {departureReadiness.blockers.map((b, idx) => (
+                            <li key={`${b.code}-${idx}`}>
+                              {formatFeasibilityIssueVi({ code: b.code, severity: 'ERROR', message: b.message, entityId: b.entityId })}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </Notice>
+                  )}
+
+                  {openAlertPanel === 'weather' && hasWeatherAlert && weatherAdvisory && (
+                    <Notice
+                      tone={weatherIsWarning ? 'warning' : 'info'}
+                      title="Khuyến nghị thời tiết trước khởi hành"
+                    >
+                      <div>
+                        Cảnh báo hoạt động: <strong>{weatherAdvisory.activeAlertCount}</strong> · Chưa rà soát: <strong>{weatherAdvisory.unreviewedAlertCount}</strong>
+                        {weatherAdvisory.staleOrMissingData ? ' · Dữ liệu thời tiết cũ hoặc chưa đầy đủ' : ''}
+                        {weatherAdvisory.lastFetchedAt ? ` · Cập nhật lúc ${formatVnDateTime(weatherAdvisory.lastFetchedAt)}` : ''}
+                      </div>
+                      {(() => {
+                        const formattedNote = formatWeatherPolicyNoteVi(weatherAdvisory.policyNote)
+                        return formattedNote ? (
+                          <div className={styles.metaText} style={{ marginTop: 4 }}>{formattedNote}</div>
+                        ) : null
+                      })()}
+                    </Notice>
+                  )}
+
+                  {openAlertPanel === 'attention' && hasAttentionAlert && (
+                    <Notice tone="warning" title="Các mục lưu ý & thông tin chờ bổ sung (không tự chặn phê duyệt)">
+                      <div className={styles.stack} style={{ gap: 6, marginTop: 6 }}>
+                        {attentionChecks.map(c => (
+                          <div key={c.group} className={styles.cardHeaderRow}>
+                            <span>
+                              <Badge label={c.status === 'WARNING' ? 'Lưu ý' : 'Chưa có thông tin'} tone={c.status === 'WARNING' ? 'warning' : 'neutral'} />{' '}
+                              <strong>{READINESS_GROUP_LABELS[c.group] ?? 'Hạng mục kiểm tra khác'}</strong>
+                            </span>
+                            <Button
+                              type="button"
+                              tone="secondary"
+                              size="compact"
+                              autoWidth
+                              onClick={() => onNavigateSection(checkSectionMap[c.group] ?? 'overview')}
+                            >
+                              Xem chi tiết
+                            </Button>
+                          </div>
+                        ))}
+                        {attentionIssues.length > 0 && (
+                          <ul style={{ margin: '4px 0 0', paddingLeft: 18 }}>
+                            {attentionIssues.map((iss, idx) => (
+                              <li key={`${iss.code}-${idx}`}>{formatFeasibilityIssueVi(iss)}</li>
+                            ))}
+                          </ul>
+                        )}
+                      </div>
+                    </Notice>
+                  )}
                 </div>
-                {(() => {
-                  const formattedNote = formatWeatherPolicyNoteVi(departureReadiness.weatherAdvisory.policyNote)
-                  return formattedNote ? (
-                    <div className={styles.metaText} style={{ marginTop: 4 }}>{formattedNote}</div>
-                  ) : null
-                })()}
-              </Notice>
-            )}
-
-            {readinessPresentation.blockers.length > 0 && (
-              <Notice tone="error" title={`Còn ${readinessPresentation.blockers.length} điểm chặn cần xử lý`}>
-                <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
-                  {readinessPresentation.blockers.map((b, idx) => (
-                    <li key={`${b.code}-${b.entityId ?? idx}`}>{formatFeasibilityIssueVi(b)}</li>
-                  ))}
-                </ul>
-              </Notice>
-            )}
+              )
+            })()}
 
             {/* 13 Readiness Checks Grouped by Task Domain */}
             {([

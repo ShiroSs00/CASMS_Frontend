@@ -7,9 +7,27 @@
 
 .splitGrid {
   display: grid;
-  grid-template-columns: minmax(0, 1.35fr) minmax(300px, 1fr);
+  grid-template-columns: minmax(0, 1.35fr) minmax(320px, 1fr);
   gap: 16px;
   align-items: start;
+}
+
+.stickySidePanel {
+  position: sticky;
+  top: var(--workspace-sticky-top, 84px);
+  max-height: calc(100dvh - var(--workspace-sticky-top, 84px) - 24px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+  margin-block-end: 0;
+}
+
+.selectedTableRow > td {
+  background: color-mix(in srgb, var(--brand-teal, #0e6b7a) 8%, var(--surface-default, #ffffff));
+}
+
+.selectedTableRow > td:first-child {
+  box-shadow: inset 3px 0 0 var(--brand-teal, #0e6b7a);
 }
 
 .viewerSplit {
@@ -544,6 +562,13 @@
   .splitGrid,
   .viewerSplit {
     grid-template-columns: 1fr;
+  }
+
+  .stickySidePanel {
+    position: static;
+    top: auto;
+    max-height: none;
+    overflow-y: visible;
   }
 }
 

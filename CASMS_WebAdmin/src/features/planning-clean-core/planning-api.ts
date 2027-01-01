@@ -487,6 +487,7 @@ export type CruiseManagerView = {
   id: string
   cruiseId: string
   managerUserId: string
+  managerUsername: string | null
   assignmentType: string
   assignedBy: string | null
   assignedAt: string
@@ -1114,6 +1115,15 @@ export function formatPlanningSourceVi(raw: string | null | undefined): { label:
   const trimmed = raw?.trim() ?? ''
   if (!trimmed) return { label: 'Chưa ghi nhận nguồn', isSimulated: false }
   const upper = trimmed.toUpperCase()
+  if (
+    upper.includes('REFERENCE ITINERARY') ||
+    upper.includes('NOT APPROVED NAVIGATION CHART')
+  ) {
+    return {
+      label: 'Lịch trình tham chiếu (chưa phải hải đồ phê duyệt)',
+      isSimulated: false,
+    }
+  }
   if (
     upper.includes('DEMO_ESTIMATE') ||
     upper.includes('SYNTHETIC') ||
@@ -2447,6 +2457,7 @@ export function listCruiseAssignments(params: { cruiseId: string; signal?: Abort
             id: str(a, 'id'),
             cruiseId: str(a, 'cruiseId'),
             managerUserId: str(a, 'managerUserId'),
+            managerUsername: optStr(a, 'managerUsername'),
             assignmentType: str(a, 'assignmentType'),
             assignedBy: optStr(a, 'assignedBy'),
             assignedAt: str(a, 'assignedAt'),
@@ -2484,6 +2495,7 @@ export function assignCruiseManager(params: {
         id,
         cruiseId: str(raw, 'cruiseId', params.cruiseId),
         managerUserId,
+        managerUsername: optStr(raw, 'managerUsername'),
         assignmentType,
         active: raw.active,
         assignedBy: optStr(raw, 'assignedBy'),
@@ -3082,6 +3094,25 @@ export function formatWeatherAvailabilityLabel(status: string | null | undefined
       return { label: 'Chưa xác định khu vực', tone: 'warning' }
     default:
       return { label: 'Chưa có dữ liệu thời tiết', tone: 'neutral' }
+  }
+}
+
+export function formatWeatherProviderSourceVi(source: string | null | undefined): string {
+  const raw = (source ?? '').trim()
+  if (!raw) return '—'
+  switch (raw.toUpperCase()) {
+    case 'OPEN_METEO_MARINE_FORECAST':
+      return 'Dự báo hàng hải Open-Meteo'
+    case 'OPEN_METEO_WEATHER_FORECAST':
+    case 'OPEN_METEO_FORECAST':
+      return 'Dự báo khí tượng Open-Meteo'
+    case 'OFFICIAL_BULLETIN':
+    case 'NCHMF_OFFICIAL_BULLETIN':
+      return 'Bản tin khí tượng chính thức'
+    case 'MANUAL_INGESTION':
+      return 'Bản tin nhập thủ công'
+    default:
+      return /^[A-Z0-9_]+$/.test(raw) ? 'Nguồn dự báo thời tiết' : raw
   }
 }
 

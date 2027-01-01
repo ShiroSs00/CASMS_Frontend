@@ -37,7 +37,6 @@ import {
   createTemplateVersion,
   formatLocalDateVi,
   formatPlanningSourceVi,
-  formatRelativeOffsetVi,
   listCruiseTemplates,
   listRegulations,
   listRouteLegs,
@@ -159,7 +158,6 @@ export function TemplatesPage({
     (location.state as { returnTo?: string } | null)?.returnTo,
     basePath,
   )
-  const [showRawOffsets, setShowRawOffsets] = useState(false)
   const [saving, setSaving] = useState(false)
   const saveLockRef = useRef(false)
   const [formError, setFormError] = useState<string | null>(null)
@@ -306,7 +304,7 @@ export function TemplatesPage({
   }
 
   function openCreateVersionModal(cloneFrom?: TemplateVersionView) {
-    if (!selectedTemplate) return
+    if (!canManageTemplates || !selectedTemplate) return
     if (cloneFrom && cloneFrom.stops.length >= 2) {
       setVerDays(String(cloneFrom.durationDays))
       setVerNights(String(cloneFrom.durationNights))
@@ -362,7 +360,7 @@ export function TemplatesPage({
 
   async function handleCreateVersion(e: FormEvent) {
     e.preventDefault()
-    if (saveLockRef.current || saving || !selectedTemplate) return
+    if (!canManageTemplates || saveLockRef.current || saving || !selectedTemplate) return
     const normalizedStopRows = stopRows.map(row => ({
       ...row,
       arrivalTime: normalizeFlexibleClockHm(row.arrivalTime) ?? row.arrivalTime,
@@ -423,7 +421,7 @@ export function TemplatesPage({
   }
 
   async function confirmRetireTemplate() {
-    if (!selectedTemplate || saveLockRef.current || saving) return
+    if (!canManageTemplates || !selectedTemplate || saveLockRef.current || saving) return
     saveLockRef.current = true
     setSaving(true)
     setRetireError(null)
@@ -441,7 +439,7 @@ export function TemplatesPage({
   }
 
   async function confirmRetireTemplateVersion() {
-    if (!selectedTemplate || !retireVersionTarget || saveLockRef.current || saving) return
+    if (!canManageTemplates || !selectedTemplate || !retireVersionTarget || saveLockRef.current || saving) return
     saveLockRef.current = true
     setSaving(true)
     setRetireError(null)
@@ -759,13 +757,9 @@ export function TemplatesPage({
                         <span>
                           {ver.stops.length} điểm dừng · {ver.legs.length} chặng kết nối
                           {ver.sourceReference
-                            ? ` · Nguồn xác nhận: ${/f1\s*demo|do not use to dispatch|synthetic|simulation/i.test(ver.sourceReference) ? formatPlanningSourceVi(ver.sourceReference).label : ver.sourceReference}`
+                            ? ` · Nguồn xác nhận: ${/reference itinerary|not approved navigation chart|f1\s*demo|do not use to dispatch|synthetic|simulation/i.test(ver.sourceReference) ? formatPlanningSourceVi(ver.sourceReference).label : ver.sourceReference}`
                             : ''}
                         </span>
-                        <label style={{ display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
-                          <input type="checkbox" checked={showRawOffsets} onChange={e => setShowRawOffsets(e.target.checked)} />
-                          Hiện mốc phút quy đổi chi tiết
-                        </label>
                       </div>
                       {ver.stops.length > 0 && (
                         <DataTable
@@ -777,8 +771,8 @@ export function TemplatesPage({
                           {ver.stops.map(s => {
                             const port = portById.get(s.portId)
                             const fmtDay = (min: number) => {
-                              const full = formatRelativeOffsetVi(min)
-                              return showRawOffsets ? full : full.replace(/\s*\([^)]*\)$/, '')
+                              const { day, hours, minutes } = offsetMinutesToDayHourMin(min)
+                              return `Ngày ${day} · ${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}`
                             }
                             const bufferParts = [
                               s.disembarkPrepMinutes != null ? `Xuống: ${s.disembarkPrepMinutes}p` : null,
@@ -846,7 +840,7 @@ export function TemplatesPage({
         </>
       )}
 
-      {modal === 'edit-template' && selectedTemplate && (() => {
+      {canManageTemplates && modal === 'edit-template' && selectedTemplate && (() => {
         const editTemplateDirty =
           tplName.trim() !== selectedTemplate.name
           || tplDays.trim() !== String(selectedTemplate.durationDays)
@@ -940,7 +934,7 @@ export function TemplatesPage({
         )
       })()}
 
-      {modal === 'create-template' && (
+      {canManageTemplates && modal === 'create-template' && (
         <Modal
           title="Tạo khung chuyến mới"
           onClose={() => { if (!saving) setModal(null) }}
@@ -1016,7 +1010,7 @@ export function TemplatesPage({
         </Modal>
       )}
 
-      {modal === 'create-version' && selectedTemplate && (
+      {canManageTemplates && modal === 'create-version' && selectedTemplate && (
         <Modal
           title={`Tạo phiên bản lịch trình — ${selectedTemplate.code}`}
           onClose={() => { if (!saving) setModal(null) }}
@@ -1081,8 +1075,6 @@ export function TemplatesPage({
               const stopTimings = evaluateTemplateStopTimingsInline(stopRows)
               return stopRows.map((row, idx) => {
                 const timing = stopTimings[idx]
-                const arrMin = timing.arrivalOffset
-                const depMin = timing.departureOffset
                 const stayMin = timing.stayMinutes !== null && timing.stayMinutes > 0 ? timing.stayMinutes : 0
                 const nextStopRow = stopRows[idx + 1]
                 const compatibleLegs = nextStopRow
@@ -1172,11 +1164,7 @@ export function TemplatesPage({
                       <Field
                         htmlFor={`stop-arr-time-${idx}`}
                         label="Mốc đến (Ngày · Giờ 24h)"
-                        hint={
-                          arrMin !== null
-                            ? `Sau giờ khởi hành: ${formatDurationHmVi(arrMin)}`
-                            : 'Nhập giờ 24h HH:mm (VD: 08:30, tự chuẩn hóa khi rời ô)'
-                        }
+                        hint={timing.arrivalOffset === null ? 'Nhập giờ 24h HH:mm (VD: 08:30)' : undefined}
                         error={timing.arrivalError}
                       >
                         <div className={styles.stopDayTimeGroup}>
@@ -1235,11 +1223,7 @@ export function TemplatesPage({
                       <Field
                         htmlFor={`stop-dep-time-${idx}`}
                         label="Mốc rời (Ngày · Giờ 24h)"
-                        hint={
-                          depMin !== null
-                            ? `Sau giờ khởi hành: ${formatDurationHmVi(depMin)}`
-                            : 'Nhập giờ 24h HH:mm (VD: 12:00, tự chuẩn hóa khi rời ô)'
-                        }
+                        hint={timing.departureOffset === null ? 'Nhập giờ 24h HH:mm (VD: 12:00)' : undefined}
                         error={timing.departureError}
                       >
                         <div className={styles.stopDayTimeGroup}>
@@ -1460,7 +1444,7 @@ export function TemplatesPage({
       )}
 
       {/* FE-PLAN-04: Confirmation modal for irreversible template retirement */}
-      {retireTemplateConfirmOpen && selectedTemplate && (
+      {canManageTemplates && retireTemplateConfirmOpen && selectedTemplate && (
         <Modal
           title="Xác nhận ngừng sử dụng khung chuyến"
           description="Thao tác này không thể hoàn tác. Các chuyến du thuyền đã tạo trước đó vẫn giữ nguyên bản chụp lịch trình."
@@ -1488,7 +1472,7 @@ export function TemplatesPage({
       )}
 
       {/* FE-PLAN-04: Confirmation modal for irreversible template version retirement */}
-      {retireVersionTarget && selectedTemplate && (
+      {canManageTemplates && retireVersionTarget && selectedTemplate && (
         <Modal
           title={`Xác nhận ngừng áp dụng phiên bản v${retireVersionTarget.version}`}
           description="Thao tác này không thể hoàn tác. Các chuyến đã khởi tạo từ phiên bản này vẫn giữ nguyên lịch trình."
