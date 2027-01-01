@@ -179,9 +179,9 @@ const styles = StyleSheet.create({
     paddingVertical: 11,
   },
   eye: {
-    width: 44,
-    height: 44,
-    borderRadius: 22,
+    width: 48,
+    height: 48,
+    borderRadius: 24,
     alignItems: 'center',
     justifyContent: 'center',
   },
