@@ -34,6 +34,7 @@ import {
   buildFinanceWaterfallSteps,
   describeReconciliationScope,
   detectReconciliationDrift,
+  resolveActiveDatePresetId,
 } from './dashboard-logic'
 import {
   ActionRow,
@@ -83,6 +84,7 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
 
   const [from, setFrom] = useState(defaultRange.from)
   const [to, setTo] = useState(defaultRange.to)
+  const [selectedPresetId, setSelectedPresetId] = useState<'7d' | '30d' | 'month' | '90d' | null>('30d')
   const [fromInput, setFromInput] = useState(defaultRange.from)
   const [toInput, setToInput] = useState(defaultRange.to)
   const [fromBlurredIncomplete, setFromBlurredIncomplete] = useState(false)
@@ -384,35 +386,40 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
         <div className={styles.filterToolbarHeader}>
           <div className={styles.presetRow} role="group" aria-label="Chọn nhanh khoảng ngày Việt Nam">
             <span className={styles.presetLabel}>Khoảng nhanh:</span>
-            {([
-              { id: '7d', label: '7 ngày', fromVal: reportStartYmd(defaultRange.to, 7), toVal: defaultRange.to },
-              { id: '30d', label: '30 ngày', fromVal: defaultRange.from, toVal: defaultRange.to },
-              { id: 'month', label: 'Tháng này', fromVal: `${defaultRange.to.slice(0, 7)}-01`, toVal: defaultRange.to },
-              { id: '90d', label: '90 ngày', fromVal: reportStartYmd(defaultRange.to, 90), toVal: defaultRange.to },
-            ] as const).map(preset => {
-              const isActive = from === preset.fromVal && to === preset.toVal
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  className={`${styles.presetBtn} ${isActive ? styles.presetBtnActive : ''}`.trim()}
-                  aria-pressed={isActive}
-                  onClick={() => {
-                    setFrom(preset.fromVal)
-                    setTo(preset.toVal)
-                    setFromInput(preset.fromVal)
-                    setToInput(preset.toVal)
-                    setFromBlurredIncomplete(false)
-                    setToBlurredIncomplete(false)
-                    setReconPageNum(0)
-                    setCruiseTablePage(0)
-                    setPartnerPage(0)
-                  }}
-                >
-                  {preset.label}
-                </button>
-              )
-            })}
+            {(() => {
+              const financePresets = [
+                { id: '7d' as const, label: '7 ngày', from: reportStartYmd(defaultRange.to, 7), to: defaultRange.to },
+                { id: '30d' as const, label: '30 ngày', from: defaultRange.from, to: defaultRange.to },
+                { id: 'month' as const, label: 'Tháng này', from: `${defaultRange.to.slice(0, 7)}-01`, to: defaultRange.to },
+                { id: '90d' as const, label: '90 ngày', from: reportStartYmd(defaultRange.to, 90), to: defaultRange.to },
+              ]
+              const activePresetId = resolveActiveDatePresetId(financePresets, from, to, selectedPresetId)
+              return financePresets.map(preset => {
+                const isActive = activePresetId === preset.id
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    className={`${styles.presetBtn} ${isActive ? styles.presetBtnActive : ''}`.trim()}
+                    aria-pressed={isActive}
+                    onClick={() => {
+                      setSelectedPresetId(preset.id)
+                      setFrom(preset.from)
+                      setTo(preset.to)
+                      setFromInput(preset.from)
+                      setToInput(preset.to)
+                      setFromBlurredIncomplete(false)
+                      setToBlurredIncomplete(false)
+                      setReconPageNum(0)
+                      setCruiseTablePage(0)
+                      setPartnerPage(0)
+                    }}
+                  >
+                    {preset.label}
+                  </button>
+                )
+              })
+            })()}
           </div>
           <span className={styles.chartUnit}>
             Kỳ VN: {from ? formatYmdDisplay(from) : 'Từ đầu'} – {to ? formatYmdDisplay(to) : 'Hiện tại'}
@@ -428,6 +435,7 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
               className={styles.filterControl}
               value={fromInput}
               onChangeIso={next => {
+                setSelectedPresetId(null)
                 setFromInput(next)
                 setFromBlurredIncomplete(false)
                 if (next === '' || isValidIsoDateString(next)) {
@@ -450,6 +458,7 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
               className={styles.filterControl}
               value={toInput}
               onChangeIso={next => {
+                setSelectedPresetId(null)
                 setToInput(next)
                 setToBlurredIncomplete(false)
                 if (next === '' || isValidIsoDateString(next)) {
@@ -548,6 +557,7 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
               size="compact"
               autoWidth
               onClick={() => {
+                setSelectedPresetId('30d')
                 setFrom(defaultRange.from)
                 setTo(defaultRange.to)
                 setFromInput(defaultRange.from)

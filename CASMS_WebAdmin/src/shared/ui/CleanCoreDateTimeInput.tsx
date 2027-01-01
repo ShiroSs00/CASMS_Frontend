@@ -207,8 +207,8 @@ export function CleanCoreDateTimeInput({
   const cells = useMemo(() => buildCalendarMonthGrid(viewYear, viewMonth), [viewYear, viewMonth])
   const yearOptions = useMemo(() => {
     const baseYear = parseIsoParts(todayIso)?.year ?? 2026
-    const minY = Math.min(baseYear - 5, viewYear - 2)
-    const maxY = Math.max(baseYear + 10, viewYear + 2)
+    const minY = Math.min(2020, viewYear - 5)
+    const maxY = Math.max(baseYear + 15, viewYear + 5)
     const out: number[] = []
     for (let y = minY; y <= maxY; y++) out.push(y)
     return out
@@ -240,6 +240,9 @@ export function CleanCoreDateTimeInput({
         aria-describedby={ariaDescribedBy ?? field?.describedBy}
         aria-required={ariaRequired ?? (required || field?.required || undefined)}
         value={text}
+        onClick={() => {
+          if (!open && !disabled && !readOnly) togglePopover()
+        }}
         onBlur={e => {
           if (text.trim().length > 0 && text.trim().length < 16) {
             const normalized = normalizeFlexibleVnDateTimeDisplay(text)

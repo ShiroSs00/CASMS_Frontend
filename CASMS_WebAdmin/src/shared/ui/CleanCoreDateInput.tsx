@@ -26,14 +26,16 @@ function parseIsoParts(iso: string): { year: number; month: number; day: number 
 }
 
 /**
- * Locale-independent dd/MM/yyyy date input with an OceVie calendar popover.
- * Always displays dd/MM/yyyy in both vi-VN and en-US browsers while emitting canonical YYYY-MM-DD (or '' when cleared).
+ * Locale-independent Vietnamese date picker (dd/MM/yyyy) with an OceVie calendar popover.
+ * Picker-first by default so users select dates cleanly from the calendar without typing errors,
+ * while always displaying dd/MM/yyyy and emitting canonical YYYY-MM-DD (or '' when cleared).
  */
 export function CleanCoreDateInput({
   value,
   onChangeIso,
-  placeholder = 'dd/MM/yyyy',
+  placeholder = 'Chọn ngày',
   emitSentinels = false,
+  allowManualInput = false,
   id,
   className,
   disabled,
@@ -50,7 +52,10 @@ export function CleanCoreDateInput({
   onChangeIso: (nextIsoOrRaw: string) => void
   /** When true, emits PARTIAL:/INVALID: sentinels for explicit validation; otherwise emits '' until valid dd/MM/yyyy is completed. */
   emitSentinels?: boolean
+  /** When true, allows freehand dd/MM/yyyy typing in addition to calendar selection. Defaults to false (calendar picker-first). */
+  allowManualInput?: boolean
 }) {
+  const isPickerOnly = !allowManualInput
   const field = useFieldContext()
   const popoverId = useId()
   const wrapRef = useRef<HTMLDivElement>(null)
@@ -106,12 +111,8 @@ export function CleanCoreDateInput({
     }
   }
 
-  function togglePopover() {
-    if (disabled || readOnly) return
-    if (open) {
-      setOpen(false)
-      return
-    }
+  function openPopover() {
+    if (disabled || readOnly || open) return
     const anchorParts = parseIsoParts(selectedIso || todayIso)
     if (anchorParts) {
       setViewYear(anchorParts.year)
@@ -121,6 +122,15 @@ export function CleanCoreDateInput({
     setPortalHost(host instanceof HTMLElement ? host : document.body)
     updatePopoverPosition()
     setOpen(true)
+  }
+
+  function togglePopover() {
+    if (disabled || readOnly) return
+    if (open) {
+      setOpen(false)
+      return
+    }
+    openPopover()
   }
 
   useEffect(() => {
@@ -198,8 +208,8 @@ export function CleanCoreDateInput({
   const cells = useMemo(() => buildCalendarMonthGrid(viewYear, viewMonth), [viewYear, viewMonth])
   const yearOptions = useMemo(() => {
     const baseYear = parseIsoParts(todayIso)?.year ?? 2026
-    const minY = Math.min(baseYear - 5, viewYear - 2)
-    const maxY = Math.max(baseYear + 10, viewYear + 2)
+    const minY = Math.min(1920, viewYear - 5)
+    const maxY = Math.max(baseYear + 15, viewYear + 5)
     const out: number[] = []
     for (let y = minY; y <= maxY; y++) out.push(y)
     return out
@@ -210,21 +220,43 @@ export function CleanCoreDateInput({
       <input
         {...props}
         id={id ?? field?.htmlFor}
-        className={[styles.input, className].filter(Boolean).join(' ')}
+        className={[styles.input, isPickerOnly ? styles.pickerInput : '', className].filter(Boolean).join(' ')}
         type="text"
-        inputMode="numeric"
+        inputMode={isPickerOnly ? 'none' : 'numeric'}
         maxLength={10}
         placeholder={placeholder}
         disabled={disabled}
-        readOnly={readOnly}
+        readOnly={readOnly || isPickerOnly}
         required={required}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        aria-controls={open ? popoverId : undefined}
         aria-invalid={ariaInvalid ?? (field?.invalid || localInvalid ? true : undefined)}
         aria-errormessage={ariaErrorMessage ?? (field?.invalid ? field.errorId : undefined)}
         aria-describedby={ariaDescribedBy ?? field?.describedBy}
         aria-required={ariaRequired ?? (required || field?.required || undefined)}
         value={text}
+        onClick={() => {
+          if (isPickerOnly) togglePopover()
+          else openPopover()
+        }}
+        onKeyDown={e => {
+          if (disabled || readOnly) return
+          if (isPickerOnly) {
+            if (e.key === 'Enter' || e.key === ' ' || e.key === 'ArrowDown') {
+              e.preventDefault()
+              openPopover()
+            } else if ((e.key === 'Backspace' || e.key === 'Delete') && text) {
+              e.preventDefault()
+              applySelectedIso('', false)
+            }
+          } else if (e.key === 'ArrowDown' && !open) {
+            e.preventDefault()
+            openPopover()
+          }
+        }}
         onBlur={e => {
-          if (text.trim().length > 0 && text.trim().length < 10) {
+          if (!isPickerOnly && text.trim().length > 0 && text.trim().length < 10) {
             const normalized = normalizeFlexibleVnDateDisplay(text)
             if (normalized) {
               const iso = parseVnDisplayToIso(normalized)
@@ -242,6 +274,7 @@ export function CleanCoreDateInput({
           onBlur?.(e)
         }}
         onChange={e => {
+          if (isPickerOnly) return
           const rawInput = e.target.value.trim()
           const isoPaste = /^(\d{4})-(\d{1,2})-(\d{1,2})$/.exec(rawInput)
           const formatted = isoPaste

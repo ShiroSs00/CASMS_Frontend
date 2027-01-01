@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Fragment, useEffect, useRef, useState, type FormEvent } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
 import {
   Badge,
@@ -26,7 +26,6 @@ import {
   formatDurationHmVi,
   formatVnDateOnly,
   PRODUCT_UNIT_SUGGESTIONS,
-  suggestBusinessCode,
   todayVnLocalDate,
 } from '@/shared/lib/smart-data-entry'
 import { DateTime24Field } from '@/shared/components/DateTime24Field'
@@ -38,6 +37,7 @@ import {
   createOffering,
   createProduct,
   createSupplierShoreConfirmation,
+  editContractRate,
   editMenu,
   editOffering,
   editProduct,
@@ -94,12 +94,21 @@ import {
   type SupplierShoreConfirmationView,
 } from './catalog-api'
 import {
+  addDaysLocalDate,
+  canRateBeEditedBySupplier,
+  canRevokeShoreConfirmationRow,
+  canSupplierCreateCrewTeam,
   computeMaxVersionByKey,
+  filterActiveOfferingsForDirectRate,
   filterProposableOfferings,
   findInactiveSelectedMenuProducts,
   formatCatalogBlockerStatusVi,
+  formatRateActivationModeVi,
+  formatShoreActionBlockerVi,
+  getAllowedCrewTeamTypes,
   hasMatchingShoreStopAndOffering,
   hydrateShoreAvailabilityDrafts,
+  isContractEligibleForDirectRate,
   isContractProposable,
   isOfferingAllowedByCapabilities,
   isTeamTypeAllowedByCapabilities,
@@ -107,6 +116,7 @@ import {
   MAX_MENU_ITEMS,
   pickDefaultOfferingComboForCapabilities,
   requiredOfferingCapability,
+  resolveRateEditModeKind,
   serializeShoreAvailabilityDrafts,
   validateShoreConfirmationInput,
   type ShoreAvailabilityDraft,
@@ -151,7 +161,7 @@ const SECTION_META: Readonly<Record<SupplierSection, { title: string; descriptio
   },
   contracts: {
     title: 'Hợp đồng và đơn giá',
-    description: 'Theo dõi hợp đồng của đơn vị bạn và gửi đề xuất đơn giá thỏa thuận cho Quản lý tài chính phê duyệt.',
+    description: 'Theo dõi hợp đồng của đơn vị và tạo mới hoặc chỉnh sửa đơn giá thỏa thuận áp dụng trực tiếp trên hợp đồng đang hiệu lực.',
     searchLabel: 'Mã hợp đồng',
     searchPlaceholder: 'Nhập mã hợp đồng…',
     itemLabel: 'hợp đồng',
@@ -267,6 +277,8 @@ export function SupplierPortalPage({
   }, [draftQuery, appliedQuery, pageSize, setSearchParams])
 
   const [includePortMatchedDrafts, setIncludePortMatchedDrafts] = useState(true)
+  const [shoreFilter, setShoreFilter] = useState<'ALL' | 'ACTIONABLE' | 'CONFIRMED' | 'HISTORY'>('ALL')
+  const [expandedShoreCruiseIds, setExpandedShoreCruiseIds] = useState<ReadonlySet<string>>(() => new Set())
   const [reloadTick, setReloadTick] = useState(0)
   const requestKey = `${section}|${appliedQuery}|${page}|${pageSize}|${section === 'shore-confirmations' ? includePortMatchedDrafts : ''}|${reloadTick}`
   const [settledKey, setSettledKey] = useState('')
@@ -319,6 +331,7 @@ export function SupplierPortalPage({
     | 'confirm-menu-transition'
     | 'menu-items'
     | 'rate'
+    | 'edit-rate'
     | 'team'
     | 'shore-location'
     | 'shore-terms'
@@ -332,11 +345,13 @@ export function SupplierPortalPage({
   const modalLoadAbortRef = useRef<AbortController | null>(null)
   const modalLoadSeqRef = useRef(0)
 
-  // Edit / lifecycle / detail targets (S2-11, S2-12, GĐ3-R2)
+  // Edit / lifecycle / detail targets (S2-11, S2-12, GĐ3-R2, BE-02 V50)
   const [editOfferingTarget, setEditOfferingTarget] = useState<CatalogOffering | null>(null)
   const [detailOfferingTarget, setDetailOfferingTarget] = useState<CatalogOffering | null>(null)
   const [offeringTransitionTarget, setOfferingTransitionTarget] = useState<{ offering: CatalogOffering; action: 'activate' | 'retire' } | null>(null)
   const [offeringTransitionBlockers, setOfferingTransitionBlockers] = useState<readonly CleanCoreOperationalBlocker[]>([])
+  const [editRateTarget, setEditRateTarget] = useState<CommercialRate | null>(null)
+  const [rateEditBlockers, setRateEditBlockers] = useState<readonly CleanCoreOperationalBlocker[]>([])
   const [editProductTarget, setEditProductTarget] = useState<CatalogProduct | null>(null)
   const [prodStatus, setProdStatus] = useState<ProductStatus>('ACTIVE')
   const [menuTransitionTarget, setMenuTransitionTarget] = useState<{ menu: CatalogMenu; action: 'publish' | 'retire' } | null>(null)
@@ -662,6 +677,8 @@ export function SupplierPortalPage({
       setModal(null)
       setModalError(null)
       setOfferingTransitionBlockers([])
+      setEditRateTarget(null)
+      setRateEditBlockers([])
       setMenuDetailError(null)
       setConfirmClearAllItems(false)
       setTeamPredecessor(null)
@@ -721,6 +738,8 @@ export function SupplierPortalPage({
     const controller = new AbortController()
     modalLoadAbortRef.current = controller
     const seq = ++modalLoadSeqRef.current
+    setEditRateTarget(null)
+    setRateEditBlockers([])
     setRateVnd('')
     setRateCommPct('')
     setRateOffId('')
@@ -732,7 +751,7 @@ export function SupplierPortalPage({
     try {
       const allOff = await listAllOfferings({ scope: 'me', signal: controller.signal })
       if (controller.signal.aborted || seq !== modalLoadSeqRef.current) return
-      const eligibleOff = filterProposableOfferings(allOff)
+      const eligibleOff = filterActiveOfferingsForDirectRate(allOff, ownCaps)
       setModalOfferings(eligibleOff)
       setRateOffId(eligibleOff.length === 1 ? eligibleOff[0].id : '')
     } catch (err) {
@@ -747,18 +766,39 @@ export function SupplierPortalPage({
     }
   }
 
+  function openEditRateModal(rate: CommercialRate) {
+    modalLoadAbortRef.current?.abort()
+    setEditRateTarget(rate)
+    setRateEditBlockers([])
+    setRateOffId(rate.offeringId)
+    setRateVnd(String(rate.priceVnd))
+    setRateCommPct(String(Number((rate.commissionRate * 100).toFixed(4))))
+    const modeKind = resolveRateEditModeKind(rate)
+    const vnTomorrow = addDaysLocalDate(todayVnLocalDate(), 1)
+    if (modeKind === 'SUPERSEDE' && rate.effectiveFrom < vnTomorrow && vnTomorrow <= rate.effectiveTo) {
+      setRateFrom(vnTomorrow)
+    } else {
+      setRateFrom(rate.effectiveFrom)
+    }
+    setRateTo(rate.effectiveTo)
+    setModalError(null)
+    setModal('edit-rate')
+  }
+
   async function openProposeTeamModal(predecessor?: CrewTeamPackage) {
     modalLoadAbortRef.current?.abort()
     const controller = new AbortController()
     modalLoadAbortRef.current = controller
     const seq = ++modalLoadSeqRef.current
+    const allowedTypes = getAllowedCrewTeamTypes(ownProfile)
     const defaultTeamType: CrewTeamType = predecessor
       ? predecessor.teamType
-      : ownProfile?.capabilities.includes('SHIP_CREW')
-        ? 'SHIP_CREW'
-        : ownProfile?.capabilities.includes('HOUSEKEEPING_CREW')
-          ? 'HOUSEKEEPING_CREW'
-          : 'SHIP_CREW'
+      : allowedTypes[0]
+        ?? (ownProfile?.capabilities.includes('SHIP_CREW')
+          ? 'SHIP_CREW'
+          : ownProfile?.capabilities.includes('HOUSEKEEPING_CREW')
+            ? 'HOUSEKEEPING_CREW'
+            : 'SHIP_CREW')
     setTeamPredecessor(predecessor ?? null)
     // GĐ3-P0-01: BE CommercialCatalog.proposeTeam requires keeping the exact predecessor code & teamType!
     setTeamCode(predecessor ? predecessor.code : '')
@@ -970,7 +1010,7 @@ export function SupplierPortalPage({
     const trimmedCode = offCode.trim()
     const trimmedName = offName.trim()
     const trimmedDesc = offDescription.trim()
-    if (!isValidCatalogCode(trimmedCode)) {
+    if (trimmedCode && !isValidCatalogCode(trimmedCode)) {
       setModalError('Mã dịch vụ/hoạt động phải bắt đầu bằng chữ hoặc số, gồm A–Z, 0–9, _, ., - (tối đa 60 ký tự).')
       return
     }
@@ -997,7 +1037,7 @@ export function SupplierPortalPage({
     setModalError(null)
     try {
       const created = await createOffering({
-        code: trimmedCode,
+        code: trimmedCode || undefined,
         name: trimmedName,
         description: trimmedDesc || undefined,
         kind: offKind,
@@ -1315,7 +1355,7 @@ export function SupplierPortalPage({
     const trimmedName = prodName.trim()
     const trimmedUnit = prodUnit.trim()
     const trimmedDesc = prodDescription.trim()
-    if (!isValidCatalogCode(trimmedCode)) {
+    if (trimmedCode && !isValidCatalogCode(trimmedCode)) {
       setModalError('Mã sản phẩm/món phải bắt đầu bằng chữ hoặc số, gồm A–Z, 0–9, _, ., - (tối đa 60 ký tự).')
       return
     }
@@ -1332,12 +1372,12 @@ export function SupplierPortalPage({
     setModalError(null)
     try {
       const created = await createProduct({
-        code: trimmedCode,
+        code: trimmedCode || undefined,
         name: trimmedName,
         description: trimmedDesc || undefined,
         unit: trimmedUnit,
       })
-      setFeedback(`Đã thêm ${created.name} (${created.unit}).`)
+      setFeedback(`Đã thêm ${created.name} (${created.code} · ${created.unit}).`)
       setModal(null)
       setReloadTick(t => t + 1)
     } catch (err) {
@@ -1466,7 +1506,7 @@ export function SupplierPortalPage({
     e.preventDefault()
     if (mutatingRef.current || !selectedContract) return
     if (!rateOffId) {
-      setModalError('Vui lòng chọn dịch vụ hoặc hoạt động cần đề xuất đơn giá.')
+      setModalError('Vui lòng chọn dịch vụ hoặc hoạt động cần thiết lập đơn giá.')
       document.getElementById('rate-off')?.focus()
       return
     }
@@ -1483,12 +1523,12 @@ export function SupplierPortalPage({
       return
     }
     if (isIncompleteOrInvalidDateSentinel(rateFrom) || isIncompleteOrInvalidDateSentinel(rateTo)) {
-      setModalError('Ngày bắt đầu hoặc ngày kết thúc hiệu lực đơn giá chưa hợp lệ (định dạng dd/MM/yyyy).')
+      setModalError('Ngày bắt đầu hoặc ngày kết thúc hiệu lực đơn giá chưa hợp lệ.')
       document.getElementById(isIncompleteOrInvalidDateSentinel(rateFrom) ? 'rate-from' : 'rate-to')?.focus()
       return
     }
     if (!rateFrom || !rateTo || !isStrictLocalDate(rateFrom) || !isStrictLocalDate(rateTo)) {
-      setModalError('Vui lòng nhập đầy đủ ngày bắt đầu và ngày kết thúc hiệu lực hợp lệ.')
+      setModalError('Vui lòng chọn đầy đủ ngày bắt đầu và ngày kết thúc hiệu lực hợp lệ.')
       document.getElementById(!rateFrom || !isStrictLocalDate(rateFrom) ? 'rate-from' : 'rate-to')?.focus()
       return
     }
@@ -1512,6 +1552,7 @@ export function SupplierPortalPage({
     mutatingRef.current = true
     setMutating(true)
     setModalError(null)
+    setRateEditBlockers([])
     try {
       await proposeContractRate({
         contractId: selectedContract.id,
@@ -1521,11 +1562,86 @@ export function SupplierPortalPage({
         effectiveFrom: rateFrom,
         effectiveTo: rateTo,
       })
-      setFeedback('Đã gửi đề xuất đơn giá thỏa thuận cho bộ phận Quản lý tài chính xem xét.')
+      setFeedback('Đã tạo và kích hoạt áp dụng trực tiếp đơn giá thỏa thuận mới.')
       setModal(null)
       setRatesTick(t => t + 1)
     } catch (err) {
-      setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể gửi đề xuất đơn giá.')
+      if (err instanceof CleanCoreApiError && err.blockers && err.blockers.length > 0) {
+        setRateEditBlockers(err.blockers)
+      }
+      setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể lưu đơn giá thỏa thuận.')
+    } finally {
+      mutatingRef.current = false
+      setMutating(false)
+    }
+  }
+
+  async function handleEditRate(e: FormEvent) {
+    e.preventDefault()
+    if (mutatingRef.current || !selectedContract || !editRateTarget) return
+    const vnd = parseExactVnd(rateVnd)
+    if (vnd === null) {
+      setModalError('Vui lòng nhập đơn giá thỏa thuận là số nguyên VNĐ không âm.')
+      document.getElementById('edit-rate-vnd')?.focus()
+      return
+    }
+    const commParsed = parseCommissionPercentInput(rateCommPct)
+    if (!commParsed.ok) {
+      setModalError(commParsed.message)
+      document.getElementById('edit-rate-comm')?.focus()
+      return
+    }
+    if (isIncompleteOrInvalidDateSentinel(rateFrom) || isIncompleteOrInvalidDateSentinel(rateTo)) {
+      setModalError('Ngày bắt đầu hoặc ngày kết thúc hiệu lực đơn giá chưa hợp lệ.')
+      return
+    }
+    if (!rateFrom || !rateTo || !isStrictLocalDate(rateFrom) || !isStrictLocalDate(rateTo)) {
+      setModalError('Vui lòng chọn đầy đủ ngày bắt đầu và ngày kết thúc hiệu lực hợp lệ.')
+      return
+    }
+    if (rateTo < rateFrom) {
+      setModalError('Ngày kết thúc hiệu lực không được trước ngày bắt đầu.')
+      return
+    }
+    if (rateFrom < selectedContract.validFrom || rateTo > selectedContract.validTo) {
+      setModalError(
+        `Khoảng hiệu lực đơn giá phải nằm trong thời hạn hợp đồng (${formatVnDateOnly(selectedContract.validFrom)} → ${formatVnDateOnly(selectedContract.validTo)}).`,
+      )
+      return
+    }
+    if (rateTo < vnToday) {
+      setModalError('Ngày kết thúc hiệu lực đơn giá không được ở trong quá khứ.')
+      return
+    }
+    mutatingRef.current = true
+    setMutating(true)
+    setModalError(null)
+    setRateEditBlockers([])
+    try {
+      const updated = await editContractRate({
+        contractId: selectedContract.id,
+        rateId: editRateTarget.id,
+        priceVnd: vnd,
+        commissionRate: commParsed.fraction,
+        effectiveFrom: rateFrom,
+        effectiveTo: rateTo,
+        revision: editRateTarget.revision,
+      })
+      setFeedback(
+        updated.editMode === 'SUCCESSOR_CREATED'
+          ? updated.predecessorCutoffTo
+            ? `Đã kích hoạt đơn giá kế nhiệm từ ${formatVnDateOnly(updated.effectiveFrom)} và tự động chốt hạn đơn giá cũ đến ${formatVnDateOnly(updated.predecessorCutoffTo)}.`
+            : 'Đã tạo đơn giá kế nhiệm áp dụng trực tiếp cho khoảng ngày mới; đơn giá cũ được giữ nguyên lịch sử.'
+          : 'Đã cập nhật đơn giá thỏa thuận và áp dụng ngay.',
+      )
+      setEditRateTarget(null)
+      setModal(null)
+      setRatesTick(t => t + 1)
+    } catch (err) {
+      if (err instanceof CleanCoreApiError && err.blockers && err.blockers.length > 0) {
+        setRateEditBlockers(err.blockers)
+      }
+      setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể cập nhật đơn giá thỏa thuận.')
     } finally {
       mutatingRef.current = false
       setMutating(false)
@@ -1535,6 +1651,10 @@ export function SupplierPortalPage({
   async function handleProposeTeam(e: FormEvent) {
     e.preventDefault()
     if (mutatingRef.current) return
+    if (!canSupplierCreateCrewTeam(ownProfile)) {
+      setModalError('Chỉ nhà cung cấp đội thuyền viên hoặc đội buồng phòng đang hoạt động mới được phép tạo gói đội nhân sự.')
+      return
+    }
     const hc = Number(teamHeadcount)
     const vnd = parseExactVnd(teamRateVnd)
     const chosenContract = modalContracts.find(c => c.id === teamContractId) ?? null
@@ -1542,7 +1662,8 @@ export function SupplierPortalPage({
       setModalError('Vui lòng chọn hợp đồng đang còn hạn hiệu lực (Bản nháp hoặc Đang hiệu lực).')
       return
     }
-    if (!teamPredecessor && !isValidCatalogCode(teamCode)) {
+    const trimmedCode = teamCode.trim()
+    if (!teamPredecessor && trimmedCode && !isValidCatalogCode(trimmedCode)) {
       setModalError('Mã gói đội phải bắt đầu bằng chữ hoặc số, gồm A–Z, 0–9, _, ., - (tối đa 60 ký tự).')
       return
     }
@@ -1554,7 +1675,8 @@ export function SupplierPortalPage({
       setModalError('Tên đại diện đội không vượt quá 200 ký tự.')
       return
     }
-    if (!teamPredecessor && ownProfile && !isTeamTypeAllowedByCapabilities(teamType, ownProfile.capabilities)) {
+    const allowedTeamTypes = getAllowedCrewTeamTypes(ownProfile)
+    if (!teamPredecessor && (!allowedTeamTypes.includes(teamType) || (ownProfile && !isTeamTypeAllowedByCapabilities(teamType, ownProfile.capabilities)))) {
       setModalError(`Đơn vị của bạn chưa được cấp năng lực "${TEAM_TYPE_LABELS[teamType]}". Vui lòng liên hệ Quản lý dịch vụ & hoạt động.`)
       return
     }
@@ -1562,8 +1684,8 @@ export function SupplierPortalPage({
       setModalError('Vui lòng nhập số lượng nhân sự lớn hơn 0 và đơn giá VNĐ nguyên hợp lệ.')
       return
     }
-    const normalizedCode = (teamPredecessor ? teamPredecessor.code : teamCode).trim().toUpperCase()
-    if (!teamPredecessor) {
+    const normalizedCode = (teamPredecessor ? teamPredecessor.code : trimmedCode).trim().toUpperCase()
+    if (!teamPredecessor && normalizedCode) {
       const duplicateLocalTeam = teamsPage?.items.find(t => t.code.toUpperCase() === normalizedCode)
       if (duplicateLocalTeam) {
         setModalError(`Mã gói đội "${normalizedCode}" đã tồn tại (${duplicateLocalTeam.name}). Nếu muốn cập nhật, hãy dùng nút "Phiên bản kế nhiệm" trên phiên bản mới nhất.`)
@@ -1574,10 +1696,10 @@ export function SupplierPortalPage({
     setMutating(true)
     setModalError(null)
     try {
-      await proposeCrewTeam({
+      const created = await proposeCrewTeam({
         supplierId: 'me',
         contractId: teamContractId,
-        code: normalizedCode,
+        code: teamPredecessor ? teamPredecessor.code : (normalizedCode || undefined),
         name: teamName,
         teamType: teamPredecessor ? teamPredecessor.teamType : teamType,
         headcount: hc,
@@ -1587,8 +1709,8 @@ export function SupplierPortalPage({
       })
       setFeedback(
         teamPredecessor
-          ? `Đã gửi đề xuất phiên bản kế nhiệm (${teamPredecessor.code} · v${teamPredecessor.version + 1}) cho đội ${teamPredecessor.name}.`
-          : 'Đã gửi đề xuất gói đội thuê ngoài.',
+          ? `Đã gửi đề xuất phiên bản kế nhiệm (${created.code} · v${created.version}) cho đội ${created.name}.`
+          : `Đã tạo đề xuất gói đội ${created.name} (${created.code}).`,
       )
       setTeamPredecessor(null)
       setModal(null)
@@ -1600,7 +1722,7 @@ export function SupplierPortalPage({
         setModalError(
           teamPredecessor
             ? `Không thể gửi đề xuất phiên bản kế nhiệm cho "${normalizedCode}": cần đảm bảo đây là phiên bản mới nhất và hợp đồng áp dụng còn hạn cho phép đề xuất.`
-            : `Không thể gửi đề xuất: mã gói đội "${normalizedCode}" đã tồn tại trong hệ thống, đơn vị chưa có năng lực tương ứng, hoặc hợp đồng áp dụng đã hết hạn / không còn ở trạng thái cho phép đề xuất.`,
+            : 'Không thể tạo gói đội: mã gói đội đã tồn tại, đơn vị chưa có năng lực tương ứng, hoặc hợp đồng áp dụng không còn hiệu lực.',
         )
       } else {
         setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể đề xuất gói đội.')
@@ -1799,6 +1921,8 @@ export function SupplierPortalPage({
 
   const isCrewSupplier = ownProfile?.kind === 'CREW'
   const isServiceSupplier = ownProfile?.kind === 'SERVICE_ACTIVITY'
+  const canCreateCrewTeam = canSupplierCreateCrewTeam(ownProfile)
+  const allowedCrewTeamTypes = getAllowedCrewTeamTypes(ownProfile)
   const sectionMismatchForKind = Boolean(
     (isCrewSupplier && (section === 'offerings' || section === 'products' || section === 'menus' || section === 'shore-confirmations'))
     || (isServiceSupplier && section === 'teams'),
@@ -1828,6 +1952,21 @@ export function SupplierPortalPage({
   )
   const proposeRateDirty = Boolean(
     modal === 'rate' && (rateVnd.trim() || rateCommPct.trim()),
+  )
+  const editRateInitialFrom = editRateTarget
+    ? (resolveRateEditModeKind(editRateTarget) === 'SUPERSEDE'
+        && editRateTarget.effectiveFrom < addDaysLocalDate(vnToday, 1)
+        && addDaysLocalDate(vnToday, 1) <= editRateTarget.effectiveTo
+        ? addDaysLocalDate(vnToday, 1)
+        : editRateTarget.effectiveFrom)
+    : ''
+  const editRateDirty = Boolean(
+    modal === 'edit-rate' && editRateTarget && (
+      rateVnd.trim() !== String(editRateTarget.priceVnd)
+      || rateCommPct.trim() !== String(Number((editRateTarget.commissionRate * 100).toFixed(4)))
+      || rateFrom !== editRateInitialFrom
+      || rateTo !== editRateTarget.effectiveTo
+    ),
   )
   const proposeTeamDirty = Boolean(
     modal === 'team' && (
@@ -1980,9 +2119,9 @@ export function SupplierPortalPage({
       <Button type="button" tone="primary" autoWidth onClick={() => void openCreateMenuModal()}>
         Tạo thực đơn
       </Button>
-    ) : section === 'teams' ? (
+    ) : section === 'teams' && canCreateCrewTeam ? (
       <Button type="button" tone="primary" autoWidth onClick={() => void openProposeTeamModal()}>
-        Đề xuất đội nhân sự
+        Tạo gói đội nhân sự
       </Button>
     ) : undefined
 
@@ -2082,11 +2221,11 @@ export function SupplierPortalPage({
         : 'Rà soát thông tin và bấm Kích hoạt'
     }
     if (o.locationType === 'ONSHORE' && o.kind === 'ACTIVITY') {
-      return 'Đề xuất đơn giá hợp đồng & xác nhận tour bờ'
+      return 'Thiết lập đơn giá hợp đồng & xác nhận tour bờ'
     }
     return o.kind === 'SERVICE'
-      ? 'Tạo/công bố thực đơn & đề xuất đơn giá hợp đồng'
-      : 'Đề xuất đơn giá trên hợp đồng để đưa lên chuyến'
+      ? 'Tạo/công bố thực đơn & thiết lập đơn giá hợp đồng'
+      : 'Thiết lập đơn giá trên hợp đồng để đưa lên chuyến'
   }
 
   return (
@@ -2720,11 +2859,19 @@ export function SupplierPortalPage({
           <Panel title={`Hợp đồng của đơn vị${contractsPage ? ` (${contractsPage.total})` : ''}`}>
             {toolbar}
             {renderSectionState(
-              contractsPage && (
+              contractsPage && (() => {
+                const hasMultipleContracts = contractsPage.items.length > 1 || contractsPage.total > 1
+                return (
                 <>
                   <div className={styles.desktopTable}>
-                    <DataTable label="Hợp đồng của tôi" headers={['Mã hợp đồng', 'Hiệu lực', 'Trạng thái', '']} compact stickyLastColumn>
+                    <DataTable
+                      label="Hợp đồng của tôi"
+                      headers={hasMultipleContracts ? ['Mã hợp đồng', 'Hiệu lực', 'Trạng thái', ''] : ['Mã hợp đồng', 'Hiệu lực', 'Trạng thái']}
+                      compact
+                      stickyLastColumn={hasMultipleContracts}
+                    >
                       {contractsPage.items.map(c => {
+                        const isSelected = selectedContract?.id === c.id
                         const periodBadge =
                           c.validTo < vnToday
                             ? { label: 'Hết kỳ hiệu lực', tone: 'warning' as const }
@@ -2732,26 +2879,39 @@ export function SupplierPortalPage({
                               ? { label: 'Chưa đến kỳ hiệu lực', tone: 'neutral' as const }
                               : { label: 'Trong kỳ hiệu lực', tone: 'success' as const }
                         return (
-                          <tr key={c.id}>
+                          <tr
+                            key={c.id}
+                            className={hasMultipleContracts ? `${styles.selectableRow} ${isSelected ? styles.selectableRowActive : ''}`.trim() : undefined}
+                            onClick={hasMultipleContracts && !isSelected ? () => selectPortalContractAndScroll(c) : undefined}
+                          >
                             <td className={styles.nowrap}><strong>{c.code}</strong></td>
                             <td>
                               <DateRangeCell from={formatVnDateOnly(c.validFrom)} to={formatVnDateOnly(c.validTo)} />
                               <div style={{ marginTop: 4 }}><Badge label={periodBadge.label} tone={periodBadge.tone} /></div>
                             </td>
                             <td className={styles.nowrap}><Badge label={formatContractStatusLabel(c)} tone={c.status === 'ACTIVE' ? 'success' : 'warning'} /></td>
-                            <td>
-                              <div className={styles.actionRow}>
-                                <Button
-                                  type="button"
-                                  tone={selectedContract?.id === c.id ? 'primary' : 'secondary'}
-                                  size="compact"
-                                  autoWidth
-                                  onClick={() => selectPortalContractAndScroll(c)}
-                                >
-                                  Xem đơn giá
-                                </Button>
-                              </div>
-                            </td>
+                            {hasMultipleContracts && (
+                              <td className={styles.nowrap}>
+                                <div className={styles.actionRow}>
+                                  {isSelected ? (
+                                    <span className={styles.selectedMarker}>Đang xem</span>
+                                  ) : (
+                                    <Button
+                                      type="button"
+                                      tone="secondary"
+                                      size="compact"
+                                      autoWidth
+                                      onClick={e => {
+                                        e.stopPropagation()
+                                        selectPortalContractAndScroll(c)
+                                      }}
+                                    >
+                                      Chọn hợp đồng
+                                    </Button>
+                                  )}
+                                </div>
+                              </td>
+                            )}
                           </tr>
                         )
                       })}
@@ -2760,6 +2920,7 @@ export function SupplierPortalPage({
 
                   <div className={styles.mobileList} aria-label="Hợp đồng của tôi">
                     {contractsPage.items.map(c => {
+                      const isSelected = selectedContract?.id === c.id
                       const periodBadge =
                         c.validTo < vnToday
                           ? { label: 'Hết kỳ hiệu lực', tone: 'warning' as const }
@@ -2776,32 +2937,41 @@ export function SupplierPortalPage({
                             <span>{formatVnDateOnly(c.validFrom)} → {formatVnDateOnly(c.validTo)}</span>
                             <Badge label={periodBadge.label} tone={periodBadge.tone} />
                           </div>
-                          <div className={styles.mobileCardActions}>
-                            <Button
-                              type="button"
-                              tone={selectedContract?.id === c.id ? 'primary' : 'secondary'}
-                              size="compact"
-                              autoWidth
-                              onClick={() => selectPortalContractAndScroll(c)}
-                            >
-                              Xem đơn giá
-                            </Button>
-                          </div>
+                          {hasMultipleContracts && (
+                            <div className={styles.mobileCardActions}>
+                              {isSelected ? (
+                                <span className={styles.selectedMarker}>Đang xem bảng đơn giá bên dưới</span>
+                              ) : (
+                                <Button
+                                  type="button"
+                                  tone="secondary"
+                                  size="compact"
+                                  autoWidth
+                                  onClick={() => selectPortalContractAndScroll(c)}
+                                >
+                                  Chọn hợp đồng
+                                </Button>
+                              )}
+                            </div>
+                          )}
                         </article>
                       )
                     })}
                   </div>
                 </>
-              ),
+                )
+              })(),
             )}
           </Panel>
 
-          {selectedContract && (
+          {selectedContract && (() => {
+            const canDirectManageRates = !isCrewSupplier && isContractEligibleForDirectRate(selectedContract, vnToday)
+            return (
             <div ref={ratesPanelRef} tabIndex={-1} style={{ scrollMarginTop: 84, outline: 'none' }}>
             <Panel
               title={`Đơn giá thỏa thuận — ${selectedContract.code}${ratesPage && ratesReady ? ` (${ratesPage.total})` : ''}`}
               actions={
-                !isCrewSupplier && isContractProposable(selectedContract, vnToday) ? (
+                canDirectManageRates ? (
                   <Button
                     type="button"
                     tone="primary"
@@ -2809,7 +2979,7 @@ export function SupplierPortalPage({
                     autoWidth
                     onClick={() => void openProposeRateModal(selectedContract)}
                   >
-                    Đề xuất đơn giá
+                    Thêm đơn giá
                   </Button>
                 ) : undefined
               }
@@ -2837,12 +3007,12 @@ export function SupplierPortalPage({
                   <strong>Tóm tắt điều khoản:</strong> {selectedContract.terms}
                 </p>
               )}
-              {!isCrewSupplier && !isContractProposable(selectedContract, vnToday) && (
+              {!isCrewSupplier && !canDirectManageRates && (
                 <div style={{ marginBottom: 12 }}>
-                  <Notice tone="info" title="Hợp đồng không thể gửi đề xuất đơn giá mới">
+                  <Notice tone="info" title="Hợp đồng chưa thể tạo hoặc chỉnh sửa đơn giá">
                     {selectedContract.validTo < vnToday
                       ? `Hợp đồng đã kết thúc hiệu lực từ ngày ${formatVnDateOnly(selectedContract.validTo)}.`
-                      : `Hợp đồng hiện ở trạng thái ${formatContractStatusLabel(selectedContract).toLowerCase()}.`}
+                      : `Hợp đồng hiện ở trạng thái ${formatContractStatusLabel(selectedContract).toLowerCase()}. Chỉ có thể thiết lập và chỉnh sửa đơn giá trực tiếp khi hợp đồng đang hiệu lực.`}
                   </Notice>
                 </div>
               )}
@@ -2864,15 +3034,21 @@ export function SupplierPortalPage({
                   <div className={styles.desktopTable}>
                     <DataTable
                       label="Đơn giá của tôi"
-                      headers={['Dịch vụ / Hoạt động', 'Đơn giá thỏa thuận', 'Hoa hồng / Phải trả NCC', 'Hiệu lực', 'Trạng thái']}
+                      headers={
+                        canDirectManageRates
+                          ? ['Dịch vụ / Hoạt động', 'Đơn giá thỏa thuận', 'Hoa hồng / Phải trả NCC', 'Hiệu lực', 'Trạng thái', '']
+                          : ['Dịch vụ / Hoạt động', 'Đơn giá thỏa thuận', 'Hoa hồng / Phải trả NCC', 'Hiệu lực', 'Trạng thái']
+                      }
                       numericColumns={[1, 2]}
                       compact
+                      stickyLastColumn={canDirectManageRates}
                     >
                       {ratesPage.items.map(r => {
                         const matchedOff = rateOfferingsLookup.get(r.offeringId)
                         const offName = r.offeringName ?? matchedOff?.name ?? 'Dịch vụ theo hợp đồng'
                         const offCode = r.offeringCode ?? matchedOff?.code ?? null
                         const breakdown = computeCommissionBreakdownVnd(r.priceVnd, r.commissionRate * 100)
+                        const activationLabel = formatRateActivationModeVi(r.activationMode)
                         const rateTemporal =
                           r.effectiveTo < vnToday
                             ? { label: 'Đã hết hiệu lực', tone: 'warning' as const }
@@ -2893,7 +3069,34 @@ export function SupplierPortalPage({
                               <DateRangeCell from={formatVnDateOnly(r.effectiveFrom)} to={formatVnDateOnly(r.effectiveTo)} />
                               <div style={{ marginTop: 4 }}><Badge label={rateTemporal.label} tone={rateTemporal.tone} /></div>
                             </td>
-                            <td className={styles.nowrap}><Badge label={formatCatalogStatusLabel(r.status)} tone={r.status === 'APPROVED' ? 'success' : r.status === 'REJECTED' ? 'error' : 'warning'} /></td>
+                            <td className={styles.nowrap}>
+                              <div><Badge label={formatCatalogStatusLabel(r.status)} tone={r.status === 'APPROVED' ? 'success' : r.status === 'REJECTED' ? 'error' : 'warning'} /></div>
+                              {activationLabel && <span className={styles.rateMetaTag}>{activationLabel}{r.predecessorRateId ? ' · Kế nhiệm' : ''}</span>}
+                              {r.supersededAt && (
+                                <span className={styles.rateMetaTag}>
+                                  Đã thay thế{r.originalEffectiveTo ? ` (gốc đến ${formatVnDateOnly(r.originalEffectiveTo)})` : ''}
+                                </span>
+                              )}
+                            </td>
+                            {canDirectManageRates && (
+                              <td className={styles.nowrap}>
+                                {canRateBeEditedBySupplier(r, vnToday) ? (
+                                  <div className={styles.actionRow}>
+                                    <Button
+                                      type="button"
+                                      tone="secondary"
+                                      size="compact"
+                                      autoWidth
+                                      onClick={() => openEditRateModal(r)}
+                                    >
+                                      {resolveRateEditModeKind(r) === 'SUPERSEDE' ? 'Cập nhật giá mới' : 'Chỉnh sửa'}
+                                    </Button>
+                                  </div>
+                                ) : r.supersededAt ? (
+                                  <span className={styles.subtleText}>Đã kế nhiệm</span>
+                                ) : null}
+                              </td>
+                            )}
                           </tr>
                         )
                       })}
@@ -2905,6 +3108,7 @@ export function SupplierPortalPage({
                       const offName = r.offeringName ?? matchedOff?.name ?? 'Dịch vụ theo hợp đồng'
                       const offCode = r.offeringCode ?? matchedOff?.code ?? null
                       const breakdown = computeCommissionBreakdownVnd(r.priceVnd, r.commissionRate * 100)
+                      const activationLabel = formatRateActivationModeVi(r.activationMode)
                       const rateTemporal =
                         r.effectiveTo < vnToday
                           ? { label: 'Đã hết hiệu lực', tone: 'warning' as const }
@@ -2925,7 +3129,22 @@ export function SupplierPortalPage({
                             {breakdown && <span>Thực nhận: {formatVnd(breakdown.supplierPayableVnd)}</span>}
                             <span>{formatVnDateOnly(r.effectiveFrom)} → {formatVnDateOnly(r.effectiveTo)}</span>
                             <Badge label={rateTemporal.label} tone={rateTemporal.tone} />
+                            {activationLabel && <span className={styles.subtleText}>{activationLabel}</span>}
+                            {r.supersededAt && <span className={styles.subtleText}>Đã thay thế</span>}
                           </div>
+                          {canDirectManageRates && canRateBeEditedBySupplier(r, vnToday) && (
+                            <div className={styles.mobileCardActions}>
+                              <Button
+                                type="button"
+                                tone="secondary"
+                                size="compact"
+                                autoWidth
+                                onClick={() => openEditRateModal(r)}
+                              >
+                                {resolveRateEditModeKind(r) === 'SUPERSEDE' ? 'Cập nhật giá mới' : 'Chỉnh sửa'}
+                              </Button>
+                            </div>
+                          )}
                         </article>
                       )
                     })}
@@ -2942,12 +3161,37 @@ export function SupplierPortalPage({
               )}
             </Panel>
             </div>
-          )}
+            )
+          })()}
         </div>
       )}
 
       {section === 'teams' && (
+        ownProfile && !isCrewSupplier ? (
+          <Panel title="Đội nhân sự">
+            <Empty title="Phân hệ chỉ áp dụng cho nhà cung cấp buồng phòng hoặc đội thuyền viên">
+              <p>
+                Hồ sơ đơn vị <strong>{ownProfile.name}</strong> thuộc nhóm <strong>{SUPPLIER_KIND_LABELS[ownProfile.kind]}</strong>,
+                không thuộc nhóm cung ứng đội thuyền viên hoặc đội buồng phòng nên không được phép tạo gói đội nhân sự.
+              </p>
+              <div style={{ marginTop: 12 }}>
+                <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/supplier/offerings')}>
+                  Chuyển sang Dịch vụ và hoạt động
+                </Button>
+              </div>
+            </Empty>
+          </Panel>
+        ) : (
         <Panel title={`Đội nhân sự${teamsPage ? ` (${teamsPage.total})` : ''}`}>
+          {ownProfile && isCrewSupplier && !canCreateCrewTeam && (
+            <div style={{ marginBottom: 12 }}>
+              <Notice tone="warning" title="Chưa thể tạo gói đội nhân sự mới">
+                {ownProfile.status !== 'ACTIVE'
+                  ? 'Hồ sơ đối tác hiện chưa ở trạng thái Đang hoạt động nên chưa thể tạo mới gói đội.'
+                  : 'Đơn vị chưa được cấp năng lực Đội thuyền viên hoặc Đội buồng phòng. Vui lòng liên hệ Quản lý dịch vụ và hoạt động.'}
+              </Notice>
+            </div>
+          )}
           {toolbar}
           {renderSectionState(
             teamsPage && (
@@ -2962,7 +3206,7 @@ export function SupplierPortalPage({
                         <td className={styles.numericCell}>{t.pricePerDayVnd === null ? 'Không hiển thị' : formatVnd(t.pricePerDayVnd)}</td>
                         <td className={styles.nowrap}><Badge label={formatCatalogStatusLabel(t.status)} tone={t.status === 'APPROVED' ? 'success' : 'warning'} /></td>
                         <td className={styles.nowrap}>
-                          {!sectionMismatchForKind && (t.status === 'APPROVED' || t.status === 'RETIRED') && isLatestTeamVersion(t) && (
+                          {canCreateCrewTeam && allowedCrewTeamTypes.includes(t.teamType) && (t.status === 'APPROVED' || t.status === 'RETIRED') && isLatestTeamVersion(t) && (
                             <Button
                               type="button"
                               tone="secondary"
@@ -2991,7 +3235,7 @@ export function SupplierPortalPage({
                         <span>{t.headcount} người</span>
                         <span>{t.pricePerDayVnd === null ? 'Đơn giá: Không hiển thị' : `${formatVnd(t.pricePerDayVnd)} / ngày`}</span>
                       </div>
-                      {!sectionMismatchForKind && (t.status === 'APPROVED' || t.status === 'RETIRED') && isLatestTeamVersion(t) && (
+                      {canCreateCrewTeam && allowedCrewTeamTypes.includes(t.teamType) && (t.status === 'APPROVED' || t.status === 'RETIRED') && isLatestTeamVersion(t) && (
                         <div className={styles.mobileCardActions}>
                           <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => void openProposeTeamModal(t)}>
                             Phiên bản kế nhiệm
@@ -3005,6 +3249,7 @@ export function SupplierPortalPage({
             ),
           )}
         </Panel>
+        )
       )}
 
       {section === 'shore-confirmations' && (
@@ -3026,11 +3271,36 @@ export function SupplierPortalPage({
           </Panel>
         ) : (
         <Panel
-          title={`Chuyến du thuyền cần xác nhận hoạt động bờ${shoreCruisesPage ? ` (${shoreCruisesPage.total})` : ''}`}
+          title={`Xác nhận hoạt động trên bờ${shoreCruisesPage ? ` (${shoreCruisesPage.total})` : ''}`}
         >
           {toolbar}
-          <div className={styles.filterSummaryBar}>
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: 8, cursor: 'pointer' }}>
+          <div className={styles.shoreToolbar}>
+            <div className={styles.shoreFilterPills} role="group" aria-label="Lọc nhanh trạng thái xác nhận tour bờ">
+              {(() => {
+                const allItems = shoreCruisesPage?.items ?? []
+                const actionableCount = allItems.filter(c => c.allowedActions.includes('CAN_CONFIRM')).length
+                const confirmedCount = allItems.filter(c => c.existingConfirmations.some(x => x.status === 'CONFIRMED')).length
+                const historyCount = allItems.filter(c => c.cruiseStatus !== 'DRAFT' && !c.existingConfirmations.some(x => x.status === 'CONFIRMED')).length
+                const tabs: ReadonlyArray<{ id: 'ALL' | 'ACTIONABLE' | 'CONFIRMED' | 'HISTORY'; label: string; count: number }> = [
+                  { id: 'ALL', label: 'Tất cả', count: allItems.length },
+                  { id: 'ACTIONABLE', label: 'Cần xác nhận', count: actionableCount },
+                  { id: 'CONFIRMED', label: 'Đã xác nhận', count: confirmedCount },
+                  { id: 'HISTORY', label: 'Đã kết thúc / Khác', count: historyCount },
+                ]
+                return tabs.map(t => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    className={`${styles.shorePillBtn} ${shoreFilter === t.id ? styles.shorePillBtnActive : ''}`.trim()}
+                    aria-pressed={shoreFilter === t.id}
+                    onClick={() => setShoreFilter(t.id)}
+                  >
+                    {t.label} ({t.count})
+                  </button>
+                ))
+              })()}
+            </div>
+            <label className={styles.shoreToggleLabel}>
               <input
                 type="checkbox"
                 checked={includePortMatchedDrafts}
@@ -3043,123 +3313,266 @@ export function SupplierPortalPage({
                   }
                 }}
               />
-              <span>Hiển thị cả chuyến bản nháp có cảng khớp địa bàn cung ứng</span>
+              <span>Gồm chuyến nháp có cảng khớp địa bàn</span>
             </label>
           </div>
           {renderSectionState(
-            shoreCruisesPage && (
-              <div className={styles.stack}>
-                {shoreCruisesPage.items.map(cruise => {
-                  const stopById = new Map(cruise.stops.map(s => [s.cruisePortId, s]))
-                  const offById = new Map(cruise.ownOfferings.map(o => [o.offeringId, o]))
-                  const canCreate = !sectionMismatchForKind && (cruise.allowedActions.includes('CAN_CONFIRM') || cruise.cruiseStatus === 'DRAFT')
-                  const canRevoke = !sectionMismatchForKind && (cruise.allowedActions.includes('CAN_REVOKE') || cruise.cruiseStatus === 'DRAFT')
-                  const eligibleStops = cruise.stops.filter(s => s.shoreAccessApplicable && s.earliestDisembarkAt && s.allAboardDeadlineAt)
-                  const hasMatchingStopOffering = hasMatchingShoreStopAndOffering(cruise.stops, cruise.ownOfferings)
-                  return (
-                    <Panel
-                      key={cruise.cruiseId}
-                      title={`${cruise.cruiseCode} — ${cruise.cruiseTitle}`}
-                      actions={
-                        canCreate && hasMatchingStopOffering ? (
-                          <Button
-                            type="button"
-                            tone="secondary"
-                            size="compact"
-                            autoWidth
-                            onClick={() => {
-                              const firstStop =
-                                eligibleStops.find(s => cruise.ownOfferings.some(o => o.portId === s.portId))
-                                ?? eligibleStops[0]
-                              const firstOff = cruise.ownOfferings.find(o => o.portId === firstStop?.portId) ?? null
-                              setShoreConfirmCruise(cruise)
-                              setShoreConfirmStopId(firstStop?.cruisePortId ?? '')
-                              setShoreConfirmOfferingId(firstOff?.offeringId ?? '')
-                              setShoreConfirmStartsAt('')
-                              setShoreConfirmEndsAt('')
-                              setShoreConfirmCap(firstOff?.capacity ? String(firstOff.capacity) : '')
-                              setShoreConfirmRef('')
-                              setModalError(null)
-                              setModal('shore-confirm-create')
-                            }}
-                          >
-                            Xác nhận lịch bờ
-                          </Button>
-                        ) : undefined
-                      }
+            shoreCruisesPage && (() => {
+              const filteredCruises = shoreCruisesPage.items.filter(c => {
+                if (shoreFilter === 'ACTIONABLE') return c.allowedActions.includes('CAN_CONFIRM')
+                if (shoreFilter === 'CONFIRMED') return c.existingConfirmations.some(x => x.status === 'CONFIRMED')
+                if (shoreFilter === 'HISTORY') return c.cruiseStatus !== 'DRAFT' && !c.existingConfirmations.some(x => x.status === 'CONFIRMED')
+                return true
+              })
+              if (filteredCruises.length === 0) {
+                return (
+                  <Empty title="Không có chuyến nào thuộc nhóm lọc đang chọn.">
+                    <div className={styles.inlineActions}>
+                      <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setShoreFilter('ALL')}>
+                        Xem tất cả chuyến trên trang
+                      </Button>
+                    </div>
+                  </Empty>
+                )
+              }
+              const toggleExpand = (cruiseId: string) => {
+                setExpandedShoreCruiseIds(prev => {
+                  const next = new Set(prev)
+                  if (next.has(cruiseId)) next.delete(cruiseId)
+                  else next.add(cruiseId)
+                  return next
+                })
+              }
+              const openShoreConfirmCreate = (cruise: SupplierScopedCruiseDiscoveryItem) => {
+                const eligibleStops = cruise.stops.filter(s => s.shoreAccessApplicable && s.earliestDisembarkAt && s.allAboardDeadlineAt)
+                const firstStop =
+                  eligibleStops.find(s => cruise.ownOfferings.some(o => o.portId === s.portId))
+                  ?? eligibleStops[0]
+                const firstOff = cruise.ownOfferings.find(o => o.portId === firstStop?.portId) ?? null
+                setShoreConfirmCruise(cruise)
+                setShoreConfirmStopId(firstStop?.cruisePortId ?? '')
+                setShoreConfirmOfferingId(firstOff?.offeringId ?? '')
+                setShoreConfirmStartsAt('')
+                setShoreConfirmEndsAt('')
+                setShoreConfirmCap(firstOff?.capacity ? String(firstOff.capacity) : '')
+                setShoreConfirmRef('')
+                setModalError(null)
+                setModal('shore-confirm-create')
+              }
+              return (
+                <>
+                  <div className={styles.desktopTable}>
+                    <DataTable
+                      label="Danh sách chuyến du thuyền xác nhận hoạt động bờ"
+                      headers={['Chuyến du thuyền', 'Thời gian', 'Trạng thái', 'Điểm dừng & HĐ bờ', 'Tình trạng xác nhận', '']}
+                      compact
+                      stickyLastColumn
                     >
-                      <div className={styles.stack}>
-                        <div className={styles.actionRow}>
-                          <Badge label={formatCruiseStatusVi(cruise.cruiseStatus)} tone={cruise.cruiseStatus === 'APPROVED' ? 'success' : 'neutral'} />
-                          <span className={styles.subtleText}>
-                            {formatVnDateTime24(cruise.departureAt)} → {formatVnDateTime24(cruise.returnAt)}
-                          </span>
-                          <span className={styles.subtleText}>
-                            · {eligibleStops.length}/{cruise.stops.length} điểm dừng mở xuống bờ · {cruise.ownOfferings.length} hoạt động bờ của đơn vị
-                          </span>
-                        </div>
-                        {canCreate && !hasMatchingStopOffering && (
-                          <p className={styles.subtleText} style={{ margin: 0 }}>
-                            Chưa có điểm dừng mở cửa sổ xuống bờ khớp cảng với hoạt động bờ đang hoạt động của đơn vị.
-                          </p>
-                        )}
+                      {filteredCruises.map(cruise => {
+                        const stopById = new Map(cruise.stops.map(s => [s.cruisePortId, s]))
+                        const offById = new Map(cruise.ownOfferings.map(o => [o.offeringId, o]))
+                        const canCreate = !sectionMismatchForKind && cruise.allowedActions.includes('CAN_CONFIRM')
+                        const canRevoke = !sectionMismatchForKind && cruise.allowedActions.includes('CAN_REVOKE')
+                        const eligibleStops = cruise.stops.filter(s => s.shoreAccessApplicable && s.earliestDisembarkAt && s.allAboardDeadlineAt)
+                        const hasMatchingStopOffering = hasMatchingShoreStopAndOffering(cruise.stops, cruise.ownOfferings)
+                        const activeConfirmations = cruise.existingConfirmations.filter(x => x.status === 'CONFIRMED')
+                        const isExpanded = expandedShoreCruiseIds.has(cruise.cruiseId)
+                        const confirmBlocker = cruise.actionBlockers.find(b => b !== 'REVOKE_BLOCKED_BY_OFFERING_WINDOW')
+                        const revokeBlocked = cruise.actionBlockers.includes('REVOKE_BLOCKED_BY_OFFERING_WINDOW')
+                        return (
+                          <Fragment key={cruise.cruiseId}>
+                            <tr>
+                              <td>
+                                <div className={styles.shoreCruiseIdentity}>
+                                  <strong>{cruise.cruiseCode}</strong>
+                                  <span className={styles.shoreCruiseTitle} title={cruise.cruiseTitle}>{cruise.cruiseTitle}</span>
+                                </div>
+                              </td>
+                              <td className={styles.shoreTimeCell}>
+                                <div>{formatVnDateTime24(cruise.departureAt)}</div>
+                                <div className={styles.subtleText}>→ {formatVnDateTime24(cruise.returnAt)}</div>
+                              </td>
+                              <td className={styles.nowrap}>
+                                <Badge
+                                  label={formatCruiseStatusVi(cruise.cruiseStatus)}
+                                  tone={cruise.cruiseStatus === 'APPROVED' || cruise.cruiseStatus === 'COMPLETED' ? 'success' : cruise.cruiseStatus === 'IN_PROGRESS' ? 'info' : 'neutral'}
+                                />
+                              </td>
+                              <td className={styles.nowrap}>
+                                <div><strong>{eligibleStops.length}/{cruise.stops.length}</strong> điểm dừng mở</div>
+                                <div className={styles.subtleText}>{cruise.ownOfferings.length} hoạt động bờ</div>
+                              </td>
+                              <td>
+                                <div className={styles.shoreConfirmSummary}>
+                                  {activeConfirmations.length > 0 ? (
+                                    <Badge label={`${activeConfirmations.length} lịch đã xác nhận`} tone="success" />
+                                  ) : cruise.existingConfirmations.length > 0 ? (
+                                    <Badge label={`${cruise.existingConfirmations.length} lịch đã thu hồi`} tone="neutral" />
+                                  ) : canCreate ? (
+                                    <Badge label="Sẵn sàng xác nhận" tone="warning" />
+                                  ) : (
+                                    <Badge label="Chưa có xác nhận" tone="neutral" />
+                                  )}
+                                  {!canCreate && cruise.cruiseStatus === 'DRAFT' && confirmBlocker && (
+                                    <span className={styles.shoreBlockerHint}>{formatShoreActionBlockerVi(confirmBlocker)}</span>
+                                  )}
+                                </div>
+                              </td>
+                              <td className={styles.nowrap}>
+                                <div className={styles.actionRow}>
+                                  {canCreate && hasMatchingStopOffering && (
+                                    <Button
+                                      type="button"
+                                      tone="primary"
+                                      size="compact"
+                                      autoWidth
+                                      onClick={() => openShoreConfirmCreate(cruise)}
+                                    >
+                                      Xác nhận lịch bờ
+                                    </Button>
+                                  )}
+                                  {cruise.existingConfirmations.length > 0 && (
+                                    <Button
+                                      type="button"
+                                      tone="secondary"
+                                      size="compact"
+                                      autoWidth
+                                      aria-expanded={isExpanded}
+                                      onClick={() => toggleExpand(cruise.cruiseId)}
+                                    >
+                                      {isExpanded ? 'Thu gọn' : `Xem lịch (${cruise.existingConfirmations.length})`}
+                                    </Button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                            {isExpanded && cruise.existingConfirmations.length > 0 && (
+                              <tr className={styles.shoreExpandRow}>
+                                <td colSpan={6}>
+                                  <div className={styles.shoreSubBox}>
+                                    <div className={styles.shoreSubHeader}>
+                                      <span>Chi tiết xác nhận hoạt động bờ — <strong>{cruise.cruiseCode}</strong></span>
+                                      {revokeBlocked && (
+                                        <span className={styles.shoreBlockerHint}>
+                                          {formatShoreActionBlockerVi('REVOKE_BLOCKED_BY_OFFERING_WINDOW')}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <DataTable
+                                      label={`Xác nhận hoạt động bờ của chuyến ${cruise.cruiseCode}`}
+                                      headers={['Điểm dừng', 'Hoạt động bờ', 'Khung giờ xác nhận', 'Sức chứa', 'Trạng thái', '']}
+                                      compact
+                                      stickyLastColumn
+                                    >
+                                      {cruise.existingConfirmations.map(cf => {
+                                        const st = stopById.get(cf.cruisePortId)
+                                        const off = offById.get(cf.offeringId)
+                                        const rowCanRevoke = !sectionMismatchForKind && canRevokeShoreConfirmationRow(cf, canRevoke)
+                                        return (
+                                          <tr key={cf.id}>
+                                            <td className={styles.nowrap}>{st ? `${st.portName} (${st.portCode})` : 'Điểm dừng trên hải trình'}</td>
+                                            <td><EntityIdentity name={off?.offeringName ?? 'Hoạt động bờ'} code={off?.offeringCode} /></td>
+                                            <td className={styles.nowrap}>{formatVnDateTime24(cf.confirmedStartsAt)} → {formatVnDateTime24(cf.confirmedEndsAt)}</td>
+                                            <td className={styles.numericCell}>{cf.confirmedCapacity} khách</td>
+                                            <td className={styles.nowrap}>
+                                              <Badge
+                                                label={cf.status === 'CONFIRMED' ? 'Đã xác nhận' : 'Đã thu hồi'}
+                                                tone={cf.status === 'CONFIRMED' ? 'success' : 'neutral'}
+                                              />
+                                              {cf.status === 'CONFIRMED' && !rowCanRevoke && cf.revokeBlocker && (
+                                                <div className={styles.shoreBlockerHint}>{formatShoreActionBlockerVi(cf.revokeBlocker)}</div>
+                                              )}
+                                            </td>
+                                            <td className={styles.nowrap}>
+                                              {rowCanRevoke && (
+                                                <Button
+                                                  type="button"
+                                                  tone="danger"
+                                                  size="compact"
+                                                  autoWidth
+                                                  onClick={() => {
+                                                    setRevokeConfirmTarget({ cruiseId: cruise.cruiseId, cruiseCode: cruise.cruiseCode, confirmation: cf })
+                                                    setModalError(null)
+                                                    setModal('shore-confirm-revoke')
+                                                  }}
+                                                >
+                                                  Thu hồi
+                                                </Button>
+                                              )}
+                                            </td>
+                                          </tr>
+                                        )
+                                      })}
+                                    </DataTable>
+                                  </div>
+                                </td>
+                              </tr>
+                            )}
+                          </Fragment>
+                        )
+                      })}
+                    </DataTable>
+                  </div>
 
-                        {cruise.existingConfirmations.length === 0 ? (
-                          <p className={styles.subtleText} style={{ margin: 0 }}>
-                            Chưa có xác nhận hoạt động bờ nào cho chuyến này.
-                          </p>
-                        ) : (
-                          <>
-                            <div className={styles.desktopTable}>
-                              <DataTable
-                                label={`Xác nhận hoạt động bờ của chuyến ${cruise.cruiseCode}`}
-                                headers={['Điểm dừng', 'Hoạt động bờ', 'Khung giờ xác nhận', 'Sức chứa', 'Trạng thái', '']}
-                                compact
-                                stickyLastColumn
-                              >
-                                {cruise.existingConfirmations.map(cf => {
-                                  const st = stopById.get(cf.cruisePortId)
-                                  const off = offById.get(cf.offeringId)
-                                  return (
-                                    <tr key={cf.id}>
-                                      <td className={styles.nowrap}>{st ? `${st.portName} (${st.portCode})` : 'Điểm dừng trên hải trình'}</td>
-                                      <td><EntityIdentity name={off?.offeringName ?? 'Hoạt động bờ'} code={off?.offeringCode} /></td>
-                                      <td className={styles.nowrap}>{formatVnDateTime24(cf.confirmedStartsAt)} → {formatVnDateTime24(cf.confirmedEndsAt)}</td>
-                                      <td className={styles.numericCell}>{cf.confirmedCapacity} khách</td>
-                                      <td className={styles.nowrap}>
-                                        <Badge
-                                          label={cf.status === 'CONFIRMED' ? 'Đã xác nhận' : 'Đã thu hồi'}
-                                          tone={cf.status === 'CONFIRMED' ? 'success' : 'neutral'}
-                                        />
-                                      </td>
-                                      <td className={styles.nowrap}>
-                                        {cf.status === 'CONFIRMED' && canRevoke && (
-                                          <Button
-                                            type="button"
-                                            tone="danger"
-                                            size="compact"
-                                            autoWidth
-                                            onClick={() => {
-                                              setRevokeConfirmTarget({ cruiseId: cruise.cruiseId, cruiseCode: cruise.cruiseCode, confirmation: cf })
-                                              setModalError(null)
-                                              setModal('shore-confirm-revoke')
-                                            }}
-                                          >
-                                            Thu hồi
-                                          </Button>
-                                        )}
-                                      </td>
-                                    </tr>
-                                  )
-                                })}
-                              </DataTable>
+                  <div className={styles.mobileList} aria-label="Danh sách chuyến du thuyền xác nhận hoạt động bờ">
+                    {filteredCruises.map(cruise => {
+                      const stopById = new Map(cruise.stops.map(s => [s.cruisePortId, s]))
+                      const offById = new Map(cruise.ownOfferings.map(o => [o.offeringId, o]))
+                      const canCreate = !sectionMismatchForKind && cruise.allowedActions.includes('CAN_CONFIRM')
+                      const canRevoke = !sectionMismatchForKind && cruise.allowedActions.includes('CAN_REVOKE')
+                      const eligibleStops = cruise.stops.filter(s => s.shoreAccessApplicable && s.earliestDisembarkAt && s.allAboardDeadlineAt)
+                      const hasMatchingStopOffering = hasMatchingShoreStopAndOffering(cruise.stops, cruise.ownOfferings)
+                      const activeConfirmations = cruise.existingConfirmations.filter(x => x.status === 'CONFIRMED')
+                      const isExpanded = expandedShoreCruiseIds.has(cruise.cruiseId)
+                      const confirmBlocker = cruise.actionBlockers.find(b => b !== 'REVOKE_BLOCKED_BY_OFFERING_WINDOW')
+                      return (
+                        <article key={cruise.cruiseId} className={styles.mobileCard}>
+                          <div className={styles.mobileCardTop}>
+                            <div className={styles.shoreCruiseIdentity}>
+                              <strong>{cruise.cruiseCode}</strong>
+                              <span className={styles.subtleText}>{cruise.cruiseTitle}</span>
                             </div>
-                            <div className={styles.mobileList} aria-label={`Xác nhận hoạt động bờ của chuyến ${cruise.cruiseCode}`}>
+                            <Badge
+                              label={formatCruiseStatusVi(cruise.cruiseStatus)}
+                              tone={cruise.cruiseStatus === 'APPROVED' || cruise.cruiseStatus === 'COMPLETED' ? 'success' : 'neutral'}
+                            />
+                          </div>
+                          <div className={styles.mobileCardMeta}>
+                            <span>{formatVnDateTime24(cruise.departureAt)} → {formatVnDateTime24(cruise.returnAt)}</span>
+                            <span>{eligibleStops.length}/{cruise.stops.length} điểm dừng mở · {cruise.ownOfferings.length} HĐ bờ</span>
+                            {activeConfirmations.length > 0 ? (
+                              <Badge label={`${activeConfirmations.length} lịch đã xác nhận`} tone="success" />
+                            ) : canCreate ? (
+                              <Badge label="Sẵn sàng xác nhận" tone="warning" />
+                            ) : (
+                              <Badge label="Chưa có xác nhận" tone="neutral" />
+                            )}
+                          </div>
+                          {!canCreate && cruise.cruiseStatus === 'DRAFT' && confirmBlocker && (
+                            <p className={styles.shoreBlockerHint} style={{ margin: 0 }}>{formatShoreActionBlockerVi(confirmBlocker)}</p>
+                          )}
+                          {(canCreate && hasMatchingStopOffering) || cruise.existingConfirmations.length > 0 ? (
+                            <div className={styles.mobileCardActions}>
+                              {canCreate && hasMatchingStopOffering && (
+                                <Button type="button" tone="primary" size="compact" autoWidth onClick={() => openShoreConfirmCreate(cruise)}>
+                                  Xác nhận lịch bờ
+                                </Button>
+                              )}
+                              {cruise.existingConfirmations.length > 0 && (
+                                <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => toggleExpand(cruise.cruiseId)}>
+                                  {isExpanded ? 'Thu gọn' : `Xem lịch (${cruise.existingConfirmations.length})`}
+                                </Button>
+                              )}
+                            </div>
+                          ) : null}
+                          {isExpanded && cruise.existingConfirmations.length > 0 && (
+                            <div className={styles.shoreSubBox} style={{ marginTop: 8 }}>
                               {cruise.existingConfirmations.map(cf => {
                                 const st = stopById.get(cf.cruisePortId)
                                 const off = offById.get(cf.offeringId)
+                                const rowCanRevoke = !sectionMismatchForKind && canRevokeShoreConfirmationRow(cf, canRevoke)
                                 return (
-                                  <article key={cf.id} className={styles.mobileCard}>
+                                  <div key={cf.id} className={styles.shoreWindowCard}>
                                     <div className={styles.mobileCardTop}>
                                       <EntityIdentity name={off?.offeringName ?? 'Hoạt động bờ'} code={off?.offeringCode} />
                                       <Badge
@@ -3172,7 +3585,10 @@ export function SupplierPortalPage({
                                       <span>{formatVnDateTime24(cf.confirmedStartsAt)} → {formatVnDateTime24(cf.confirmedEndsAt)}</span>
                                       <span>{cf.confirmedCapacity} khách</span>
                                     </div>
-                                    {cf.status === 'CONFIRMED' && canRevoke && (
+                                    {cf.status === 'CONFIRMED' && !rowCanRevoke && cf.revokeBlocker && (
+                                      <p className={styles.shoreBlockerHint} style={{ margin: '4px 0 0' }}>{formatShoreActionBlockerVi(cf.revokeBlocker)}</p>
+                                    )}
+                                    {rowCanRevoke && (
                                       <div className={styles.mobileCardActions}>
                                         <Button
                                           type="button"
@@ -3189,18 +3605,18 @@ export function SupplierPortalPage({
                                         </Button>
                                       </div>
                                     )}
-                                  </article>
+                                  </div>
                                 )
                               })}
                             </div>
-                          </>
-                        )}
-                      </div>
-                    </Panel>
-                  )
-                })}
-              </div>
-            ),
+                          )}
+                        </article>
+                      )
+                    })}
+                  </div>
+                </>
+              )
+            })(),
           )}
         </Panel>
         )
@@ -3329,13 +3745,8 @@ export function SupplierPortalPage({
             )}
             <div className={styles.formGrid}>
               <Field htmlFor="off-name" label="Tên *"><input id="off-name" type="text" maxLength={200} value={offName} onChange={e => setOffName(e.target.value)} disabled={mutating} placeholder="Nhập tên dịch vụ hoặc hoạt động" /></Field>
-              <Field htmlFor="off-code" label="Mã *" hint="A–Z, 0–9, _, ., - (tối đa 60 ký tự)">
-                <div className={styles.actionRow}>
-                  <input id="off-code" type="text" maxLength={60} value={offCode} onChange={e => setOffCode(e.target.value)} disabled={mutating} style={{ flex: 1 }} placeholder="Ví dụ: OFF-SPA01" />
-                  <Button type="button" tone="secondary" size="compact" autoWidth disabled={mutating || !offName.trim()} onClick={() => setOffCode(suggestBusinessCode(offName, 'OFF'))}>
-                    Gợi ý mã
-                  </Button>
-                </div>
+              <Field htmlFor="off-code" label="Mã (tùy chọn)" hint="Có thể bỏ trống để hệ thống tự sinh mã.">
+                <input id="off-code" type="text" maxLength={60} value={offCode} onChange={e => setOffCode(e.target.value)} disabled={mutating} placeholder="Để trống để hệ thống tự sinh mã" />
               </Field>
             </div>
             <Field htmlFor="off-desc" label="Mô tả chi tiết (tùy chọn)">
@@ -3393,13 +3804,8 @@ export function SupplierPortalPage({
           <form id="cc-sup-prod-form" className={styles.formStack} onSubmit={handleCreateProduct} noValidate>
             {modalError && <Notice tone="error" title="Không thể lưu">{modalError}</Notice>}
             <Field htmlFor="prod-name" label="Tên sản phẩm / món *"><input id="prod-name" type="text" maxLength={200} value={prodName} onChange={e => setProdName(e.target.value)} disabled={mutating} placeholder="Nhập tên món hoặc sản phẩm" /></Field>
-            <Field htmlFor="prod-code" label="Mã sản phẩm / món *" hint="A–Z, 0–9, _, ., - (tối đa 60 ký tự)">
-              <div className={styles.actionRow}>
-                <input id="prod-code" type="text" maxLength={60} value={prodCode} onChange={e => setProdCode(e.target.value)} disabled={mutating} style={{ flex: 1 }} placeholder="Ví dụ: PRD-001" />
-                <Button type="button" tone="secondary" size="compact" autoWidth disabled={mutating || !prodName.trim()} onClick={() => setProdCode(suggestBusinessCode(prodName, 'PRD'))}>
-                  Gợi ý mã
-                </Button>
-              </div>
+            <Field htmlFor="prod-code" label="Mã sản phẩm / món (tùy chọn)" hint="Có thể bỏ trống — hệ thống sẽ tự sinh mã chuẩn khi lưu.">
+              <input id="prod-code" type="text" maxLength={60} value={prodCode} onChange={e => setProdCode(e.target.value)} disabled={mutating} placeholder="Để trống để hệ thống tự sinh mã" />
             </Field>
             <Field htmlFor="prod-unit" label="Đơn vị tính *" hint="Chọn đơn vị phổ biến hoặc tự nhập (tối đa 60 ký tự, không khai báo giá bán lẻ).">
               <input id="prod-unit" list="cc-prod-unit-suggestions" type="text" maxLength={60} value={prodUnit} onChange={e => setProdUnit(e.target.value)} disabled={mutating} placeholder="Ví dụ: Phần, Suất, Ly" />
@@ -3820,7 +4226,7 @@ export function SupplierPortalPage({
         )
       })()}
 
-      {/* Rate Proposal Modal (Batch 3 + F01/F04 Unified Validation) */}
+      {/* Direct Commercial Rate Create Modal (BE-02 / V50) */}
       {modal === 'rate' && selectedContract && (() => {
         const parsedGross = parseExactVnd(rateVnd)
         const commParsed = parseCommissionPercentInput(rateCommPct)
@@ -3833,35 +4239,50 @@ export function SupplierPortalPage({
 
         return (
           <Modal
-            title={`Đề xuất đơn giá thỏa thuận — ${selectedContract.code}`}
+            title={`Thêm đơn giá thỏa thuận — ${selectedContract.code}`}
             onClose={closeModal}
             busy={mutating}
             dirty={proposeRateDirty}
             footer={
               <div className={styles.modalFooter}>
                 <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Hủy</Button>
-                <Button type="submit" form="cc-sup-rate-form" tone="primary" autoWidth busy={mutating} disabled={modalCatalogLoading || modalOfferings.length === 0}>Gửi đề xuất</Button>
+                <Button type="submit" form="cc-sup-rate-form" tone="primary" autoWidth busy={mutating} disabled={modalCatalogLoading || modalOfferings.length === 0}>Lưu & áp dụng</Button>
               </div>
             }
           >
             <form id="cc-sup-rate-form" className={styles.formStack} onSubmit={handleProposeRate} noValidate>
-              {modalError && <Notice tone="error" title="Không thể gửi đề xuất">{modalError}</Notice>}
-              <Notice tone="info" title={`Hiệu lực hợp đồng: ${formatVnDateOnly(selectedContract.validFrom)} → ${formatVnDateOnly(selectedContract.validTo)}`}>
-                Đơn giá đề xuất nên nằm trong kỳ hiệu lực hợp đồng. Theo quy tắc thương mại, hoa hồng đã bao gồm trong đơn giá thỏa thuận.
+              {modalError && (
+                <Notice tone="error" title="Không thể lưu đơn giá">
+                  <div>{modalError}</div>
+                  {rateEditBlockers.length > 0 && (
+                    <ul className={styles.blockerList}>
+                      {rateEditBlockers.map((b, idx) => (
+                        <li key={`${b.entityId ?? idx}-${idx}`}>
+                          {b.entityType === 'CRUISE'
+                            ? `Chuyến ${b.entityCode ?? ''} (${formatCatalogBlockerStatusVi(b.entityStatus)})`
+                            : `Trùng khoảng thời gian hiệu lực (${b.entityCode ?? 'đơn giá đang áp dụng'})`}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </Notice>
+              )}
+              <Notice tone="info" title={`Áp dụng trực tiếp · Hiệu lực hợp đồng: ${formatVnDateOnly(selectedContract.validFrom)} → ${formatVnDateOnly(selectedContract.validTo)}`}>
+                Đơn giá mới sẽ có hiệu lực áp dụng ngay sau khi lưu (không cần gửi đề xuất phê duyệt). Hoa hồng đã bao gồm trong đơn giá thỏa thuận.
               </Notice>
               {modalCatalogLoading ? (
                 <Loading label="Đang tải danh sách dịch vụ…" />
               ) : modalOfferings.length === 0 ? (
-                <Notice tone="warning" title="Chưa có dịch vụ đủ điều kiện">
-                  Cần có tối thiểu một dịch vụ hoặc hoạt động chưa ngừng áp dụng để gửi đề xuất đơn giá.
+                <Notice tone="warning" title="Chưa có dịch vụ đang hoạt động đủ điều kiện">
+                  Cần kích hoạt tối thiểu một dịch vụ hoặc hoạt động phù hợp năng lực của đơn vị trước khi thêm đơn giá.
                 </Notice>
               ) : (
-                <Field htmlFor="rate-off" label="Dịch vụ / hoạt động *" hint="Chỉ hiển thị dịch vụ chưa ngừng áp dụng. Dịch vụ ở Bản nháp cần được kích hoạt trước khi Quản lý tài chính phê duyệt đơn giá.">
+                <Field htmlFor="rate-off" label="Dịch vụ / hoạt động *" hint="Chỉ hiển thị dịch vụ đang hoạt động phù hợp năng lực của đơn vị.">
                   <select id="rate-off" value={rateOffId} onChange={e => setRateOffId(e.target.value)} disabled={mutating}>
                     <option value="">Chọn dịch vụ hoặc hoạt động</option>
                     {modalOfferings.map(o => (
                       <option key={o.id} value={o.id}>
-                        {o.name} ({o.code}){o.status !== 'ACTIVE' ? ` · [${formatCatalogStatusLabel(o.status)}]` : ''}
+                        {o.name} ({o.code})
                       </option>
                     ))}
                   </select>
@@ -3903,6 +4324,110 @@ export function SupplierPortalPage({
               <div className={styles.formGrid}>
                 <Field htmlFor="rate-from" label="Hiệu lực từ *"><CleanCoreDateInput id="rate-from" emitSentinels value={rateFrom} onChangeIso={setRateFrom} disabled={mutating} /></Field>
                 <Field htmlFor="rate-to" label="Hiệu lực đến *"><CleanCoreDateInput id="rate-to" emitSentinels value={rateTo} onChangeIso={setRateTo} disabled={mutating} /></Field>
+              </div>
+              {outOfContractRange && (
+                <Notice tone="warning" title="Khoảng hiệu lực vượt ngoài kỳ hợp đồng">
+                  Kỳ hiệu lực đơn giá ({formatVnDateOnly(rateFrom)} → {formatVnDateOnly(rateTo)}) cần nằm trong khoảng hợp đồng ({formatVnDateOnly(selectedContract.validFrom)} → {formatVnDateOnly(selectedContract.validTo)}).
+                </Notice>
+              )}
+            </form>
+          </Modal>
+        )
+      })()}
+
+      {/* Direct Commercial Rate Edit Modal (BE-02 / V50 PATCH) */}
+      {modal === 'edit-rate' && selectedContract && editRateTarget && (() => {
+        const matchedOff = rateOfferingsLookup.get(editRateTarget.offeringId)
+        const offName = editRateTarget.offeringName ?? matchedOff?.name ?? 'Dịch vụ theo hợp đồng'
+        const offCode = editRateTarget.offeringCode ?? matchedOff?.code ?? null
+        const parsedGross = parseExactVnd(rateVnd)
+        const commParsed = parseCommissionPercentInput(rateCommPct)
+        const breakdown = parsedGross !== null && commParsed.ok ? computeCommissionBreakdownVnd(parsedGross, commParsed.percent) : null
+        const outOfContractRange =
+          (Boolean(rateFrom) && isStrictLocalDate(rateFrom) && rateFrom < selectedContract.validFrom)
+          || (Boolean(rateTo) && isStrictLocalDate(rateTo) && rateTo > selectedContract.validTo)
+          || (Boolean(rateFrom) && Boolean(rateTo) && rateFrom > rateTo)
+          || (Boolean(rateTo) && isStrictLocalDate(rateTo) && rateTo < vnToday)
+        const editModeKind = resolveRateEditModeKind(editRateTarget)
+        const vnTomorrow = addDaysLocalDate(vnToday, 1)
+
+        return (
+          <Modal
+            title={editModeKind === 'SUPERSEDE' ? `Cập nhật giá mới (kế nhiệm) — ${selectedContract.code}` : `Chỉnh sửa đơn giá — ${selectedContract.code}`}
+            description={`${offName}${offCode ? ` (${offCode})` : ''}`}
+            onClose={closeModal}
+            busy={mutating}
+            dirty={editRateDirty}
+            footer={
+              <div className={styles.modalFooter}>
+                <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={mutating} onClick={closeModal}>Hủy</Button>
+                <Button type="submit" form="cc-sup-edit-rate-form" tone="primary" autoWidth busy={mutating} disabled={!editRateDirty}>
+                  {editModeKind === 'SUPERSEDE' ? 'Áp dụng giá kế nhiệm' : 'Lưu thay đổi'}
+                </Button>
+              </div>
+            }
+          >
+            <form id="cc-sup-edit-rate-form" className={styles.formStack} onSubmit={handleEditRate} noValidate>
+              {modalError && (
+                <Notice tone="error" title="Không thể cập nhật đơn giá">
+                  <div>{modalError}</div>
+                  {rateEditBlockers.length > 0 && (
+                    <ul className={styles.blockerList}>
+                      {rateEditBlockers.map((b, idx) => (
+                        <li key={`${b.entityId ?? idx}-${idx}`}>
+                          {b.entityType === 'CRUISE'
+                            ? `Chuyến ${b.entityCode ?? ''} (${formatCatalogBlockerStatusVi(b.entityStatus)}) đang sử dụng đơn giá này`
+                            : `Trùng khoảng thời gian hiệu lực (${b.entityCode ?? 'đơn giá đang áp dụng'})`}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </Notice>
+              )}
+              <Notice
+                tone="info"
+                title={editModeKind === 'SUPERSEDE' ? 'Tạo đơn giá kế nhiệm và tự động cắt ngắn đơn giá cũ' : 'Cập nhật trực tiếp đơn giá'}
+              >
+                {editModeKind === 'SUPERSEDE'
+                  ? `Đơn giá gốc (${formatVnDateOnly(editRateTarget.effectiveFrom)} → ${formatVnDateOnly(editRateTarget.effectiveTo)}) sẽ được giữ nguyên lịch sử cho các chuyến đã cam kết. Chọn ngày bắt đầu từ ${formatVnDateOnly(vnTomorrow)} trở đi và ngày kết thúc tối thiểu đến ${formatVnDateOnly(editRateTarget.effectiveTo)} để hệ thống tự động chốt hạn bản cũ và áp dụng giá mới liền mạch.`
+                  : 'Đơn giá chưa phát sinh chuyến hoặc đơn đặt chỗ sẽ được cập nhật trực tiếp và áp dụng ngay.'}
+              </Notice>
+              <div className={styles.formGrid}>
+                <Field
+                  htmlFor="edit-rate-vnd"
+                  label="Đơn giá thỏa thuận (VNĐ) *"
+                  hint={parsedGross !== null ? `Hiển thị: ${formatVnd(parsedGross)}` : 'Nhập số nguyên VNĐ không âm.'}
+                >
+                  <input id="edit-rate-vnd" type="text" value={rateVnd} onChange={e => setRateVnd(e.target.value)} disabled={mutating} placeholder="Ví dụ: 500.000" />
+                </Field>
+                <Field
+                  htmlFor="edit-rate-comm"
+                  label="Tỷ lệ hoa hồng (%) *"
+                  hint={commParsed.ok ? `Tỷ lệ áp dụng: ${commParsed.percent}% trên đơn giá thỏa thuận.` : 'Nhập từ 0 đến 100 (tối đa 4 chữ số thập phân).'}
+                  error={rateCommPct !== '' && !commParsed.ok ? commParsed.message : undefined}
+                >
+                  <input id="edit-rate-comm" type="text" inputMode="decimal" value={rateCommPct} onChange={e => setRateCommPct(e.target.value)} disabled={mutating} placeholder="Ví dụ: 10" />
+                </Field>
+              </div>
+              {breakdown && (
+                <div className={styles.confirmBox}>
+                  <div>
+                    <span className={styles.confirmLabel}>Đơn giá thỏa thuận</span>
+                    <strong>{formatVnd(breakdown.grossPriceVnd)}</strong>
+                  </div>
+                  <div>
+                    <span className={styles.confirmLabel}>Hoa hồng công ty ({rateCommPct}%)</span>
+                    <strong>{formatVnd(breakdown.companyCommissionVnd)}</strong>
+                  </div>
+                  <div>
+                    <span className={styles.confirmLabel}>Phải trả nhà cung cấp</span>
+                    <strong>{formatVnd(breakdown.supplierPayableVnd)}</strong>
+                  </div>
+                </div>
+              )}
+              <div className={styles.formGrid}>
+                <Field htmlFor="edit-rate-from" label="Hiệu lực từ *"><CleanCoreDateInput id="edit-rate-from" emitSentinels value={rateFrom} onChangeIso={setRateFrom} disabled={mutating} /></Field>
+                <Field htmlFor="edit-rate-to" label="Hiệu lực đến *"><CleanCoreDateInput id="edit-rate-to" emitSentinels value={rateTo} onChangeIso={setRateTo} disabled={mutating} /></Field>
               </div>
               {outOfContractRange && (
                 <Notice tone="warning" title="Khoảng hiệu lực vượt ngoài kỳ hợp đồng">
@@ -3959,17 +4484,10 @@ export function SupplierPortalPage({
             <div className={styles.formGrid}>
               <Field
                 htmlFor="s-team-code"
-                label="Mã gói đội *"
-                hint={teamPredecessor ? 'Giữ nguyên mã gói đội gốc theo quy tắc kế nhiệm.' : 'A–Z, 0–9, _, ., - (tối đa 60 ký tự)'}
+                label={teamPredecessor ? 'Mã gói đội *' : 'Mã gói đội (tùy chọn)'}
+                hint={teamPredecessor ? 'Giữ nguyên mã gói đội gốc theo quy tắc kế nhiệm.' : 'Có thể bỏ trống để hệ thống tự sinh mã.'}
               >
-                <div className={styles.actionRow}>
-                  <input id="s-team-code" type="text" maxLength={60} value={teamCode} onChange={e => setTeamCode(e.target.value)} disabled={mutating || Boolean(teamPredecessor)} style={{ flex: 1 }} placeholder="Ví dụ: TEAM-01" />
-                  {!teamPredecessor && (
-                    <Button type="button" tone="secondary" size="compact" autoWidth disabled={mutating || !teamName.trim()} onClick={() => setTeamCode(suggestBusinessCode(teamName, 'TEAM'))}>
-                      Gợi ý mã
-                    </Button>
-                  )}
-                </div>
+                <input id="s-team-code" type="text" maxLength={60} value={teamCode} onChange={e => setTeamCode(e.target.value)} disabled={mutating || Boolean(teamPredecessor)} placeholder={teamPredecessor ? undefined : 'Để trống để hệ thống tự sinh mã'} />
               </Field>
               <Field
                 htmlFor="s-team-type"
@@ -3977,12 +4495,16 @@ export function SupplierPortalPage({
                 hint={teamPredecessor ? 'Giữ nguyên phân loại đội của phiên bản trước.' : undefined}
               >
                 <select id="s-team-type" value={teamType} onChange={e => setTeamType(e.target.value as CrewTeamType)} disabled={mutating || Boolean(teamPredecessor)}>
-                  <option value="SHIP_CREW">
-                    {TEAM_TYPE_LABELS.SHIP_CREW}{ownCaps.length > 0 && !isTeamTypeAllowedByCapabilities('SHIP_CREW', ownCaps) ? ' (Chưa cấp năng lực)' : ''}
-                  </option>
-                  <option value="HOUSEKEEPING_CREW">
-                    {TEAM_TYPE_LABELS.HOUSEKEEPING_CREW}{ownCaps.length > 0 && !isTeamTypeAllowedByCapabilities('HOUSEKEEPING_CREW', ownCaps) ? ' (Chưa cấp năng lực)' : ''}
-                  </option>
+                  {(teamPredecessor
+                    ? [teamPredecessor.teamType]
+                    : allowedCrewTeamTypes.length > 0
+                      ? allowedCrewTeamTypes
+                      : (['SHIP_CREW', 'HOUSEKEEPING_CREW'] as const)
+                  ).map(tt => (
+                    <option key={tt} value={tt}>
+                      {TEAM_TYPE_LABELS[tt]}
+                    </option>
+                  ))}
                 </select>
               </Field>
             </div>

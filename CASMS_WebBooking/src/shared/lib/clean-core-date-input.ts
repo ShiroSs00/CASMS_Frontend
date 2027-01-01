@@ -54,3 +54,41 @@ export function todayIctIsoDate(now: Date = new Date()): string {
   const d = parts.find(p => p.type === 'day')?.value ?? '01'
   return `${y}-${m}-${d}`
 }
+
+export function isIncompleteOrInvalidDateSentinel(value: string | null | undefined): boolean {
+  if (typeof value !== 'string') return false
+  return value.startsWith('PARTIAL:') || value.startsWith('INVALID:')
+}
+
+export type CalendarGridCell = {
+  readonly iso: string
+  readonly day: number
+  readonly inCurrentMonth: boolean
+}
+
+/**
+ * Builds a Monday-first (T2..CN) calendar grid for a given year and 1-based month (1..12).
+ * Pure UTC math — zero local browser timezone drift.
+ */
+export function buildCalendarMonthGrid(year: number, month1To12: number): readonly CalendarGridCell[] {
+  const safeYear = Math.min(2199, Math.max(1900, Math.trunc(year)))
+  const safeMonth = Math.min(12, Math.max(1, Math.trunc(month1To12)))
+  const firstOfMonth = new Date(Date.UTC(safeYear, safeMonth - 1, 1))
+  const startOffset = (firstOfMonth.getUTCDay() + 6) % 7
+  const daysInMonth = new Date(Date.UTC(safeYear, safeMonth, 0)).getUTCDate()
+  const totalCells = startOffset + daysInMonth > 35 ? 42 : 35
+  const cells: CalendarGridCell[] = []
+  for (let i = 0; i < totalCells; i++) {
+    const d = new Date(Date.UTC(safeYear, safeMonth - 1, 1 - startOffset + i))
+    const cy = d.getUTCFullYear()
+    const cm = d.getUTCMonth() + 1
+    const cd = d.getUTCDate()
+    const iso = `${String(cy).padStart(4, '0')}-${String(cm).padStart(2, '0')}-${String(cd).padStart(2, '0')}`
+    cells.push({
+      iso,
+      day: cd,
+      inCurrentMonth: cy === safeYear && cm === safeMonth,
+    })
+  }
+  return cells
+}

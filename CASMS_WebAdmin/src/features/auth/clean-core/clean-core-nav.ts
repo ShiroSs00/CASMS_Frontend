@@ -132,6 +132,54 @@ export function getCleanCoreNavGroups(role: WebAdminCleanCoreRole): readonly Cle
   }
 }
 
+export type SupplierNavCapabilityProfile = {
+  readonly kind: 'SERVICE_ACTIVITY' | 'CREW' | 'COMBINED'
+  readonly capabilities: readonly string[]
+  readonly canCreateTeam?: boolean
+}
+
+/**
+ * Filters SUPPLIER sidebar navigation strictly by supplier kind and capabilities (fail-closed).
+ * - Before profile loads (`null`): hides `/supplier/teams` and `/supplier/shore-confirmations` so non-eligible suppliers never see them.
+ * - `CREW` suppliers (ship crew / housekeeping): shows Overview, Contracts, and Crew Teams only.
+ * - `COMBINED` suppliers: shows service items plus Teams (when authorized) and Shore Confirmations (when `SHORE_ACTIVITY` granted).
+ * - `SERVICE_ACTIVITY` suppliers: hides Crew Teams, and hides Shore Confirmations unless `SHORE_ACTIVITY` is granted.
+ */
+export function filterSupplierNavGroups(
+  groups: readonly CleanCoreNavGroup[],
+  profile: SupplierNavCapabilityProfile | null | undefined,
+): readonly CleanCoreNavGroup[] {
+  return groups
+    .map(group => ({
+      ...group,
+      items: group.items.filter(item => {
+        if (!profile) {
+          return item.to !== '/supplier/teams' && item.to !== '/supplier/shore-confirmations'
+        }
+        if (profile.kind === 'CREW') {
+          return item.to === '/overview' || item.to === '/supplier/contracts' || item.to === '/supplier/teams'
+        }
+        if (profile.kind === 'COMBINED') {
+          if (item.to === '/supplier/teams') {
+            return profile.canCreateTeam === true
+              || profile.capabilities.includes('SHIP_CREW')
+              || profile.capabilities.includes('HOUSEKEEPING_CREW')
+          }
+          if (item.to === '/supplier/shore-confirmations' && !profile.capabilities.includes('SHORE_ACTIVITY')) {
+            return false
+          }
+          return true
+        }
+        if (item.to === '/supplier/teams') return false
+        if (item.to === '/supplier/shore-confirmations' && !profile.capabilities.includes('SHORE_ACTIVITY')) {
+          return false
+        }
+        return true
+      }),
+    }))
+    .filter(group => group.items.length > 0)
+}
+
 export function buildCleanCoreBreadcrumbs(params: {
   pathname: string
   role: WebAdminCleanCoreRole

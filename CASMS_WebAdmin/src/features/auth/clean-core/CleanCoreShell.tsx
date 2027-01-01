@@ -12,18 +12,23 @@ import {
   CLEAN_CORE_ROLE_HOME,
   CLEAN_CORE_ROLE_LABELS,
   changeCleanCorePassword,
+  fetchOwnSupplierNavProfile,
   utf8ByteLength,
   type WebAdminCleanCoreRole,
 } from './clean-core-iam'
 import {
   buildCleanCoreBreadcrumbs,
+  filterSupplierNavGroups,
   getCleanCoreNavGroups,
   type CleanCoreContextualNav,
   type CleanCoreContextualNavGroup,
   type CleanCoreContextualNavItem,
+  type SupplierNavCapabilityProfile,
 } from './clean-core-nav'
 import accountStyles from '../components/AdminAccountActions.module.css'
 import styles from './CleanCoreShell.module.css'
+
+const supplierProfileCache = new Map<string, SupplierNavCapabilityProfile>()
 
 export type { CleanCoreContextualNav, CleanCoreContextualNavGroup, CleanCoreContextualNavItem }
 
@@ -198,6 +203,57 @@ export function CleanCoreShell({
     next?: string
     confirm?: string
   }>({})
+  const identitySupplierNavProfile: SupplierNavCapabilityProfile | null =
+    status === 'authenticated'
+      && session?.identity.role === 'SUPPLIER'
+      && session.identity.supplierKind
+      ? {
+          kind: session.identity.supplierKind,
+          capabilities: session.identity.supplierCapabilities ?? [],
+          canCreateTeam: session.identity.canCreateTeam,
+        }
+      : null
+  const hasIdentitySupplierNavProfile = identitySupplierNavProfile !== null
+  const supplierCacheKey =
+    status === 'authenticated' && session?.identity.role === 'SUPPLIER' && session.identity.supplierId
+      ? `${session.identity.id}:${session.identity.supplierId}`
+      : null
+  const [supplierNavState, setSupplierNavState] = useState<{
+    key: string
+    profile: SupplierNavCapabilityProfile
+  } | null>(() => {
+    if (!supplierCacheKey) return null
+    const cached = supplierProfileCache.get(supplierCacheKey)
+    return cached ? { key: supplierCacheKey, profile: cached } : null
+  })
+
+  useEffect(() => {
+    if (!supplierCacheKey || !session?.identity.supplierId || hasIdentitySupplierNavProfile) return
+    if (supplierProfileCache.has(supplierCacheKey)) return
+    const controller = new AbortController()
+    fetchOwnSupplierNavProfile({ supplierId: session.identity.supplierId, signal: controller.signal })
+      .then(profile => {
+        if (controller.signal.aborted) return
+        const summary: SupplierNavCapabilityProfile = {
+          kind: profile.kind,
+          capabilities: profile.capabilities,
+          canCreateTeam: profile.canCreateTeam,
+        }
+        supplierProfileCache.set(supplierCacheKey, summary)
+        setSupplierNavState({ key: supplierCacheKey, profile: summary })
+      })
+      .catch(() => {
+        // Fail-closed: keep hidden restricted items until profile is verified
+      })
+    return () => controller.abort()
+  }, [supplierCacheKey, session?.identity.supplierId, hasIdentitySupplierNavProfile])
+
+  const ownSupplierNavProfile =
+    identitySupplierNavProfile
+    ?? (supplierCacheKey
+      ? supplierProfileCache.get(supplierCacheKey)
+        ?? (supplierNavState?.key === supplierCacheKey ? supplierNavState.profile : null)
+      : null)
 
   async function handleChangePassword(e: FormEvent) {
     e.preventDefault()
@@ -261,7 +317,10 @@ export function CleanCoreShell({
 
   const currentRole = session.identity.role
   const roleLabel = CLEAN_CORE_ROLE_LABELS[currentRole]
-  const rawGroups = getCleanCoreNavGroups(currentRole)
+  const baseGroups = getCleanCoreNavGroups(currentRole)
+  const rawGroups = currentRole === 'SUPPLIER'
+    ? filterSupplierNavGroups(baseGroups, ownSupplierNavProfile)
+    : baseGroups
   const isAllowed = allowedRoles.includes(currentRole)
   const ownHome = CLEAN_CORE_ROLE_HOME[currentRole]
 

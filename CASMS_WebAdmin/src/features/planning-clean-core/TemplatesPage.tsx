@@ -125,6 +125,9 @@ export function TemplatesPage({
   const basePath = actorMode === 'ops' || (!actorMode && location.pathname.startsWith('/ops/templates'))
     ? '/ops/templates'
     : '/cm/templates'
+  // BE PR #163 (BE-01): Only CRUISE_MANAGER may create/edit/retire cruise templates & versions;
+  // OPERATIONS_MANAGER has read-only access + materialize-preview.
+  const canManageTemplates = basePath === '/cm/templates'
   const canLaunchCruiseFromTemplate = basePath === '/cm/templates'
   const { templateId: rawRouteTemplateId } = useParams<{ templateId?: string }>()
   const invalidRouteTemplateId = Boolean(rawRouteTemplateId && !isCleanCoreUuid(rawRouteTemplateId))
@@ -265,7 +268,7 @@ export function TemplatesPage({
 
   async function handleCreateTemplate(e: FormEvent) {
     e.preventDefault()
-    if (saveLockRef.current || saving) return
+    if (!canManageTemplates || saveLockRef.current || saving) return
     const days = Number(tplDays.trim())
     const nextErrors: { code?: string; name?: string; days?: string } = {}
     if (!tplCode.trim()) nextErrors.code = 'Vui lòng nhập mã khung chuyến.'
@@ -481,23 +484,29 @@ export function TemplatesPage({
         <>
           <PageHeader
             title="Thư viện khung chuyến"
-            description="Mọi chuyến du thuyền mới đều được khởi tạo từ khung chuyến và một phiên bản đang áp dụng cụ thể. Chọn một khung để xem chi tiết điểm dừng, chặng và các phiên bản."
+            description={
+              canManageTemplates
+                ? 'Mọi chuyến du thuyền mới đều được khởi tạo từ khung chuyến và một phiên bản đang áp dụng cụ thể. Chọn một khung để xem chi tiết điểm dừng, chặng và các phiên bản.'
+                : 'Tra cứu danh mục khung chuyến và các phiên bản lịch trình chuẩn do Quản lý chuyến du thuyền ban hành (chế độ chỉ xem).'
+            }
             actions={
-              <Button
-                type="button"
-                tone="primary"
-                autoWidth
-                onClick={() => {
-                  setTplCode('')
-                  setTplName('')
-                  setTplDays('3')
-                  setTplFieldErrors({})
-                  setFormError(null)
-                  setModal('create-template')
-                }}
-              >
-                Tạo khung chuyến
-              </Button>
+              canManageTemplates ? (
+                <Button
+                  type="button"
+                  tone="primary"
+                  autoWidth
+                  onClick={() => {
+                    setTplCode('')
+                    setTplName('')
+                    setTplDays('3')
+                    setTplFieldErrors({})
+                    setFormError(null)
+                    setModal('create-template')
+                  }}
+                >
+                  Tạo khung chuyến
+                </Button>
+              ) : undefined
             }
           />
 
@@ -623,14 +632,18 @@ export function TemplatesPage({
         <>
           <PageHeader
             title={selectedTemplate ? `${selectedTemplate.name} (${selectedTemplate.code})` : 'Chi tiết khung chuyến'}
-            description="Xem chi tiết các phiên bản lịch trình chuẩn, mốc thời gian tương đối theo ngày/giờ, chặng kết nối và khởi tạo chuyến mới từ phiên bản cụ thể."
+            description={
+              canManageTemplates
+                ? 'Xem chi tiết các phiên bản lịch trình chuẩn, mốc thời gian tương đối theo ngày/giờ, chặng kết nối và khởi tạo chuyến mới từ phiên bản cụ thể.'
+                : 'Tra cứu chi tiết các phiên bản lịch trình chuẩn, mốc thời gian tương đối và chặng kết nối của khung chuyến (chế độ chỉ xem).'
+            }
             breadcrumbItems={[{ label: 'Thư viện khung chuyến', to: templatesReturnTo }]}
             actions={
               <div className={styles.actionRow}>
                 <Button type="button" tone="text" autoWidth onClick={() => navigate(templatesReturnTo)}>
                   Quay lại danh sách
                 </Button>
-                {selectedTemplate && (
+                {canManageTemplates && selectedTemplate && (
                   <>
                     {selectedTemplate.status === 'ACTIVE' && (
                       <>
@@ -708,19 +721,21 @@ export function TemplatesPage({
                           />
                           {ver.status === 'ACTIVE' && selectedTemplate.status === 'ACTIVE' && (
                             <>
-                              <Button
-                                type="button"
-                                tone="danger"
-                                size="compact"
-                                autoWidth
-                                disabled={saving}
-                                onClick={() => {
-                                  setRetireError(null)
-                                  setRetireVersionTarget(ver)
-                                }}
-                              >
-                                Ngừng phiên bản
-                              </Button>
+                              {canManageTemplates && (
+                                <Button
+                                  type="button"
+                                  tone="danger"
+                                  size="compact"
+                                  autoWidth
+                                  disabled={saving}
+                                  onClick={() => {
+                                    setRetireError(null)
+                                    setRetireVersionTarget(ver)
+                                  }}
+                                >
+                                  Ngừng phiên bản
+                                </Button>
+                              )}
                               {canLaunchCruiseFromTemplate && (
                                 <Button
                                   type="button"

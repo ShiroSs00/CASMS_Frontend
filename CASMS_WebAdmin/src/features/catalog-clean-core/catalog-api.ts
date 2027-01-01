@@ -66,6 +66,8 @@ export type SupplierProfile = {
   status: string
   revision: number
   capabilities: readonly SupplierCapability[]
+  allowedTeamTypes: readonly CrewTeamType[]
+  canCreateTeam: boolean
   pendingContractCount?: number
   pendingRateCount?: number
 }
@@ -88,6 +90,9 @@ export type SupplierContract = {
   planningBlockerReason: string | null
 }
 
+export type CommercialRateActivationMode = 'DIRECT' | 'LEGACY_APPROVAL'
+export type CommercialRateEditMode = 'DIRECT_CREATED' | 'IN_PLACE' | 'SUCCESSOR_CREATED'
+
 export type CommercialRate = {
   id: string
   contractId: string
@@ -100,6 +105,19 @@ export type CommercialRate = {
   revision: number
   offeringCode?: string | null
   offeringName?: string | null
+  activationMode?: CommercialRateActivationMode | null
+  directActivatedBy?: string | null
+  directActivatedAt?: string | null
+  predecessorRateId?: string | null
+  editMode?: CommercialRateEditMode | null
+  isReferenced?: boolean | null
+  canEditInPlace?: boolean | null
+  canSupersede?: boolean | null
+  originalEffectiveTo?: string | null
+  supersededAt?: string | null
+  supersededBy?: string | null
+  previousEffectiveTo?: string | null
+  predecessorCutoffTo?: string | null
   eligible: boolean | null
   planningEligible: boolean | null
   planningBlockerReason: string | null
@@ -250,19 +268,31 @@ export function decodeSupplierProfile(raw: unknown): SupplierProfile {
   const capabilities: SupplierCapability[] = Array.isArray(capsRaw)
     ? capsRaw.filter((c): c is SupplierCapability => typeof c === 'string')
     : []
+  const kind = (str(raw, 'kind') === 'CREW' ? 'CREW' : 'SERVICE_ACTIVITY') as SupplierKind
+  const status = str(raw, 'status')
+  const rawAllowedTeams = raw.allowed_team_types ?? raw.allowedTeamTypes
+  const allowedTeamTypes: CrewTeamType[] = Array.isArray(rawAllowedTeams)
+    ? rawAllowedTeams.filter((t): t is CrewTeamType => t === 'SHIP_CREW' || t === 'HOUSEKEEPING_CREW')
+    : status === 'ACTIVE' && kind === 'CREW'
+      ? capabilities.filter((c): c is CrewTeamType => c === 'SHIP_CREW' || c === 'HOUSEKEEPING_CREW')
+      : []
+  const rawCanCreate = raw.can_create_team ?? raw.canCreateTeam
+  const canCreateTeam = typeof rawCanCreate === 'boolean' ? rawCanCreate : allowedTeamTypes.length > 0
   const pendingContractCount = optNum(raw, 'pending_contract_count', 'pendingContractCount')
   const pendingRateCount = optNum(raw, 'pending_rate_count', 'pendingRateCount')
   return {
     id: str(raw, 'id'),
     code: str(raw, 'code'),
     name: str(raw, 'name'),
-    kind: (str(raw, 'kind') === 'CREW' ? 'CREW' : 'SERVICE_ACTIVITY') as SupplierKind,
+    kind,
     contactName: optStr(raw, 'contact_name', 'contactName'),
     contactEmail: optStr(raw, 'contact_email', 'contactEmail'),
     contactPhone: optStr(raw, 'contact_phone', 'contactPhone'),
-    status: str(raw, 'status'),
+    status,
     revision: num(raw, 'revision'),
     capabilities,
+    allowedTeamTypes,
+    canCreateTeam,
     ...(pendingContractCount !== null && Number.isSafeInteger(pendingContractCount) && pendingContractCount >= 0
       ? { pendingContractCount }
       : {}),
@@ -408,6 +438,14 @@ export function decodeCommercialRate(raw: unknown, expectedContractId?: string):
   const priceVnd = reqStrictMoneyVnd(raw, 'price_vnd', 'priceVnd', 'INVALID_RATE_PRICE')
   const commissionRate = reqStrictCommissionFraction(raw, 'commission_rate', 'commissionRate', 'INVALID_RATE_COMMISSION')
   const revision = reqStrictRevision(raw, 'INVALID_RATE_REVISION')
+  const rawActivationMode = optStr(raw, 'activation_mode', 'activationMode')
+  const activationMode: CommercialRateActivationMode | null =
+    rawActivationMode === 'DIRECT' || rawActivationMode === 'LEGACY_APPROVAL' ? rawActivationMode : null
+  const rawEditMode = optStr(raw, 'edit_mode', 'editMode')
+  const editMode: CommercialRateEditMode | null =
+    rawEditMode === 'DIRECT_CREATED' || rawEditMode === 'IN_PLACE' || rawEditMode === 'SUCCESSOR_CREATED'
+      ? rawEditMode
+      : null
   return {
     id,
     contractId,
@@ -420,6 +458,19 @@ export function decodeCommercialRate(raw: unknown, expectedContractId?: string):
     revision,
     offeringCode: optStr(raw, 'offering_code', 'offeringCode'),
     offeringName: optStr(raw, 'offering_name', 'offeringName'),
+    activationMode,
+    directActivatedBy: optStr(raw, 'direct_activated_by', 'directActivatedBy'),
+    directActivatedAt: optStr(raw, 'direct_activated_at', 'directActivatedAt'),
+    predecessorRateId: optStr(raw, 'predecessor_rate_id', 'predecessorRateId'),
+    editMode,
+    isReferenced: optBool(raw, 'is_referenced', 'isReferenced'),
+    canEditInPlace: optBool(raw, 'can_edit_in_place', 'canEditInPlace'),
+    canSupersede: optBool(raw, 'can_supersede', 'canSupersede'),
+    originalEffectiveTo: optStr(raw, 'original_effective_to', 'originalEffectiveTo'),
+    supersededAt: optStr(raw, 'superseded_at', 'supersededAt'),
+    supersededBy: optStr(raw, 'superseded_by', 'supersededBy'),
+    previousEffectiveTo: optStr(raw, 'previous_effective_to', 'previousEffectiveTo'),
+    predecessorCutoffTo: optStr(raw, 'predecessor_cutoff_to', 'predecessorCutoffTo'),
     eligible: optBool(raw, 'eligible'),
     planningEligible: optBool(raw, 'planning_eligible', 'planningEligible'),
     planningBlockerReason: optStr(raw, 'planning_blocker_reason', 'planningBlockerReason'),
@@ -1048,7 +1099,7 @@ export function listOfferings(params: {
 
 export function createOffering(params: {
   shipIncluded?: boolean
-  code: string
+  code?: string
   name: string
   description?: string
   kind: OfferingKind
@@ -1059,12 +1110,13 @@ export function createOffering(params: {
   signal?: AbortSignal
   fetchImpl?: typeof fetch
 }) {
+  const normalizedCode = params.code?.trim().toUpperCase()
   return cleanCoreRequest({
     method: 'POST',
     path: params.shipIncluded ? '/internal/ship-activities' : '/supplier/me/offerings',
     auth: 'required',
     body: {
-      code: params.code.trim().toUpperCase(),
+      ...(normalizedCode ? { code: normalizedCode } : {}),
       name: params.name.trim(),
       description: params.description?.trim() || null,
       kind: params.shipIncluded ? 'ACTIVITY' : params.kind,
@@ -1149,13 +1201,14 @@ export function listProducts(params: { scope: 'me' | string; q?: string; page?: 
   })
 }
 
-export function createProduct(params: { code: string; name: string; description?: string; unit: string; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
+export function createProduct(params: { code?: string; name: string; description?: string; unit: string; signal?: AbortSignal; fetchImpl?: typeof fetch }) {
+  const normalizedCode = params.code?.trim().toUpperCase()
   return cleanCoreRequest({
     method: 'POST',
     path: '/supplier/me/products',
     auth: 'required',
     body: {
-      code: params.code.trim().toUpperCase(),
+      ...(normalizedCode ? { code: normalizedCode } : {}),
       name: params.name.trim(),
       description: params.description?.trim() || null,
       unit: params.unit.trim(),
@@ -1536,6 +1589,8 @@ export type SupplierShoreConfirmationView = {
   sourceReference: string | null
   confirmedBy: string | null
   confirmedAt: string | null
+  canRevoke?: boolean
+  revokeBlocker?: string | null
 }
 
 export type SupplierScopedCruiseDiscoveryItem = {
@@ -1549,6 +1604,7 @@ export type SupplierScopedCruiseDiscoveryItem = {
   ownOfferings: readonly SupplierScopedOfferingRef[]
   existingConfirmations: readonly SupplierShoreConfirmationView[]
   allowedActions: readonly string[]
+  actionBlockers: readonly string[]
 }
 
 function decodeSupplierShoreConfirmation(raw: unknown): SupplierShoreConfirmationView {
@@ -1566,6 +1622,12 @@ function decodeSupplierShoreConfirmation(raw: unknown): SupplierShoreConfirmatio
     sourceReference: optStr(raw, 'sourceReference', 'source_reference'),
     confirmedBy: optStr(raw, 'confirmedBy', 'confirmed_by'),
     confirmedAt: optStr(raw, 'confirmedAt', 'confirmed_at'),
+    canRevoke: typeof raw.canRevoke === 'boolean'
+      ? raw.canRevoke
+      : typeof raw.can_revoke === 'boolean'
+        ? raw.can_revoke
+        : undefined,
+    revokeBlocker: optStr(raw, 'revokeBlocker', 'revoke_blocker'),
   }
 }
 
@@ -1621,6 +1683,9 @@ export function listSupplierShoreConfirmationCruises(params: {
       const allowedActions = Array.isArray(row.allowedActions)
         ? row.allowedActions.filter((a): a is string => typeof a === 'string')
         : []
+      const actionBlockers = Array.isArray(row.actionBlockers)
+        ? row.actionBlockers.filter((b): b is string => typeof b === 'string')
+        : []
       return {
         cruiseId: str(row, 'cruiseId', 'cruise_id'),
         cruiseCode: str(row, 'cruiseCode', 'cruise_code'),
@@ -1632,6 +1697,7 @@ export function listSupplierShoreConfirmationCruises(params: {
         ownOfferings,
         existingConfirmations,
         allowedActions,
+        actionBlockers,
       }
     }, 'INVALID_SUPPLIER_SHORE_CRUISES'),
     fetchImpl: params.fetchImpl,
@@ -1761,6 +1827,36 @@ export function proposeContractRate(params: {
   })
 }
 
+export const createContractRate = proposeContractRate
+
+export function editContractRate(params: {
+  contractId: string
+  rateId: string
+  priceVnd: number
+  commissionRate: number
+  effectiveFrom: string
+  effectiveTo: string
+  revision: number
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}) {
+  return cleanCoreRequest({
+    method: 'PATCH',
+    path: `/supplier/me/contracts/${params.contractId}/rates/${params.rateId}`,
+    auth: 'required',
+    body: {
+      priceVnd: params.priceVnd,
+      commissionRate: params.commissionRate,
+      effectiveFrom: params.effectiveFrom,
+      effectiveTo: params.effectiveTo,
+      revision: params.revision,
+    },
+    signal: params.signal,
+    decode: raw => decodeCommercialRate(raw, params.contractId),
+    fetchImpl: params.fetchImpl,
+  })
+}
+
 export function transitionContractRate(params: {
   supplierId: string
   contractId: string
@@ -1814,7 +1910,7 @@ export function listCrewTeams(params: {
 export function proposeCrewTeam(params: {
   supplierId: string | 'me'
   contractId: string
-  code: string
+  code?: string
   name: string
   teamType: CrewTeamType
   headcount: number
@@ -1825,13 +1921,14 @@ export function proposeCrewTeam(params: {
   fetchImpl?: typeof fetch
 }) {
   const path = params.supplierId === 'me' ? '/supplier/me/teams' : `/suppliers/${params.supplierId}/teams`
+  const normalizedCode = params.code?.trim().toUpperCase()
   return cleanCoreRequest({
     method: 'POST',
     path,
     auth: 'required',
     body: {
       contractId: params.contractId,
-      code: params.code.trim().toUpperCase(),
+      ...(normalizedCode ? { code: normalizedCode } : {}),
       name: params.name.trim(),
       teamType: params.teamType,
       headcount: params.headcount,

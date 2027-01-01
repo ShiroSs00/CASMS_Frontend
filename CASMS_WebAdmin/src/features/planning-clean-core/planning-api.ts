@@ -3607,6 +3607,8 @@ export type ShoreTripConfirmationView = {
   confirmedByUserId: string | null
   createdAt: string | null
   revokedAt: string | null
+  canRevoke?: boolean
+  revokeBlocker?: string | null
 }
 
 export type ShoreTripConfirmationCreate = {
@@ -3634,6 +3636,8 @@ function decodeShoreConfirmation(raw: unknown): ShoreTripConfirmationView {
     confirmedByUserId: optStr(raw, 'confirmedBy') ?? optStr(raw, 'confirmedByUserId') ?? optStr(raw, 'createdBy'),
     createdAt: optStr(raw, 'confirmedAt') ?? optStr(raw, 'createdAt'),
     revokedAt: optStr(raw, 'revokedAt'),
+    canRevoke: typeof raw.canRevoke === 'boolean' ? raw.canRevoke : undefined,
+    revokeBlocker: optStr(raw, 'revokeBlocker'),
   }
 }
 

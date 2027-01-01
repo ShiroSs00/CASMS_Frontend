@@ -68,10 +68,13 @@ import {
   type SupplierProfile,
 } from './catalog-api'
 import {
+  canSupplierCreateCrewTeam,
   computeMaxVersionByKey,
   formatCatalogBlockerStatusVi,
   formatCatalogPlanningBlockerVi,
+  formatRateActivationModeVi,
   formatTeamEligibilityVi,
+  getAllowedCrewTeamTypes,
   getContractApproveBlockers,
   getContractSubmitBlockers,
   getRateApproveBlockers,
@@ -789,13 +792,10 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
     const controller = new AbortController()
     modalContractsAbortRef.current = controller
     const seq = ++modalContractsSeqRef.current
+    const allowedTypes = activeDetail ? getAllowedCrewTeamTypes(activeDetail) : []
     const defaultTeamType: CrewTeamType = predecessor
       ? predecessor.teamType
-      : activeDetail?.capabilities.includes('SHIP_CREW')
-        ? 'SHIP_CREW'
-        : activeDetail?.capabilities.includes('HOUSEKEEPING_CREW')
-          ? 'HOUSEKEEPING_CREW'
-          : 'SHIP_CREW'
+      : (allowedTypes[0] ?? 'SHIP_CREW')
     setTeamPredecessor(predecessor ?? null)
     setTeamCode(predecessor ? predecessor.code : '')
     setTeamName(predecessor ? predecessor.name : '')
@@ -1175,15 +1175,16 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
     else if (selectedContractForTeam && !isContractProposable(selectedContractForTeam, vnToday)) {
       errs.teamContractId = 'Hợp đồng đã chấm dứt hoặc quá hạn hiệu lực nên không thể đề xuất đội mới.'
     }
-    if (!teamCode.trim()) errs.teamCode = 'Vui lòng nhập mã gói đội.'
-    else if (!isValidCatalogCode(teamCode)) {
+    const trimmedTeamCode = teamCode.trim()
+    if (!teamPredecessor && trimmedTeamCode && !isValidCatalogCode(trimmedTeamCode)) {
       errs.teamCode = 'Mã gói đội bắt đầu bằng chữ/số, gồm A–Z, 0–9, _, ., - (tối đa 60 ký tự).'
     }
     if (!teamName.trim()) errs.teamName = 'Vui lòng nhập tên gói đội.'
     else if (teamName.trim().length > 200) errs.teamName = 'Tên gói đội không vượt quá 200 ký tự.'
     if (teamContact.trim().length > 200) errs.teamContact = 'Tên đại diện đội không vượt quá 200 ký tự.'
-    if (!teamPredecessor && !isTeamTypeAllowedByCapabilities(teamType, supplierDetail.capabilities)) {
-      errs.teamType = `Đối tác chưa khai báo năng lực "${TEAM_TYPE_LABELS[teamType]}". Vui lòng cập nhật năng lực trước.`
+    const allowedTeamTypesForSupplier = getAllowedCrewTeamTypes(supplierDetail)
+    if (!teamPredecessor && (!canSupplierCreateCrewTeam(supplierDetail) || !allowedTeamTypesForSupplier.includes(teamType))) {
+      errs.teamType = `Đối tác chưa đủ điều kiện hoặc chưa được cấp năng lực "${TEAM_TYPE_LABELS[teamType]}".`
     }
     if (!/^\d+$/.test(teamHeadcount.trim()) || !Number.isSafeInteger(headcount) || headcount < 1) {
       errs.teamHeadcount = 'Vui lòng nhập số người là số nguyên dương.'
@@ -1192,8 +1193,8 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
     setFieldErrors(errs)
     if (Object.keys(errs).length > 0 || rate === null) return
 
-    const normalizedTeamCode = teamCode.trim().toUpperCase()
-    if (!teamPredecessor) {
+    const normalizedTeamCode = trimmedTeamCode.toUpperCase()
+    if (!teamPredecessor && normalizedTeamCode) {
       const duplicateLocalTeam = teams.find(t => t.code.toUpperCase() === normalizedTeamCode)
       if (duplicateLocalTeam) {
         setFieldErrors({ teamCode: `Mã gói đội "${normalizedTeamCode}" đã tồn tại (${duplicateLocalTeam.name}). Hãy dùng "Phiên bản kế nhiệm" trên phiên bản mới nhất.` })
@@ -1209,7 +1210,7 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
       const created = await proposeCrewTeam({
         supplierId: supplierDetail.id,
         contractId: teamContractId,
-        code: teamPredecessor ? teamPredecessor.code : teamCode,
+        code: teamPredecessor ? teamPredecessor.code : (normalizedTeamCode || undefined),
         name: teamName,
         teamType: teamPredecessor ? teamPredecessor.teamType : teamType,
         headcount,
@@ -1231,7 +1232,7 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
         setModalError(
           teamPredecessor
             ? `Không thể đề xuất phiên bản kế nhiệm cho "${teamPredecessor.code}": cần đảm bảo đây là phiên bản mới nhất và hợp đồng áp dụng còn hạn cho phép đề xuất.`
-            : `Không thể đề xuất gói đội: mã gói đội "${normalizedTeamCode}" đã tồn tại trong hệ thống, đối tác chưa có năng lực tương ứng, hoặc hợp đồng áp dụng đã hết hạn / không còn ở trạng thái cho phép đề xuất.`,
+            : `Không thể đề xuất gói đội: ${normalizedTeamCode ? `mã gói đội "${normalizedTeamCode}" đã tồn tại trong hệ thống, ` : ''}đối tác chưa có năng lực tương ứng, hoặc hợp đồng áp dụng đã hết hạn / không còn ở trạng thái cho phép đề xuất.`,
         )
       } else {
         setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể đề xuất gói đội thuê ngoài.')
@@ -2289,6 +2290,16 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
                                       <div className={styles.nowrap}>
                                         <Badge label={formatCatalogStatusLabel(r.status)} tone={statusTone(r.status)} />
                                       </div>
+                                      {formatRateActivationModeVi(r.activationMode) && (
+                                        <div className={styles.rateMetaTag}>
+                                          {formatRateActivationModeVi(r.activationMode)}{r.predecessorRateId ? ' · Kế nhiệm' : ''}
+                                        </div>
+                                      )}
+                                      {r.supersededAt && (
+                                        <div className={styles.rateMetaTag}>
+                                          Đã thay thế{r.originalEffectiveTo ? ` (gốc đến ${formatVnDateOnly(r.originalEffectiveTo)})` : ''}
+                                        </div>
+                                      )}
                                       {planningSummary && (
                                         <div className={styles.subtleText}>{planningSummary}</div>
                                       )}
@@ -2536,6 +2547,12 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
                     </Notice>
                   )}
 
+                  {activeDetail.kind === 'CREW' && activeDetail.status === 'ACTIVE' && !canSupplierCreateCrewTeam(activeDetail) && (
+                    <Notice tone="warning" title="Chưa được cấp năng lực đội thuyền viên hoặc buồng phòng">
+                      Cần gán năng lực Đội thuyền viên hoặc Đội buồng phòng trong hồ sơ đối tác trước khi tạo gói đội nhân sự.
+                    </Notice>
+                  )}
+
                   {activeDetail.kind === 'CREW' && (
                     <div className={styles.actionRow}>
                       <Button
@@ -2544,7 +2561,7 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
                         size="compact"
                         autoWidth
                         disabled={
-                          activeDetail.status !== 'ACTIVE'
+                          !canSupplierCreateCrewTeam(activeDetail)
                           || (proposableContractsInList.length === 0 && (contractsPage?.total ?? 0) === 0)
                         }
                         onClick={() => void openProposeTeamModal()}
@@ -3110,8 +3127,8 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
             <div className={styles.formGrid}>
               <Field
                 htmlFor="team-code"
-                label="Mã gói đội *"
-                hint={teamPredecessor ? 'Giữ nguyên mã gói đội gốc cho phiên bản kế nhiệm.' : 'A–Z, 0–9, _, ., - (tối đa 60 ký tự)'}
+                label={teamPredecessor ? 'Mã gói đội *' : 'Mã gói đội (tùy chọn)'}
+                hint={teamPredecessor ? 'Giữ nguyên mã gói đội gốc cho phiên bản kế nhiệm.' : 'Có thể bỏ trống để hệ thống tự sinh mã (hoặc nhập A–Z, 0–9, _, ., - tối đa 60 ký tự).'}
                 error={fieldErrors.teamCode}
               >
                 <input
@@ -3124,7 +3141,7 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
                     if (fieldErrors.teamCode) setFieldErrors(prev => ({ ...prev, teamCode: undefined }))
                   }}
                   disabled={mutating || Boolean(teamPredecessor)}
-                  placeholder="Ví dụ: TEAM-SC01"
+                  placeholder={teamPredecessor ? undefined : 'Để trống để hệ thống tự sinh mã'}
                 />
               </Field>
               <Field
@@ -3142,14 +3159,17 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
                   }}
                   disabled={mutating || Boolean(teamPredecessor)}
                 >
-                  <option value="SHIP_CREW">
-                    {TEAM_TYPE_LABELS.SHIP_CREW}
-                    {!teamPredecessor && !isTeamTypeAllowedByCapabilities('SHIP_CREW', activeDetail.capabilities) ? ' (Chưa cấp năng lực)' : ''}
-                  </option>
-                  <option value="HOUSEKEEPING_CREW">
-                    {TEAM_TYPE_LABELS.HOUSEKEEPING_CREW}
-                    {!teamPredecessor && !isTeamTypeAllowedByCapabilities('HOUSEKEEPING_CREW', activeDetail.capabilities) ? ' (Chưa cấp năng lực)' : ''}
-                  </option>
+                  {(teamPredecessor
+                    ? [teamPredecessor.teamType]
+                    : getAllowedCrewTeamTypes(activeDetail).length > 0
+                      ? getAllowedCrewTeamTypes(activeDetail)
+                      : (['SHIP_CREW', 'HOUSEKEEPING_CREW'] as const)
+                  ).map(tt => (
+                    <option key={tt} value={tt}>
+                      {TEAM_TYPE_LABELS[tt]}
+                      {!teamPredecessor && !isTeamTypeAllowedByCapabilities(tt, activeDetail.capabilities) ? ' (Chưa cấp năng lực)' : ''}
+                    </option>
+                  ))}
                 </select>
               </Field>
             </div>

@@ -21,6 +21,7 @@ import type {
   StaffManagerCruiseItem,
   SupplierAnalyticsDashboard,
   SupplierCruiseSummary,
+  SupplierObligationGrain,
 } from './dashboard-api'
 import {
   addDaysYmd,
@@ -521,6 +522,72 @@ export function selectDefaultStaffCruise(cruises: readonly StaffManagerCruiseIte
 }
 
 // --- 7. SUPPLIER ---
+
+export type DateRangePresetOption<TId extends string = string> = {
+  readonly id: TId
+  readonly from: string
+  readonly to: string
+}
+
+/**
+ * Resolves at most ONE active date preset ID even when two presets produce identical dates
+ * (e.g., on day 30 of a month when "30 ngày" equals "Tháng này", or day 7 when "7 ngày" equals "Tháng này").
+ */
+export function resolveActiveDatePresetId<TId extends string>(
+  presets: readonly DateRangePresetOption<TId>[],
+  from: string,
+  to: string,
+  preferredId: TId | null,
+): TId | null {
+  const matches = presets.filter(p => p.from === from && p.to === to)
+  if (matches.length === 0) return null
+  if (preferredId !== null) {
+    const preferred = matches.find(p => p.id === preferredId)
+    if (preferred) return preferred.id
+  }
+  return matches[0].id
+}
+
+export function prioritizeSupplierObligations(
+  grains: readonly SupplierObligationGrain[],
+): readonly SupplierObligationGrain[] {
+  const rank = (status: string) => {
+    switch (status) {
+      case 'FINALIZED_UNPAID':
+        return 0
+      case 'FINALIZED_PARTIALLY_PAID':
+        return 1
+      case 'SETTLEMENT_READY_FOR_REVIEW':
+        return 2
+      case 'SETTLEMENT_DRAFT':
+        return 3
+      case 'ELIGIBLE_UNSETTLED':
+        return 4
+      case 'REVIEW_BLOCKED':
+        return 5
+      case 'AWAITING_SYNC':
+        return 6
+      case 'IN_PROGRESS_COMMITMENT':
+        return 7
+      case 'PLANNED_COMMITMENT':
+        return 8
+      case 'FINALIZED_PAID':
+        return 9
+      case 'ZERO_OBLIGATION':
+      case 'NO_OBLIGATION':
+        return 10
+      default:
+        return 11
+    }
+  }
+  return [...grains].sort(
+    (a, b) =>
+      rank(a.obligationStatus) - rank(b.obligationStatus)
+      || b.outstandingFinalizedVnd - a.outstandingFinalizedVnd
+      || b.totalOpenObligationVnd - a.totalOpenObligationVnd
+      || a.cruiseCode.localeCompare(b.cruiseCode),
+  )
+}
 
 export function prioritizeSupplierCruises(analytics: SupplierAnalyticsDashboard): {
   servingSchedule: readonly SupplierCruiseSummary[]

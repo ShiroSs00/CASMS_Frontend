@@ -34,6 +34,111 @@ export const ACTUAL_STOP_EVENT_TYPE_LABELS: Readonly<Record<ActualStopEventType,
   ACTUAL_DEPARTURE: 'Rời cảng thực tế',
 }
 
+export type StopActualEventAllowance = {
+  readonly stopKind: 'DEPARTURE' | 'INTERMEDIATE' | 'FINAL'
+  readonly allowedTypes: readonly ActualStopEventType[]
+  readonly disallowedReasons: Readonly<Partial<Record<ActualStopEventType, string>>>
+  readonly recommendedNext: ActualStopEventType | null
+}
+
+/**
+ * Mirrors BE PR #163 (BE-03 + R01) VoyagePortOperationsService.recordActualStopEvent():
+ * - Departure port (seq == 1): ACTUAL_DEPARTURE allowed directly without ACTUAL_ARRIVAL.
+ * - Intermediate port (1 < seq < maxSeq): ACTUAL_ARRIVAL required first; ARRIVAL -> DEPARTURE valid if no disembark;
+ *   if ACTUAL_DISEMBARK recorded, ACTUAL_RETURN_TO_SHIP required before ACTUAL_DEPARTURE.
+ * - Final port (maxSeq > 1 && seq == maxSeq): ACTUAL_DEPARTURE strictly disallowed; ACTUAL_ARRIVAL ends voyage port log.
+ */
+export function evaluateAllowedActualStopEvents(
+  stop: Pick<
+    OperationalStopTimelineView,
+    'seq' | 'actualArrivalAt' | 'actualDisembarkAt' | 'actualReturnToShipAt' | 'actualDepartureAt'
+  >,
+  maxSeq: number,
+): StopActualEventAllowance {
+  const isFinal = maxSeq > 1 && stop.seq === maxSeq
+  const isDeparture = stop.seq === 1
+  const stopKind: StopActualEventAllowance['stopKind'] = isFinal ? 'FINAL' : isDeparture ? 'DEPARTURE' : 'INTERMEDIATE'
+
+  const disallowed: Partial<Record<ActualStopEventType, string>> = {}
+  const allowed: ActualStopEventType[] = []
+
+  // 1. ACTUAL_ARRIVAL
+  if (stop.actualArrivalAt) {
+    disallowed.ACTUAL_ARRIVAL = 'Đã ghi nhận (dùng Đính chính nếu cần sửa giờ)'
+  } else {
+    allowed.push('ACTUAL_ARRIVAL')
+  }
+
+  // 2. ACTUAL_DISEMBARK
+  if (stop.actualDisembarkAt) {
+    disallowed.ACTUAL_DISEMBARK = 'Đã ghi nhận (dùng Đính chính nếu cần sửa giờ)'
+  } else if (!isDeparture && !stop.actualArrivalAt) {
+    disallowed.ACTUAL_DISEMBARK = 'Cần ghi nhận cập cảng trước'
+  } else {
+    allowed.push('ACTUAL_DISEMBARK')
+  }
+
+  // 3. ACTUAL_RETURN_TO_SHIP
+  if (stop.actualReturnToShipAt) {
+    disallowed.ACTUAL_RETURN_TO_SHIP = 'Đã ghi nhận (dùng Đính chính nếu cần sửa giờ)'
+  } else if (!isDeparture && !stop.actualArrivalAt) {
+    disallowed.ACTUAL_RETURN_TO_SHIP = 'Cần ghi nhận cập cảng trước'
+  } else if (!stop.actualDisembarkAt) {
+    disallowed.ACTUAL_RETURN_TO_SHIP = 'Cần ghi nhận khách xuống bờ trước'
+  } else {
+    allowed.push('ACTUAL_RETURN_TO_SHIP')
+  }
+
+  // 4. ACTUAL_DEPARTURE
+  if (isFinal) {
+    disallowed.ACTUAL_DEPARTURE = 'Không áp dụng tại cảng cuối hải trình'
+  } else if (stop.actualDepartureAt) {
+    disallowed.ACTUAL_DEPARTURE = 'Đã ghi nhận (dùng Đính chính nếu cần sửa giờ)'
+  } else if (!isDeparture && !stop.actualArrivalAt) {
+    disallowed.ACTUAL_DEPARTURE = 'Cần ghi nhận cập cảng trước'
+  } else if (stop.actualDisembarkAt && !stop.actualReturnToShipAt) {
+    disallowed.ACTUAL_DEPARTURE = 'Cần ghi nhận khách quay lại tàu trước khi rời cảng'
+  } else {
+    allowed.push('ACTUAL_DEPARTURE')
+  }
+
+  let recommendedNext: ActualStopEventType | null
+  if (isDeparture) {
+    if (!stop.actualDepartureAt && (!stop.actualDisembarkAt || stop.actualReturnToShipAt)) {
+      recommendedNext = 'ACTUAL_DEPARTURE'
+    } else if (stop.actualDisembarkAt && !stop.actualReturnToShipAt) {
+      recommendedNext = 'ACTUAL_RETURN_TO_SHIP'
+    } else {
+      recommendedNext = allowed[0] ?? null
+    }
+  } else if (isFinal) {
+    if (!stop.actualArrivalAt) {
+      recommendedNext = 'ACTUAL_ARRIVAL'
+    } else if (stop.actualDisembarkAt && !stop.actualReturnToShipAt) {
+      recommendedNext = 'ACTUAL_RETURN_TO_SHIP'
+    } else {
+      recommendedNext = null
+    }
+  } else {
+    if (!stop.actualArrivalAt) {
+      recommendedNext = 'ACTUAL_ARRIVAL'
+    } else if (stop.actualDisembarkAt && !stop.actualReturnToShipAt) {
+      recommendedNext = 'ACTUAL_RETURN_TO_SHIP'
+    } else if (!stop.actualDepartureAt) {
+      recommendedNext = 'ACTUAL_DEPARTURE'
+    } else {
+      recommendedNext = null
+    }
+  }
+
+  return {
+    stopKind,
+    allowedTypes: allowed,
+    disallowedReasons: disallowed,
+    recommendedNext,
+  }
+}
+
 export type OperationalStopTimelineView = {
   stopId: string
   seq: number

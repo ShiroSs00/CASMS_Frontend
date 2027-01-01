@@ -352,6 +352,39 @@ export function mapCleanCoreHttpMessage(
         return typeof meta?.maxAllowed === 'number' && Number.isSafeInteger(meta.maxAllowed) && meta.maxAllowed > 0
           ? `Sức chứa hành khách tối đa vượt giới hạn khai thác hiện có của tàu và phòng (tối đa ${meta.maxAllowed} khách).`
           : 'Sức chứa hành khách tối đa vượt giới hạn khai thác hiện có của tàu và danh sách phòng.'
+      // PR #160 (a49845eb): UI-V1 BE business hardening (BE-01..BE-04, V50)
+      case 'TEAM_SUPPLIER_INELIGIBLE':
+        return 'Chỉ đối tác cung ứng đội nhân sự (thuyền viên hoặc buồng phòng) đang hoạt động mới được tạo hoặc phê duyệt gói đội nhân sự.'
+      case 'TEAM_CAPABILITY_REQUIRED':
+        return 'Đối tác chưa được cấp năng lực phù hợp cho loại đội nhân sự này.'
+      case 'SUPPLIER_NOT_ACTIVE':
+        return 'Hồ sơ đối tác phải ở trạng thái Đang hoạt động để thực hiện thao tác này.'
+      case 'CONTRACT_NOT_ACTIVE':
+        return 'Chỉ có thể thiết lập hoặc chỉnh sửa đơn giá trực tiếp trên hợp đồng đang hiệu lực.'
+      case 'OFFERING_NOT_ACTIVE':
+        return 'Dịch vụ hoặc hoạt động phải ở trạng thái Đang hoạt động trước khi thiết lập đơn giá.'
+      case 'SUPPLIER_CAPABILITY_REQUIRED':
+        return 'Đơn vị chưa được cấp năng lực phù hợp cho dịch vụ hoặc hoạt động này.'
+      case 'RATE_DATE_OVERLAP':
+        return 'Khoảng ngày hiệu lực đơn giá bị trùng với một đơn giá đang áp dụng khác của cùng dịch vụ.'
+      case 'RATE_EDIT_CONFLICT':
+        return 'Không thể cập nhật đơn giá này: đơn giá đã bị thay thế trước đó, ngày bắt đầu mới sớm hơn ngày mai (giờ Việt Nam), ngày kết thúc tạo khoảng trống phủ lịch, hoặc đang có chuyến/đơn đặt chỗ cam kết trên khoảng bị cắt.'
+      case 'CODE_GENERATION_COLLISION':
+        return 'Hệ thống chưa thể cấp mã tự động lúc này. Vui lòng thử lưu lại.'
+      // PR #162 (5f91565f): BE-SETTLE-01 V52 settlement due date
+      case 'SETTLEMENT_DUE_DATE_REQUIRED':
+        return 'Vui lòng chọn ngày đến hạn thanh toán trước khi chốt phiếu quyết toán có giá trị phải trả dương.'
+      case 'SETTLEMENT_DUE_DATE_INVALID':
+        return 'Ngày đến hạn thanh toán không hợp lệ (phải là ngày hợp lệ không trước hôm nay theo giờ Việt Nam, và để trống với phiếu 0\u00A0₫).'
+      // PR #163 (9cedd7e7): OPS & Staff actual stop event sequence rules
+      case 'ACTUAL_ARRIVAL_REQUIRED':
+        return 'Cần ghi nhận mốc đến cảng thực tế trước khi ghi nhận các sự kiện tiếp theo tại điểm dừng này.'
+      case 'ACTUAL_DISEMBARK_REQUIRED':
+        return 'Cần ghi nhận mốc hành khách xuống bờ trước khi ghi nhận mốc trở lại tàu.'
+      case 'ACTUAL_RETURN_TO_SHIP_REQUIRED':
+        return 'Hành khách đã xuống bờ — cần ghi nhận mốc trở lại tàu trước khi ghi nhận rời cảng.'
+      case 'FINAL_PORT_DEPARTURE_NOT_ALLOWED':
+        return 'Điểm dừng cuối hải trình chỉ ghi nhận mốc đến cảng, không ghi nhận mốc rời cảng.'
       default:
         break
     }

@@ -25,6 +25,7 @@ import {
 import {
   ACTUAL_STOP_EVENT_TYPE_LABELS,
   commitOperationalEstimate,
+  evaluateAllowedActualStopEvents,
   getOperationalTimeline,
   isDefinitiveNonCreatedError,
   listActualStopEvents,
@@ -203,7 +204,10 @@ export function PortOperationsWorkspacePage({
 
   const selectedCruise = cruises.find(c => c.id === selectedCruiseId) ?? null
   const cruiseStatus = timeline?.cruiseStatus ?? selectedCruise?.status ?? ''
-  const canWrite = (actorRole === 'STAFF_MANAGER' || actorRole === 'OPERATIONS_MANAGER') && cruiseStatus === 'IN_PROGRESS' && !loadingTimeline && timeline?.cruiseId === selectedCruiseId
+  // BE PR #163 (BE-02 + R02): Only assigned STAFF_MANAGER may write actual events, timing incidents,
+  // or preview/commit operational estimates; OPERATIONS_MANAGER has read-only access.
+  const canWrite = actorRole === 'STAFF_MANAGER' && cruiseStatus === 'IN_PROGRESS' && !loadingTimeline && timeline?.cruiseId === selectedCruiseId
+  const maxStopSeq = timeline && timeline.stops.length > 0 ? Math.max(...timeline.stops.map(s => s.seq)) : 0
 
   async function handleSubmitIncident(e: FormEvent) {
     e.preventDefault()
@@ -400,8 +404,12 @@ export function PortOperationsWorkspacePage({
       }
     } catch (err) {
       if (seq !== previewSeq.current) return
-      if (err instanceof CleanCoreApiError && err.status === 409) setReloadTick(t => t + 1)
-      setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể xem trước tác động cập nhật dự kiến.')
+      if (err instanceof CleanCoreApiError && err.status === 409) {
+        setReloadTick(t => t + 1)
+        setModalError('Không thể xem trước tác động vì chuyến không còn ở trạng thái Đang vận hành, phiên bản lịch đã thay đổi hoặc kỳ đồng bộ ngoại tuyến đã đóng. Đang tải lại dữ liệu mới nhất.')
+      } else {
+        setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể xem trước tác động cập nhật dự kiến.')
+      }
     } finally {
       setBusy(false)
     }
@@ -499,13 +507,15 @@ export function PortOperationsWorkspacePage({
     } catch (err) {
       if (isDefinitiveNonCreatedError(err)) actualAttemptRef.current.reset()
       setModalError(
-        err instanceof CleanCoreApiError && err.status === 422
-          ? 'Mốc thời gian thực tế không hợp lệ theo trình tự chuyến (rời cảng trước ≤ đến cảng ≤ xuống bờ < trở lại tàu ≤ rời cảng ≤ đến cảng sau).'
-          : err instanceof CleanCoreApiError && err.status === 409
-            ? 'Không thể ghi nhận sự kiện vì chuyến không còn Đang vận hành hoặc kỳ đồng bộ ngoại tuyến đã đóng (Quản lý vận hành có thể mở lại kỳ đồng bộ trong không gian chuyến nếu cần hiệu chỉnh).'
-            : err instanceof CleanCoreApiError
-              ? err.message
-              : 'Không thể ghi nhận sự kiện thực tế.',
+        err instanceof CleanCoreApiError && err.code
+          ? err.message
+          : err instanceof CleanCoreApiError && err.status === 422
+            ? 'Mốc thời gian thực tế không hợp lệ theo trình tự chuyến (rời cảng trước ≤ đến cảng ≤ xuống bờ < trở lại tàu ≤ rời cảng ≤ đến cảng sau).'
+            : err instanceof CleanCoreApiError && err.status === 409
+              ? 'Không thể ghi nhận sự kiện vì chuyến không còn Đang vận hành hoặc kỳ đồng bộ ngoại tuyến đã đóng (Quản lý vận hành có thể mở lại kỳ đồng bộ trong không gian chuyến nếu cần hiệu chỉnh).'
+              : err instanceof CleanCoreApiError
+                ? err.message
+                : 'Không thể ghi nhận sự kiện thực tế.',
       )
     } finally {
       setBusy(false)
@@ -517,9 +527,11 @@ export function PortOperationsWorkspacePage({
       <PageHeader
         title="Vận hành tại cảng & cập nhật thời gian chuyến"
         description={
-          actorRole === 'STAFF_MANAGER' || actorRole === 'OPERATIONS_MANAGER'
-            ? 'Theo dõi kế hoạch đã duyệt, báo sự cố trễ, cập nhật dự kiến sau khi xem trước và ghi nhận mốc thực tế cho chuyến đang vận hành.'
-            : 'Theo dõi dòng thời gian vận hành và cảnh báo hoạt động bị ảnh hưởng (chỉ xem; không tự thay đổi giờ hoạt động hay quyền lợi hành khách).'
+          actorRole === 'STAFF_MANAGER'
+            ? 'Theo dõi kế hoạch đã duyệt, báo sự cố trễ, cập nhật dự kiến sau khi xem trước và ghi nhận mốc thực tế cho chuyến đang vận hành được phân công.'
+            : actorRole === 'OPERATIONS_MANAGER'
+              ? 'Theo dõi dòng thời gian vận hành tại cảng, sự cố và mốc thực tế các chuyến (chế độ chỉ xem; Quản lý nhân sự chuyến phụ trách thực hiện ghi nhận).'
+              : 'Theo dõi dòng thời gian vận hành và cảnh báo hoạt động bị ảnh hưởng (chỉ xem; không tự thay đổi giờ hoạt động hay quyền lợi hành khách).'
         }
         actions={
           actorRole === 'STAFF_MANAGER' ? (
@@ -635,8 +647,10 @@ export function PortOperationsWorkspacePage({
                   autoWidth
                   onClick={() => {
                     actualAttemptRef.current.reset()
-                    setActStopId(timeline.stops[0]?.stopId ?? '')
-                    setActEventType('ACTUAL_ARRIVAL')
+                    const firstStop = timeline.stops[0] ?? null
+                    const allowance = firstStop ? evaluateAllowedActualStopEvents(firstStop, maxStopSeq) : null
+                    setActStopId(firstStop?.stopId ?? '')
+                    setActEventType(allowance?.recommendedNext ?? allowance?.allowedTypes[0] ?? 'ACTUAL_ARRIVAL')
                     setActOccurredLocal(toIctDateTimeLocal(new Date().toISOString()))
                     setActSupersedesEvent(null)
                     setActCorrectionReason('')
@@ -653,7 +667,7 @@ export function PortOperationsWorkspacePage({
         )}
       </Panel>
 
-      {selectedCruise && !canWrite && (actorRole === 'STAFF_MANAGER' || actorRole === 'OPERATIONS_MANAGER') && (
+      {selectedCruise && !canWrite && actorRole === 'STAFF_MANAGER' && (
         <Notice tone="info" title="Chỉ cho phép cập nhật khi chuyến đang vận hành">
           Chuyến hiện đang ở trạng thái <strong>{CRUISE_STATUS_LABELS[selectedCruise.status] ?? 'Đang cập nhật'}</strong>. Các thao tác ghi chỉ mở khi chuyến đang vận hành và bạn được phân công phụ trách.
         </Notice>
@@ -681,7 +695,16 @@ export function PortOperationsWorkspacePage({
               stickyLastColumn={canWrite}
             >
               {timeline.stops.map(s => {
-                const nextRecommendedEvent: ActualStopEventType = !s.actualArrivalAt ? 'ACTUAL_ARRIVAL' : 'ACTUAL_DEPARTURE'
+                const stopAllowance = evaluateAllowedActualStopEvents(s, maxStopSeq)
+                const nextRecommendedEvent = stopAllowance.recommendedNext ?? stopAllowance.allowedTypes[0] ?? null
+                const quickActionLabel =
+                  nextRecommendedEvent === 'ACTUAL_ARRIVAL'
+                    ? 'Ghi đến'
+                    : nextRecommendedEvent === 'ACTUAL_DEPARTURE'
+                      ? 'Ghi rời'
+                      : nextRecommendedEvent === 'ACTUAL_RETURN_TO_SHIP'
+                        ? 'Ghi lên tàu'
+                        : 'Ghi thực tế'
                 return (
                 <tr key={s.stopId}>
                   <td style={{ minWidth: 150, maxWidth: 210 }}>
@@ -736,25 +759,27 @@ export function PortOperationsWorkspacePage({
                   {canWrite && (
                     <td className={styles.nowrap}>
                       <div className={styles.actionRow}>
-                        <Button
-                          type="button"
-                          tone="secondary"
-                          size="compact"
-                          autoWidth
-                          onClick={() => {
-                            actualAttemptRef.current.reset()
-                            setActStopId(s.stopId)
-                            setActEventType(nextRecommendedEvent)
-                            setActOccurredLocal(toIctDateTimeLocal(new Date().toISOString()))
-                            setActSupersedesEvent(null)
-                            setActCorrectionReason('')
-                            setActInternalNote('')
-                            setModalError(null)
-                            setModal('actual')
-                          }}
-                        >
-                          {!s.actualArrivalAt ? 'Ghi đến' : !s.actualDepartureAt ? 'Ghi rời' : 'Ghi thực tế'}
-                        </Button>
+                        {nextRecommendedEvent && (
+                          <Button
+                            type="button"
+                            tone="secondary"
+                            size="compact"
+                            autoWidth
+                            onClick={() => {
+                              actualAttemptRef.current.reset()
+                              setActStopId(s.stopId)
+                              setActEventType(nextRecommendedEvent)
+                              setActOccurredLocal(toIctDateTimeLocal(new Date().toISOString()))
+                              setActSupersedesEvent(null)
+                              setActCorrectionReason('')
+                              setActInternalNote('')
+                              setModalError(null)
+                              setModal('actual')
+                            }}
+                          >
+                            {quickActionLabel}
+                          </Button>
+                        )}
                         <Button
                           type="button"
                           tone="text"
@@ -1253,10 +1278,16 @@ export function PortOperationsWorkspacePage({
       })()}
 
       {/* Actual Event / Correction Modal */}
-      {modal === 'actual' && timeline && (
+      {modal === 'actual' && timeline && (() => {
+        const selectedActStop = timeline.stops.find(s => s.stopId === actStopId) ?? null
+        const actAllowance = selectedActStop ? evaluateAllowedActualStopEvents(selectedActStop, maxStopSeq) : null
+        const selectedDisallowedReason = !actSupersedesEvent && actAllowance
+          ? actAllowance.disallowedReasons[actEventType]
+          : undefined
+        return (
         <Modal
           title={actSupersedesEvent ? 'Đính chính sự kiện thực tế tại cảng' : 'Ghi nhận sự kiện thực tế tại cảng'}
-          description={actSupersedesEvent ? 'Bản đính chính liên kết với bản ghi gốc và không ghi đè dữ liệu lịch sử.' : 'Ghi nhận thời điểm cập cảng, xuống bờ, trở lại tàu hoặc rời cảng thực tế.'}
+          description={actSupersedesEvent ? 'Bản đính chính liên kết với bản ghi gốc và không ghi đè dữ liệu lịch sử.' : 'Ghi nhận thời điểm cập cảng, xuống bờ, trở lại tàu hoặc rời cảng thực tế theo đúng trình tự điểm dừng.'}
           onClose={() => { if (!busy) setModal(null) }}
           busy={busy}
           dirty={Boolean(
@@ -1266,7 +1297,14 @@ export function PortOperationsWorkspacePage({
           footer={
             <div className={styles.modalFooter}>
               <Button type="button" tone="secondary" autoWidth data-overlay-dismiss disabled={busy} onClick={() => setModal(null)}>Hủy</Button>
-              <Button type="submit" form="cc-actual-form" tone="primary" autoWidth busy={busy}>
+              <Button
+                type="submit"
+                form="cc-actual-form"
+                tone="primary"
+                autoWidth
+                busy={busy}
+                disabled={Boolean(selectedDisallowedReason)}
+              >
                 {actSupersedesEvent ? 'Lưu bản đính chính' : 'Lưu sự kiện thực tế'}
               </Button>
             </div>
@@ -1274,17 +1312,44 @@ export function PortOperationsWorkspacePage({
         >
           <form id="cc-actual-form" className={styles.formStack} onSubmit={handleSubmitActualEvent} noValidate>
             {modalError && <Notice tone="error" title="Không thể ghi nhận sự kiện">{modalError}</Notice>}
+            {selectedDisallowedReason && (
+              <Notice tone="warning" title="Loại sự kiện chưa phù hợp với trạng thái điểm dừng">
+                {selectedDisallowedReason}
+              </Notice>
+            )}
             <div className={styles.formGrid}>
               <Field htmlFor="act-stop" label="Điểm dừng *">
-                <select id="act-stop" value={actStopId} disabled={Boolean(actSupersedesEvent)} onChange={e => { actualAttemptRef.current.reset(); setActStopId(e.target.value) }}>
+                <select
+                  id="act-stop"
+                  value={actStopId}
+                  disabled={Boolean(actSupersedesEvent)}
+                  onChange={e => {
+                    actualAttemptRef.current.reset()
+                    const nextStopId = e.target.value
+                    setActStopId(nextStopId)
+                    if (!actSupersedesEvent) {
+                      const nextStop = timeline.stops.find(s => s.stopId === nextStopId) ?? null
+                      if (nextStop) {
+                        const nextAllow = evaluateAllowedActualStopEvents(nextStop, maxStopSeq)
+                        const nextEvt = nextAllow.recommendedNext ?? nextAllow.allowedTypes[0]
+                        if (nextEvt) setActEventType(nextEvt)
+                      }
+                    }
+                  }}
+                >
                   {timeline.stops.map(s => <option key={s.stopId} value={s.stopId}>#{s.seq} {s.portName ?? s.portCode}</option>)}
                 </select>
               </Field>
               <Field htmlFor="act-type" label="Loại sự kiện *">
                 <select id="act-type" value={actEventType} disabled={Boolean(actSupersedesEvent)} onChange={e => { actualAttemptRef.current.reset(); setActEventType(e.target.value as ActualStopEventType) }}>
-                  {(Object.keys(ACTUAL_STOP_EVENT_TYPE_LABELS) as ActualStopEventType[]).map(evType => (
-                    <option key={evType} value={evType}>{ACTUAL_STOP_EVENT_TYPE_LABELS[evType]}</option>
-                  ))}
+                  {(Object.keys(ACTUAL_STOP_EVENT_TYPE_LABELS) as ActualStopEventType[]).map(evType => {
+                    const reason = !actSupersedesEvent ? actAllowance?.disallowedReasons[evType] : undefined
+                    return (
+                      <option key={evType} value={evType} disabled={Boolean(reason)}>
+                        {ACTUAL_STOP_EVENT_TYPE_LABELS[evType]}{reason ? ` (${reason})` : ''}
+                      </option>
+                    )
+                  })}
                 </select>
               </Field>
             </div>
@@ -1301,7 +1366,8 @@ export function PortOperationsWorkspacePage({
             </Field>
           </form>
         </Modal>
-      )}
+        )
+      })()}
     </div>
   )
 }
