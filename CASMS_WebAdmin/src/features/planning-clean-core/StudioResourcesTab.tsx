@@ -34,6 +34,7 @@ import {
   formatVnDateTime,
   formatVndAmount,
   formatWeatherAvailabilityLabel,
+  formatWeatherProviderSourceVi,
   listShoreConfirmationCandidates,
   listStopEligibleActivities,
   patchCruiseOffering,
@@ -75,6 +76,7 @@ import styles from './PlanningWorkspace.module.css'
 
 export type PlanningCandidatePickerRenderer = (props: {
   selectedId: string | null
+  currentAssignedUserId?: string | null
   onSelect: (candidate: { id: string; username: string }) => void
   onSelectionInvalidated?: () => void
 }) => ReactNode
@@ -82,6 +84,7 @@ export type PlanningCandidatePickerRenderer = (props: {
 export type OpsManagerPickerRenderer = (props: {
   targetRole: 'CRUISE_MANAGER' | 'STAFF_MANAGER'
   selectedId: string | null
+  currentAssignedUserId?: string | null
   onSelect: (candidate: { id: string; username: string; role: string }) => void
   onSelectionInvalidated?: () => void
 }) => ReactNode
@@ -281,12 +284,19 @@ export function StudioResourcesTab({
   } | null>(null)
   const [assignSyncPending, setAssignSyncPending] = useState<{ cruiseId: string; message: string } | null>(null)
   const [retryingAssignSync, setRetryingAssignSync] = useState(false)
+  const [assignFeedback, setAssignFeedback] = useState<{ cruiseId: string; message: string } | null>(null)
+  const [recentAssignedState, setRecentAssignedState] = useState<{
+    cruiseId: string
+    byType: Partial<Record<string, CruiseManagerView>>
+  } | null>(null)
   const assignLockRef = useRef(false)
 
   const selectedAsm = asmSelection?.cruiseId === cruise.id ? asmSelection : null
   const selectedOpsCandidate = opsSelection?.cruiseId === cruise.id ? opsSelection : null
   const confirmAssign = confirmAssignState?.cruiseId === cruise.id ? confirmAssignState : null
   const activeAssignSyncPending = assignSyncPending?.cruiseId === cruise.id ? assignSyncPending : null
+  const activeAssignFeedback = assignFeedback?.cruiseId === cruise.id ? assignFeedback.message : null
+  const recentAssignedByType = recentAssignedState?.cruiseId === cruise.id ? recentAssignedState.byType : null
 
   const clearAsmSelection = useCallback(() => {
     setAsmSelection(null)
@@ -471,8 +481,9 @@ export function StudioResourcesTab({
   const [winCapacity, setWinCapacity] = useState(() => resolveDiscoveryDefaultHeadcount(cruise))
   const [winPreview, setWinPreview] = useState<OfferingWindowPreviewResponse | null>(null)
 
-  // Weather review modal
+  // Weather review & detail modals
   const [openWeatherReview, setOpenWeatherReview] = useState(false)
+  const [openWeatherDetailModal, setOpenWeatherDetailModal] = useState(false)
   const [wxRefId, setWxRefId] = useState('')
   const [wxImpact, setWxImpact] = useState('')
   const [wxDecision, setWxDecision] = useState('MONITOR')
@@ -521,23 +532,36 @@ export function StudioResourcesTab({
     setBusy(true)
     setError(null)
     try {
-      await assignCruiseManager({
+      const savedAssignment = await assignCruiseManager({
         cruiseId: cruise.id,
         managerUserId: candidate.id,
         assignmentType,
         revision: cruise.revision,
       })
+      const savedWithUsername: CruiseManagerView = {
+        ...savedAssignment,
+        managerUsername: savedAssignment.managerUsername || candidate.username,
+      }
       const roleLabel =
         assignmentType === 'ACTIVITY_SERVICE_MANAGER'
           ? 'Quản lý hoạt động và dịch vụ'
           : assignmentType === 'CRUISE_MANAGER'
             ? 'Quản lý chuyến du thuyền'
             : 'Quản lý nhân sự chuyến'
+      setRecentAssignedState(prev => ({
+        cruiseId: cruise.id,
+        byType: {
+          ...(prev?.cruiseId === cruise.id ? prev.byType : {}),
+          [assignmentType]: savedWithUsername,
+        },
+      }))
       setConfirmAssignState(null)
       setAsmSelection(null)
       setOpsSelection(null)
+      const successMsg = `Đã phân công ${roleLabel} (${candidate.username}) cho chuyến ${cruise.code}.`
+      setAssignFeedback({ cruiseId: cruise.id, message: successMsg })
       try {
-        await onMutated(`Đã phân công ${roleLabel} (${candidate.username}) cho chuyến ${cruise.code}.`)
+        await onMutated(successMsg)
         setAssignSyncPending(null)
       } catch {
         setAssignSyncPending({
@@ -1255,7 +1279,19 @@ export function StudioResourcesTab({
     }
   }
 
-  const activeAsmAssignment = assignments.find(a => a.active && a.assignmentType === 'ACTIVITY_SERVICE_MANAGER')
+  const resolveActiveAssignment = (type: 'CRUISE_MANAGER' | 'ACTIVITY_SERVICE_MANAGER' | 'STAFF_MANAGER'): CruiseManagerView | null => {
+    const serverMatch = assignments.find(a => a.active && a.assignmentType === type) ?? null
+    const recentMatch = recentAssignedByType?.[type] ?? null
+    if (serverMatch && recentMatch && serverMatch.managerUserId === recentMatch.managerUserId) {
+      return {
+        ...serverMatch,
+        managerUsername: serverMatch.managerUsername || recentMatch.managerUsername,
+      }
+    }
+    return serverMatch ?? recentMatch
+  }
+
+  const activeAsmAssignment = resolveActiveAssignment('ACTIVITY_SERVICE_MANAGER')
 
   return (
     <div className={styles.stack}>
@@ -1323,13 +1359,15 @@ export function StudioResourcesTab({
 
       {/* PL-08: Assignment & Rental Teams (Resources workspace only) */}
       {mode === 'resources' && (() => {
-        const activeCmAssignment = assignments.find(a => a.assignmentType === 'CRUISE_MANAGER' && a.active) ?? null
-        const activeStaffAssignment = assignments.find(a => a.assignmentType === 'STAFF_MANAGER' && a.active) ?? null
+        const activeCmAssignment = resolveActiveAssignment('CRUISE_MANAGER')
+        const activeStaffAssignment = resolveActiveAssignment('STAFF_MANAGER')
         const canCmAssignAsm = canAssignCruiseRoleForStatus(actorMode, 'ACTIVITY_SERVICE_MANAGER', cruise.status)
         const canOpsAssignCm = canAssignCruiseRoleForStatus(actorMode, 'CRUISE_MANAGER', cruise.status)
         const canOpsAssignStaff = canAssignCruiseRoleForStatus(actorMode, 'STAFF_MANAGER', cruise.status)
         const effectiveOpsRole: 'CRUISE_MANAGER' | 'STAFF_MANAGER' =
           opsAssignRole === 'CRUISE_MANAGER' && !canOpsAssignCm ? 'STAFF_MANAGER' : opsAssignRole
+        const currentOpsAssignee =
+          effectiveOpsRole === 'CRUISE_MANAGER' ? activeCmAssignment : activeStaffAssignment
         const assignedTeamCount = cruise.teams.length
         const isPostDraftEditableStaffOnly =
           cruise.status !== 'DRAFT' && cruise.status !== 'CANCELLED' && cruise.status !== 'COMPLETED'
@@ -1359,43 +1397,57 @@ export function StudioResourcesTab({
       </div>
 
       <div id="res-assignments">
-      <Panel title="Phân công phụ trách chuyến">
+      <Panel title="Phân công phụ trách chuyến" subtitle="Hiển thị rõ nhân sự đang giữ từng vai trò quản lý trên chuyến du thuyền.">
         <div className={styles.stack}>
-          <div className={styles.actionRow} style={{ flexWrap: 'wrap', gap: 10 }}>
-            <span>
-              <strong>Quản lý chuyến: </strong>
-              {activeCmAssignment ? (
-                <>
-                  <Badge label="Đã phân công" tone="success" />{' '}
-                  <span className={styles.metaText}>({formatVnDateTime(activeCmAssignment.assignedAt)})</span>
-                </>
-              ) : (
-                <Badge label="Chưa phân công" tone="warning" />
-              )}
-            </span>
-            <span>
-              <strong>Quản lý hoạt động & dịch vụ: </strong>
-              {activeAsmAssignment ? (
-                <>
-                  <Badge label="Đã phân công" tone="success" />{' '}
-                  <span className={styles.metaText}>({formatVnDateTime(activeAsmAssignment.assignedAt)})</span>
-                </>
-              ) : (
-                <Badge label="Chưa phân công" tone="warning" />
-              )}
-            </span>
-            <span>
-              <strong>Quản lý nhân sự chuyến: </strong>
-              {activeStaffAssignment ? (
-                <>
-                  <Badge label="Đã phân công" tone="success" />{' '}
-                  <span className={styles.metaText}>({formatVnDateTime(activeStaffAssignment.assignedAt)})</span>
-                </>
-              ) : (
-                <Badge label="Chưa phân công" tone="neutral" />
-              )}
-            </span>
+          <div className={styles.kpiGrid} aria-label="Nhân sự đang quản lý chuyến">
+            {[
+              {
+                roleKey: 'CRUISE_MANAGER',
+                label: 'Quản lý chuyến du thuyền',
+                assignment: activeCmAssignment,
+                emptyTone: 'warning' as const,
+                emptyNote: 'Chưa có người phụ trách chuyến',
+              },
+              {
+                roleKey: 'ACTIVITY_SERVICE_MANAGER',
+                label: 'Quản lý hoạt động & dịch vụ',
+                assignment: activeAsmAssignment,
+                emptyTone: 'warning' as const,
+                emptyNote: 'Cần phân công trước khi duyệt kế hoạch',
+              },
+              {
+                roleKey: 'STAFF_MANAGER',
+                label: 'Quản lý nhân sự chuyến',
+                assignment: activeStaffAssignment,
+                emptyTone: 'neutral' as const,
+                emptyNote: 'Phân công trước khi tàu khởi hành',
+              },
+            ].map(slot => (
+              <div key={slot.roleKey} className={styles.kpiCard}>
+                <div className={styles.cardHeaderRow}>
+                  <span className={styles.kpiLabel}>{slot.label}</span>
+                  <Badge
+                    label={slot.assignment ? 'Đang phụ trách' : 'Chưa phân công'}
+                    tone={slot.assignment ? 'success' : slot.emptyTone}
+                  />
+                </div>
+                <span className={styles.kpiValue}>
+                  {slot.assignment ? (slot.assignment.managerUsername || 'Đã phân công nhân sự') : '—'}
+                </span>
+                <span className={styles.metaText}>
+                  {slot.assignment
+                    ? `Phân công lúc ${formatVnDateTime(slot.assignment.assignedAt)}`
+                    : slot.emptyNote}
+                </span>
+              </div>
+            ))}
           </div>
+
+          {activeAssignFeedback && (
+            <Notice tone="success" title="Đã cập nhật nhân sự phụ trách">
+              {activeAssignFeedback}
+            </Notice>
+          )}
 
           {isPostDraftEditableStaffOnly && (actorMode === 'cm' || actorMode === 'ops') && (
             <p className={styles.metaText} style={{ margin: 0 }}>
@@ -1436,29 +1488,56 @@ export function StudioResourcesTab({
             <div className={styles.stack}>
               {renderAsmPicker({
                 selectedId: selectedAsm?.id ?? null,
-                onSelect: c => setAsmSelection({ cruiseId: cruise.id, ...c }),
+                currentAssignedUserId: activeAsmAssignment?.managerUserId ?? null,
+                onSelect: c => {
+                  setAssignFeedback(null)
+                  setAsmSelection({ cruiseId: cruise.id, ...c })
+                },
                 onSelectionInvalidated: clearAsmSelection,
               })}
-              <div className={styles.actionRow}>
-                <Button
-                  type="button"
-                  tone="primary"
-                  size="compact"
-                  autoWidth
-                  disabled={!selectedAsm || busy || Boolean(activeAssignSyncPending)}
-                  onClick={() => {
-                    if (selectedAsm && !activeAssignSyncPending) {
-                      setConfirmAssignState({
-                        cruiseId: cruise.id,
-                        assignmentType: 'ACTIVITY_SERVICE_MANAGER',
-                        candidate: selectedAsm,
-                        openedRev: cruise.revision,
-                      })
-                    }
-                  }}
-                >
-                  Phân công Quản lý hoạt động & dịch vụ
-                </Button>
+              <div className={styles.availabilityBanner}>
+                <div className={styles.stack} style={{ gap: 2 }}>
+                  {selectedAsm ? (
+                    <>
+                      <strong>Đang chọn: {selectedAsm.username} — Quản lý hoạt động & dịch vụ</strong>
+                      <span className={styles.metaText}>
+                        Chưa lưu thay đổi. Bấm xác nhận bên cạnh để giao phụ trách cho nhân sự này.
+                      </span>
+                    </>
+                  ) : (
+                    <span className={styles.metaText}>
+                      Chọn một nhân sự ở bảng trên, sau đó bấm nút xác nhận để lưu phân công.
+                    </span>
+                  )}
+                </div>
+                <div className={styles.actionRow}>
+                  {selectedAsm && (
+                    <Button type="button" tone="text" size="compact" autoWidth onClick={clearAsmSelection}>
+                      Bỏ chọn
+                    </Button>
+                  )}
+                  <Button
+                    type="button"
+                    tone="primary"
+                    size="compact"
+                    autoWidth
+                    disabled={!selectedAsm || busy || Boolean(activeAssignSyncPending)}
+                    onClick={() => {
+                      if (selectedAsm && !activeAssignSyncPending) {
+                        setConfirmAssignState({
+                          cruiseId: cruise.id,
+                          assignmentType: 'ACTIVITY_SERVICE_MANAGER',
+                          candidate: selectedAsm,
+                          openedRev: cruise.revision,
+                        })
+                      }
+                    }}
+                  >
+                    {selectedAsm
+                      ? `Phân công ${selectedAsm.username}`
+                      : 'Phân công Quản lý hoạt động & dịch vụ'}
+                  </Button>
+                </div>
               </div>
             </div>
           )}
@@ -1476,7 +1555,7 @@ export function StudioResourcesTab({
                         size="compact"
                         autoWidth
                         disabled={Boolean(activeAssignSyncPending)}
-                        onClick={() => { setOpsAssignRole('CRUISE_MANAGER'); clearOpsSelection() }}
+                        onClick={() => { setOpsAssignRole('CRUISE_MANAGER'); clearOpsSelection(); setAssignFeedback(null) }}
                       >
                         Quản lý chuyến
                       </Button>
@@ -1488,7 +1567,7 @@ export function StudioResourcesTab({
                         size="compact"
                         autoWidth
                         disabled={Boolean(activeAssignSyncPending)}
-                        onClick={() => { setOpsAssignRole('STAFF_MANAGER'); clearOpsSelection() }}
+                        onClick={() => { setOpsAssignRole('STAFF_MANAGER'); clearOpsSelection(); setAssignFeedback(null) }}
                       >
                         Quản lý nhân sự chuyến
                       </Button>
@@ -1498,31 +1577,65 @@ export function StudioResourcesTab({
                 {renderOpsManagerPicker({
                   targetRole: effectiveOpsRole,
                   selectedId: selectedOpsCandidate?.id ?? null,
+                  currentAssignedUserId: currentOpsAssignee?.managerUserId ?? null,
                   onSelect: c => {
+                    setAssignFeedback(null)
                     if (c.role === effectiveOpsRole) setOpsSelection({ cruiseId: cruise.id, ...c })
                   },
                   onSelectionInvalidated: clearOpsSelection,
                 })}
-                <div className={styles.actionRow}>
-                  <Button
-                    type="button"
-                    tone="primary"
-                    size="compact"
-                    autoWidth
-                    disabled={!selectedOpsCandidate || selectedOpsCandidate.role !== effectiveOpsRole || busy || Boolean(activeAssignSyncPending)}
-                    onClick={() => {
-                      if (selectedOpsCandidate && selectedOpsCandidate.role === effectiveOpsRole && !activeAssignSyncPending) {
-                        setConfirmAssignState({
-                          cruiseId: cruise.id,
-                          assignmentType: effectiveOpsRole,
-                          candidate: { id: selectedOpsCandidate.id, username: selectedOpsCandidate.username },
-                          openedRev: cruise.revision,
-                        })
-                      }
-                    }}
-                  >
-                    {effectiveOpsRole === 'CRUISE_MANAGER' ? 'Xác nhận bàn giao Quản lý chuyến' : 'Xác nhận phân công Quản lý nhân sự'}
-                  </Button>
+                <div className={styles.availabilityBanner}>
+                  <div className={styles.stack} style={{ gap: 2 }}>
+                    {selectedOpsCandidate && selectedOpsCandidate.role === effectiveOpsRole ? (
+                      <>
+                        <strong>
+                          Đang chọn: {selectedOpsCandidate.username} —{' '}
+                          {effectiveOpsRole === 'CRUISE_MANAGER' ? 'Quản lý chuyến du thuyền' : 'Quản lý nhân sự chuyến'}
+                        </strong>
+                        <span className={styles.metaText}>
+                          Chưa lưu thay đổi. Bấm xác nhận bên cạnh để cập nhật người phụ trách chuyến.
+                        </span>
+                      </>
+                    ) : (
+                      <span className={styles.metaText}>
+                        {currentOpsAssignee?.managerUsername
+                          ? `Hiện đang phụ trách: ${currentOpsAssignee.managerUsername}. Chọn nhân sự khác trong danh sách để bàn giao.`
+                          : 'Chọn một nhân sự trong danh sách trên, sau đó bấm nút xác nhận để lưu phân công.'}
+                      </span>
+                    )}
+                  </div>
+                  <div className={styles.actionRow}>
+                    {selectedOpsCandidate && (
+                      <Button type="button" tone="text" size="compact" autoWidth onClick={clearOpsSelection}>
+                        Bỏ chọn
+                      </Button>
+                    )}
+                    <Button
+                      type="button"
+                      tone="primary"
+                      size="compact"
+                      autoWidth
+                      disabled={!selectedOpsCandidate || selectedOpsCandidate.role !== effectiveOpsRole || busy || Boolean(activeAssignSyncPending)}
+                      onClick={() => {
+                        if (selectedOpsCandidate && selectedOpsCandidate.role === effectiveOpsRole && !activeAssignSyncPending) {
+                          setConfirmAssignState({
+                            cruiseId: cruise.id,
+                            assignmentType: effectiveOpsRole,
+                            candidate: { id: selectedOpsCandidate.id, username: selectedOpsCandidate.username },
+                            openedRev: cruise.revision,
+                          })
+                        }
+                      }}
+                    >
+                      {selectedOpsCandidate && selectedOpsCandidate.role === effectiveOpsRole
+                        ? (effectiveOpsRole === 'CRUISE_MANAGER'
+                            ? `Xác nhận bàn giao (${selectedOpsCandidate.username})`
+                            : `Xác nhận phân công (${selectedOpsCandidate.username})`)
+                        : (effectiveOpsRole === 'CRUISE_MANAGER'
+                            ? 'Xác nhận bàn giao Quản lý chuyến'
+                            : 'Xác nhận phân công Quản lý nhân sự')}
+                    </Button>
+                  </div>
                 </div>
               </div>
             </div>
@@ -2187,34 +2300,57 @@ export function StudioResourcesTab({
       )}
 
       {/* PL-10: Weather Reference & Human Review (Resources workspace only) */}
-      {mode === 'resources' && (
+      {mode === 'resources' && (() => {
+        const availableWxCount = weatherRefs.filter(w => w.availabilityStatus === 'AVAILABLE').length
+        const staleWxCount = weatherRefs.filter(w => w.availabilityStatus === 'STALE').length
+        const missingWxCount = weatherRefs.length - availableWxCount - staleWxCount
+        const latestFetchedAt = weatherRefs
+          .map(w => w.fetchedAt)
+          .filter((v): v is string => Boolean(v))
+          .sort((a, b) => Date.parse(b) - Date.parse(a))[0] ?? null
+        const warningHighlight = weatherRefs.find(w => Boolean(w.sourceWarning))?.sourceWarning ?? null
+
+        return (
       <div id="res-weather">
       <Panel
         title={`Tham chiếu thời tiết & đánh giá (${weatherRefs.length} điểm tham chiếu · ${weatherReviews.length} đánh giá)`}
         actions={
-          cruise.status !== 'COMPLETED' && cruise.status !== 'CANCELLED' ? (
-            <div className={styles.actionRow}>
-              <Button type="button" tone="secondary" size="compact" autoWidth disabled={busy} onClick={() => void handleRefreshWeather()}>
-                Làm mới thời tiết
-              </Button>
+          <div className={styles.actionRow}>
+            {weatherRefs.length > 0 && (
               <Button
                 type="button"
-                tone="primary"
+                tone="secondary"
                 size="compact"
                 autoWidth
-                onClick={() => {
-                  setWxRefId(weatherRefs[0]?.id ?? '')
-                  setWxImpact('')
-                  setWxDecision('MONITOR')
-                  setWxReason('')
-                  setWeatherModalError(null)
-                  setOpenWeatherReview(true)
-                }}
+                onClick={() => setOpenWeatherDetailModal(true)}
               >
-                Ghi nhận đánh giá thời tiết
+                Xem dữ liệu chi tiết ({weatherRefs.length})
               </Button>
-            </div>
-          ) : undefined
+            )}
+            {cruise.status !== 'COMPLETED' && cruise.status !== 'CANCELLED' && (
+              <>
+                <Button type="button" tone="secondary" size="compact" autoWidth disabled={busy} onClick={() => void handleRefreshWeather()}>
+                  Làm mới thời tiết
+                </Button>
+                <Button
+                  type="button"
+                  tone="primary"
+                  size="compact"
+                  autoWidth
+                  onClick={() => {
+                    setWxRefId(weatherRefs[0]?.id ?? '')
+                    setWxImpact('')
+                    setWxDecision('MONITOR')
+                    setWxReason('')
+                    setWeatherModalError(null)
+                    setOpenWeatherReview(true)
+                  }}
+                >
+                  Ghi nhận đánh giá thời tiết
+                </Button>
+              </>
+            )}
+          </div>
         }
       >
         <div className={styles.stack}>
@@ -2229,46 +2365,29 @@ export function StudioResourcesTab({
           {!weatherError && weatherRefs.length === 0 ? (
             <Empty title="Chưa có dữ liệu thời tiết tham chiếu" />
           ) : weatherRefs.length > 0 ? (
-            <DataTable
-              label="Tham chiếu thời tiết"
-              headers={['Điểm dừng / Phạm vi', 'Nguồn', 'Khung ảnh hưởng / Cập nhật', 'Trạng thái dữ liệu', 'Cảnh báo nguồn']}
-            >
-              {weatherRefs.map(wx => {
-                const avail = formatWeatherAvailabilityLabel(wx.availabilityStatus)
-                const stopMatch = wx.cruisePortId ? stops.find(s => s.id === wx.cruisePortId) : null
-                return (
-                  <tr key={wx.id}>
-                    <td className={styles.nowrap}>
-                      <strong>{wx.locationLabel || 'Chưa xác định khu vực'}</strong>
-                      {stopMatch && (
-                        <div className={styles.metaText}>Điểm dừng #{stopMatch.seq} · {formatStopPortName(stopMatch)}</div>
-                      )}
-                    </td>
-                    <td className={styles.nowrap}>{wx.providerSource || '—'}</td>
-                    <td className={styles.nowrap}>
-                      <div>Dự báo: {formatVnDateTime(wx.forecastValidAt)}</div>
-                      {wx.fetchedAt && <div className={styles.metaText}>Cập nhật: {formatVnDateTime(wx.fetchedAt)}</div>}
-                    </td>
-                    <td className={styles.nowrap}>
-                      <Badge label={avail.label} tone={avail.tone} />
-                    </td>
-                    <td>
-                      {(() => {
-                        const metrics = formatWeatherValuesVi(wx.values, wx.units)
-                        return (
-                          <>
-                            {metrics && <div>{metrics}</div>}
-                            {wx.sourceWarning ? (
-                              <div className={styles.metaText}>{wx.sourceWarning}</div>
-                            ) : !metrics ? '—' : null}
-                          </>
-                        )
-                      })()}
-                    </td>
-                  </tr>
-                )
-              })}
-            </DataTable>
+            <div className={styles.availabilityBanner}>
+              <div className={styles.stack} style={{ gap: 6 }}>
+                <div className={styles.actionRow} style={{ flexWrap: 'wrap', gap: 8 }}>
+                  <strong>Tóm tắt dữ liệu dự báo ({weatherRefs.length} điểm dừng)</strong>
+                  {availableWxCount > 0 && <Badge label={`${availableWxCount} điểm có dữ liệu`} tone="success" />}
+                  {staleWxCount > 0 && <Badge label={`${staleWxCount} điểm dữ liệu cũ`} tone="warning" />}
+                  {missingWxCount > 0 && <Badge label={`${missingWxCount} điểm chưa có dự báo`} tone="neutral" />}
+                </div>
+                <span className={styles.metaText}>
+                  {latestFetchedAt ? `Cập nhật gần nhất: ${formatVnDateTime(latestFetchedAt)}` : 'Chưa có mốc cập nhật gần nhất'}
+                  {warningHighlight ? ` · Lưu ý: ${warningHighlight}` : ''}
+                </span>
+              </div>
+              <Button
+                type="button"
+                tone="secondary"
+                size="compact"
+                autoWidth
+                onClick={() => setOpenWeatherDetailModal(true)}
+              >
+                Xem chi tiết từng điểm dừng
+              </Button>
+            </div>
           ) : null}
           {weatherReviews.length > 0 && (
             <DataTable label="Lịch sử nhận xét & đánh giá thời tiết" headers={['Thời điểm', 'Ảnh hưởng ghi nhận', 'Quyết định', 'Lý do', 'Trạng thái rà soát']}>
@@ -2290,8 +2409,68 @@ export function StudioResourcesTab({
           )}
         </div>
       </Panel>
-      </div>
+
+      {openWeatherDetailModal && (
+        <Modal
+          title={`Dữ liệu thời tiết chi tiết — ${cruise.code} (${weatherRefs.length} điểm dừng)`}
+          description="Thông tin dự báo hàng hải tham chiếu theo từng điểm dừng trong hải trình."
+          large
+          protectChanges={false}
+          onClose={() => setOpenWeatherDetailModal(false)}
+          footer={
+            <div className={styles.modalFooter}>
+              <Button type="button" tone="secondary" autoWidth onClick={() => setOpenWeatherDetailModal(false)}>
+                Đóng
+              </Button>
+            </div>
+          }
+        >
+          <DataTable
+            label="Tham chiếu thời tiết"
+            headers={['Điểm dừng / Phạm vi', 'Nguồn', 'Khung ảnh hưởng / Cập nhật', 'Trạng thái dữ liệu', 'Cảnh báo nguồn']}
+            compact
+          >
+            {weatherRefs.map(wx => {
+              const avail = formatWeatherAvailabilityLabel(wx.availabilityStatus)
+              const stopMatch = wx.cruisePortId ? stops.find(s => s.id === wx.cruisePortId) : null
+              return (
+                <tr key={wx.id}>
+                  <td>
+                    <strong>{wx.locationLabel || 'Chưa xác định khu vực'}</strong>
+                    {stopMatch && (
+                      <div className={styles.metaText}>Điểm dừng #{stopMatch.seq} · {formatStopPortName(stopMatch)}</div>
+                    )}
+                  </td>
+                  <td>{formatWeatherProviderSourceVi(wx.providerSource)}</td>
+                  <td className={styles.nowrap}>
+                    <div>Dự báo: {formatVnDateTime(wx.forecastValidAt)}</div>
+                    {wx.fetchedAt && <div className={styles.metaText}>Cập nhật: {formatVnDateTime(wx.fetchedAt)}</div>}
+                  </td>
+                  <td className={styles.nowrap}>
+                    <Badge label={avail.label} tone={avail.tone} />
+                  </td>
+                  <td>
+                    {(() => {
+                      const metrics = formatWeatherValuesVi(wx.values, wx.units)
+                      return (
+                        <>
+                          {metrics && <div>{metrics}</div>}
+                          {wx.sourceWarning ? (
+                            <div className={styles.metaText}>{wx.sourceWarning}</div>
+                          ) : !metrics ? '—' : null}
+                        </>
+                      )
+                    })()}
+                  </td>
+                </tr>
+              )
+            })}
+          </DataTable>
+        </Modal>
       )}
+      </div>
+        )
+      })()}
 
       {/* Integrated Contextual Tour + Window Modal (Sub-prompt D with partial-failure recovery) */}
       {scheduleTourTarget && (

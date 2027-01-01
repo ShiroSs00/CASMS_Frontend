@@ -64,7 +64,7 @@ export function getCleanCoreNavGroups(role: WebAdminCleanCoreRole): readonly Cle
           { to: '/ops/fleet', label: 'Danh sách tàu', icon: 'anchor' },
           { to: '/ops/cabin-types', label: 'Danh mục hạng phòng', icon: 'bedDouble' },
           { to: '/ops/ports', label: 'Cảng và điểm đến', icon: 'mapPin' },
-          { to: '/assignments/candidates', label: 'Phân công nhân viên', icon: 'userRoundCheck' },
+          { to: '/assignments/candidates', label: 'Danh bạ nhân sự', icon: 'userRoundCheck' },
         ],
       }]
     case 'CRUISE_MANAGER':
@@ -75,7 +75,7 @@ export function getCleanCoreNavGroups(role: WebAdminCleanCoreRole): readonly Cle
           { to: '/cm/cruises', label: 'Chuyến du thuyền', icon: 'calendarRange' },
           { to: '/cm/templates', label: 'Khung chuyến', icon: 'clipboardList' },
           { to: '/cm/route-legs', label: 'Tra cứu chặng', icon: 'route' },
-          { to: '/assignments/candidates', label: 'Phân công nhân viên', icon: 'userRoundCheck' },
+          { to: '/assignments/candidates', label: 'Danh bạ nhân sự', icon: 'userRoundCheck' },
         ],
       }]
     case 'ACTIVITY_SERVICE_MANAGER':

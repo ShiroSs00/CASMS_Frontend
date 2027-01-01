@@ -280,12 +280,14 @@ export function CleanCoreSupplierSectionRoute({ section }: { section: SupplierSe
 
 const renderAsmCandidatePicker: PlanningCandidatePickerRenderer = ({
   selectedId,
+  currentAssignedUserId,
   onSelect,
   onSelectionInvalidated,
 }) => (
   <AssignmentCandidatePicker
     allowedRoles={['ACTIVITY_SERVICE_MANAGER']}
     selectedId={selectedId}
+    currentAssignedUserId={currentAssignedUserId}
     onSelect={candidate => onSelect({ id: candidate.id, username: candidate.username })}
     onSelectionInvalidated={onSelectionInvalidated}
   />
@@ -294,6 +296,7 @@ const renderAsmCandidatePicker: PlanningCandidatePickerRenderer = ({
 const renderOpsCruiseManagerPicker: OpsManagerPickerRenderer = ({
   targetRole,
   selectedId,
+  currentAssignedUserId,
   onSelect,
   onSelectionInvalidated,
 }) => (
@@ -301,6 +304,7 @@ const renderOpsCruiseManagerPicker: OpsManagerPickerRenderer = ({
     key={targetRole}
     allowedRoles={[targetRole]}
     selectedId={selectedId}
+    currentAssignedUserId={currentAssignedUserId}
     onSelect={candidate => onSelect({ id: candidate.id, username: candidate.username, role: candidate.role })}
     onSelectionInvalidated={onSelectionInvalidated}
   />

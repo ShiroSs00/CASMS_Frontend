@@ -945,6 +945,7 @@ export function RouteLegsPage({
         <Modal
           title="Thêm chặng di chuyển"
           description="Khai báo tuyến một chiều từ cảng đi đến cảng đến. Mọi trường hiệu lực và xác nhận đều bắt buộc."
+          wide
           onClose={() => { if (!saving) setOpenCreate(false) }}
           busy={saving}
           dirty={Boolean(
@@ -992,7 +993,7 @@ export function RouteLegsPage({
                 )}
               </Notice>
             )}
-            <div className={styles.formGrid}>
+            <div className={styles.formGrid2}>
               <Field
                 htmlFor="rl-status"
                 label="Trạng thái lưu *"
@@ -1028,7 +1029,7 @@ export function RouteLegsPage({
                 </Field>
               )}
             </div>
-            <div className={styles.formGrid}>
+            <div className={styles.formGrid2}>
               <Field htmlFor="rl-origin" label="Cảng đi *" error={fieldErrors.originPortId}>
                 <select
                   id="rl-origin"
@@ -1059,11 +1060,11 @@ export function RouteLegsPage({
                 </select>
               </Field>
             </div>
-            <div className={styles.formGrid}>
+            <div className={styles.formGrid2}>
               <Field
                 htmlFor="rl-dist"
                 label="Khoảng cách hải trình (hải lý)"
-                hint="Số dương tối đa 999.999,99 hải lý, tối đa 2 chữ số thập phân; bỏ trống nếu chưa có dữ liệu"
+                hint="Tối đa 999.999,99 hải lý (2 chữ số thập phân); bỏ trống nếu chưa có"
                 error={fieldErrors.distanceNm}
               >
                 <input
@@ -1078,7 +1079,7 @@ export function RouteLegsPage({
               </Field>
               <Field
                 htmlFor="rl-travel"
-                label="Thời gian di chuyển đã xác nhận (phút) *"
+                label="Thời gian di chuyển xác nhận (phút) *"
                 hint="Số nguyên từ 1 đến 525.600 phút"
                 error={fieldErrors.travelMinutes}
               >
@@ -1093,7 +1094,7 @@ export function RouteLegsPage({
                 />
               </Field>
             </div>
-            <div className={styles.formGrid}>
+            <div className={styles.formGrid3}>
               <Field htmlFor="rl-buffer-class" label="Loại dự phòng *">
                 <select
                   id="rl-buffer-class"
@@ -1107,8 +1108,8 @@ export function RouteLegsPage({
               </Field>
               <Field
                 htmlFor="rl-buffer"
-                label="Thời gian dự phòng lập kế hoạch (phút) *"
-                hint="Số nguyên từ 0 đến 100.000 phút"
+                label="Dự phòng kế hoạch (phút) *"
+                hint="Số nguyên 0 – 100.000 phút"
                 error={fieldErrors.bufferMinutes}
               >
                 <input
@@ -1124,7 +1125,7 @@ export function RouteLegsPage({
               <Field
                 htmlFor="rl-opt-reserve"
                 label="Dự phòng bổ sung (phút)"
-                hint="Tùy chọn, số nguyên 0 – 100.000 phút"
+                hint="Tùy chọn, 0 – 100.000 phút"
                 error={fieldErrors.optionalReserveMinutes}
               >
                 <input
@@ -1151,7 +1152,7 @@ export function RouteLegsPage({
               </div>
             )}
 
-            <div className={styles.formGrid}>
+            <div className={styles.formGrid2}>
               <Field htmlFor="rl-from" label="Hiệu lực từ ngày *" error={fieldErrors.effectiveFrom}>
                 <CleanCoreDateInput
                   id="rl-from"
@@ -1178,7 +1179,7 @@ export function RouteLegsPage({
                 />
               </Field>
             </div>
-            <div className={styles.formGrid}>
+            <div className={styles.formGrid2}>
               <Field htmlFor="rl-source" label="Tài liệu / nguồn xác nhận *" error={fieldErrors.sourceRef}>
                 <input
                   id="rl-source"
@@ -1201,8 +1202,10 @@ export function RouteLegsPage({
                   disabled={saving}
                 />
               </Field>
-              <Field htmlFor="rl-confirmed-at" label="Xác nhận lúc (giờ Việt Nam) *" hint="Nhập thời điểm xác nhận thực tế" error={fieldErrors.confirmedAtLocal}>
-                <div className={styles.stack} style={{ gap: 6 }}>
+            </div>
+            <Field htmlFor="rl-confirmed-at" label="Xác nhận lúc (giờ Việt Nam) *" hint="Chọn thời điểm xác nhận thực tế từ đơn vị hàng hải" error={fieldErrors.confirmedAtLocal}>
+              <div className={styles.inlineControlRow}>
+                <div className={styles.inlineControlGrow}>
                   <CleanCoreDateTimeInput
                     id="rl-confirmed-at"
                     emitSentinels
@@ -1213,24 +1216,22 @@ export function RouteLegsPage({
                     }}
                     disabled={saving}
                   />
-                  <div>
-                    <Button
-                      type="button"
-                      tone="text"
-                      size="compact"
-                      autoWidth
-                      disabled={saving}
-                      onClick={() => {
-                        setConfirmedAtLocal(nowDateTimeLocalIct())
-                        clearFieldError('confirmedAtLocal')
-                      }}
-                    >
-                      Lấy giờ hiện tại (ICT)
-                    </Button>
-                  </div>
                 </div>
-              </Field>
-            </div>
+                <Button
+                  type="button"
+                  tone="secondary"
+                  size="compact"
+                  autoWidth
+                  disabled={saving}
+                  onClick={() => {
+                    setConfirmedAtLocal(nowDateTimeLocalIct())
+                    clearFieldError('confirmedAtLocal')
+                  }}
+                >
+                  Lấy giờ hiện tại (Giờ VN)
+                </Button>
+              </div>
+            </Field>
           </form>
         </Modal>
       )}

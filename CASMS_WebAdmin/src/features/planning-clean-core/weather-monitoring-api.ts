@@ -501,6 +501,7 @@ export function sanitizeWeatherTextVi(raw: string | null | undefined): string {
   if (!text) return ''
 
   text = text.replace(/;\s*ghi nhận thủ công\s+MANUAL_INGESTION/gi, '; ghi nhận nhập thủ công')
+  text = text.replace(/^MANUAL_INGESTION:\s*/i, 'Nhập thủ công — ')
   text = text.replace(/\bMANUAL_INGESTION\b/g, 'nhập thủ công')
   text = text.replace(/\[RETRACTED:\s*([^\]]+)\]/gi, '(Đã thu hồi: $1)')
   text = text.replace(/\[RETRACTED\]/gi, '(Đã thu hồi)')
