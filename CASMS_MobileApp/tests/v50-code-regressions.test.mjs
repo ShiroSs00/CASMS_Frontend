@@ -1,12 +1,34 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { registerHooks } from 'node:module';
 import path from 'node:path';
 import test from 'node:test';
+import './register-typescript.mjs';
 
-import { regulationScopeLabel } from '../src/lib/display-labels.ts';
-import { sha256Hex } from '../src/features/offline-clean-core/crypto-vault.ts';
-import { previewVerifiedQrFromSnapshot } from '../src/features/offline-clean-core/offline-capture.ts';
-import { getPosSelectionBlockReason } from '../src/features/pos-clean-core/pos-selection-guard.ts';
+const fx = src => ({ url: `data:text/javascript,${encodeURIComponent(src)}`, shortCircuit: true });
+registerHooks({
+  resolve(specifier, ctx, next) {
+    if (specifier === 'react-native') return fx("export const Platform = { OS: 'android' };");
+    if (specifier === 'expo-secure-store') {
+      return fx('export const WHEN_UNLOCKED_THIS_DEVICE_ONLY = 6; export const getItemAsync = async () => null; export const setItemAsync = async () => {}; export const deleteItemAsync = async () => {};');
+    }
+    if (specifier === 'expo-crypto') {
+      return fx('import { randomBytes } from "node:crypto"; export const getRandomBytes = (n) => new Uint8Array(randomBytes(n));');
+    }
+    if (specifier === 'expo-sqlite') {
+      return fx('export async function openDatabaseAsync() { throw new Error("mock"); }');
+    }
+    if (specifier === '@/lib/api') return next(new URL('../src/lib/api/index.ts', import.meta.url).href, ctx);
+    if (specifier === '@/features/auth/session-store') return next(new URL('../src/features/auth/session-store.ts', import.meta.url).href, ctx);
+    if (specifier === '@/features/auth/session-model') return next(new URL('../src/features/auth/session-model.ts', import.meta.url).href, ctx);
+    return next(specifier, ctx);
+  },
+});
+
+const { regulationScopeLabel } = await import('../src/lib/display-labels.ts');
+const { sha256Hex } = await import('../src/features/offline-clean-core/crypto-vault.ts');
+const { previewVerifiedQrFromSnapshot } = await import('../src/features/offline-clean-core/offline-capture.ts');
+const { getPosSelectionBlockReason } = await import('../src/features/pos-clean-core/pos-selection-guard.ts');
 
 const MOBILE_ROOT = path.resolve(import.meta.dirname, '..');
 
