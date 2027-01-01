@@ -274,6 +274,85 @@ export function previewVerifiedQrFromSnapshot(input: {
   }
 }
 
+export type PosCatalogReadiness = {
+  status: 'NO_CATALOG' | 'SCOPE_MISMATCH' | 'EXPIRED' | 'EMPTY_OFFERINGS' | 'READY';
+  usableForNewCapture: boolean;
+  label: string;
+  tone: 'success' | 'warning' | 'error';
+  detail: string | null;
+};
+
+/**
+ * V5.1 R04: Strict scope + freshness evaluator for a persisted POS offline catalog bundle.
+ * Fail-closed on missing/malformed timestamps or any apiUrl/device/ship/cruise mismatch.
+ */
+export function evaluatePosCatalogReadiness(input: {
+  bundle: PersistedOfflineSessionBundle | null | undefined;
+  credential: {
+    deviceId: string;
+    shipId: string;
+    cruiseId: string | null;
+  } | null | undefined;
+  apiUrl: string;
+  nowMs?: number;
+}): PosCatalogReadiness {
+  const { bundle, credential, apiUrl } = input;
+  const nowMs = input.nowMs ?? Date.now();
+  if (!bundle || !bundle.session || !bundle.snapshot?.payload) {
+    return {
+      status: 'NO_CATALOG',
+      usableForNewCapture: false,
+      label: 'Chưa tải danh mục',
+      tone: 'warning',
+      detail: null,
+    };
+  }
+  if (
+    !credential
+    || !credential.cruiseId
+    || bundle.apiUrl !== apiUrl
+    || bundle.principalType !== 'DEVICE'
+    || bundle.principalId.toLowerCase() !== credential.deviceId.toLowerCase()
+    || bundle.session.cruiseId.toLowerCase() !== credential.cruiseId.toLowerCase()
+    || bundle.snapshot.payload.cruiseId.toLowerCase() !== credential.cruiseId.toLowerCase()
+    || bundle.snapshot.payload.shipId.toLowerCase() !== credential.shipId.toLowerCase()
+  ) {
+    return {
+      status: 'SCOPE_MISMATCH',
+      usableForNewCapture: false,
+      label: 'Danh mục lệch phạm vi',
+      tone: 'error',
+      detail: 'Danh mục hiện tại không khớp thiết bị, tàu hoặc chuyến đi đang hoạt động. Hãy tải lại danh mục.',
+    };
+  }
+  const validUntilMs = Date.parse(bundle.session.captureValidUntil);
+  if (!Number.isFinite(validUntilMs) || nowMs >= validUntilMs) {
+    return {
+      status: 'EXPIRED',
+      usableForNewCapture: false,
+      label: `Danh mục hết hạn v${bundle.session.snapshotVersion}`,
+      tone: 'warning',
+      detail: 'Snapshot danh mục đã hết hạn ghi nhận. Hãy kết nối mạng và tải lại danh mục mới.',
+    };
+  }
+  if (bundle.snapshot.payload.offerings.length === 0) {
+    return {
+      status: 'EMPTY_OFFERINGS',
+      usableForNewCapture: false,
+      label: `Danh mục rỗng v${bundle.session.snapshotVersion}`,
+      tone: 'warning',
+      detail: 'Snapshot đã xác minh nhưng chưa có dịch vụ nào được cấp phép cho quầy POS này.',
+    };
+  }
+  return {
+    status: 'READY',
+    usableForNewCapture: true,
+    label: `Danh mục sẵn sàng v${bundle.session.snapshotVersion}`,
+    tone: 'success',
+    detail: null,
+  };
+}
+
 function findSnapshotOffering(bundle: PersistedOfflineSessionBundle, cruiseOfferingId: string): SnapshotOffering {
   const off = bundle.snapshot.payload.offerings.find(
     o => o.cruiseOfferingId.toLowerCase() === cruiseOfferingId.trim().toLowerCase(),
@@ -317,6 +396,15 @@ export async function captureOfflineServiceUsage(input: {
   }
 
   const items = validateServiceUsageItems(input.items ?? []);
+  // V5.1 R01: Match Backend OfflineSyncService/TripOperationsService — non-empty menuId requires >= 1 enabled product BEFORE journal write.
+  const hasMenu = typeof offering.menuId === 'string' && offering.menuId.trim().length > 0;
+  if (hasMenu && items.length === 0) {
+    throw new ApiError(
+      'Dịch vụ có thực đơn bắt buộc phải chọn ít nhất một món khả dụng.',
+      400,
+      'MENU_ITEM_REQUIRED',
+    );
+  }
   if (items.length > 0) {
     const enabledProducts = new Set(
       offering.menuItems.filter(m => m.enabled).map(m => m.productId.toLowerCase()),

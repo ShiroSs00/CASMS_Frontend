@@ -27,6 +27,7 @@ import { formatVietnamDateTime } from '@/features/passenger-clean-core/passenger
 import { OfflineStatusPanel } from '@/features/offline-clean-core/OfflineStatusPanel';
 import {
   captureOfflineServiceUsage,
+  evaluatePosCatalogReadiness,
   previewVerifiedQrFromSnapshot,
 } from '@/features/offline-clean-core/offline-capture';
 import {
@@ -73,6 +74,10 @@ import { getPosSelectionBlockReason } from './pos-selection-guard';
 
 function shortId(uuid: string): string {
   return uuid.length > 8 ? `${uuid.slice(0, 8).toUpperCase()}` : uuid;
+}
+
+function currentTimeMs(): number {
+  return Date.now();
 }
 
 export function PosDeviceWorkspace() {
@@ -125,11 +130,14 @@ export function PosDeviceWorkspace() {
   const [preparingOffline, setPreparingOffline] = useState(false);
   const [journalCounts, setJournalCounts] = useState({ pending: 0, uncertain: 0, confirmed: 0, review: 0 });
 
-  // FIX-R10 + FIX-07 + V5.0 F03: Synchronous scan lock, focus/active refs, and monotonic op generation guard.
+  // FIX-R10 + FIX-07 + V5.1 R03/R04: Synchronous scan/unpair/op locks, focus/active refs, monotonic opGen, and bounded clock tick.
   const scanLockedRef = useRef(false);
   const screenFocusedRef = useRef(true);
   const appActiveRef = useRef(true);
   const opGenRef = useRef(0);
+  const unpairLockRef = useRef(false);
+  const opBusyRef = useRef({ preparing: false, submitting: false, reversing: false, acknowledging: false });
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   useFocusEffect(
     useCallback(() => {
@@ -155,12 +163,23 @@ export function PosDeviceWorkspace() {
       if (!isActive) {
         setScannerOpen(false);
         scanLockedRef.current = false;
+      } else {
+        setNowMs(Date.now());
       }
     });
     return () => {
       sub.remove();
     };
   }, []);
+
+  // V5.1 R04: Bounded 15s freshness tick while active & focused so expired snapshots/QRs invalidate automatically.
+  useEffect(() => {
+    if (!appActive || !screenFocused) return;
+    const timer = setInterval(() => {
+      setNowMs(Date.now());
+    }, 15_000);
+    return () => clearInterval(timer);
+  }, [appActive, screenFocused]);
 
   // FIX-04 (B05) + V5.0 F02: Cruise context comes strictly from verified device credential (no free-text UUID input).
   const activeCruiseId = credential?.cruiseId ?? '';
@@ -174,8 +193,10 @@ export function PosDeviceWorkspace() {
   }>({ scopeKey: '', confirmed: false });
   const ackReqGenRef = useRef(0);
 
-  // V5.0 F02/F03: Scope service selection to credential generation/cruise so stale values never leak across unpair/re-pair.
-  const credentialScopeKey = credential ? `${credential.deviceId}:${credential.generation}:${credential.cruiseId ?? ''}` : '';
+  // V5.1 R03: Scope key binds apiUrl, device, ship, credentialId, generation, and cruise.
+  const credentialScopeKey = credential
+    ? `${getApiUrl()}:${credential.deviceId}:${credential.shipId}:${credential.credentialId}:${credential.generation}:${credential.cruiseId ?? ''}`
+    : '';
   const offeringIdInput = scopedSelection.scopeKey === credentialScopeKey ? scopedSelection.offeringId : '';
   const productIdInput = scopedSelection.scopeKey === credentialScopeKey ? scopedSelection.productId : '';
   const quantityInput = scopedSelection.scopeKey === credentialScopeKey ? scopedSelection.quantity : '1';
@@ -362,10 +383,11 @@ export function PosDeviceWorkspace() {
   }
 
   async function handlePrepareOfflineSession() {
-    if (preparingOffline || !activeCruiseId || !credential) return;
+    if (preparingOffline || opBusyRef.current.preparing || !activeCruiseId || !credential) return;
     const myGen = opGenRef.current;
     const expectedDeviceId = credential.deviceId;
     const expectedGeneration = credential.generation;
+    opBusyRef.current.preparing = true;
     setPreparingOffline(true);
     setPairNotice(null);
     setCatalogError(null);
@@ -375,6 +397,7 @@ export function PosDeviceWorkspace() {
         return;
       }
       setOfflineBundle(bundle);
+      setNowMs(Date.now());
       setCatalogError(null);
       setPairNotice({
         tone: 'info',
@@ -390,23 +413,38 @@ export function PosDeviceWorkspace() {
       setCatalogError(message);
       setPairNotice({ tone: 'error', text: message });
     } finally {
-      if (myGen === opGenRef.current) {
+      opBusyRef.current.preparing = false;
+      if (myGen === opGenRef.current && isSameLiveDeviceScope(expectedDeviceId, expectedGeneration)) {
         setPreparingOffline(false);
       }
     }
   }
 
   async function handleOfflineUsageCapture() {
-    if (!offlineBundle || !scannedQr || submitting) return;
+    if (!offlineBundle || !scannedQr || submitting || opBusyRef.current.submitting || !credential) return;
+    const freshNowMs = currentTimeMs();
+    setNowMs(freshNowMs);
+    const freshCatalog = evaluatePosCatalogReadiness({
+      bundle: offlineBundle,
+      credential,
+      apiUrl: getApiUrl(),
+      nowMs: freshNowMs,
+    });
     const blockReason = getPosSelectionBlockReason({
       offeringsCount: offerings.length,
       selectedOffering,
       selectedProductId: productIdInput,
+      catalogReady: freshCatalog.usableForNewCapture,
+      quantityInput,
     });
     if (blockReason) {
       setPairNotice({ tone: 'error', text: blockReason });
       return;
     }
+    const myGen = opGenRef.current;
+    const expectedDeviceId = credential.deviceId;
+    const expectedGeneration = credential.generation;
+    opBusyRef.current.submitting = true;
     setSubmitting(true);
     setPairNotice(null);
     try {
@@ -419,6 +457,9 @@ export function PosDeviceWorkspace() {
         qrToken: scannedQr,
         items,
       });
+      if (myGen !== opGenRef.current || !isSameLiveDeviceScope(expectedDeviceId, expectedGeneration)) {
+        return;
+      }
       setScannedQr(null);
       setPendingIntent(null);
       scanLockedRef.current = false;
@@ -426,12 +467,18 @@ export function PosDeviceWorkspace() {
       hapticSuccess();
       setPairNotice({ tone: 'info', text: 'Đã lưu trên thiết bị (mã hóa cục bộ, chờ đồng bộ khi có mạng).' });
     } catch (error) {
+      if (myGen !== opGenRef.current || !isSameLiveDeviceScope(expectedDeviceId, expectedGeneration)) {
+        return;
+      }
       setPairNotice({
         tone: 'error',
         text: error instanceof ApiError ? error.message : 'Không thể ghi nhận dịch vụ ngoại tuyến.',
       });
     } finally {
-      setSubmitting(false);
+      opBusyRef.current.submitting = false;
+      if (myGen === opGenRef.current && isSameLiveDeviceScope(expectedDeviceId, expectedGeneration)) {
+        setSubmitting(false);
+      }
     }
   }
 
@@ -464,64 +511,112 @@ export function PosDeviceWorkspace() {
   }
 
   async function handleConfirmUnpair() {
-    const liveCred = usePosDeviceStore.getState().credential;
-    const health = useTransactionJournalHealth.getState();
-    if (!health.storageHealthy) {
+    if (unpairLockRef.current) return;
+    if (
+      preparingOffline
+      || submitting
+      || reversing
+      || acknowledgingSource
+      || opBusyRef.current.preparing
+      || opBusyRef.current.submitting
+      || opBusyRef.current.reversing
+      || opBusyRef.current.acknowledging
+    ) {
       setConfirmUnpairOpen(false);
       setPairNotice({
         tone: 'error',
-        text: 'Bộ nhớ nhật ký giao dịch cục bộ đang lỗi. Không thể hủy ghép nối an toàn lúc này.',
+        text: 'Đang có thao tác POS đang xử lý (tải danh mục, ghi nhận hoặc hoàn tác). Vui lòng chờ hoàn tất trước khi hủy ghép nối.',
       });
       return;
     }
-    if (liveCred) {
-      try {
-        // V5.0 F03: Re-read full device-scoped journal across ALL cruises before allowing local unpair.
-        const allDeviceRecords = await listScopedJournalRecords({
-          apiUrl: getApiUrl(),
-          principalType: 'DEVICE',
-          principalId: liveCred.deviceId,
-        });
-        const blockingCount = allDeviceRecords.filter(
-          r => isUnresolvedTxState(r.state) || r.state === 'NEEDS_REVIEW',
-        ).length;
-        if (blockingCount > 0) {
-          setConfirmUnpairOpen(false);
-          setPairNotice({
-            tone: 'error',
-            text: `Đang có ${blockingCount} giao dịch chưa đồng bộ, chưa xác nhận hoặc cần đối soát. Hãy xử lý xong trước khi hủy ghép nối.`,
-          });
-          return;
-        }
-      } catch {
+    unpairLockRef.current = true;
+    try {
+      const liveCred = usePosDeviceStore.getState().credential;
+      const health = useTransactionJournalHealth.getState();
+      if (!health.storageHealthy || journalError) {
         setConfirmUnpairOpen(false);
         setPairNotice({
           tone: 'error',
-          text: 'Không thể kiểm tra nhật ký giao dịch cục bộ. Không thể hủy ghép nối an toàn lúc này.',
+          text: 'Bộ nhớ nhật ký giao dịch cục bộ đang lỗi hoặc chưa đọc được. Không thể hủy ghép nối an toàn lúc này.',
         });
         return;
       }
+      if (liveCred) {
+        const expectedDeviceId = liveCred.deviceId;
+        const expectedCredId = liveCred.credentialId;
+        const expectedGen = liveCred.generation;
+        try {
+          // V5.1 R03: Re-read full device-scoped journal across ALL cruises before allowing local unpair.
+          const allDeviceRecords = await listScopedJournalRecords({
+            apiUrl: getApiUrl(),
+            principalType: 'DEVICE',
+            principalId: expectedDeviceId,
+          });
+          // Re-verify live credential scope after async read so a stale dialog never unpairs a new device.
+          const postReadCred = usePosDeviceStore.getState().credential;
+          if (
+            !postReadCred
+            || postReadCred.deviceId.toLowerCase() !== expectedDeviceId.toLowerCase()
+            || postReadCred.credentialId !== expectedCredId
+            || postReadCred.generation !== expectedGen
+          ) {
+            setConfirmUnpairOpen(false);
+            return;
+          }
+          const blockingCount = allDeviceRecords.filter(
+            r => isUnresolvedTxState(r.state) || r.state === 'NEEDS_REVIEW',
+          ).length;
+          if (blockingCount > 0) {
+            setConfirmUnpairOpen(false);
+            setPairNotice({
+              tone: 'error',
+              text: `Đang có ${blockingCount} giao dịch chưa đồng bộ, chưa xác nhận hoặc cần đối soát. Hãy xử lý xong trước khi hủy ghép nối.`,
+            });
+            return;
+          }
+        } catch {
+          setConfirmUnpairOpen(false);
+          setPairNotice({
+            tone: 'error',
+            text: 'Không thể kiểm tra nhật ký giao dịch cục bộ. Không thể hủy ghép nối an toàn lúc này.',
+          });
+          return;
+        }
+      }
+      // V5.1 R03: Advance generation, reset busy flags, honor DeviceUnpairResult, and clear all transient POS state.
+      opGenRef.current += 1;
+      opBusyRef.current = { preparing: false, submitting: false, reversing: false, acknowledging: false };
+      setPreparingOffline(false);
+      setSubmitting(false);
+      setReversing(false);
+      setAcknowledgingSource(false);
+      setConfirmUnpairOpen(false);
+      setSettingsOpen(false);
+      setPairNotice(null);
+      setCatalogError(null);
+      const unpairResult = await posDeviceActions.unpairLocal();
+      setOfferingIdInput('');
+      setProductIdInput('');
+      setQuantityInput('1');
+      setScannedQr(null);
+      setPendingIntent(null);
+      setOfflineBundle(null);
+      setJournalCounts({ pending: 0, uncertain: 0, confirmed: 0, review: 0 });
+      setUnresolvedRecords([]);
+      setJournalError(null);
+      setScannerOpen(false);
+      setReverseTarget(null);
+      setReverseReason('');
+      scanLockedRef.current = false;
+      if (!unpairResult.localCleared) {
+        setPairNotice({
+          tone: 'error',
+          text: 'Đã ngắt quyền POS trong bộ nhớ nhưng xóa khóa cục bộ chưa hoàn tất. Hãy dùng nút Thử xóa khóa cục bộ lại.',
+        });
+      }
+    } finally {
+      unpairLockRef.current = false;
     }
-    // V5.0 F03: Advance generation before unpair and clear all transient POS state.
-    opGenRef.current += 1;
-    setConfirmUnpairOpen(false);
-    setSettingsOpen(false);
-    setPairNotice(null);
-    setCatalogError(null);
-    await posDeviceActions.unpairLocal();
-    setOfferingIdInput('');
-    setProductIdInput('');
-    setQuantityInput('1');
-    setScannedQr(null);
-    setPendingIntent(null);
-    setOfflineBundle(null);
-    setJournalCounts({ pending: 0, uncertain: 0, confirmed: 0, review: 0 });
-    setUnresolvedRecords([]);
-    setJournalError(null);
-    setScannerOpen(false);
-    setReverseTarget(null);
-    setReverseReason('');
-    scanLockedRef.current = false;
   }
 
   function handleQrDetected(rawData: string) {
@@ -545,10 +640,20 @@ export function PosDeviceWorkspace() {
       setPairNotice({ tone: 'error', text: 'Vui lòng quét mã QR hành khách trước khi xác nhận.' });
       return;
     }
+    const freshNowMs = currentTimeMs();
+    setNowMs(freshNowMs);
+    const freshCatalog = evaluatePosCatalogReadiness({
+      bundle: offlineBundle,
+      credential,
+      apiUrl: getApiUrl(),
+      nowMs: freshNowMs,
+    });
     const blockReason = getPosSelectionBlockReason({
       offeringsCount: offerings.length,
       selectedOffering,
       selectedProductId: productIdInput,
+      catalogReady: freshCatalog.usableForNewCapture,
+      quantityInput,
     });
     if (blockReason) {
       setPairNotice({ tone: 'error', text: blockReason });
@@ -618,7 +723,15 @@ export function PosDeviceWorkspace() {
     }
   }
 
-  const offerings = offlineBundle?.snapshot.payload.offerings ?? [];
+  const catalogReadiness = evaluatePosCatalogReadiness({
+    bundle: offlineBundle,
+    credential,
+    apiUrl: getApiUrl(),
+    nowMs,
+  });
+  const offerings = catalogReadiness.status === 'SCOPE_MISMATCH'
+    ? []
+    : (offlineBundle?.snapshot.payload.offerings ?? []);
   const selectedOffering = offerings.find(
     o => o.cruiseOfferingId.toLowerCase() === offeringIdInput.trim().toLowerCase(),
   ) ?? null;
@@ -629,18 +742,17 @@ export function PosDeviceWorkspace() {
     offeringsCount: offerings.length,
     selectedOffering,
     selectedProductId: productIdInput,
+    catalogReady: catalogReadiness.usableForNewCapture,
+    quantityInput,
   });
-  const qrPreview = useMemo(
-    () =>
-      scannedQr
-        ? previewVerifiedQrFromSnapshot({
-            bundle: offlineBundle,
-            qrToken: scannedQr,
-            cruiseOfferingId: offeringIdInput || null,
-          })
-        : null,
-    [offlineBundle, offeringIdInput, scannedQr],
-  );
+  const qrPreview = scannedQr
+    ? previewVerifiedQrFromSnapshot({
+        bundle: catalogReadiness.status === 'SCOPE_MISMATCH' ? null : offlineBundle,
+        qrToken: scannedQr,
+        cruiseOfferingId: offeringIdInput || null,
+        nowMs,
+      })
+    : null;
 
   const hasQueueAttention =
     journalCounts.pending > 0 || journalCounts.uncertain > 0 || journalCounts.review > 0 || Boolean(journalError);
@@ -659,10 +771,8 @@ export function PosDeviceWorkspace() {
       ? 'warning'
       : 'success';
 
-  const catalogReadyLabel = offlineBundle
-    ? `Danh mục v${offlineBundle.session.snapshotVersion}`
-    : 'Chưa tải danh mục';
-  const catalogReadyTone = offlineBundle ? 'success' : 'warning';
+  const catalogReadyLabel = catalogReadiness.label;
+  const catalogReadyTone = catalogReadiness.tone;
 
   const headerSubtitle = deviceStatus === 'paired' && credential
     ? (offlineBundle
@@ -812,6 +922,11 @@ export function PosDeviceWorkspace() {
                       );
                     })}
                   </View>
+                  {selectedOffering && selectedOffering.menuId !== null && selectedOffering.menuItems.filter(m => m.enabled).length === 0 && (
+                    <Text style={styles.errorText}>
+                      Thực đơn hiện không có món khả dụng — cập nhật danh mục/liên hệ quản lý.
+                    </Text>
+                  )}
                   {selectedOffering && selectedOffering.menuItems.filter(m => m.enabled).length > 0 && (
                     <View style={styles.selectorGroup}>
                       <Text style={styles.fieldLabel}>Chọn món / sản phẩm</Text>

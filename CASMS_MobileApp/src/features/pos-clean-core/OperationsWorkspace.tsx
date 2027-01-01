@@ -75,6 +75,7 @@ import {
 import { validateOpaqueQrToken } from './pos-device-api';
 import {
   buildLocalBootstrapTransferJson,
+  filterEligibleProvisioningCruises,
   listOperationalShips,
   listShipPosDevices,
   parseStrictTtlHours,
@@ -165,9 +166,10 @@ function OperationsWorkspaceContent() {
   const screenFocusedRef = useRef(true);
   const appActiveRef = useRef(true);
 
-  // FIX-R07 & FIX-R08 & FIX-06: Named ship/device provisioning with immutable target confirmation
+  // FIX-R07 & FIX-R08 & FIX-06 & V5.1 R02: Named ship/device/voyage provisioning with immutable frozen target
   const [ships, setShips] = useState<OperationalShipSummary[]>([]);
   const [selectedShipId, setSelectedShipId] = useState<string | null>(null);
+  const [provisionCruiseId, setProvisionCruiseId] = useState<string | null>(null);
   const [devices, setDevices] = useState<OperationalPosDeviceSummary[]>([]);
   const [loadingDevices, setLoadingDevices] = useState(false);
   const [devicesError, setDevicesError] = useState<string | null>(null);
@@ -176,7 +178,11 @@ function OperationsWorkspaceContent() {
   const [confirmProvisionTarget, setConfirmProvisionTarget] = useState<ImmutableProvisionConfirm | null>(null);
   const [confirmRevokeDeviceTarget, setConfirmRevokeDeviceTarget] = useState<ImmutableRevokeDeviceConfirm | null>(null);
   const [provisioning, setProvisioning] = useState(false);
-  const [issuedCredential, setIssuedCredential] = useState<DeviceCredentialResponse | null>(null);
+  const [issuedCredential, setIssuedCredential] = useState<{
+    credential: DeviceCredentialResponse;
+    frozenCruiseId: string;
+    frozenCruiseCode: string;
+  } | null>(null);
   const [showTransferJson, setShowTransferJson] = useState(false);
 
   // FIX-08, FIX-10, FIX-17: Real offline session preparation & durable journal status
@@ -743,6 +749,15 @@ function OperationsWorkspaceContent() {
 
   function handleOpenProvisionConfirm() {
     if (!selectedShipId || !selectedDeviceId || !session) return;
+    const eligibleCruises = filterEligibleProvisioningCruises(cruises, selectedShipId);
+    const matchedCruise = eligibleCruises.find(c => c.id === provisionCruiseId) ?? null;
+    if (!matchedCruise) {
+      setNotice({
+        tone: 'error',
+        text: 'Vui lòng chọn một chuyến đi hợp lệ thuộc cùng tàu trước khi cấp khóa POS.',
+      });
+      return;
+    }
     setNotice(null);
     try {
       const parsedTtl = parseStrictTtlHours(ttlHours);
@@ -751,6 +766,9 @@ function OperationsWorkspaceContent() {
         shipName: selectedShip?.name ?? selectedShipId,
         deviceId: selectedDeviceId,
         deviceName: selectedDevice?.name ?? selectedDeviceId,
+        cruiseId: matchedCruise.id,
+        cruiseCode: matchedCruise.code,
+        cruiseTitle: matchedCruise.title,
         actorUserId: session.user.id,
         ttlHours: parsedTtl,
       });
@@ -786,9 +804,16 @@ function OperationsWorkspaceContent() {
       ) {
         return;
       }
-      setIssuedCredential(res);
+      setIssuedCredential({
+        credential: res,
+        frozenCruiseId: immutable.cruiseId,
+        frozenCruiseCode: immutable.cruiseCode,
+      });
       hapticSuccess();
-      setNotice({ tone: 'info', text: 'Đã cấp khóa thiết bị POS mới. Hãy ghép nối ngay hoặc bàn giao một lần bên dưới.' });
+      setNotice({
+        tone: 'info',
+        text: `Đã cấp khóa thiết bị POS mới cho chuyến ${immutable.cruiseCode}. Hãy ghép nối ngay hoặc bàn giao một lần bên dưới.`,
+      });
     } catch (error) {
       if (!screenFocusedRef.current) return;
       setNotice({
@@ -811,17 +836,20 @@ function OperationsWorkspaceContent() {
     }
     try {
       await posDeviceActions.pair({
-        credentialId: issuedCredential.credentialId,
-        deviceId: issuedCredential.deviceId,
-        shipId: issuedCredential.shipId,
-        deviceToken: issuedCredential.deviceToken,
-        expiresAt: issuedCredential.expiresAt,
+        credentialId: issuedCredential.credential.credentialId,
+        deviceId: issuedCredential.credential.deviceId,
+        shipId: issuedCredential.credential.shipId,
+        deviceToken: issuedCredential.credential.deviceToken,
+        expiresAt: issuedCredential.credential.expiresAt,
         status: 'ACTIVE',
-        cruiseId: selectedCruiseId,
+        cruiseId: issuedCredential.frozenCruiseId,
       });
       setIssuedCredential(null);
       setShowTransferJson(false);
-      setNotice({ tone: 'info', text: 'Đã lưu khóa POS trực tiếp vào thiết bị này và xóa khóa tạm khỏi màn hình.' });
+      setNotice({
+        tone: 'info',
+        text: `Đã lưu khóa POS (chuyến ${issuedCredential.frozenCruiseCode}) trực tiếp vào thiết bị này và xóa khóa tạm khỏi màn hình.`,
+      });
     } catch (error) {
       setNotice({
         tone: 'error',
@@ -1353,6 +1381,7 @@ function OperationsWorkspaceContent() {
                       onPress={() => {
                         hapticSelection();
                         setSelectedShipId(s.id);
+                        setProvisionCruiseId(null);
                         setSelectedDeviceId(null);
                         setDevices([]);
                         setDevicesError(null);
@@ -1400,6 +1429,42 @@ function OperationsWorkspaceContent() {
                 })}
               </ScrollView>
             )}
+            {selectedShipId && (() => {
+              const eligibleCruises = filterEligibleProvisioningCruises(cruises, selectedShipId);
+              return (
+                <View style={{ gap: 6 }}>
+                  <Text style={styles.captionText}>Chuyến đi gắn cho thiết bị POS (bắt buộc, cùng tàu):</Text>
+                  {eligibleCruises.length === 0 ? (
+                    <Text style={styles.captionText}>
+                      Chưa có chuyến đi hợp lệ (đang diễn ra/sẵn sàng) trên tàu này trong danh sách được cấp quyền.
+                    </Text>
+                  ) : (
+                    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabRow}>
+                      {eligibleCruises.map(c => {
+                        const active = c.id === provisionCruiseId;
+                        return (
+                          <Pressable
+                            hitSlop={4}
+                            key={c.id}
+                            accessibilityRole="button"
+                            accessibilityState={{ selected: active }}
+                            onPress={() => {
+                              hapticSelection();
+                              setProvisionCruiseId(c.id);
+                              setIssuedCredential(null);
+                            }}
+                            style={[styles.chip, active && styles.chipActive]}>
+                            <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                              {c.code} · {cruiseStatusLabel(c.status)}
+                            </Text>
+                          </Pressable>
+                        );
+                      })}
+                    </ScrollView>
+                  )}
+                </View>
+              );
+            })()}
             <OutlinedField
               label="Thời hạn khóa (1–720 giờ)"
               icon="schedule"
@@ -1412,7 +1477,12 @@ function OperationsWorkspaceContent() {
             <PassengerButton
               label={provisioning ? 'Đang xử lý…' : 'Cấp / xoay vòng khóa thiết bị POS'}
               loading={provisioning}
-              disabled={provisioning || !selectedShipId || !selectedDeviceId}
+              disabled={
+                provisioning
+                || !selectedShipId
+                || !selectedDeviceId
+                || !filterEligibleProvisioningCruises(cruises, selectedShipId).some(c => c.id === provisionCruiseId)
+              }
               onPress={handleOpenProvisionConfirm}
             />
             <PassengerButton
@@ -1435,7 +1505,7 @@ function OperationsWorkspaceContent() {
               <View style={styles.noticeBox}>
                 <Text style={styles.rowTitle}>Bàn giao khóa thiết bị POS một lần</Text>
                 <Text style={styles.captionText}>
-                  Hạn khóa: {issuedCredential.expiresAt}. Khóa bí mật chỉ hiển thị một lần và không được lưu vào bộ nhớ không mã hóa.
+                  Chuyến: {issuedCredential.frozenCruiseCode} · Hạn khóa: {issuedCredential.credential.expiresAt}. Khóa bí mật chỉ hiển thị một lần và không được lưu vào bộ nhớ không mã hóa.
                 </Text>
                 <PassengerButton
                   label="Ghép nối trực tiếp trên thiết bị này"
@@ -1450,7 +1520,7 @@ function OperationsWorkspaceContent() {
                 />
                 {showTransferJson && (
                   <Text selectable style={styles.transferBox}>
-                    {buildLocalBootstrapTransferJson(issuedCredential, selectedCruiseId)}
+                    {buildLocalBootstrapTransferJson(issuedCredential.credential, issuedCredential.frozenCruiseId)}
                   </Text>
                 )}
                 <PassengerButton

@@ -18,6 +18,9 @@ export type ImmutableProvisionConfirm = {
   shipName: string;
   deviceId: string;
   deviceName: string;
+  cruiseId: string;
+  cruiseCode: string;
+  cruiseTitle: string;
   actorUserId: string;
   ttlHours: number;
 };
@@ -88,7 +91,7 @@ export function ProvisionDeviceConfirmSheet({
       {target && (
         <>
           <Text style={[typography.body, { color: colors.textSecondary }]}>
-            Cấp khóa mới ({target.ttlHours} giờ) cho thiết bị {target.deviceName} trên tàu {target.shipName} sẽ tự động vô hiệu hóa khóa cũ đang hoạt động (nếu có).
+            Cấp khóa mới ({target.ttlHours} giờ) cho thiết bị {target.deviceName} trên tàu {target.shipName}, gắn chuyến {target.cruiseCode} ({target.cruiseTitle}). Thao tác này sẽ tự động vô hiệu hóa khóa cũ đang hoạt động (nếu có).
           </Text>
           <PassengerButton label="Xác nhận cấp khóa mới" onPress={() => onConfirm(target)} />
         </>

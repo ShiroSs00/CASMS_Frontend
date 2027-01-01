@@ -254,3 +254,88 @@ export function filterEntitlements(
     return true;
   });
 }
+
+export type UsageHistoryPresentation = {
+  isMissing: boolean;
+  isPartial: boolean;
+  usageCountText: string;
+  attendanceCountText: string;
+  usageCountLabel: string;
+  attendanceCountLabel: string;
+  usageEmptyText: string;
+  attendanceEmptyText: string;
+  partialBannerText: string | null;
+};
+
+/**
+ * V5.1 R05: Truthful presentation for passenger usage & attendance history
+ * distinguishing missing/unsynced vs PARTIAL vs COMPLETE known zero.
+ */
+export function describeUsageHistoryState(
+  usage: {
+    syncCompleteness?: string | null;
+    validUsageCount?: number | null;
+    attendanceCount?: number | null;
+  } | null | undefined,
+): UsageHistoryPresentation {
+  if (!usage) {
+    return {
+      isMissing: true,
+      isPartial: false,
+      usageCountText: '—',
+      attendanceCountText: '—',
+      usageCountLabel: 'Lượt dùng dịch vụ',
+      attendanceCountLabel: 'Lượt điểm danh',
+      usageEmptyText: 'Chưa có dữ liệu đồng bộ.',
+      attendanceEmptyText: 'Chưa có dữ liệu đồng bộ.',
+      partialBannerText: null,
+    };
+  }
+  const normalized = (usage.syncCompleteness ?? '').trim().toUpperCase();
+  const usageCountText =
+    typeof usage.validUsageCount === 'number' && Number.isFinite(usage.validUsageCount)
+      ? String(usage.validUsageCount)
+      : '—';
+  const attendanceCountText =
+    typeof usage.attendanceCount === 'number' && Number.isFinite(usage.attendanceCount)
+      ? String(usage.attendanceCount)
+      : '—';
+
+  if (normalized === 'PARTIAL') {
+    return {
+      isMissing: false,
+      isPartial: true,
+      usageCountText,
+      attendanceCountText,
+      usageCountLabel: 'Lượt dịch vụ đã đồng bộ',
+      attendanceCountLabel: 'Lượt điểm danh đã đồng bộ',
+      usageEmptyText: 'Chưa có sự kiện sử dụng dịch vụ đã đồng bộ.',
+      attendanceEmptyText: 'Chưa có sự kiện điểm danh đã đồng bộ.',
+      partialBannerText: 'Một phần dữ liệu ngoại tuyến có thể đang chờ đồng bộ lên máy chủ.',
+    };
+  }
+  if (normalized === 'COMPLETE') {
+    return {
+      isMissing: false,
+      isPartial: false,
+      usageCountText,
+      attendanceCountText,
+      usageCountLabel: 'Lượt dùng dịch vụ',
+      attendanceCountLabel: 'Lượt điểm danh',
+      usageEmptyText: 'Chưa có sự kiện sử dụng dịch vụ.',
+      attendanceEmptyText: 'Chưa có sự kiện điểm danh hoạt động.',
+      partialBannerText: null,
+    };
+  }
+  return {
+    isMissing: false,
+    isPartial: false,
+    usageCountText,
+    attendanceCountText,
+    usageCountLabel: 'Lượt dịch vụ đã ghi nhận',
+    attendanceCountLabel: 'Lượt điểm danh đã ghi nhận',
+    usageEmptyText: 'Chưa có sự kiện sử dụng dịch vụ đã ghi nhận.',
+    attendanceEmptyText: 'Chưa có sự kiện điểm danh đã ghi nhận.',
+    partialBannerText: null,
+  };
+}
