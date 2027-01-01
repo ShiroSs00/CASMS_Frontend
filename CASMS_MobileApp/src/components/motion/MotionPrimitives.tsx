@@ -333,7 +333,7 @@ export function SlidingSegmentedControl<T extends string>({
                 {
                   color:
                     tone === 'navy'
-                      ? (active ? '#061523' : colors.textOnHeroSecondary)
+                      ? (active ? '#061523' : '#F8F6EC')
                       : (active ? colors.primaryActionText : colors.textSecondary),
                   fontWeight: active ? '700' : '600',
                 },
@@ -381,8 +381,8 @@ const styles = StyleSheet.create({
     borderWidth: 1,
   },
   segmentTrackNavy: {
-    backgroundColor: 'rgba(255, 255, 255, 0.08)',
-    borderColor: 'rgba(255, 255, 255, 0.14)',
+    backgroundColor: '#0B2A4A',
+    borderColor: '#1B3852',
   },
   segmentPill: {
     position: 'absolute',

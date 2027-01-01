@@ -212,6 +212,68 @@ function findVerifiedQrPassenger(
   return pax;
 }
 
+export type VerifiedQrSnapshotPreview =
+  | {
+      status: 'MATCHED';
+      displayInitials: string;
+      checkinStatus: string;
+      offeringEligible: boolean | null;
+      snapshotVersion: number;
+      verifiedAtMs: number;
+    }
+  | {
+      status: 'EXPIRED' | 'NOT_YET_ISSUED' | 'NOT_FOUND' | 'SNAPSHOT_UNAVAILABLE' | 'SNAPSHOT_EXPIRED';
+      snapshotVersion: number | null;
+    };
+
+/**
+ * V5.0 F05: Pure, read-only local QR preview against an already-verified offline snapshot.
+ * - Zero journal writes, zero state mutation, zero clock-watermark updates.
+ * - Never returns raw QR tokens, hashes, or PII (only snapshot displayInitials, checkinStatus, and eligibility).
+ * - Non-authoritative: server remains source of truth upon online submission.
+ */
+export function previewVerifiedQrFromSnapshot(input: {
+  bundle: PersistedOfflineSessionBundle | null | undefined;
+  qrToken: string;
+  cruiseOfferingId?: string | null;
+  nowMs?: number;
+}): VerifiedQrSnapshotPreview {
+  const { bundle, qrToken, cruiseOfferingId } = input;
+  const nowMs = input.nowMs ?? Date.now();
+  if (!bundle || !bundle.session || !bundle.snapshot?.payload) {
+    return { status: 'SNAPSHOT_UNAVAILABLE', snapshotVersion: null };
+  }
+  const captureValidUntilMs = Date.parse(bundle.session.captureValidUntil);
+  if (!Number.isFinite(captureValidUntilMs) || nowMs >= captureValidUntilMs) {
+    return { status: 'SNAPSHOT_EXPIRED', snapshotVersion: bundle.session.snapshotVersion };
+  }
+  try {
+    const pax = findVerifiedQrPassenger(bundle, qrToken, nowMs);
+    const trimmedOfferingId = cruiseOfferingId?.trim().toLowerCase() ?? '';
+    const offeringEligible = trimmedOfferingId
+      ? pax.eligibleCruiseOfferingIds.some(id => id.toLowerCase() === trimmedOfferingId)
+      : null;
+    return {
+      status: 'MATCHED',
+      displayInitials: pax.displayInitials,
+      checkinStatus: pax.checkinStatus,
+      offeringEligible,
+      snapshotVersion: bundle.session.snapshotVersion,
+      verifiedAtMs: bundle.snapshot.verifiedAtMs,
+    };
+  } catch (error) {
+    if (error instanceof ApiError) {
+      if (error.code === 'QR_EXPIRED') {
+        return { status: 'EXPIRED', snapshotVersion: bundle.session.snapshotVersion };
+      }
+      if (error.code === 'QR_NOT_YET_ISSUED') {
+        return { status: 'NOT_YET_ISSUED', snapshotVersion: bundle.session.snapshotVersion };
+      }
+    }
+    return { status: 'NOT_FOUND', snapshotVersion: bundle.session.snapshotVersion };
+  }
+}
+
 function findSnapshotOffering(bundle: PersistedOfflineSessionBundle, cruiseOfferingId: string): SnapshotOffering {
   const off = bundle.snapshot.payload.offerings.find(
     o => o.cruiseOfferingId.toLowerCase() === cruiseOfferingId.trim().toLowerCase(),

@@ -5,6 +5,7 @@ import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native
 import { SlidingSegmentedControl, VoyageLoadingSkeleton, staggerDelay } from '@/components/motion/MotionPrimitives';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { PassengerScaffold } from '@/components/passenger/PassengerScaffold';
+import { PassengerSheet } from '@/components/passenger/PassengerSheet';
 import { ActionRow, SectionHeading, ui } from '@/components/passenger/PassengerUI';
 import { StatusBanner } from '@/components/passenger/StatusBanner';
 import { VoyageEntrance } from '@/components/passenger/VoyageEntrance';
@@ -39,6 +40,7 @@ export function CleanCoreAccountScreen() {
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordNotice, setPasswordNotice] = useState<string>();
+  const [changingPassword, setChangingPassword] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
   const profileLockRef = useRef(false);
@@ -49,6 +51,14 @@ export function CleanCoreAccountScreen() {
     setEmailDraft(profile.data?.personalEmail ?? '');
     setProfileNotice(undefined);
     setEditingProfile(true);
+  }
+
+  function closePasswordSheet() {
+    setCurrentPassword('');
+    setNewPassword('');
+    setConfirmPassword('');
+    setPasswordNotice(undefined);
+    setChangingPassword(false);
   }
 
   async function saveProfile() {
@@ -117,6 +127,7 @@ export function CleanCoreAccountScreen() {
       setCurrentPassword('');
       setNewPassword('');
       setConfirmPassword('');
+      setChangingPassword(false);
       await authActions.logout();
     } catch (error) {
       if (!isSameLiveScope(originatingScope)) return;
@@ -167,36 +178,32 @@ export function CleanCoreAccountScreen() {
                   message={profileNotice}
                 />
               )}
-              {profile.data && !editingProfile && (
-                <SecondaryButton label="Chỉnh sửa hồ sơ" onPress={startEdit} />
-              )}
-              {editingProfile && (
-                <View style={styles.form}>
-                  <AppInput
-                    label="Họ và tên"
-                    value={fullNameDraft}
-                    onChangeText={setFullNameDraft}
-                    icon="person"
-                    autoCapitalize="words"
-                  />
-                  <AppInput
-                    label="Email cá nhân"
-                    value={emailDraft}
-                    onChangeText={setEmailDraft}
-                    icon="mail"
-                    keyboardType="email-address"
-                    onSubmitEditing={() => { void saveProfile(); }}
-                  />
-                  <PrimaryButton label="Lưu hồ sơ" loading={updateProfile.isPending} onPress={() => { void saveProfile(); }} />
-                  <PassengerButton label="Hủy" variant="text" onPress={() => setEditingProfile(false)} />
-                </View>
-              )}
             </View>
           </VoyageEntrance>
         )}
 
-        {/* Borderless Appearance section */}
+        {/* Grouped native account & voyage rows */}
         <VoyageEntrance delay={staggerDelay(1)}>
+          <View style={[styles.borderlessList, { borderTopColor: colors.divider }]}>
+            {profile.data && (
+              <ActionRow title="Chỉnh sửa hồ sơ" icon="person" onPress={startEdit} />
+            )}
+            <ActionRow title="Đặt chỗ của tôi" icon="assignment_ind" onPress={() => router.push('/passenger-bookings')} />
+            <ActionRow title="Gói & quyền lợi cá nhân" icon="room_service" onPress={() => router.push('/passenger-packages')} />
+            <ActionRow
+              title="Đổi mật khẩu"
+              icon="lock"
+              onPress={() => {
+                setPasswordNotice(undefined);
+                setChangingPassword(true);
+              }}
+            />
+            <ActionRow title="Hỗ trợ hành khách" icon="support_agent" onPress={() => router.push('/support')} />
+          </View>
+        </VoyageEntrance>
+
+        {/* Borderless Appearance section */}
+        <VoyageEntrance delay={staggerDelay(2)}>
           <View style={[styles.editorialDividerSection, { borderTopColor: colors.divider }]}>
             <SectionHeading title="Giao diện" />
             <SlidingSegmentedControl
@@ -208,57 +215,81 @@ export function CleanCoreAccountScreen() {
           </View>
         </VoyageEntrance>
 
-        {/* Borderless Account utilities */}
-        <VoyageEntrance delay={staggerDelay(2)}>
-          <View style={[styles.borderlessList, { borderTopColor: colors.divider }]}>
-            <ActionRow title="Đặt chỗ của tôi" icon="assignment_ind" onPress={() => router.push('/passenger-bookings')} />
-            <ActionRow title="Gói & quyền lợi cá nhân" icon="room_service" onPress={() => router.push('/passenger-packages')} />
-            <ActionRow title="Hỗ trợ hành khách" icon="support_agent" onPress={() => router.push('/support')} />
-          </View>
-        </VoyageEntrance>
-
-        {/* Borderless Security section */}
-        <VoyageEntrance delay={staggerDelay(3)}>
-          <View style={[styles.editorialDividerSection, { borderTopColor: colors.divider }]}>
-            <SectionHeading title="Đổi mật khẩu" />
-            <AppInput
-              label="Mật khẩu hiện tại"
-              value={currentPassword}
-              onChangeText={setCurrentPassword}
-              password
-            />
-            <AppInput
-              label="Mật khẩu mới"
-              value={newPassword}
-              onChangeText={setNewPassword}
-              password
-            />
-            <AppInput
-              label="Xác nhận mật khẩu mới"
-              value={confirmPassword}
-              onChangeText={setConfirmPassword}
-              password
-              onSubmitEditing={() => { void submitPasswordChange(); }}
-            />
-            {passwordNotice && <StatusBanner tone="error" message={passwordNotice} />}
-            <SecondaryButton
-              label="Đổi mật khẩu & đăng nhập lại"
-              loading={changePassword.isPending}
-              onPress={() => { void submitPasswordChange(); }}
-            />
-          </View>
-        </VoyageEntrance>
-
         <SecondaryButton
           label="Đăng xuất"
           tone="danger"
           loading={loggingOut}
           onPress={() => {
+            setCurrentPassword('');
+            setNewPassword('');
+            setConfirmPassword('');
             setLoggingOut(true);
             void authActions.logout().finally(() => setLoggingOut(false));
           }}
         />
       </ScrollView>
+
+      <PassengerSheet
+        visible={editingProfile}
+        title="Chỉnh sửa hồ sơ"
+        onClose={() => setEditingProfile(false)}>
+        <View style={styles.form}>
+          <AppInput
+            label="Họ và tên"
+            value={fullNameDraft}
+            onChangeText={setFullNameDraft}
+            icon="person"
+            autoCapitalize="words"
+          />
+          <AppInput
+            label="Email cá nhân"
+            value={emailDraft}
+            onChangeText={setEmailDraft}
+            icon="mail"
+            keyboardType="email-address"
+            onSubmitEditing={() => { void saveProfile(); }}
+          />
+          {profileNotice && !profileNotice.startsWith('Đã cập nhật') && (
+            <StatusBanner tone="error" message={profileNotice} />
+          )}
+          <PrimaryButton label="Lưu hồ sơ" loading={updateProfile.isPending} onPress={() => { void saveProfile(); }} />
+          <PassengerButton label="Hủy" variant="text" onPress={() => setEditingProfile(false)} />
+        </View>
+      </PassengerSheet>
+
+      <PassengerSheet
+        visible={changingPassword}
+        title="Đổi mật khẩu"
+        onClose={closePasswordSheet}>
+        <View style={styles.form}>
+          <AppInput
+            label="Mật khẩu hiện tại"
+            value={currentPassword}
+            onChangeText={setCurrentPassword}
+            password
+          />
+          <AppInput
+            label="Mật khẩu mới"
+            value={newPassword}
+            onChangeText={setNewPassword}
+            password
+          />
+          <AppInput
+            label="Xác nhận mật khẩu mới"
+            value={confirmPassword}
+            onChangeText={setConfirmPassword}
+            password
+            onSubmitEditing={() => { void submitPasswordChange(); }}
+          />
+          {passwordNotice && <StatusBanner tone="error" message={passwordNotice} />}
+          <PrimaryButton
+            label="Đổi mật khẩu & đăng nhập lại"
+            loading={changePassword.isPending}
+            onPress={() => { void submitPasswordChange(); }}
+          />
+          <PassengerButton label="Hủy" variant="text" onPress={closePasswordSheet} />
+        </View>
+      </PassengerSheet>
     </PassengerScaffold>
   );
 }

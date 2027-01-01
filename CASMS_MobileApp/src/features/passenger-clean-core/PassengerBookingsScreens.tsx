@@ -5,7 +5,7 @@ import { VoyageLoadingSkeleton, staggerDelay } from '@/components/motion/MotionP
 import { PassengerScaffold } from '@/components/passenger/PassengerScaffold';
 import { EmptyState, SectionHeading, ui } from '@/components/passenger/PassengerUI';
 import { VoyageEntrance } from '@/components/passenger/VoyageEntrance';
-import { BentoCard, SecondaryButton, StatusBadge, radii, space, typography, useThemeTokens } from '@/design-system';
+import { BentoCard, SecondaryButton, StatusBadge, space, typography, useThemeTokens } from '@/design-system';
 import { checkinStatusLabel } from '@/lib/display-labels';
 
 import { bookingStatusLabel, formatVnd, paymentStatusLabel } from './passenger-clean-core-api';
@@ -107,24 +107,6 @@ export function CleanCoreBookingDetailScreen({ bookingId }: { bookingId: string 
                 <Text style={[typography.caption, { color: colors.textOnHeroSecondary }]}>
                   Gói: {booking.data.packageName ?? 'Chưa cập nhật'} · {paymentStatusLabel(booking.data.paymentStatus)}
                 </Text>
-                <View
-                  style={[
-                    styles.heroCabinStrip,
-                    { backgroundColor: colors.heroSurfaceInset, borderColor: colors.heroBorder },
-                  ]}>
-                  <View style={styles.heroCabinItem}>
-                    <Text style={[typography.micro, { color: colors.textOnHeroSecondary }]}>Tổng cộng</Text>
-                    <Text style={[typography.caption, { color: colors.textOnHero, fontWeight: '700', fontVariant: ['tabular-nums'] }]}>
-                      {formatBookingCurrencyAmount(booking.data.totalAmountVnd, booking.data.currency)}
-                    </Text>
-                  </View>
-                  <View style={styles.heroCabinItem}>
-                    <Text style={[typography.micro, { color: colors.textOnHeroSecondary }]}>Đã thanh toán</Text>
-                    <Text style={[typography.caption, { color: colors.textOnHero, fontWeight: '700', fontVariant: ['tabular-nums'] }]}>
-                      {formatBookingCurrencyAmount(booking.data.paidAmountVnd, booking.data.currency)}
-                    </Text>
-                  </View>
-                </View>
               </BentoCard>
             </VoyageEntrance>
 
@@ -219,17 +201,6 @@ const styles = StyleSheet.create({
     letterSpacing: 0.8,
     fontVariant: ['tabular-nums'],
   },
-  heroCabinStrip: {
-    flexDirection: 'row',
-    flexWrap: 'wrap',
-    gap: space.sm,
-    borderRadius: radii.md,
-    borderCurve: 'continuous',
-    borderWidth: 1,
-    paddingHorizontal: space.sm,
-    paddingVertical: space.xs + 2,
-  },
-  heroCabinItem: { flex: 1, minWidth: 84, gap: 2 },
   amountStrip: {
     flexDirection: 'row',
     alignItems: 'center',

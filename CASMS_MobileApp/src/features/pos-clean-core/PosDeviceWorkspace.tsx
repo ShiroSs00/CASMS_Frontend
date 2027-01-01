@@ -18,13 +18,17 @@ import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { PassengerScaffold } from '@/components/passenger/PassengerScaffold';
 import { StatusBanner } from '@/components/passenger/StatusBanner';
 import { PassengerSheet, SectionHeading, ui } from '@/components/passenger/PassengerUI';
-import { brand, spacing } from '@/constants/ocevie';
+import { brand } from '@/constants/ocevie';
 import { type DesignTokens, StatusBadge, useThemeTokens } from '@/design-system';
 import { ApiError, getApiUrl } from '@/lib/api';
+import { checkinStatusLabel } from '@/lib/display-labels';
 import { hapticSelection, hapticSuccess } from '@/lib/haptics';
 import { formatVietnamDateTime } from '@/features/passenger-clean-core/passenger-services-model';
 import { OfflineStatusPanel } from '@/features/offline-clean-core/OfflineStatusPanel';
-import { captureOfflineServiceUsage } from '@/features/offline-clean-core/offline-capture';
+import {
+  captureOfflineServiceUsage,
+  previewVerifiedQrFromSnapshot,
+} from '@/features/offline-clean-core/offline-capture';
 import {
   triggerForegroundOfflineSync,
   useOfflineLifecycleStore,
@@ -65,6 +69,7 @@ import {
 } from './pos-device-api';
 
 import { PosReversalSheet } from './PosReversalSheet';
+import { getPosSelectionBlockReason } from './pos-selection-guard';
 
 function shortId(uuid: string): string {
   return uuid.length > 8 ? `${uuid.slice(0, 8).toUpperCase()}` : uuid;
@@ -93,11 +98,13 @@ export function PosDeviceWorkspace() {
   const [pairNotice, setPairNotice] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
   const [pairing, setPairing] = useState(false);
 
-  const [cruiseIdInput, setCruiseIdInput] = useState('');
-  const [offeringIdInput, setOfferingIdInput] = useState('');
-  const [productIdInput, setProductIdInput] = useState('');
-  const [quantityInput, setQuantityInput] = useState('1');
-  const [showManualIds, setShowManualIds] = useState(false);
+  const [scopedSelection, setScopedSelection] = useState<{
+    scopeKey: string;
+    offeringId: string;
+    productId: string;
+    quantity: string;
+  }>({ scopeKey: '', offeringId: '', productId: '', quantity: '1' });
+  const [catalogError, setCatalogError] = useState<string | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
   const [scannedQr, setScannedQr] = useState<string | null>(null);
   const [pendingIntent, setPendingIntent] = useState<FrozenUsageIntent | null>(null);
@@ -118,10 +125,11 @@ export function PosDeviceWorkspace() {
   const [preparingOffline, setPreparingOffline] = useState(false);
   const [journalCounts, setJournalCounts] = useState({ pending: 0, uncertain: 0, confirmed: 0, review: 0 });
 
-  // FIX-R10 + FIX-07: Synchronous 1-scan-per-session lock and focus/active refs preventing late camera callbacks.
+  // FIX-R10 + FIX-07 + V5.0 F03: Synchronous scan lock, focus/active refs, and monotonic op generation guard.
   const scanLockedRef = useRef(false);
   const screenFocusedRef = useRef(true);
   const appActiveRef = useRef(true);
+  const opGenRef = useRef(0);
 
   useFocusEffect(
     useCallback(() => {
@@ -154,9 +162,8 @@ export function PosDeviceWorkspace() {
     };
   }, []);
 
-  // FIX-04 (B05): Locked cruise context from verified device credential cannot be overridden by free-text input.
-  const hasLockedCruise = Boolean(credential?.cruiseId);
-  const activeCruiseId = credential?.cruiseId ?? cruiseIdInput.trim();
+  // FIX-04 (B05) + V5.0 F02: Cruise context comes strictly from verified device credential (no free-text UUID input).
+  const activeCruiseId = credential?.cruiseId ?? '';
 
   const [unresolvedRecords, setUnresolvedRecords] = useState<JournalRecord[]>([]);
   const [journalError, setJournalError] = useState<string | null>(null);
@@ -166,6 +173,44 @@ export function PosDeviceWorkspace() {
     confirmed: boolean;
   }>({ scopeKey: '', confirmed: false });
   const ackReqGenRef = useRef(0);
+
+  // V5.0 F02/F03: Scope service selection to credential generation/cruise so stale values never leak across unpair/re-pair.
+  const credentialScopeKey = credential ? `${credential.deviceId}:${credential.generation}:${credential.cruiseId ?? ''}` : '';
+  const offeringIdInput = scopedSelection.scopeKey === credentialScopeKey ? scopedSelection.offeringId : '';
+  const productIdInput = scopedSelection.scopeKey === credentialScopeKey ? scopedSelection.productId : '';
+  const quantityInput = scopedSelection.scopeKey === credentialScopeKey ? scopedSelection.quantity : '1';
+
+  const setOfferingIdInput = useCallback((value: string) => {
+    setScopedSelection(prev => ({
+      scopeKey: credentialScopeKey,
+      offeringId: value,
+      productId: prev.scopeKey === credentialScopeKey ? prev.productId : '',
+      quantity: prev.scopeKey === credentialScopeKey ? prev.quantity : '1',
+    }));
+  }, [credentialScopeKey]);
+
+  const setProductIdInput = useCallback((value: string) => {
+    setScopedSelection(prev => ({
+      scopeKey: credentialScopeKey,
+      offeringId: prev.scopeKey === credentialScopeKey ? prev.offeringId : '',
+      productId: value,
+      quantity: prev.scopeKey === credentialScopeKey ? prev.quantity : '1',
+    }));
+  }, [credentialScopeKey]);
+
+  const setQuantityInput = useCallback((value: string) => {
+    setScopedSelection(prev => ({
+      scopeKey: credentialScopeKey,
+      offeringId: prev.scopeKey === credentialScopeKey ? prev.offeringId : '',
+      productId: prev.scopeKey === credentialScopeKey ? prev.productId : '',
+      quantity: value,
+    }));
+  }, [credentialScopeKey]);
+
+  useEffect(() => {
+    opGenRef.current += 1;
+    scanLockedRef.current = false;
+  }, [credentialScopeKey]);
 
   const currentReconcileScopeKey = credential && activeCruiseId
     ? buildReconciliationContextKey({
@@ -179,6 +224,16 @@ export function PosDeviceWorkspace() {
     : '';
   const zeroEventsConfirmed =
     scopedZeroEventsConfirm.scopeKey === currentReconcileScopeKey && scopedZeroEventsConfirm.confirmed;
+
+  const isSameLiveDeviceScope = useCallback((expectedDeviceId: string, expectedGeneration: number) => {
+    const live = usePosDeviceStore.getState();
+    return (
+      live.status === 'paired'
+      && Boolean(live.credential)
+      && live.credential!.deviceId.toLowerCase() === expectedDeviceId.toLowerCase()
+      && live.credential!.generation === expectedGeneration
+    );
+  }, []);
 
   const loadJournalAndBundle = useCallback(async () => {
     if (deviceStatus !== 'paired' || !credential) {
@@ -220,17 +275,30 @@ export function PosDeviceWorkspace() {
   }, [activeCruiseId, credential, deviceStatus]);
 
   const refreshJournalAndBundle = useCallback(async () => {
+    const myGen = opGenRef.current;
+    const expectedDeviceId = credential?.deviceId ?? null;
+    const expectedGeneration = credential?.generation ?? null;
     const result = await loadJournalAndBundle();
+    if (myGen !== opGenRef.current) return;
+    if (expectedDeviceId && expectedGeneration !== null && !isSameLiveDeviceScope(expectedDeviceId, expectedGeneration)) {
+      return;
+    }
     setJournalCounts(result.counts);
     setUnresolvedRecords(result.unresolved);
     setOfflineBundle(result.bundle);
     setJournalError(result.error);
-  }, [loadJournalAndBundle]);
+  }, [credential, isSameLiveDeviceScope, loadJournalAndBundle]);
 
   useEffect(() => {
     let cancelled = false;
+    const myGen = opGenRef.current;
+    const expectedDeviceId = credential?.deviceId ?? null;
+    const expectedGeneration = credential?.generation ?? null;
     void loadJournalAndBundle().then(result => {
-      if (cancelled) return;
+      if (cancelled || myGen !== opGenRef.current) return;
+      if (expectedDeviceId && expectedGeneration !== null && !isSameLiveDeviceScope(expectedDeviceId, expectedGeneration)) {
+        return;
+      }
       setJournalCounts(result.counts);
       setUnresolvedRecords(result.unresolved);
       setOfflineBundle(result.bundle);
@@ -239,7 +307,7 @@ export function PosDeviceWorkspace() {
     return () => {
       cancelled = true;
     };
-  }, [loadJournalAndBundle, lastSyncAtMs]);
+  }, [credential, isSameLiveDeviceScope, loadJournalAndBundle, lastSyncAtMs]);
 
   async function handleAcknowledgeDeviceSource() {
     if (!offlineBundle || !credential || acknowledgingSource) return;
@@ -294,28 +362,51 @@ export function PosDeviceWorkspace() {
   }
 
   async function handlePrepareOfflineSession() {
-    if (preparingOffline || !activeCruiseId) return;
+    if (preparingOffline || !activeCruiseId || !credential) return;
+    const myGen = opGenRef.current;
+    const expectedDeviceId = credential.deviceId;
+    const expectedGeneration = credential.generation;
     setPreparingOffline(true);
     setPairNotice(null);
+    setCatalogError(null);
     try {
       const bundle = await prepareVerifiedOfflineSession({ mode: 'DEVICE', cruiseId: activeCruiseId });
+      if (myGen !== opGenRef.current || !isSameLiveDeviceScope(expectedDeviceId, expectedGeneration)) {
+        return;
+      }
       setOfflineBundle(bundle);
+      setCatalogError(null);
       setPairNotice({
         tone: 'info',
         text: `Đã tải danh mục & snapshot ngoại tuyến v${bundle.session.snapshotVersion} (hạn ghi nhận: ${formatVietnamDateTime(bundle.session.captureValidUntil)}).`,
       });
     } catch (error) {
-      setPairNotice({
-        tone: 'error',
-        text: error instanceof ApiError ? error.message : 'Không thể tải danh mục và phiên ngoại tuyến.',
-      });
+      if (myGen !== opGenRef.current || !isSameLiveDeviceScope(expectedDeviceId, expectedGeneration)) {
+        return;
+      }
+      const message = error instanceof ApiError
+        ? (error.status ? `Lỗi tải danh mục (HTTP ${error.status}): ${error.message}` : error.message)
+        : 'Không thể tải danh mục và phiên ngoại tuyến.';
+      setCatalogError(message);
+      setPairNotice({ tone: 'error', text: message });
     } finally {
-      setPreparingOffline(false);
+      if (myGen === opGenRef.current) {
+        setPreparingOffline(false);
+      }
     }
   }
 
   async function handleOfflineUsageCapture() {
     if (!offlineBundle || !scannedQr || submitting) return;
+    const blockReason = getPosSelectionBlockReason({
+      offeringsCount: offerings.length,
+      selectedOffering,
+      selectedProductId: productIdInput,
+    });
+    if (blockReason) {
+      setPairNotice({ tone: 'error', text: blockReason });
+      return;
+    }
     setSubmitting(true);
     setPairNotice(null);
     try {
@@ -357,6 +448,9 @@ export function PosDeviceWorkspace() {
       const parsed = parseDeviceBootstrapPayload(bootstrapJson.trim());
       await posDeviceActions.pair(parsed);
       setBootstrapJson('');
+      setScannedQr(null);
+      setPendingIntent(null);
+      setCatalogError(null);
       hapticSuccess();
       setPairNotice({ tone: 'info', text: 'Đã kích hoạt thiết bị POS thành công.' });
     } catch (error) {
@@ -370,22 +464,63 @@ export function PosDeviceWorkspace() {
   }
 
   async function handleConfirmUnpair() {
-    if (journalCounts.pending > 0 || journalCounts.uncertain > 0) {
+    const liveCred = usePosDeviceStore.getState().credential;
+    const health = useTransactionJournalHealth.getState();
+    if (!health.storageHealthy) {
       setConfirmUnpairOpen(false);
       setPairNotice({
         tone: 'error',
-        text: 'Đang có giao dịch chưa đồng bộ hoặc chưa xác nhận. Hãy đồng bộ xong trước khi hủy ghép nối.',
+        text: 'Bộ nhớ nhật ký giao dịch cục bộ đang lỗi. Không thể hủy ghép nối an toàn lúc này.',
       });
       return;
     }
+    if (liveCred) {
+      try {
+        // V5.0 F03: Re-read full device-scoped journal across ALL cruises before allowing local unpair.
+        const allDeviceRecords = await listScopedJournalRecords({
+          apiUrl: getApiUrl(),
+          principalType: 'DEVICE',
+          principalId: liveCred.deviceId,
+        });
+        const blockingCount = allDeviceRecords.filter(
+          r => isUnresolvedTxState(r.state) || r.state === 'NEEDS_REVIEW',
+        ).length;
+        if (blockingCount > 0) {
+          setConfirmUnpairOpen(false);
+          setPairNotice({
+            tone: 'error',
+            text: `Đang có ${blockingCount} giao dịch chưa đồng bộ, chưa xác nhận hoặc cần đối soát. Hãy xử lý xong trước khi hủy ghép nối.`,
+          });
+          return;
+        }
+      } catch {
+        setConfirmUnpairOpen(false);
+        setPairNotice({
+          tone: 'error',
+          text: 'Không thể kiểm tra nhật ký giao dịch cục bộ. Không thể hủy ghép nối an toàn lúc này.',
+        });
+        return;
+      }
+    }
+    // V5.0 F03: Advance generation before unpair and clear all transient POS state.
+    opGenRef.current += 1;
     setConfirmUnpairOpen(false);
     setSettingsOpen(false);
     setPairNotice(null);
+    setCatalogError(null);
     await posDeviceActions.unpairLocal();
+    setOfferingIdInput('');
+    setProductIdInput('');
+    setQuantityInput('1');
     setScannedQr(null);
     setPendingIntent(null);
+    setOfflineBundle(null);
+    setJournalCounts({ pending: 0, uncertain: 0, confirmed: 0, review: 0 });
+    setUnresolvedRecords([]);
+    setJournalError(null);
     setScannerOpen(false);
     setReverseTarget(null);
+    setReverseReason('');
     scanLockedRef.current = false;
   }
 
@@ -408,6 +543,15 @@ export function PosDeviceWorkspace() {
     setPairNotice(null);
     if (!scannedQr) {
       setPairNotice({ tone: 'error', text: 'Vui lòng quét mã QR hành khách trước khi xác nhận.' });
+      return;
+    }
+    const blockReason = getPosSelectionBlockReason({
+      offeringsCount: offerings.length,
+      selectedOffering,
+      selectedProductId: productIdInput,
+    });
+    if (blockReason) {
+      setPairNotice({ tone: 'error', text: blockReason });
       return;
     }
     try {
@@ -479,8 +623,24 @@ export function PosDeviceWorkspace() {
     o => o.cruiseOfferingId.toLowerCase() === offeringIdInput.trim().toLowerCase(),
   ) ?? null;
   const selectedMenuItem = selectedOffering?.menuItems.find(
-    m => m.productId.toLowerCase() === productIdInput.trim().toLowerCase(),
+    m => m.enabled && m.productId.toLowerCase() === productIdInput.trim().toLowerCase(),
   ) ?? null;
+  const selectionBlockReason = getPosSelectionBlockReason({
+    offeringsCount: offerings.length,
+    selectedOffering,
+    selectedProductId: productIdInput,
+  });
+  const qrPreview = useMemo(
+    () =>
+      scannedQr
+        ? previewVerifiedQrFromSnapshot({
+            bundle: offlineBundle,
+            qrToken: scannedQr,
+            cruiseOfferingId: offeringIdInput || null,
+          })
+        : null,
+    [offlineBundle, offeringIdInput, scannedQr],
+  );
 
   const hasQueueAttention =
     journalCounts.pending > 0 || journalCounts.uncertain > 0 || journalCounts.review > 0 || Boolean(journalError);
@@ -499,8 +659,15 @@ export function PosDeviceWorkspace() {
       ? 'warning'
       : 'success';
 
+  const catalogReadyLabel = offlineBundle
+    ? `Danh mục v${offlineBundle.session.snapshotVersion}`
+    : 'Chưa tải danh mục';
+  const catalogReadyTone = offlineBundle ? 'success' : 'warning';
+
   const headerSubtitle = deviceStatus === 'paired' && credential
-    ? `Thiết bị #${shortId(credential.deviceId)}${offlineBundle ? ` · ${offlineBundle.snapshot.payload.cruiseCode}` : ''}`
+    ? (offlineBundle
+        ? `Chuyến ${offlineBundle.snapshot.payload.cruiseCode} · ${offerings.length} dịch vụ`
+        : 'Chưa tải danh mục dịch vụ')
     : 'Kích hoạt thiết bị quầy dịch vụ';
 
   return (
@@ -580,12 +747,15 @@ export function PosDeviceWorkspace() {
           </View>
         ) : (
           <View style={styles.section}>
-            {/* Compact operational status strip (secondary settings tucked into sheet) */}
+            {/* Compact operational status strip (separate connection vs catalog readiness — V5.0 F01 & F04) */}
             <View style={styles.contextStrip}>
               <View style={styles.contextInfo}>
-                <Text style={styles.rowTitle} numberOfLines={1}>
-                  {offlineBundle ? offlineBundle.snapshot.payload.cruiseCode : 'Quầy dịch vụ POS'}
-                </Text>
+                <View style={styles.contextBadgeRow}>
+                  <Text style={styles.rowTitle} numberOfLines={1}>
+                    {offlineBundle ? `Chuyến ${offlineBundle.snapshot.payload.cruiseCode}` : 'Chế độ quầy dịch vụ POS'}
+                  </Text>
+                  <StatusBadge label={catalogReadyLabel} tone={catalogReadyTone} size="sm" />
+                </View>
                 <Text style={styles.captionText} numberOfLines={1}>
                   Hạn khóa: {formatVietnamDateTime(credential.expiresAt)}
                   {journalCounts.pending > 0 ? ` · Chờ đồng bộ: ${journalCounts.pending}` : ''}
@@ -669,12 +839,21 @@ export function PosDeviceWorkspace() {
                 </View>
               ) : (
                 <View style={styles.noticeBox}>
-                  <Text style={styles.rowTitle}>Chưa tải danh mục dịch vụ cho chuyến đi</Text>
+                  <Text style={styles.rowTitle}>Cần tải danh mục dịch vụ đã xác minh</Text>
                   <Text style={styles.captionText}>
-                    Tải danh mục đã xác minh để chọn dịch vụ và món theo tên (hỗ trợ cả khi ngoại tuyến).
+                    {activeCruiseId
+                      ? 'Tải danh mục đã ký xác minh từ máy chủ để chọn dịch vụ và món theo tên (hỗ trợ cả khi ngoại tuyến).'
+                      : 'Thiết bị chưa được gắn chuyến đi đang hoạt động. Liên hệ quản lý vận hành để gán chuyến cho thiết bị POS.'}
                   </Text>
+                  {catalogError && <Text style={styles.errorText}>{catalogError}</Text>}
                   <PassengerButton
-                    label={preparingOffline ? 'Đang tải danh mục…' : 'Tải danh mục dịch vụ'}
+                    label={
+                      preparingOffline
+                        ? 'Đang tải danh mục…'
+                        : catalogError
+                          ? 'Thử tải lại danh mục dịch vụ'
+                          : 'Tải danh mục dịch vụ'
+                    }
                     variant="secondary"
                     loading={preparingOffline}
                     disabled={preparingOffline || !activeCruiseId || !isOnline}
@@ -682,51 +861,6 @@ export function PosDeviceWorkspace() {
                       void handlePrepareOfflineSession();
                     }}
                   />
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel={showManualIds ? 'Ẩn nhập mã nâng cao' : 'Mở nhập mã dịch vụ thủ công'}
-                    onPress={() => setShowManualIds(v => !v)}
-                    style={styles.inlineToggle}>
-                    <Text style={styles.inlineToggleText}>
-                      {showManualIds ? 'Ẩn nhập mã nâng cao' : 'Nhập mã dịch vụ thủ công (dự phòng)'}
-                    </Text>
-                  </Pressable>
-                  {showManualIds && (
-                    <View style={{ gap: spacing.xs }}>
-                      {!hasLockedCruise && (
-                        <OutlinedField
-                          label="Mã chuyến đi"
-                          icon="directions_boat"
-                          value={cruiseIdInput}
-                          onChangeText={v => updateFormField(setCruiseIdInput, v)}
-                          placeholder="Mã chuyến đang diễn ra"
-                          rawCode
-                          onBlur={() => {}}
-                          onSubmitEditing={() => {}}
-                        />
-                      )}
-                      <OutlinedField
-                        label="Mã dịch vụ trên chuyến"
-                        icon="room_service"
-                        value={offeringIdInput}
-                        onChangeText={v => updateFormField(setOfferingIdInput, v)}
-                        placeholder="Mã dịch vụ trên tàu"
-                        rawCode
-                        onBlur={() => {}}
-                        onSubmitEditing={() => {}}
-                      />
-                      <OutlinedField
-                        label="Mã sản phẩm thực đơn (tùy chọn)"
-                        icon="qr_code_2"
-                        value={productIdInput}
-                        onChangeText={v => updateFormField(setProductIdInput, v)}
-                        placeholder="Mã sản phẩm (nếu dịch vụ yêu cầu)"
-                        rawCode
-                        onBlur={() => {}}
-                        onSubmitEditing={() => {}}
-                      />
-                    </View>
-                  )}
                 </View>
               )}
 
@@ -786,19 +920,57 @@ export function PosDeviceWorkspace() {
                 />
               )}
 
-              {/* Step 3: Honest post-scan review & confirm */}
+              {/* Step 3: Honest post-scan review & read-only snapshot preview (V5.0 F05) */}
               {scannedQr && (
                 <View style={styles.noticeBox}>
-                  <Text style={styles.rowTitle}>Đã đọc mã QR — sẽ xác minh hành khách khi ghi nhận</Text>
+                  {qrPreview?.status === 'MATCHED' ? (
+                    <>
+                      <View style={styles.contextBadgeRow}>
+                        <Text style={styles.rowTitle}>
+                          Hành khách: {qrPreview.displayInitials}
+                        </Text>
+                        <StatusBadge
+                          label={checkinStatusLabel(qrPreview.checkinStatus)}
+                          tone={qrPreview.checkinStatus.toUpperCase() === 'CHECKED_IN' ? 'success' : 'warning'}
+                          size="sm"
+                        />
+                        {qrPreview.offeringEligible !== null && (
+                          <StatusBadge
+                            label={qrPreview.offeringEligible ? 'Đủ điều kiện dịch vụ' : 'Ngoài quyền lợi snapshot'}
+                            tone={qrPreview.offeringEligible ? 'success' : 'warning'}
+                            size="sm"
+                          />
+                        )}
+                      </View>
+                      <Text style={styles.captionText}>
+                        Bản xem trước từ snapshot v{qrPreview.snapshotVersion} — máy chủ sẽ xác minh chính thức khi ghi nhận.
+                      </Text>
+                    </>
+                  ) : qrPreview?.status === 'EXPIRED' ? (
+                    <Text style={styles.errorText}>
+                      Mã QR đã hết hạn theo snapshot v{qrPreview.snapshotVersion} — đề nghị hành khách làm mới thẻ QR.
+                    </Text>
+                  ) : qrPreview?.status === 'NOT_YET_ISSUED' ? (
+                    <Text style={styles.errorText}>
+                      Mã QR chưa có hiệu lực theo snapshot v{qrPreview.snapshotVersion}.
+                    </Text>
+                  ) : qrPreview?.status === 'NOT_FOUND' ? (
+                    <Text style={styles.rowTitle}>
+                      Không thấy mã QR trong snapshot v{qrPreview.snapshotVersion} — máy chủ sẽ xác minh chính thức khi gửi trực tuyến.
+                    </Text>
+                  ) : (
+                    <Text style={styles.rowTitle}>Đã đọc mã QR — sẽ xác minh hành khách khi ghi nhận</Text>
+                  )}
                   <Text style={styles.captionText}>
-                    Dịch vụ: {selectedOffering?.offeringName ?? (offeringIdInput.trim() ? `#${shortId(offeringIdInput.trim())}` : 'Chưa chọn')}
+                    Dịch vụ: {selectedOffering?.offeringName ?? 'Chưa chọn'}
                     {selectedMenuItem ? ` · Món: ${selectedMenuItem.displayName} (×${quantityInput})` : ''}
                   </Text>
+                  {selectionBlockReason && <Text style={styles.errorText}>{selectionBlockReason}</Text>}
                   {!isOnline && offlineBundle ? (
                     <PassengerButton
                       label={submitting ? 'Đang lưu mã hóa…' : 'Lưu sử dụng dịch vụ ngoại tuyến'}
                       loading={submitting}
-                      disabled={submitting || !offeringIdInput.trim()}
+                      disabled={submitting || Boolean(selectionBlockReason)}
                       onPress={() => {
                         void handleOfflineUsageCapture();
                       }}
@@ -806,7 +978,7 @@ export function PosDeviceWorkspace() {
                   ) : !pendingIntent ? (
                     <PassengerButton
                       label="Kiểm tra & khóa yêu cầu"
-                      disabled={!offeringIdInput.trim()}
+                      disabled={Boolean(selectionBlockReason)}
                       onPress={handlePrepareUsageIntent}
                     />
                   ) : (
@@ -1072,7 +1244,13 @@ function createPosStyles(tokens: DesignTokens) {
       gap: space.sm,
       ...elevation.card,
     },
-    contextInfo: { flex: 1, minWidth: 0, gap: 2 },
+    contextInfo: { flex: 1, minWidth: 0, gap: 4 },
+    contextBadgeRow: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      gap: space.xs,
+    },
     settingsBtn: {
       minHeight: 48,
       minWidth: 48,
@@ -1103,16 +1281,6 @@ function createPosStyles(tokens: DesignTokens) {
       borderRadius: radii.md,
       padding: space.sm,
       gap: space.xs,
-    },
-    inlineToggle: {
-      minHeight: 48,
-      justifyContent: 'center',
-      alignItems: 'center',
-    },
-    inlineToggleText: {
-      ...typography.caption,
-      color: colors.accent,
-      fontWeight: '700',
     },
     scannerBox: { gap: space.xs },
     cameraFrame: {
