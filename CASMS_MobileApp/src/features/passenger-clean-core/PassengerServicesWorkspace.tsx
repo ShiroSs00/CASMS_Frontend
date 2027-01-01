@@ -36,7 +36,7 @@ import {
 } from '@/design-system';
 import { passengerPackagesLink, shipExplorerLink } from '@/features/auth/workspace-navigation';
 import { ApiError } from '@/lib/api';
-import { attendanceStatusLabel, checkinStatusLabel, deckDisplayLabel } from '@/lib/display-labels';
+import { attendanceStatusLabel, checkinStatusLabel, deckDisplayLabel, regulationScopeLabel } from '@/lib/display-labels';
 
 import { useActiveBookingId, usePassengerScope, useTripDetailQuery } from './passenger-clean-core-hooks';
 import { OfflineCacheBanner } from './OfflineCacheBanner';
@@ -356,6 +356,11 @@ export function CleanCoreServicesWorkspace({
                   Cập nhật gần nhất: {formatVietnamDateTime(usage.lastSyncedAt)}
                 </Text>
               )}
+              {usage?.syncCompleteness === 'PARTIAL' && (
+                <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                  Một phần dữ liệu ngoại tuyến có thể đang chờ đồng bộ lên máy chủ.
+                </Text>
+              )}
 
               <BentoRow gap={12}>
                 <BentoCell>
@@ -376,12 +381,16 @@ export function CleanCoreServicesWorkspace({
                 </BentoCell>
               </BentoRow>
 
-              {(usage?.usageEvents?.length ?? 0) === 0 ? (
+              {!usage ? (
+                <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                  Dữ liệu lịch sử sử dụng dịch vụ chưa được đồng bộ.
+                </Text>
+              ) : (usage.usageEvents?.length ?? 0) === 0 ? (
                 <Text style={[typography.caption, { color: colors.textSecondary }]}>
                   Chưa có sự kiện sử dụng dịch vụ.
                 </Text>
               ) : (
-                usage?.usageEvents.map(ev => (
+                usage.usageEvents.map(ev => (
                   <View key={ev.usageEventId} style={[styles.historyRow, { borderTopColor: colors.divider }]}>
                     <Text style={[typography.bodyStrong, { color: colors.textPrimary }]}>{ev.offeringName}</Text>
                     <Text style={[typography.caption, { color: colors.textSecondary, fontVariant: ['tabular-nums'] }]}>
@@ -393,12 +402,16 @@ export function CleanCoreServicesWorkspace({
               )}
 
               <View style={[styles.divider, { backgroundColor: colors.divider }]} />
-              {(usage?.attendanceEvents?.length ?? 0) === 0 ? (
+              {!usage ? (
+                <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                  Dữ liệu điểm danh hoạt động chưa được đồng bộ.
+                </Text>
+              ) : (usage.attendanceEvents?.length ?? 0) === 0 ? (
                 <Text style={[typography.caption, { color: colors.textSecondary }]}>
                   Chưa có sự kiện điểm danh hoạt động.
                 </Text>
               ) : (
-                usage?.attendanceEvents.map(ev => (
+                usage.attendanceEvents.map(ev => (
                   <View key={ev.attendanceId} style={[styles.historyRow, { borderTopColor: colors.divider }]}>
                     <Text style={[typography.bodyStrong, { color: colors.textPrimary }]}>{ev.offeringName}</Text>
                     <Text style={[typography.caption, { color: colors.textSecondary, fontVariant: ['tabular-nums'] }]}>
@@ -417,7 +430,7 @@ export function CleanCoreServicesWorkspace({
                   <View key={`${reg.code}-${reg.version}`} style={[styles.historyRow, { borderTopColor: colors.divider }]}>
                     <Text style={[typography.h3, { color: colors.textPrimary }]}>{reg.title}</Text>
                     <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                      {reg.scopeKind} · Phiên bản {reg.version}
+                      {regulationScopeLabel(reg.scopeKind)} · Phiên bản {reg.version}
                     </Text>
                     <Text style={[typography.body, { color: colors.textSecondary }]}>{reg.body}</Text>
                   </View>

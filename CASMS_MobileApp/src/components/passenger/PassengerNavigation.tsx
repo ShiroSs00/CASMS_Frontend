@@ -11,14 +11,14 @@ import Animated, {
 } from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { motion } from '@/constants/motion';
-import { GlassContainer, space, useThemeTokens } from '@/design-system';
+import { space, useThemeTokens } from '@/design-system';
 import { hapticSelection } from '@/lib/haptics';
 import { MaterialIcon, type MaterialIconName } from './MaterialIcon';
 import { useMotionPreference } from './useMotionPreference';
 
 export type PassengerTab = 'home' | 'itinerary' | 'services' | 'account';
 export const passengerDestinations: { key: PassengerTab; route: string; label: string; icon: MaterialIconName; href: Href }[] = [
-  { key: 'home', route: 'home', label: 'Trang chủ', icon: 'home', href: '/home' },
+  { key: 'home', route: 'home', label: 'Chuyến đi', icon: 'home', href: '/home' },
   { key: 'itinerary', route: 'itinerary', label: 'Lịch trình', icon: 'sailing', href: '/itinerary' },
   { key: 'services', route: 'services', label: 'Dịch vụ', icon: 'room_service', href: '/services' },
   { key: 'account', route: 'account', label: 'Tài khoản', icon: 'person', href: '/account' },
@@ -109,8 +109,8 @@ function TabIconBadge({ active, icon }: { active: boolean; icon: MaterialIconNam
 }
 
 /**
- * Floating Glassmorphic Passenger bottom tab bar using `GlassContainer`
- * (native Liquid Glass on supported iOS, crisp 0.90-opacity translucent fallback on Android).
+ * Anchored safe-area Passenger bottom tab bar.
+ * Sits cleanly below scroll content with a hairline divider and clear active indicator.
  */
 export function PassengerNavigation({
   selected,
@@ -163,8 +163,16 @@ export function PassengerNavigation({
   }
 
   return (
-    <View style={[styles.dockWrap, { backgroundColor: colors.background, paddingBottom: Math.max(insets.bottom, 8) }]}>
-      <GlassContainer radius={22} elevated style={styles.glassBar}>
+    <View
+      style={[
+        styles.dockWrap,
+        {
+          backgroundColor: colors.surface,
+          borderTopColor: colors.divider,
+          paddingBottom: Math.max(insets.bottom, 6),
+        },
+      ]}>
+      <View style={styles.barInner}>
         <View accessibilityRole="tablist" accessibilityLabel="Điều hướng chính" style={styles.row}>
           <Animated.View
             pointerEvents="none"
@@ -198,22 +206,22 @@ export function PassengerNavigation({
             );
           })}
         </View>
-      </GlassContainer>
+      </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
   dockWrap: {
-    paddingHorizontal: space.sm,
-    paddingTop: space.xxs + 2,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: space.xs,
+    paddingTop: space.xxs,
   },
-  glassBar: {
+  barInner: {
     width: '100%',
     maxWidth: 600,
     alignSelf: 'center',
-    paddingHorizontal: 6,
-    paddingVertical: 4,
+    paddingHorizontal: 4,
   },
   row: {
     position: 'relative',

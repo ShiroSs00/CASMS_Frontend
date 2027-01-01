@@ -79,6 +79,14 @@ const DECK_CODE_LABELS: Record<string, string> = {
   D04_SUN: 'Boong tắm nắng',
 };
 
+const REGULATION_SCOPE_LABELS: Record<string, string> = {
+  COMMON: 'Áp dụng chung',
+  SHIP: 'Áp dụng trên tàu',
+  CRUISE: 'Áp dụng cho chuyến đi',
+  CABIN: 'Áp dụng cho cabin',
+  PORT: 'Áp dụng tại cảng',
+};
+
 const NUMERIC_DECK_CODE_PATTERN = /^D0*([1-9]\d?)$/;
 
 export function deckDisplayLabel(
@@ -130,4 +138,10 @@ export function attendanceStatusLabel(status: string | null | undefined): string
   if (!status) return 'Chưa cập nhật';
   const normalized = status.trim().toUpperCase();
   return ATTENDANCE_STATUS_LABELS[normalized] ?? status;
+}
+
+export function regulationScopeLabel(scopeKind: string | null | undefined): string {
+  if (!scopeKind) return 'Áp dụng chung';
+  const normalized = scopeKind.trim().toUpperCase();
+  return REGULATION_SCOPE_LABELS[normalized] ?? 'Phạm vi áp dụng';
 }

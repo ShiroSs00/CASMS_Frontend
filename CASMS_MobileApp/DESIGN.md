@@ -1,19 +1,19 @@
-# OceVie Mobile Design System (`CASMS_MobileApp`)
+# OceVie Mobile Design System (`CASMS_MobileApp` — V5.0)
 
-> Mobile-scoped design contract for **OceVie — My Voyage** (Passenger Companion) and **OceVie Service POS** (Operational Device & Crew Surface).
+> Mobile-scoped design contract for **OceVie Onboard Companion** (Passenger Companion) and **OceVie Service POS** (Operational Device & Crew Surface).
 > Built on existing `src/design-system/tokens.ts` and `src/constants/ocevie.ts`. No second design library introduced.
 
 ## 1. Two Distinct Operational Surfaces
 
-1. **OceVie — My Voyage (Passenger, Operate mode):**
+1. **OceVie Onboard Companion (Passenger, Operate mode):**
    - Audience: existing cruise passenger using a phone one-handed in sunlight, on deck, or at check-in.
-   - Core jobs: know current voyage & cabin/check-in status in one glance, open QR fast, see next itinerary stop, inspect eligible services/entitlements, locate areas on deck, review booking breakdown.
-   - Navigation: 4 stable bottom tabs (`/home`, `/itinerary`, `/services`, `/account`). Subroutes (`/select-voyage`, `/passenger-qr`, `/ship-explorer`, `/passenger-packages`, `/passenger-bookings/[bookingId]`) open as detail screens with explicit Back affordance.
+   - Core jobs: know current voyage & cabin/check-in status in one glance via a compact Voyage Pass, open Boarding QR immediately above the fold, see next itinerary stop without truncation, inspect eligible services/entitlements, locate areas on deck, review booking breakdown (single authoritative cost section), manage profile/password via clean modal sheets.
+   - Navigation: 4 stable bottom tabs anchored to the safe area (`Chuyến đi` / `home`, `Lịch trình` / `itinerary`, `Dịch vụ` / `services`, `Tài khoản` / `account`) with a single titled top header (`PassengerScaffold`). Subroutes (`/select-voyage`, `/passenger-qr`, `/ship-explorer`, `/passenger-packages`, `/passenger-bookings/[bookingId]`) open as detail screens with explicit Back affordance.
 
 2. **OceVie Service POS & Operations (Staff/Device, Operate mode):**
    - Audience: authorized service counter / onboard staff operating a paired `X-Pos-Device-Token` POS device (`/pos-device`) or authorized operational role (`/operations`).
-   - Core jobs: immediately see active device/ship/service context, scan passenger QR, confirm eligible service/product/quantity, inspect truthful result & session history, manage offline queue/sync cleanly without technical jargon.
-   - Navigation: dedicated operational top bar (`PassengerScaffold surface="operational"`) with explicit screen title, Back button, and live connectivity status — completely separate from Passenger tab navigation and auth/cache scope.
+   - Core jobs: immediately see active authorized voyage & separate connection vs catalog readiness status, select named service & required enabled menu product from the verified signed snapshot (zero manual UUID entry), scan passenger QR with read-only non-authoritative snapshot preview, confirm usage & inspect truthful result/history, manage offline queue/sync and safe local unpair cleanly.
+   - Navigation: dedicated operational top bar (`PassengerScaffold surface="operational"`) with explicit screen title, Back button, and live connectivity status — completely separate from Passenger tab navigation and auth/cache scope. High-contrast navy segmented controls (`#0B2A4A` track + `#F8F6EC` text + gold active pill) guarantee readability on light and dark operational canvases.
 
 ## 2. Semantic Color Tokens (`src/design-system/tokens.ts`)
 
