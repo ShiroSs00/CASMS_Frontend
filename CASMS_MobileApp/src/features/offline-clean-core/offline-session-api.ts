@@ -476,6 +476,12 @@ export async function prepareVerifiedOfflineSession(input: {
     });
     assertImmutableAuthStillLive(ctx);
     if (!snapRes.ok) {
+      if (snapRes.status >= 400 && snapRes.status < 500) {
+        // Clear stale/rejected pending session metadata so subsequent retry creates a fresh signed session.
+        await runSerializedDbTransaction(db, async tx => {
+          await tx.runAsync('DELETE FROM kv_encrypted WHERE namespace = ? AND entry_key = ?', [PENDING_SESSION_NS, lockKey]);
+        }).catch(() => {});
+      }
       throw new ApiError(`Không thể tải snapshot vận hành (${snapRes.status}).`, snapRes.status, `HTTP_${snapRes.status}`);
     }
     const rawSnapshotText = await snapRes.text();

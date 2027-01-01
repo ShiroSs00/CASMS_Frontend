@@ -111,6 +111,7 @@ test('V5.0 F02: getPosSelectionBlockReason blocks missing catalog, missing offer
     'must block when no offering is selected',
   );
   const offeringWithMenu = {
+    menuId: 'menu-1',
     menuItems: [
       { productId: 'prod-1', enabled: true },
       { productId: 'prod-disabled', enabled: false },
@@ -134,7 +135,7 @@ test('V5.0 F02: getPosSelectionBlockReason blocks missing catalog, missing offer
     'must allow when valid enabled product is selected',
   );
   assert.equal(
-    getPosSelectionBlockReason({ offeringsCount: 1, selectedOffering: { menuItems: [] }, selectedProductId: '' }),
+    getPosSelectionBlockReason({ offeringsCount: 1, selectedOffering: { menuId: null, menuItems: [] }, selectedProductId: '' }),
     null,
     'must allow service without menu items',
   );

@@ -642,8 +642,20 @@ test('PRE-F03: concurrent POS submission lock, cold restart retry with original 
   const devBundle = await persistVerifiedBundle(
     makeBundle({ principalType: 'DEVICE', principalId: deviceId, cruiseId, shipId, offeringId, windowA, windowB, paxA, paxB, qrA, qrB }),
   );
-  const offA = await captureOfflineServiceUsage({ bundle: devBundle, cruiseOfferingId: offeringId, qrToken: qrA, nowMs: now + 1000 });
-  const offB = await captureOfflineServiceUsage({ bundle: devBundle, cruiseOfferingId: offeringId, qrToken: qrB, nowMs: now + 2000 });
+  const offA = await captureOfflineServiceUsage({
+    bundle: devBundle,
+    cruiseOfferingId: offeringId,
+    qrToken: qrA,
+    items: [{ productId: UUID(841), quantity: 1 }],
+    nowMs: now + 1000,
+  });
+  const offB = await captureOfflineServiceUsage({
+    bundle: devBundle,
+    cruiseOfferingId: offeringId,
+    qrToken: qrB,
+    items: [{ productId: UUID(841), quantity: 1 }],
+    nowMs: now + 2000,
+  });
   assert.equal(offA.state, 'READY');
   assert.equal(offB.state, 'READY');
 

@@ -250,6 +250,29 @@ export async function listShipPosDevices(shipId: string, signal?: AbortSignal): 
   return out;
 }
 
+const ELIGIBLE_PROVISIONING_CRUISE_STATUSES = new Set([
+  'IN_PROGRESS',
+  'READY',
+  'OPEN_FOR_SALE',
+  'APPROVED',
+]);
+
+/**
+ * V5.1 R02: Filter authorized operational cruises to those belonging to the selected ship
+ * and in an eligible active/upcoming operational status (never inferred from title/date).
+ */
+export function filterEligibleProvisioningCruises<
+  T extends { id: string; shipId: string | null | undefined; status: string },
+>(cruises: readonly T[], shipId: string | null | undefined): T[] {
+  const cleanShipId = shipId?.trim().toLowerCase() ?? '';
+  if (!cleanShipId) return [];
+  return cruises.filter(
+    c =>
+      (c.shipId ?? '').trim().toLowerCase() === cleanShipId
+      && ELIGIBLE_PROVISIONING_CRUISE_STATUSES.has(c.status.trim().toUpperCase()),
+  );
+}
+
 /**
  * FIX-06: Strict integer parser for POS credential TTL (1..720 hours).
  * Rejects decimals ("24.5"), trailing characters ("24abc"), scientific notation, and out-of-range values.

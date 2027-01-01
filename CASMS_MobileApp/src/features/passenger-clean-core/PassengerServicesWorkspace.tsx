@@ -43,6 +43,7 @@ import { OfflineCacheBanner } from './OfflineCacheBanner';
 import { useSelectedTrip } from './passenger-trip-store';
 import {
   classifyEntitlement,
+  describeUsageHistoryState,
   ENTITLEMENT_GROUP_LABELS,
   entitlementSourceLabel,
   filterEntitlements,
@@ -356,71 +357,74 @@ export function CleanCoreServicesWorkspace({
                   Cập nhật gần nhất: {formatVietnamDateTime(usage.lastSyncedAt)}
                 </Text>
               )}
-              {usage?.syncCompleteness === 'PARTIAL' && (
-                <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                  Một phần dữ liệu ngoại tuyến có thể đang chờ đồng bộ lên máy chủ.
-                </Text>
-              )}
+              {(() => {
+                const historyView = describeUsageHistoryState(usage);
+                return (
+                  <>
+                    {historyView.partialBannerText && (
+                      <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                        {historyView.partialBannerText}
+                      </Text>
+                    )}
 
-              <BentoRow gap={12}>
-                <BentoCell>
-                  <View style={[styles.summaryBox, { backgroundColor: colors.surfaceMuted }]}>
-                    <Text style={[typography.metric, { color: colors.textPrimary, fontVariant: ['tabular-nums'] }]}>
-                      {usage ? usage.validUsageCount : '—'}
-                    </Text>
-                    <Text style={[typography.caption, { color: colors.textSecondary }]}>Lượt dùng dịch vụ</Text>
-                  </View>
-                </BentoCell>
-                <BentoCell>
-                  <View style={[styles.summaryBox, { backgroundColor: colors.surfaceMuted }]}>
-                    <Text style={[typography.metric, { color: colors.textPrimary, fontVariant: ['tabular-nums'] }]}>
-                      {usage ? usage.attendanceCount : '—'}
-                    </Text>
-                    <Text style={[typography.caption, { color: colors.textSecondary }]}>Lượt điểm danh</Text>
-                  </View>
-                </BentoCell>
-              </BentoRow>
+                    <BentoRow gap={12}>
+                      <BentoCell>
+                        <View style={[styles.summaryBox, { backgroundColor: colors.surfaceMuted }]}>
+                          <Text style={[typography.metric, { color: colors.textPrimary, fontVariant: ['tabular-nums'] }]}>
+                            {historyView.usageCountText}
+                          </Text>
+                          <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                            {historyView.usageCountLabel}
+                          </Text>
+                        </View>
+                      </BentoCell>
+                      <BentoCell>
+                        <View style={[styles.summaryBox, { backgroundColor: colors.surfaceMuted }]}>
+                          <Text style={[typography.metric, { color: colors.textPrimary, fontVariant: ['tabular-nums'] }]}>
+                            {historyView.attendanceCountText}
+                          </Text>
+                          <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                            {historyView.attendanceCountLabel}
+                          </Text>
+                        </View>
+                      </BentoCell>
+                    </BentoRow>
 
-              {!usage ? (
-                <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                  Dữ liệu lịch sử sử dụng dịch vụ chưa được đồng bộ.
-                </Text>
-              ) : (usage.usageEvents?.length ?? 0) === 0 ? (
-                <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                  Chưa có sự kiện sử dụng dịch vụ.
-                </Text>
-              ) : (
-                usage.usageEvents.map(ev => (
-                  <View key={ev.usageEventId} style={[styles.historyRow, { borderTopColor: colors.divider }]}>
-                    <Text style={[typography.bodyStrong, { color: colors.textPrimary }]}>{ev.offeringName}</Text>
-                    <Text style={[typography.caption, { color: colors.textSecondary, fontVariant: ['tabular-nums'] }]}>
-                      {formatVietnamDateTime(ev.occurredAt)}
-                      {ev.locationSummary ? ` · ${ev.locationSummary}` : ''}
-                    </Text>
-                  </View>
-                ))
-              )}
+                    {!usage || (usage.usageEvents?.length ?? 0) === 0 ? (
+                      <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                        {historyView.usageEmptyText}
+                      </Text>
+                    ) : (
+                      usage.usageEvents.map(ev => (
+                        <View key={ev.usageEventId} style={[styles.historyRow, { borderTopColor: colors.divider }]}>
+                          <Text style={[typography.bodyStrong, { color: colors.textPrimary }]}>{ev.offeringName}</Text>
+                          <Text style={[typography.caption, { color: colors.textSecondary, fontVariant: ['tabular-nums'] }]}>
+                            {formatVietnamDateTime(ev.occurredAt)}
+                            {ev.locationSummary ? ` · ${ev.locationSummary}` : ''}
+                          </Text>
+                        </View>
+                      ))
+                    )}
 
-              <View style={[styles.divider, { backgroundColor: colors.divider }]} />
-              {!usage ? (
-                <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                  Dữ liệu điểm danh hoạt động chưa được đồng bộ.
-                </Text>
-              ) : (usage.attendanceEvents?.length ?? 0) === 0 ? (
-                <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                  Chưa có sự kiện điểm danh hoạt động.
-                </Text>
-              ) : (
-                usage.attendanceEvents.map(ev => (
-                  <View key={ev.attendanceId} style={[styles.historyRow, { borderTopColor: colors.divider }]}>
-                    <Text style={[typography.bodyStrong, { color: colors.textPrimary }]}>{ev.offeringName}</Text>
-                    <Text style={[typography.caption, { color: colors.textSecondary, fontVariant: ['tabular-nums'] }]}>
-                      {formatVietnamDateTime(ev.occurredAt)} · {attendanceStatusLabel(ev.attendanceStatus)}
-                      {ev.locationContext ? ` · ${ev.locationContext}` : ''}
-                    </Text>
-                  </View>
-                ))
-              )}
+                    <View style={[styles.divider, { backgroundColor: colors.divider }]} />
+                    {!usage || (usage.attendanceEvents?.length ?? 0) === 0 ? (
+                      <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                        {historyView.attendanceEmptyText}
+                      </Text>
+                    ) : (
+                      usage.attendanceEvents.map(ev => (
+                        <View key={ev.attendanceId} style={[styles.historyRow, { borderTopColor: colors.divider }]}>
+                          <Text style={[typography.bodyStrong, { color: colors.textPrimary }]}>{ev.offeringName}</Text>
+                          <Text style={[typography.caption, { color: colors.textSecondary, fontVariant: ['tabular-nums'] }]}>
+                            {formatVietnamDateTime(ev.occurredAt)} · {attendanceStatusLabel(ev.attendanceStatus)}
+                            {ev.locationContext ? ` · ${ev.locationContext}` : ''}
+                          </Text>
+                        </View>
+                      ))
+                    )}
+                  </>
+                );
+              })()}
             </View>
 
             {regulations.length > 0 && (
