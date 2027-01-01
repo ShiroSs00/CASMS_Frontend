@@ -38,8 +38,7 @@ import {
   useThemeTokens,
 } from '@/design-system';
 import { ShipModelViewer, type ShipModelViewerHandle } from '@/features/ship-explorer/ShipModelViewer';
-import { ApiError } from '@/lib/api';
-import { areaTypeLabel } from '@/lib/display-labels';
+import { areaTypeLabel, deckDisplayLabel } from '@/lib/display-labels';
 
 import {
   useActiveBookingId,
@@ -54,7 +53,7 @@ import {
   resolveAreaNodeCandidate,
   type ShipMapCachedResult,
 } from './passenger-ship-map-api';
-import { areaSemanticIcon } from './ship-map-view-model';
+import { areaSemanticIcon, resolveShipMapErrorCopy } from './ship-map-view-model';
 
 type ScopedViewerSelection = {
   assetKey: string;
@@ -233,29 +232,34 @@ export function PassengerShipMapWorkspace() {
         ) : (detail.isLoading && !detail.data) || (shipMapQuery.isLoading && !shipMap) ? (
           <VoyageLoadingSkeleton label="Đang tải sơ đồ tàu của chuyến đi…" />
         ) : detail.error || shipMapQuery.error ? (
-          <StatusBanner
-            tone={isOfflineMode ? 'offline' : 'error'}
-            title={
-              shipMapQuery.error instanceof ApiError && shipMapQuery.error.code === 'OFFLINE_SHIP_MAP_UNAVAILABLE'
-                ? 'Chưa có bản đồ ngoại tuyến'
-                : 'Chưa tải được bản đồ tàu'
-            }
-            message={
-              (shipMapQuery.error ?? detail.error) instanceof ApiError
-                ? (shipMapQuery.error ?? (detail.error as ApiError)).message
-                : 'Vui lòng thử lại.'
-            }
-            action={
-              <SecondaryButton
-                label={isOfflineMode ? 'Kiểm tra lại' : 'Thử lại'}
-                compact
-                onPress={() => {
-                  void detail.refetch();
-                  if (expectedCruiseId) void shipMapQuery.refetch();
-                }}
+          (() => {
+            const errorCopy = resolveShipMapErrorCopy(shipMapQuery.error ?? detail.error, isOfflineMode);
+            return (
+              <StatusBanner
+                tone={isOfflineMode ? 'offline' : 'error'}
+                title={errorCopy.title}
+                message={errorCopy.message}
+                action={
+                  <View style={styles.errorActions}>
+                    <SecondaryButton
+                      label={isOfflineMode ? 'Kiểm tra lại' : 'Thử lại'}
+                      compact
+                      onPress={() => {
+                        void detail.refetch();
+                        if (expectedCruiseId) void shipMapQuery.refetch();
+                      }}
+                    />
+                    <PassengerButton
+                      label="Quay về chuyến đi"
+                      variant="text"
+                      compact
+                      onPress={() => router.back()}
+                    />
+                  </View>
+                }
               />
-            }
-          />
+            );
+          })()
         ) : !shipMap ? (
           <EmptyState
             icon="explore"
@@ -394,7 +398,7 @@ export function PassengerShipMapWorkspace() {
                                 fontWeight: selected ? '700' : '600',
                               },
                             ]}>
-                            Tầng {deck.deckCode} · {deck.displayName}
+                            {deckDisplayLabel(deck.deckCode, deck.displayName) ?? deck.displayName}
                           </Text>
                         </TactilePressable>
                       );
@@ -404,8 +408,8 @@ export function PassengerShipMapWorkspace() {
                   {activeDeck && activeDeck.areas.length > 0 && (
                     <Animated.View layout={reduced ? undefined : SPRING_LAYOUT_TRANSITION} style={styles.section}>
                       <View style={styles.sectionHeaderRow}>
-                        <Text style={[typography.h2, { color: colors.textPrimary }]}>
-                          Khu vực tầng {activeDeck.deckCode}
+                        <Text style={[typography.h2, { color: colors.textPrimary, flex: 1 }]}>
+                          Khu vực · {deckDisplayLabel(activeDeck.deckCode, activeDeck.displayName) ?? activeDeck.displayName}
                         </Text>
                         <StatusBadge label={`${activeDeck.areas.length} khu vực`} tone="neutral" size="sm" />
                       </View>
@@ -461,24 +465,30 @@ export function PassengerShipMapWorkspace() {
             {deckCabins.length > 0 && (
               <BentoCard variant="glass" density="spacious">
                 <SectionHeading title="Cabin của bạn" />
-                {deckCabins.map(cabin => (
-                  <View key={cabin.bookingPassengerId} style={[styles.listRow, { borderTopColor: colors.divider }]}>
-                    <View style={[styles.rowIconWrap, { backgroundColor: colors.accentGoldSoft }]}>
-                      <MaterialIcon name="assignment_ind" color={colors.accentGoldText} size={18} />
+                {deckCabins.map(cabin => {
+                  const matchedDeck = cabin.deckCode
+                    ? shipMap.decks.find(d => d.deckCode === cabin.deckCode)
+                    : undefined;
+                  const cabinDeckLabel = deckDisplayLabel(cabin.deckCode, matchedDeck?.displayName);
+                  return (
+                    <View key={cabin.bookingPassengerId} style={[styles.listRow, { borderTopColor: colors.divider }]}>
+                      <View style={[styles.rowIconWrap, { backgroundColor: colors.accentGoldSoft }]}>
+                        <MaterialIcon name="assignment_ind" color={colors.accentGoldText} size={18} />
+                      </View>
+                      <View style={styles.rowTextCol}>
+                        <Text style={[typography.bodyStrong, { color: colors.textPrimary }]}>
+                          {cabin.cabinCode ? `Cabin ${cabin.cabinCode}` : cabin.label}
+                          {cabin.cabinTypeName ? ` · ${cabin.cabinTypeName}` : ''}
+                        </Text>
+                        <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                          {cabin.label}
+                          {cabinDeckLabel ? ` · ${cabinDeckLabel}` : ''}
+                          {cabin.managedCompanion ? ' · Hành khách đi cùng' : ''}
+                        </Text>
+                      </View>
                     </View>
-                    <View style={styles.rowTextCol}>
-                      <Text style={[typography.bodyStrong, { color: colors.textPrimary }]}>
-                        {cabin.cabinCode ? `Cabin ${cabin.cabinCode}` : cabin.label}
-                        {cabin.cabinTypeName ? ` · ${cabin.cabinTypeName}` : ''}
-                      </Text>
-                      <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                        {cabin.label}
-                        {cabin.deckCode ? ` · Tầng ${cabin.deckCode}` : ''}
-                        {cabin.managedCompanion ? ' · Hành khách đi cùng' : ''}
-                      </Text>
-                    </View>
-                  </View>
-                ))}
+                  );
+                })}
               </BentoCard>
             )}
 
@@ -489,6 +499,10 @@ export function PassengerShipMapWorkspace() {
                   const matchedArea = svc.modelAreaId
                     ? shipMap.decks.flatMap(d => d.areas).find(a => a.modelAreaId === svc.modelAreaId)
                     : undefined;
+                  const matchedDeck = svc.deckCode
+                    ? shipMap.decks.find(d => d.deckCode === svc.deckCode)
+                    : undefined;
+                  const svcDeckLabel = deckDisplayLabel(svc.deckCode, matchedDeck?.displayName);
                   const candidate = matchedArea ? resolveAreaNodeCandidate(matchedArea) : null;
                   return (
                     <TactilePressable
@@ -513,7 +527,7 @@ export function PassengerShipMapWorkspace() {
                         <Text style={[typography.bodyStrong, { color: colors.textPrimary }]}>{svc.offeringName}</Text>
                         <Text style={[typography.caption, { color: colors.textSecondary }]}>
                           {svc.locationSummary ?? 'Trên tàu'}
-                          {svc.deckCode ? ` · Tầng ${svc.deckCode}` : ''}
+                          {svcDeckLabel ? ` · ${svcDeckLabel}` : ''}
                         </Text>
                       </View>
                       {svc.hasEntitlement && <StatusBadge label="Quyền lợi" tone="info" size="sm" />}
@@ -597,6 +611,12 @@ const styles = StyleSheet.create({
   },
   viewerControls: {
     flexDirection: 'row',
+    gap: space.xs,
+  },
+  errorActions: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
     gap: space.xs,
   },
   controlHalf: { flex: 1 },

@@ -45,7 +45,7 @@ export function qrStatePill(state: string): { label: string; tone: StatusBadgeTo
     case 'ACTIVE_WITH_TOKEN':
       return { label: 'Thẻ QR đang hoạt động', tone: 'gold', live: true };
     case 'ACTIVE_NO_RAW_TOKEN':
-      return { label: 'Đang hiệu lực trên máy chủ', tone: 'gold', live: false };
+      return { label: 'Thẻ còn hiệu lực', tone: 'gold', live: false };
     case 'UNCERTAIN':
       return { label: 'Cần đối chiếu trạng thái', tone: 'warning', live: false };
     case 'EXPIRED':

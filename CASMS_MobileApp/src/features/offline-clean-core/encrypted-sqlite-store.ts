@@ -350,7 +350,11 @@ async function openNativeSqliteDriver(): Promise<SqliteDriver> {
   if (isNodeRuntime) {
     return createInMemorySqliteDriver().driver;
   }
-  const SQLite = await import('expo-sqlite');
+  // V4-00 (P0-1): Use synchronous require('expo-sqlite') instead of dynamic import()
+  // so Metro bundles expo-sqlite directly into the main bundle (avoiding async chunk
+  // resolution failures on Windows worktree junctions while remaining skipped in Node tests).
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const SQLite = require('expo-sqlite') as typeof import('expo-sqlite');
   const db = await SQLite.openDatabaseAsync(DB_NAME);
   return {
     execAsync: sql => db.execAsync(sql),
@@ -383,17 +387,38 @@ async function openNativeSqliteDriver(): Promise<SqliteDriver> {
   };
 }
 
+export type SqliteInitDiagnostic = {
+  stage: string;
+  errorName: string;
+  sanitizedMessage: string;
+  atMs: number;
+};
+
+let lastSqliteInitDiagnostic: SqliteInitDiagnostic | null = null;
+
+export function getLastSqliteInitDiagnostic(): SqliteInitDiagnostic | null {
+  return lastSqliteInitDiagnostic;
+}
+
+function sanitizeDiagnosticMessage(raw: string): string {
+  return raw.replace(/[A-Za-z0-9+/=_-]{32,}/g, '[REDACTED]').slice(0, 200);
+}
+
 export async function getEncryptedSqliteDriver(): Promise<SqliteDriver> {
   if (initializedDriver) return initializedDriver;
   if (!initPromise) {
     initPromise = (async () => {
+      let stage = 'open_driver';
       try {
         const driver = customDriver ?? (await (nativeDbPromise ??= openNativeSqliteDriver()));
         // FIX-01 (D07): Execute connection-level PRAGMAs OUTSIDE any transaction!
         for (const pragma of SQLITE_CONNECTION_PRAGMAS) {
+          stage = `pragma:${pragma.split(' ')[1] ?? 'unknown'}`;
           await driver.execAsync(pragma);
         }
+        stage = 'migration_tx';
         await runSerializedDbTransaction(driver, async tx => {
+          stage = 'read_user_version';
           const verRow = await tx.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
           const currentVer = typeof verRow?.user_version === 'number' ? verRow.user_version : 0;
           if (currentVer > SCHEMA_VERSION) {
@@ -404,19 +429,28 @@ export async function getEncryptedSqliteDriver(): Promise<SqliteDriver> {
             );
           }
           if (currentVer < SCHEMA_VERSION) {
+            stage = 'exec_migration_v2';
             await tx.execAsync(SQLITE_MIGRATION_V2_SQL);
           }
         });
+        lastSqliteInitDiagnostic = null;
         initializedDriver = driver;
         return driver;
       } catch (error) {
         initPromise = null;
+        nativeDbPromise = null;
+        const errName = error instanceof Error ? error.name : 'UnknownError';
+        const rawMsg = error instanceof Error ? error.message : String(error);
+        const sanitized = sanitizeDiagnosticMessage(rawMsg);
+        lastSqliteInitDiagnostic = { stage, errorName: errName, sanitizedMessage: sanitized, atMs: Date.now() };
+        if (typeof console !== 'undefined' && typeof console.warn === 'function') {
+          console.warn(`[SQLiteInit] stage=${stage} ${errName}: ${sanitized}`);
+        }
         if (error instanceof ApiError) throw error;
-        const msg = error instanceof Error ? error.message : String(error);
-        if (/CORRUPT|malformed/i.test(msg)) {
+        if (/CORRUPT|malformed/i.test(rawMsg)) {
           throw new ApiError('Cơ sở dữ liệu cục bộ bị hỏng; tạm khóa ghi nhận giao dịch.', 500, 'STORAGE_CORRUPT');
         }
-        if (/FULL/i.test(msg)) {
+        if (/FULL/i.test(rawMsg)) {
           throw new ApiError('Bộ nhớ thiết bị đã đầy; không thể lưu giao dịch an toàn.', 500, 'STORAGE_FULL');
         }
         throw new ApiError('Không thể khởi tạo cơ sở dữ liệu cục bộ an toàn.', 500, 'STORAGE_UNAVAILABLE');

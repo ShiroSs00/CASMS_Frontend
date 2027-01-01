@@ -13,28 +13,49 @@ export type { PassengerTab } from './PassengerNavigation';
 
 const titles: Record<PassengerTab, string> = { home: 'OceVie', itinerary: 'Lịch trình', services: 'Dịch vụ', account: 'Tài khoản' };
 
-export function PassengerScaffold({ children, selected = 'home', title, detail = false }: {
-  children: ReactNode; selected?: PassengerTab; title?: string; detail?: boolean;
+export function PassengerScaffold({
+  children,
+  selected = 'home',
+  title,
+  subtitle,
+  detail = false,
+  surface = 'passenger',
+  onBack,
+  headerRight,
+}: {
+  children: ReactNode;
+  selected?: PassengerTab;
+  title?: string;
+  subtitle?: string;
+  detail?: boolean;
+  surface?: 'passenger' | 'operational';
+  onBack?: () => void;
+  headerRight?: ReactNode;
 }) {
   const { goBack } = usePassengerNavigation();
   const { isCompact } = usePassengerLayout();
   const { colors } = useThemeTokens();
   const isDark = colors.scheme === 'dark';
+  const isOperational = surface === 'operational';
   const heading = title && title !== 'OceVie' ? title : titles[selected];
-  const isHomeTab = !detail && selected === 'home';
+  const isHomeTab = !isOperational && !detail && selected === 'home';
+  const showBack = detail || Boolean(onBack);
 
   return (
     <SafeAreaView
-      edges={detail ? ['top', 'left', 'right', 'bottom'] : ['top', 'left', 'right']}
+      edges={detail || isOperational ? ['top', 'left', 'right', 'bottom'] : ['top', 'left', 'right']}
       style={[styles.screen, { backgroundColor: colors.background }]}
       onLayout={() => { void SplashScreen.hideAsync().catch(console.warn); }}>
       <View style={[styles.headerChrome, { backgroundColor: colors.background }]}>
         <View style={[styles.header, isCompact && styles.headerCompact]}>
-          {detail ? (
+          {showBack ? (
             <Pressable
               accessibilityRole="button"
               accessibilityLabel="Quay lại"
-              onPress={() => { goBack(); }}
+              onPress={() => {
+                if (onBack) onBack();
+                else goBack();
+              }}
               style={({ pressed }) => [styles.iconButton, pressed && { backgroundColor: colors.accentSoft }]}>
               <MaterialIcon name="arrow_back" color={colors.textPrimary} size={22} />
             </Pressable>
@@ -43,19 +64,31 @@ export function PassengerScaffold({ children, selected = 'home', title, detail =
             {isHomeTab ? (
               <OceVieBrand variant="horizontal" dark={isDark} scale={isCompact ? 0.88 : 0.94} />
             ) : (
-              <Text
-                accessibilityRole="header"
-                numberOfLines={2}
-                ellipsizeMode="tail"
-                style={[
-                  detail ? typography.h2 : typography.h1,
-                  { color: colors.textPrimary, fontSize: detail ? 18 : 21, lineHeight: detail ? 24 : 27 },
-                ]}>
-                {heading}
-              </Text>
+              <>
+                <Text
+                  accessibilityRole="header"
+                  numberOfLines={1}
+                  ellipsizeMode="tail"
+                  style={[
+                    detail || isOperational ? typography.h2 : typography.h1,
+                    { color: colors.textPrimary, fontSize: detail || isOperational ? 19 : 21, lineHeight: 25 },
+                  ]}>
+                  {heading}
+                </Text>
+                {subtitle ? (
+                  <Text
+                    numberOfLines={1}
+                    ellipsizeMode="tail"
+                    style={[typography.caption, { color: colors.textSecondary }]}>
+                    {subtitle}
+                  </Text>
+                ) : null}
+              </>
             )}
           </View>
-          {!isHomeTab && (
+          {headerRight ? (
+            <View style={styles.headerRight}>{headerRight}</View>
+          ) : !isHomeTab && !isOperational ? (
             <View
               style={[
                 styles.brandMark,
@@ -65,10 +98,10 @@ export function PassengerScaffold({ children, selected = 'home', title, detail =
               accessible={false}>
               <OceVieBrand variant="mark" decorative />
             </View>
-          )}
+          ) : null}
         </View>
         <View style={[styles.dividerRow, isCompact && styles.dividerRowCompact]} accessible={false}>
-          <View style={[styles.goldAccent, { backgroundColor: colors.accentGold }]} />
+          <View style={[styles.goldAccent, { backgroundColor: isOperational ? colors.accent : colors.accentGold }]} />
           <View style={[styles.hairline, { backgroundColor: colors.divider }]} />
         </View>
       </View>
@@ -97,6 +130,7 @@ const styles = StyleSheet.create({
     gap: space.xxs,
   },
   heading: { flex: 1, minWidth: 0, justifyContent: 'center' },
+  headerRight: { flexShrink: 0, alignItems: 'flex-end', justifyContent: 'center' },
   iconButton: {
     width: controls.touch,
     height: controls.touch,

@@ -12,6 +12,20 @@ import { bookingStatusLabel, formatVnd, paymentStatusLabel } from './passenger-c
 import { useBookingDetailQuery, useMyBookingsQuery } from './passenger-clean-core-hooks';
 import { ErrorBlock } from './passenger-screen-helpers';
 
+export function formatBookingCurrencyAmount(
+  amount: number | null | undefined,
+  currency: string | null | undefined,
+): string {
+  if (typeof amount !== 'number' || !Number.isFinite(amount)) {
+    return 'Chưa có dữ liệu';
+  }
+  const normalizedCurrency = currency?.trim().toUpperCase();
+  if (normalizedCurrency && normalizedCurrency !== 'VND') {
+    return `${Math.round(amount).toLocaleString('vi-VN')} ${normalizedCurrency}`;
+  }
+  return formatVnd(amount);
+}
+
 export function CleanCoreBookingsListScreen() {
   const router = useRouter();
   const { colors } = useThemeTokens();
@@ -100,19 +114,55 @@ export function CleanCoreBookingDetailScreen({ bookingId }: { bookingId: string 
                   ]}>
                   <View style={styles.heroCabinItem}>
                     <Text style={[typography.micro, { color: colors.textOnHeroSecondary }]}>Tổng cộng</Text>
-                    <Text style={[typography.caption, { color: colors.textOnHero, fontWeight: '700' }]}>
-                      {formatVnd(booking.data.totalAmountVnd)}
+                    <Text style={[typography.caption, { color: colors.textOnHero, fontWeight: '700', fontVariant: ['tabular-nums'] }]}>
+                      {formatBookingCurrencyAmount(booking.data.totalAmountVnd, booking.data.currency)}
                     </Text>
                   </View>
                   <View style={styles.heroCabinItem}>
                     <Text style={[typography.micro, { color: colors.textOnHeroSecondary }]}>Đã thanh toán</Text>
-                    <Text style={[typography.caption, { color: colors.textOnHero, fontWeight: '700' }]}>
-                      {formatVnd(booking.data.paidAmountVnd)}
+                    <Text style={[typography.caption, { color: colors.textOnHero, fontWeight: '700', fontVariant: ['tabular-nums'] }]}>
+                      {formatBookingCurrencyAmount(booking.data.paidAmountVnd, booking.data.currency)}
                     </Text>
                   </View>
                 </View>
               </BentoCard>
             </VoyageEntrance>
+
+            <BentoCard variant="glass" density="spacious">
+              <SectionHeading title="Chi phí đặt chỗ" />
+              <View style={[styles.breakdownRow, { borderTopColor: colors.divider }]}>
+                <Text style={[typography.body, styles.breakdownLabel, { color: colors.textSecondary }]}>
+                  Tiền phòng
+                </Text>
+                <Text style={[typography.bodyStrong, styles.breakdownValue, { color: colors.textPrimary }]}>
+                  {formatBookingCurrencyAmount(booking.data.roomTotalVnd, booking.data.currency)}
+                </Text>
+              </View>
+              <View style={[styles.breakdownRow, { borderTopColor: colors.divider }]}>
+                <Text style={[typography.body, styles.breakdownLabel, { color: colors.textSecondary }]}>
+                  Tiền gói dịch vụ
+                </Text>
+                <Text style={[typography.bodyStrong, styles.breakdownValue, { color: colors.textPrimary }]}>
+                  {formatBookingCurrencyAmount(booking.data.packageTotalVnd, booking.data.currency)}
+                </Text>
+              </View>
+              <View style={[styles.breakdownRow, { borderTopColor: colors.divider }]}>
+                <Text style={[typography.bodyStrong, styles.breakdownLabel, { color: colors.textPrimary }]}>
+                  Tổng cộng
+                </Text>
+                <Text style={[typography.bodyStrong, styles.breakdownValue, { color: colors.textPrimary }]}>
+                  {formatBookingCurrencyAmount(booking.data.totalAmountVnd, booking.data.currency)}
+                </Text>
+              </View>
+              <View style={[styles.breakdownRow, { borderTopColor: colors.divider }]}>
+                <Text style={[typography.bodyStrong, styles.breakdownLabel, { color: colors.textPrimary }]}>
+                  Đã thanh toán
+                </Text>
+                <Text style={[typography.bodyStrong, styles.breakdownValue, { color: colors.accent }]}>
+                  {formatBookingCurrencyAmount(booking.data.paidAmountVnd, booking.data.currency)}
+                </Text>
+              </View>
+            </BentoCard>
 
             <BentoCard variant="glass" density="spacious">
               <SectionHeading title="Phòng / Cabin" />
@@ -194,5 +244,21 @@ const styles = StyleSheet.create({
     gap: space.xs,
     paddingVertical: space.xs,
     borderTopWidth: 1,
+  },
+  breakdownRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.xs,
+    paddingVertical: space.xs,
+    borderTopWidth: 1,
+  },
+  breakdownLabel: {
+    flexShrink: 1,
+  },
+  breakdownValue: {
+    fontVariant: ['tabular-nums'],
+    textAlign: 'right',
   },
 });

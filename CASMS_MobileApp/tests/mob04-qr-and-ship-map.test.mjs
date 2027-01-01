@@ -22,6 +22,9 @@ registerHooks({
     if (specifier === 'expo-secure-store') {
       return fx('export const WHEN_UNLOCKED_THIS_DEVICE_ONLY = 6; export const { getItemAsync, setItemAsync, deleteItemAsync } = globalThis.__mob04QrStorage;');
     }
+    if (specifier === '@/design-system') {
+      return fx('export {};');
+    }
     if (specifier === '@/lib/api') {
       return next(new URL('../src/lib/api/index.ts', import.meta.url).href, ctx);
     }
@@ -546,4 +549,28 @@ test('MOB04-F03: getPassengerShipMap calls exact authenticated endpoint /passeng
   } finally {
     api.request = origRequest;
   }
+});
+
+test('V3-F10/F13: resolveShipMapErrorCopy sanitizes contract/auth/offline errors and qrStatePill uses user-facing ACTIVE_NO_RAW_TOKEN copy', async () => {
+  const { ApiError } = await import('../src/lib/api/index.ts');
+  const { resolveShipMapErrorCopy } = await import('../src/features/passenger-clean-core/ship-map-view-model.ts');
+  const { qrStatePill } = await import('../src/features/passenger-clean-core/passenger-qr-view-model.ts');
+
+  const contractErr = new ApiError('Dữ liệu từ máy chủ không đúng định dạng (assetByteLength > 25165824).', 502, 'CONTRACT_VIOLATION');
+  const contractCopy = resolveShipMapErrorCopy(contractErr);
+  assert.match(contractCopy.message, /Bản đồ tàu chưa sẵn sàng/);
+  assert.doesNotMatch(contractCopy.message, /assetByteLength|25165824|502|CONTRACT_VIOLATION/);
+
+  const offlineCopy = resolveShipMapErrorCopy(new ApiError('offline', 0, 'OFFLINE_SHIP_MAP_UNAVAILABLE'), true);
+  assert.equal(offlineCopy.message, 'Chưa có sơ đồ đã lưu cho chuyến này.');
+
+  const forbiddenCopy = resolveShipMapErrorCopy(new ApiError('Forbidden /secret/path', 403, 'FORBIDDEN'));
+  assert.doesNotMatch(forbiddenCopy.message, /\/secret\/path|403/);
+
+  const unknownCopy = resolveShipMapErrorCopy(new Error('raw internal stack detail'));
+  assert.doesNotMatch(unknownCopy.message, /raw internal stack detail/);
+
+  const pill = qrStatePill('ACTIVE_NO_RAW_TOKEN');
+  assert.equal(pill.label, 'Thẻ còn hiệu lực');
+  assert.equal(pill.live, false);
 });

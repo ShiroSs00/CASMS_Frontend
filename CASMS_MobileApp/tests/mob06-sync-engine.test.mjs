@@ -125,7 +125,11 @@ function makeDeviceBundle() {
   };
 }
 
-test('G4.1–G4.3: network drop -> UNCERTAIN, malformed/mismatched batch -> UNCERTAIN, DUPLICATE originalOutcome respected, immutable retry succeeds', async () => {
+test('G4.1–G4.3: network drop -> UNCERTAIN, malformed/mismatched batch -> UNCERTAIN, DUPLICATE originalOutcome respected, immutable retry succeeds', async (t) => {
+  t.mock.timers.enable({
+    apis: ['Date'],
+    now: new Date('2026-12-22T09:00:05Z'),
+  });
   const keys = new Map();
   __setVaultKeyStorageForTest({
     getItemAsync: async k => keys.get(k) ?? null,

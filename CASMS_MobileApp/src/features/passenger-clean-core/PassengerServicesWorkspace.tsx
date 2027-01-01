@@ -10,7 +10,6 @@ import {
 } from 'react-native';
 import Animated from 'react-native-reanimated';
 
-import { MEDIA, resolveServiceMedia } from '../../assets/media';
 import {
   SPRING_LAYOUT_TRANSITION,
   TactilePressable,
@@ -27,8 +26,6 @@ import {
   BentoCard,
   BentoCell,
   BentoRow,
-  EditorialCarouselCard,
-  LuxuryImageHero,
   SecondaryButton,
   StatusBadge,
   type StatusBadgeTone,
@@ -39,7 +36,7 @@ import {
 } from '@/design-system';
 import { passengerPackagesLink, shipExplorerLink } from '@/features/auth/workspace-navigation';
 import { ApiError } from '@/lib/api';
-import { checkinStatusLabel } from '@/lib/display-labels';
+import { attendanceStatusLabel, checkinStatusLabel, deckDisplayLabel } from '@/lib/display-labels';
 
 import { useActiveBookingId, usePassengerScope, useTripDetailQuery } from './passenger-clean-core-hooks';
 import { OfflineCacheBanner } from './OfflineCacheBanner';
@@ -49,6 +46,7 @@ import {
   ENTITLEMENT_GROUP_LABELS,
   entitlementSourceLabel,
   filterEntitlements,
+  formatEntitlementValidity,
   formatVietnamDateTime,
   groupEntitlementKey,
   menuProvenanceLabel,
@@ -205,38 +203,40 @@ export function CleanCoreServicesWorkspace({
             <VoyageEntrance variant="hero">
               <TactilePressable
                 accessibilityRole="button"
+                accessibilityLabel="Xem gói và quyền lợi cá nhân"
                 haptic="selection"
                 scaleTo={0.985}
                 onPress={() => router.push(passengerPackagesLink(bookingId))}
-                style={styles.fullBleedHeroWrap}>
-                <LuxuryImageHero media={MEDIA.fineDining} height={196}>
-                  <View style={styles.packageHeroBody}>
-                    <StatusBadge
-                      label={`${detail.data?.entitlements?.length ?? 0} quyền lợi`}
-                      tone="gold"
-                      size="sm"
-                    />
-                    <View style={styles.packageRow}>
-                      <View style={styles.packageTextCol}>
-                        <Text style={[typography.h1, { color: colors.textOnHero }]}>Gói & quyền lợi cá nhân</Text>
-                        <Text style={[typography.caption, { color: colors.textOnHeroSecondary }]}>
-                          {detail.data?.packageName ?? 'Xem chi tiết gói & đặc quyền'}
-                        </Text>
-                      </View>
-                      <MaterialIcon name="chevron_right" color={colors.accentGold} size={22} />
-                    </View>
-                  </View>
-                </LuxuryImageHero>
+                style={[
+                  styles.packageSummaryCard,
+                  {
+                    backgroundColor: colors.heroSurface,
+                    borderColor: colors.heroBorder,
+                  },
+                ]}>
+                <View style={styles.packageSummaryTop}>
+                  <StatusBadge
+                    label={`${detail.data?.entitlements?.length ?? 0} quyền lợi`}
+                    tone="gold"
+                    size="sm"
+                  />
+                  <MaterialIcon name="chevron_right" color={colors.accentGold} size={22} />
+                </View>
+                <Text style={[typography.h2, { color: colors.textOnHero }]}>Gói & quyền lợi cá nhân</Text>
+                <Text style={[typography.caption, { color: colors.textOnHeroSecondary }]}>
+                  {detail.data?.packageName ?? 'Xem chi tiết gói & đặc quyền đã đăng ký'}
+                </Text>
               </TactilePressable>
             </VoyageEntrance>
 
-            <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.filterRow}>
+            <View accessibilityRole="tablist" accessibilityLabel="Bộ lọc dịch vụ và hoạt động" style={styles.filterWrap}>
               {FILTER_OPTIONS.map(opt => {
                 const active = filter === opt.key;
                 return (
                   <TactilePressable
                     key={opt.key}
                     accessibilityRole="button"
+                    accessibilityLabel={opt.label}
                     accessibilityState={{ selected: active }}
                     haptic="selection"
                     onPress={() => setFilter(opt.key)}
@@ -244,7 +244,7 @@ export function CleanCoreServicesWorkspace({
                       styles.chip,
                       {
                         backgroundColor: active ? colors.primaryAction : colors.surface,
-                        borderColor: active ? colors.primaryAction : colors.border,
+                        borderColor: active ? colors.primaryAction : colors.borderStrong,
                       },
                     ]}>
                     <Text
@@ -260,7 +260,7 @@ export function CleanCoreServicesWorkspace({
                   </TactilePressable>
                 );
               })}
-            </ScrollView>
+            </View>
 
             {grouped.length === 0 ? (
               <EmptyState
@@ -273,49 +273,23 @@ export function CleanCoreServicesWorkspace({
                 {grouped.map(([groupKey, items]) => (
                   <Animated.View key={groupKey} layout={reduced ? undefined : SPRING_LAYOUT_TRANSITION} style={styles.groupBlock}>
                     <SectionHeading title={ENTITLEMENT_GROUP_LABELS[groupKey]} />
-                    {/* Horizontal snapping peek carousel of photography-led service cards */}
-                    <ScrollView
-                      horizontal
-                      showsHorizontalScrollIndicator={false}
-                      decelerationRate="fast"
-                      snapToInterval={272}
-                      snapToAlignment="start"
-                      style={styles.carouselBleed}
-                      contentContainerStyle={styles.carouselContent}>
+                    <View style={styles.serviceList}>
                       {items.map(item => {
                         const cls = classifyEntitlement(item, nowMs);
                         const isShore = groupKey === 'SHORE_ACTIVITY';
-                        const subtitle = item.locationSummary
-                          ? `${item.locationSummary}${!isShore && item.deckCode ? ` · Tầng ${item.deckCode}` : ''}`
+                        const deckLabel = !isShore ? deckDisplayLabel(item.deckCode) : null;
+                        const placeParts = [item.locationSummary?.trim(), deckLabel].filter(Boolean);
+                        const locationLine = placeParts.length > 0
+                          ? placeParts.join(' · ')
                           : `Nguồn: ${entitlementSourceLabel(item.entitlementSource)}`;
+                        const validityText = formatEntitlementValidity(item.validFrom, item.validTo);
                         return (
-                          <EditorialCarouselCard
+                          <TactilePressable
                             key={item.entitlementId}
-                            media={resolveServiceMedia(item.offeringName, groupKey)}
-                            width={260}
-                            height={196}
-                            title={item.offeringName}
-                            subtitle={subtitle}
-                            badge={
-                              <>
-                                <StatusBadge
-                                  label={cls.label}
-                                  tone={entitlementTone(cls.key)}
-                                  live={cls.key === 'ACTIVE_NOW' && Boolean(item.currentlyScheduled)}
-                                  size="sm"
-                                />
-                                {item.currentlyScheduled && (
-                                  <StatusBadge label="Đang mở" tone="gold" size="sm" />
-                                )}
-                              </>
-                            }
-                            footer={
-                              item.validFrom ? (
-                                <Text style={[typography.micro, { color: colors.textOnHeroSecondary, fontVariant: ['tabular-nums'] }]} numberOfLines={1}>
-                                  {formatVietnamDateTime(item.validFrom)} → {formatVietnamDateTime(item.validTo)}
-                                </Text>
-                              ) : undefined
-                            }
+                            accessibilityRole="button"
+                            accessibilityLabel={`${item.offeringName}, ${cls.label}`}
+                            haptic="selection"
+                            scaleTo={0.985}
                             onPress={() => {
                               if (bookingId && scope) {
                                 setSelectedRef({
@@ -328,23 +302,57 @@ export function CleanCoreServicesWorkspace({
                                 });
                               }
                             }}
-                          />
+                            style={[
+                              styles.serviceRowCard,
+                              {
+                                backgroundColor: colors.surface,
+                                borderColor: colors.border,
+                              },
+                            ]}>
+                            <View style={styles.serviceRowHeader}>
+                              <Text style={[typography.h3, { color: colors.textPrimary, flex: 1 }]}>
+                                {item.offeringName}
+                              </Text>
+                              <MaterialIcon name="chevron_right" color={colors.textSecondary} size={20} />
+                            </View>
+                            <View style={styles.serviceBadgeRow}>
+                              <StatusBadge
+                                label={cls.label}
+                                tone={entitlementTone(cls.key)}
+                                live={cls.key === 'ACTIVE_NOW' && Boolean(item.currentlyScheduled)}
+                                size="sm"
+                              />
+                              {item.currentlyScheduled && (
+                                <StatusBadge label="Trong khung lịch" tone="gold" size="sm" />
+                              )}
+                            </View>
+                            <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                              {locationLine}
+                            </Text>
+                            {validityText ? (
+                              <Text style={[typography.micro, { color: colors.textSecondary, fontVariant: ['tabular-nums'] }]}>
+                                Hiệu lực: {validityText}
+                              </Text>
+                            ) : null}
+                          </TactilePressable>
                         );
                       })}
-                    </ScrollView>
+                    </View>
                   </Animated.View>
                 ))}
               </Animated.View>
             )}
 
-            {/* Borderless editorial Usage History section */}
+            {/* ISS-03: Stacked full-width header so long sync badge never squeezes heading */}
             <View style={[styles.editorialSection, { borderTopColor: colors.divider }]}>
-              <View style={styles.cardTopRow}>
-                <Text style={[typography.h2, { color: colors.textPrimary, flex: 1 }]}>Lịch sử sử dụng & điểm danh</Text>
+              <View style={styles.historyHeaderStack}>
+                <Text style={[typography.h2, { color: colors.textPrimary }]} accessibilityRole="header">
+                  Lịch sử sử dụng & điểm danh
+                </Text>
                 <StatusBadge label={syncCompletenessLabel(usage?.syncCompleteness)} tone="neutral" size="sm" />
               </View>
               {usage?.lastSyncedAt && (
-                <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                <Text style={[typography.caption, { color: colors.textSecondary, fontVariant: ['tabular-nums'] }]}>
                   Cập nhật gần nhất: {formatVietnamDateTime(usage.lastSyncedAt)}
                 </Text>
               )}
@@ -352,13 +360,17 @@ export function CleanCoreServicesWorkspace({
               <BentoRow gap={12}>
                 <BentoCell>
                   <View style={[styles.summaryBox, { backgroundColor: colors.surfaceMuted }]}>
-                    <Text style={[typography.metric, { color: colors.textPrimary }]}>{usage?.validUsageCount ?? 0}</Text>
+                    <Text style={[typography.metric, { color: colors.textPrimary, fontVariant: ['tabular-nums'] }]}>
+                      {usage ? usage.validUsageCount : '—'}
+                    </Text>
                     <Text style={[typography.caption, { color: colors.textSecondary }]}>Lượt dùng dịch vụ</Text>
                   </View>
                 </BentoCell>
                 <BentoCell>
                   <View style={[styles.summaryBox, { backgroundColor: colors.surfaceMuted }]}>
-                    <Text style={[typography.metric, { color: colors.textPrimary }]}>{usage?.attendanceCount ?? 0}</Text>
+                    <Text style={[typography.metric, { color: colors.textPrimary, fontVariant: ['tabular-nums'] }]}>
+                      {usage ? usage.attendanceCount : '—'}
+                    </Text>
                     <Text style={[typography.caption, { color: colors.textSecondary }]}>Lượt điểm danh</Text>
                   </View>
                 </BentoCell>
@@ -372,8 +384,8 @@ export function CleanCoreServicesWorkspace({
                 usage?.usageEvents.map(ev => (
                   <View key={ev.usageEventId} style={[styles.historyRow, { borderTopColor: colors.divider }]}>
                     <Text style={[typography.bodyStrong, { color: colors.textPrimary }]}>{ev.offeringName}</Text>
-                    <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                      {formatVietnamDateTime(ev.occurredAt)} · {ev.syncStatus}
+                    <Text style={[typography.caption, { color: colors.textSecondary, fontVariant: ['tabular-nums'] }]}>
+                      {formatVietnamDateTime(ev.occurredAt)}
                       {ev.locationSummary ? ` · ${ev.locationSummary}` : ''}
                     </Text>
                   </View>
@@ -389,8 +401,8 @@ export function CleanCoreServicesWorkspace({
                 usage?.attendanceEvents.map(ev => (
                   <View key={ev.attendanceId} style={[styles.historyRow, { borderTopColor: colors.divider }]}>
                     <Text style={[typography.bodyStrong, { color: colors.textPrimary }]}>{ev.offeringName}</Text>
-                    <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                      {formatVietnamDateTime(ev.occurredAt)} · {ev.attendanceStatus}
+                    <Text style={[typography.caption, { color: colors.textSecondary, fontVariant: ['tabular-nums'] }]}>
+                      {formatVietnamDateTime(ev.occurredAt)} · {attendanceStatusLabel(ev.attendanceStatus)}
                       {ev.locationContext ? ` · ${ev.locationContext}` : ''}
                     </Text>
                   </View>
@@ -433,13 +445,20 @@ export function CleanCoreServicesWorkspace({
               <Text style={[typography.caption, { color: colors.textSecondary }]}>
                 Nguồn quyền lợi: {entitlementSourceLabel(selected.entitlementSource)}
               </Text>
-              {selected.locationSummary && (
-                <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                  {selectedGroup === 'SHORE_ACTIVITY' ? 'Điểm trên bờ: ' : 'Địa điểm: '}
-                  {selected.locationSummary}
-                  {selectedGroup !== 'SHORE_ACTIVITY' && selected.deckCode ? ` · Tầng ${selected.deckCode}` : ''}
-                </Text>
-              )}
+              <Text style={[typography.caption, { color: colors.textSecondary, fontVariant: ['tabular-nums'] }]}>
+                Hiệu lực: {formatEntitlementValidity(selected.validFrom, selected.validTo) ?? 'Chưa giới hạn thời gian'}
+              </Text>
+              {(() => {
+                const selectedDeckLabel = selectedGroup !== 'SHORE_ACTIVITY' ? deckDisplayLabel(selected.deckCode) : null;
+                const placeParts = [selected.locationSummary?.trim(), selectedDeckLabel].filter(Boolean);
+                if (placeParts.length === 0) return null;
+                return (
+                  <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                    {selectedGroup === 'SHORE_ACTIVITY' ? 'Điểm trên bờ: ' : 'Địa điểm: '}
+                    {placeParts.join(' · ')}
+                  </Text>
+                );
+              })()}
               {selected.usageConditions && (
                 <Text style={[typography.caption, { color: colors.textSecondary }]}>
                   Điều kiện: {selected.usageConditions}
@@ -468,8 +487,11 @@ export function CleanCoreServicesWorkspace({
                 {selected.scheduledWindows.map(win => (
                   <View key={win.windowId} style={[styles.windowRow, { backgroundColor: colors.surfaceMuted }]}>
                     <Text style={[typography.bodyStrong, { color: colors.textPrimary }]}>Khung {win.seq}</Text>
-                    <Text style={[typography.caption, { color: colors.textSecondary }]}>
-                      {formatVietnamDateTime(win.startsAt)} → {formatVietnamDateTime(win.endsAt)} · Sức chứa {win.capacity}
+                    <Text style={[typography.caption, { color: colors.textSecondary, fontVariant: ['tabular-nums'] }]}>
+                      {formatVietnamDateTime(win.startsAt)} → {formatVietnamDateTime(win.endsAt)}
+                    </Text>
+                    <Text style={[typography.caption, { color: colors.textSecondary, fontVariant: ['tabular-nums'] }]}>
+                      Sức chứa: {win.capacity}
                     </Text>
                   </View>
                 ))}
@@ -481,7 +503,7 @@ export function CleanCoreServicesWorkspace({
                 {selectedMenus.map(menu => (
                   <View key={menu.menuId} style={[styles.menuCard, { backgroundColor: colors.surfaceMuted }]}>
                     <Text style={[typography.h3, { color: colors.textPrimary }]}>
-                      {menu.menuName} (v{menu.version})
+                      {menu.menuName}
                     </Text>
                     <Text style={[typography.caption, { color: colors.textSecondary }]}>
                       {menuProvenanceLabel(menu.menuProvenance)}
@@ -514,6 +536,19 @@ export function CleanCorePackagesScreen() {
   const bookingId = useActiveBookingId(requestedBookingId);
   const detail = useTripDetailQuery(bookingId);
   const data = detail.data;
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+  const entitlements = data?.entitlements ?? [];
+
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', nextState => {
+      if (nextState === 'active') {
+        setNowMs(Date.now());
+      }
+    });
+    return () => {
+      sub.remove();
+    };
+  }, []);
 
   return (
     <PassengerScaffold title="Gói & quyền lợi" detail>
@@ -535,7 +570,7 @@ export function CleanCorePackagesScreen() {
             />
             <VoyageEntrance variant="hero">
               <BentoCard variant="hero" density="spacious">
-                <StatusBadge label={`${data?.entitlements?.length ?? 0} quyền lợi đang gắn`} tone="gold" />
+                <StatusBadge label={`${entitlements.length} quyền lợi được cấp`} tone="gold" />
                 <Text style={[typography.h1, { color: colors.textOnHero }]}>
                   {data?.packageName ?? 'Quyền lợi cá nhân'}
                 </Text>
@@ -546,6 +581,51 @@ export function CleanCorePackagesScreen() {
                 )}
               </BentoCard>
             </VoyageEntrance>
+
+            {entitlements.length > 0 ? (
+              <BentoCard variant="glass" density="spacious">
+                <SectionHeading title={`Quyền lợi cá nhân (${entitlements.length})`} />
+                {entitlements.map(item => {
+                  const cls = classifyEntitlement(item, nowMs);
+                  const groupKey = groupEntitlementKey(item);
+                  const isShore = groupKey === 'SHORE_ACTIVITY';
+                  const deckLabel = !isShore ? deckDisplayLabel(item.deckCode) : null;
+                  const placeParts = [item.locationSummary?.trim(), deckLabel].filter(Boolean);
+                  const validityText = formatEntitlementValidity(item.validFrom, item.validTo);
+                  return (
+                    <View key={item.entitlementId} style={[styles.entitlementRow, { borderTopColor: colors.divider }]}>
+                      <View style={styles.entitlementRowHeader}>
+                        <Text style={[typography.bodyStrong, { color: colors.textPrimary, flex: 1 }]}>
+                          {item.offeringName}
+                        </Text>
+                        <StatusBadge label={cls.label} tone={entitlementTone(cls.key)} size="sm" />
+                      </View>
+                      <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                        {ENTITLEMENT_GROUP_LABELS[groupKey]} · {entitlementSourceLabel(item.entitlementSource)}
+                      </Text>
+                      {placeParts.length > 0 && (
+                        <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                          {isShore ? 'Điểm trên bờ: ' : 'Địa điểm: '}
+                          {placeParts.join(' · ')}
+                        </Text>
+                      )}
+                      {validityText && (
+                        <Text style={[typography.caption, { color: colors.textSecondary, fontVariant: ['tabular-nums'] }]}>
+                          Hiệu lực: {validityText}
+                        </Text>
+                      )}
+                    </View>
+                  );
+                })}
+              </BentoCard>
+            ) : data && (!data.isBooker || data.isParticipant) ? (
+              <EmptyState
+                icon="room_service"
+                title="Chưa có quyền lợi cá nhân"
+                description="Quyền lợi đi kèm chuyến đi của bạn sẽ hiển thị tại đây."
+              />
+            ) : null}
+
             {(data?.managedCompanions?.length ?? 0) > 0 && (
               <BentoCard variant="glass" density="spacious">
                 <SectionHeading title="Người đi cùng do bạn quản lý" />
@@ -606,8 +686,49 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
   },
   packageTextCol: { flex: 1, minWidth: 0, gap: 2 },
+  packageSummaryCard: {
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    padding: space.md,
+    gap: 6,
+  },
+  packageSummaryTop: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.xs,
+  },
+  filterWrap: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: space.xs,
+  },
+  serviceList: { gap: space.sm },
+  serviceRowCard: {
+    borderRadius: radii.lg,
+    borderWidth: 1,
+    padding: space.md,
+    gap: 6,
+  },
+  serviceRowHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.xs,
+  },
+  serviceBadgeRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 6,
+  },
+  historyHeaderStack: {
+    gap: space.xs,
+    alignItems: 'flex-start',
+  },
   filterRow: { flexDirection: 'row', gap: space.xs, paddingVertical: 2 },
   chip: {
+    minHeight: 48,
+    justifyContent: 'center',
     paddingHorizontal: space.md,
     paddingVertical: 10,
     borderRadius: radii.pill,
@@ -629,6 +750,14 @@ const styles = StyleSheet.create({
     gap: 2,
   },
   historyRow: { gap: 2, paddingTop: space.xs, borderTopWidth: 1 },
+  entitlementRow: { gap: 4, paddingTop: space.sm, borderTopWidth: 1 },
+  entitlementRowHeader: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: space.xs,
+  },
   divider: { height: 1, marginVertical: space.xxs },
   detailMetaBox: {
     borderRadius: radii.md,

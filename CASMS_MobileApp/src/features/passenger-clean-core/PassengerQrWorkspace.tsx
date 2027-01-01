@@ -543,11 +543,11 @@ export function PassengerQrWorkspace() {
                   ) : displayState === 'ACTIVE_NO_RAW_TOKEN' ? (
                     <StatusBanner
                       tone="info"
-                      title="Thẻ QR đang hiệu lực"
+                      title="Thẻ còn hiệu lực"
                       message={
                         effectiveExpiresAt
-                          ? `Hết hạn ${formatVietnamDateTime(effectiveExpiresAt)}. Cấp lại mã mới để hiển thị trên thiết bị này.`
-                          : 'Nhấn cấp lại mã mới để hiển thị trực tiếp trên thiết bị này.'
+                          ? `Thẻ còn hiệu lực nhưng mã QR chưa có trên thiết bị này (hết hạn ${formatVietnamDateTime(effectiveExpiresAt)}). Cấp lại mã để hiển thị tại đây.`
+                          : 'Thẻ còn hiệu lực nhưng mã QR chưa có trên thiết bị này. Cấp lại mã để hiển thị tại đây.'
                       }
                     />
                   ) : displayState === 'EXPIRED' ? (

@@ -1,11 +1,13 @@
 import { Image } from 'expo-image';
 import { useRouter } from 'expo-router';
-import { useMemo } from 'react';
+import { useEffect, useMemo } from 'react';
 import {
+  type LayoutChangeEvent,
   RefreshControl,
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import Animated, {
@@ -37,7 +39,6 @@ import { VoyageEntrance } from '@/components/passenger/VoyageEntrance';
 import { spacing } from '@/constants/ocevie';
 import {
   EditorialCarouselCard,
-  GlassContainer,
   LuxuryImageHero,
   PrimaryButton,
   SecondaryButton,
@@ -48,7 +49,7 @@ import {
   useThemeTokens,
 } from '@/design-system';
 import { useAuth } from '@/features/auth/session-store';
-import { checkinStatusLabel } from '@/lib/display-labels';
+import { checkinStatusLabel, deckDisplayLabel } from '@/lib/display-labels';
 import { formatEditorialTimePair, parseVoyageTitle } from '@/lib/voyage-title';
 
 import {
@@ -112,11 +113,23 @@ export function CleanCoreHomeScreen() {
   const detail = useTripDetailQuery(bookingId);
 
   const scrollY = useSharedValue(0);
+  const heroStickyThreshold = useSharedValue(0);
   const onScroll = useAnimatedScrollHandler({
     onScroll: event => {
       scrollY.value = event.contentOffset.y;
     },
   });
+
+  useEffect(() => {
+    heroStickyThreshold.set(0);
+  }, [bookingId, heroStickyThreshold]);
+
+  function handleHeroLayout(event: LayoutChangeEvent) {
+    const { y, height } = event.nativeEvent.layout;
+    if (height > 0) {
+      heroStickyThreshold.set(Math.max(120, y + height - 36));
+    }
+  }
 
   const heroScrollStyle = useAnimatedStyle(() => {
     if (reduced) return {};
@@ -128,12 +141,28 @@ export function CleanCoreHomeScreen() {
     };
   });
 
-  const stickyHeaderStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(scrollY.value, [175, 240], [0, 1], Extrapolation.CLAMP),
-    transform: [
-      { translateY: reduced ? 0 : interpolate(scrollY.value, [175, 240], [-12, 0], Extrapolation.CLAMP) },
-    ],
-  }));
+  const stickyHeaderStyle = useAnimatedStyle(() => {
+    const threshold = heroStickyThreshold.value;
+    if (threshold <= 0) {
+      return { opacity: 0, transform: [{ translateY: 0 }] };
+    }
+    const opacity = interpolate(
+      scrollY.value,
+      [threshold, threshold + 28],
+      [0, 1],
+      Extrapolation.CLAMP,
+    );
+    return {
+      opacity,
+      transform: [
+        {
+          translateY: reduced
+            ? 0
+            : interpolate(scrollY.value, [threshold, threshold + 28], [-8, 0], Extrapolation.CLAMP),
+        },
+      ],
+    };
+  });
 
   const refreshing = home.isFetching || trips.isFetching || detail.isFetching;
   function onRefresh() {
@@ -172,13 +201,26 @@ export function CleanCoreHomeScreen() {
   );
   const showStickyBar = Boolean(bookingId && (trip || matchedHomeCard));
   const isDark = colors.scheme === 'dark';
+  const myDeckLabel = deckDisplayLabel(trip?.myDeckCode);
 
   return (
     <PassengerScaffold title="Trang chủ">
       <View style={styles.scrollHost}>
         {showStickyBar && (
-          <Animated.View style={[styles.stickyOverlay, stickyHeaderStyle]} pointerEvents="none">
-            <GlassContainer style={styles.stickyGlassBar}>
+          <Animated.View
+            style={[styles.stickyOverlay, stickyHeaderStyle]}
+            pointerEvents="none"
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants">
+            <View
+              style={[
+                styles.stickySolidBar,
+                elevation.bento,
+                {
+                  backgroundColor: isDark ? colors.surfaceElevated : colors.surface,
+                  borderColor: isDark ? colors.glassBorder : colors.border,
+                },
+              ]}>
               <View style={styles.stickyTitleCol}>
                 <View style={styles.stickyTitleRow}>
                   <Text style={[typography.h3, { color: colors.textPrimary, flexShrink: 1 }]} numberOfLines={1}>
@@ -204,7 +246,7 @@ export function CleanCoreHomeScreen() {
                 live={heroTone.live}
                 size="sm"
               />
-            </GlassContainer>
+            </View>
           </Animated.View>
         )}
         <Animated.ScrollView
@@ -242,14 +284,14 @@ export function CleanCoreHomeScreen() {
             <VoyageLoadingSkeleton label="Đang tải chi tiết chuyến đi…" />
           ) : (
             <View style={styles.homeStack}>
-              {/* Full-bleed edge-to-edge luxury photography hero */}
-              <Animated.View style={[styles.fullBleedHeroWrap, heroScrollStyle]}>
+              {/* Compact maritime voyage hero so Cabin/Check-in + QR + Next Stop fit above the fold */}
+              <Animated.View style={[styles.fullBleedHeroWrap, heroScrollStyle]} onLayout={handleHeroLayout}>
                 <LuxuryImageHero
                   media={heroMedia}
-                  height={trip ? 332 : 296}
+                  height={trip ? 252 : 228}
                   scrimColors={[
-                    'rgba(4, 15, 26, 0.20)',
-                    'rgba(5, 20, 34, 0.52)',
+                    'rgba(4, 15, 26, 0.24)',
+                    'rgba(5, 20, 34, 0.56)',
                     'rgba(6, 22, 37, 0.94)',
                   ]}>
                   <View style={[styles.fullBleedHeroBody, trip && { paddingBottom: 46 }]}>
@@ -329,23 +371,27 @@ export function CleanCoreHomeScreen() {
                       },
                     ]}>
                     <View style={styles.floatingStatCell}>
-                      <Text style={[typography.micro, { color: colors.textSecondary }]}>Cabin</Text>
-                      <Text style={[typography.bodyStrong, { color: colors.textPrimary }]} numberOfLines={1}>
-                        {trip.myCabinCode ?? 'Chưa phân'}
-                        {trip.myDeckCode ? ` · T${trip.myDeckCode}` : ''}
+                      <Text style={[typography.micro, styles.statTextCenter, { color: colors.textSecondary }]}>Cabin</Text>
+                      <Text style={[typography.bodyStrong, styles.statTextCenter, { color: colors.textPrimary }]}>
+                        {trip.myCabinCode ?? 'Chưa phân cabin'}
                       </Text>
+                      {myDeckLabel ? (
+                        <Text style={[typography.micro, styles.statTextCenter, { color: colors.textSecondary }]}>
+                          {myDeckLabel}
+                        </Text>
+                      ) : null}
                     </View>
                     <View style={[styles.floatingStatDivider, { backgroundColor: colors.divider }]} accessible={false} />
                     <View style={styles.floatingStatCell}>
-                      <Text style={[typography.micro, { color: colors.textSecondary }]}>Check-in</Text>
-                      <Text style={[typography.bodyStrong, { color: colors.accent }]} numberOfLines={1}>
+                      <Text style={[typography.micro, styles.statTextCenter, { color: colors.textSecondary }]}>Check-in</Text>
+                      <Text style={[typography.bodyStrong, styles.statTextCenter, { color: colors.accent }]}>
                         {checkinStatusLabel(trip.myCheckinStatus)}
                       </Text>
                     </View>
                     <View style={[styles.floatingStatDivider, { backgroundColor: colors.divider }]} accessible={false} />
                     <View style={styles.floatingStatCell}>
-                      <Text style={[typography.micro, { color: colors.textSecondary }]}>Đi cùng</Text>
-                      <Text style={[typography.bodyStrong, { color: colors.textPrimary, fontVariant: ['tabular-nums'] }]} numberOfLines={1}>
+                      <Text style={[typography.micro, styles.statTextCenter, { color: colors.textSecondary }]}>Hành khách</Text>
+                      <Text style={[typography.bodyStrong, styles.statTextCenter, { color: colors.textPrimary, fontVariant: ['tabular-nums'] }]}>
                         {trip.travelCompanions.length} khách
                       </Text>
                     </View>
@@ -355,7 +401,7 @@ export function CleanCoreHomeScreen() {
 
               {detail.error && <ErrorBlock error={detail.error} onRetry={() => { void detail.refetch(); }} />}
 
-              {/* Sleek airy horizontal action dock (non-blocky) */}
+              {/* Focused primary subroute actions (no duplicate bottom-tab shortcuts) */}
               <VoyageEntrance delay={staggerDelay(1)}>
                 <View style={styles.actionDock}>
                   <ActionDockItem
@@ -367,25 +413,20 @@ export function CleanCoreHomeScreen() {
                   />
                   <ActionDockItem
                     icon="explore"
-                    label="Bản đồ 3D"
+                    label="Bản đồ tàu"
                     iconBg={colors.accentSoft}
                     iconColor={colors.accent}
                     onPress={() => router.push('/ship-explorer')}
                   />
-                  <ActionDockItem
-                    icon="sailing"
-                    label="Lịch trình"
-                    iconBg={colors.surfaceMuted}
-                    iconColor={colors.textPrimary}
-                    onPress={() => router.push('/itinerary')}
-                  />
-                  <ActionDockItem
-                    icon="room_service"
-                    label="Dịch vụ"
-                    iconBg={colors.accentGoldSoft}
-                    iconColor={colors.accentGoldText}
-                    onPress={() => router.push('/services')}
-                  />
+                  {tripCount > 1 && (
+                    <ActionDockItem
+                      icon="directions_boat"
+                      label="Đổi chuyến"
+                      iconBg={colors.surfaceMuted}
+                      iconColor={colors.textPrimary}
+                      onPress={() => router.push('/select-voyage')}
+                    />
+                  )}
                 </View>
               </VoyageEntrance>
 
@@ -436,7 +477,7 @@ export function CleanCoreHomeScreen() {
               {/* Borderless editorial Quick Links separated by hairline dividers */}
               <VoyageEntrance delay={staggerDelay(3)}>
                 <View style={styles.borderlessSection}>
-                  <SectionHeading title="Tiện ích hành trình" />
+                  <SectionHeading title="Thông tin đặt chỗ" />
                   <View style={[styles.borderlessList, { borderTopColor: colors.divider }]}>
                     {isBooker && (
                       <ActionRow
@@ -446,15 +487,10 @@ export function CleanCoreHomeScreen() {
                       />
                     )}
                     <ActionRow
-                      title="Đổi chuyến đi"
+                      title="Danh sách chuyến đi"
                       badge={tripCount > 1 ? `${tripCount} chuyến` : undefined}
                       icon="directions_boat"
                       onPress={() => router.push('/select-voyage')}
-                    />
-                    <ActionRow
-                      title="Tài khoản & hồ sơ"
-                      icon="person"
-                      onPress={() => router.push('/account')}
                     />
                   </View>
                 </View>
@@ -470,9 +506,12 @@ export function CleanCoreHomeScreen() {
 export function CleanCoreTripPickerScreen() {
   const router = useRouter();
   const { colors } = useThemeTokens();
+  const { width: windowWidth } = useWindowDimensions();
   const { scope } = usePassengerScope();
   const trips = usePassengerTripsQuery();
   const activeBookingId = useActiveBookingId();
+  const tripList = trips.data ?? [];
+  const singleCardWidth = Math.max(260, Math.min(windowWidth - spacing.xl * 2, 560));
 
   function selectTrip(bookingId: string) {
     if (scope && (isSameLiveScope(scope) || useAuth.getState().mode === 'offline')) {
@@ -490,12 +529,67 @@ export function CleanCoreTripPickerScreen() {
           <VoyageLoadingSkeleton label="Đang tải danh sách chuyến đi…" />
         ) : trips.error ? (
           <ErrorBlock error={trips.error} onRetry={() => { void trips.refetch(); }} />
-        ) : (trips.data?.length ?? 0) === 0 ? (
+        ) : tripList.length === 0 ? (
           <EmptyState
             icon="directions_boat"
             title="Chưa có chuyến đi"
             description="Chuyến đi sẽ xuất hiện sau khi đặt chỗ được xác nhận."
           />
+        ) : tripList.length === 1 ? (
+          (() => {
+            const trip = tripList[0];
+            const selected = activeBookingId?.toLowerCase() === trip.bookingId.toLowerCase();
+            const tone = tripStatusTone(trip.cruiseStatus);
+            const parsedTrip = parseVoyageTitle(trip.cruiseTitle, trip.shipName);
+            const media = resolveVoyageHeroMedia(trip.cruiseTitle, trip.shipName);
+            return (
+              <View style={styles.section}>
+                <OfflineCacheBanner
+                  visible={trips.fromOfflineCache}
+                  cachedAtMs={trips.cachedAtMs}
+                  staleNotice={trips.staleNotice}
+                />
+                <SectionHeading title="Chuyến đi của bạn (1)" />
+                <EditorialCarouselCard
+                  media={media}
+                  width={singleCardWidth}
+                  height={268}
+                  selected={selected}
+                  title={parsedTrip.durationBadge ? `${parsedTrip.shipTitle} · ${parsedTrip.durationBadge}` : parsedTrip.shipTitle}
+                  subtitle={parsedTrip.routeSubtitle ?? `${trip.shipName || 'OceVie Cruises'} · ${trip.bookingCode}`}
+                  badge={
+                    <>
+                      <StatusBadge label={tripStatusLabel(trip.cruiseStatus)} tone={tone.tone} live={tone.live} size="sm" />
+                      {selected && <StatusBadge label="Đang chọn" tone="gold" size="sm" />}
+                    </>
+                  }
+                  footer={
+                    <View style={styles.carouselFooterMeta}>
+                      <Text style={[typography.micro, { color: colors.accentGold, fontVariant: ['tabular-nums'] }]}>
+                        {trip.bookingCode}
+                      </Text>
+                      <Text style={[typography.caption, { color: colors.textOnHeroSecondary, fontVariant: ['tabular-nums'] }]}>
+                        {formatVietnamDateTime(trip.departureAt)} → {formatVietnamDateTime(trip.returnAt)}
+                      </Text>
+                    </View>
+                  }
+                />
+                {selected ? (
+                  <SecondaryButton
+                    label="Tiếp tục"
+                    icon="arrow_forward"
+                    onPress={() => selectTrip(trip.bookingId)}
+                  />
+                ) : (
+                  <PrimaryButton
+                    label="Chọn chuyến này"
+                    icon="directions_boat"
+                    onPress={() => selectTrip(trip.bookingId)}
+                  />
+                )}
+              </View>
+            );
+          })()
         ) : (
           <View style={styles.section}>
             <OfflineCacheBanner
@@ -503,85 +597,59 @@ export function CleanCoreTripPickerScreen() {
               cachedAtMs={trips.cachedAtMs}
               staleNotice={trips.staleNotice}
             />
-            <SectionHeading title={`Chuyến đi của bạn (${trips.data?.length ?? 0})`} />
-            {/* Horizontal snapping peek carousel with real maritime photography */}
-            <ScrollView
-              horizontal
-              showsHorizontalScrollIndicator={false}
-              decelerationRate="fast"
-              snapToInterval={296}
-              snapToAlignment="start"
-              style={styles.carouselbleed}
-              contentContainerStyle={styles.carouselContent}>
-              {trips.data?.map(trip => {
+            <SectionHeading title={`Chuyến đi của bạn (${tripList.length})`} />
+            {/* Single unified scrollable list — eliminates duplicate carousel + list */}
+            <View style={{ gap: space.sm }}>
+              {tripList.map(trip => {
                 const selected = activeBookingId?.toLowerCase() === trip.bookingId.toLowerCase();
                 const tone = tripStatusTone(trip.cruiseStatus);
                 const parsedTrip = parseVoyageTitle(trip.cruiseTitle, trip.shipName);
-                const media = resolveVoyageHeroMedia(trip.cruiseTitle, trip.shipName);
                 return (
-                  <EditorialCarouselCard
+                  <View
                     key={trip.bookingId}
-                    media={media}
-                    width={284}
-                    height={252}
-                    selected={selected}
-                    title={parsedTrip.durationBadge ? `${parsedTrip.shipTitle} · ${parsedTrip.durationBadge}` : parsedTrip.shipTitle}
-                    subtitle={parsedTrip.routeSubtitle ?? `${trip.shipName || 'OceVie Cruises'} · ${trip.bookingCode}`}
-                    badge={
-                      <>
-                        <StatusBadge label={tripStatusLabel(trip.cruiseStatus)} tone={tone.tone} live={tone.live} size="sm" />
-                        {selected && <StatusBadge label="Đang chọn" tone="gold" size="sm" />}
-                      </>
-                    }
-                    footer={
-                      <View style={styles.carouselFooterMeta}>
-                        <Text style={[typography.micro, { color: colors.accentGold, fontVariant: ['tabular-nums'] }]}>
-                          {trip.bookingCode}
-                        </Text>
-                        <Text style={[typography.caption, { color: colors.textOnHeroSecondary, fontVariant: ['tabular-nums'] }]} numberOfLines={1}>
-                          {formatVietnamDateTime(trip.departureAt)} → {formatVietnamDateTime(trip.returnAt)}
-                        </Text>
-                      </View>
-                    }
-                    onPress={() => selectTrip(trip.bookingId)}
-                  />
-                );
-              })}
-            </ScrollView>
-
-            {/* Borderless editorial list of all trips for quick scanning & explicit CTA */}
-            <View style={[styles.borderlessList, { borderTopColor: colors.divider }]}>
-              {trips.data?.map(trip => {
-                const selected = activeBookingId?.toLowerCase() === trip.bookingId.toLowerCase();
-                const parsedTrip = parseVoyageTitle(trip.cruiseTitle, trip.shipName);
-                return (
-                  <View key={`row-${trip.bookingId}`} style={[styles.tripEditorialRow, { borderBottomColor: colors.divider }]}>
-                    <View style={styles.tripEditorialText}>
-                      <View style={styles.stickyTitleRow}>
-                        <Text style={[typography.h3, { color: colors.textPrimary, flexShrink: 1 }]} numberOfLines={1}>
-                          {parsedTrip.shipTitle}
-                        </Text>
-                        {parsedTrip.durationBadge && (
-                          <View style={[styles.durationPillCompact, { backgroundColor: colors.accentGoldSoft }]}>
-                            <Text style={[styles.durationPillCompactText, { color: colors.accentGoldText }]}>
-                              {parsedTrip.durationBadge}
-                            </Text>
-                          </View>
-                        )}
-                      </View>
-                      <Text style={[typography.caption, { color: colors.textSecondary, fontVariant: ['tabular-nums'] }]}>
-                        {trip.bookingCode} · {formatVietnamDateTime(trip.departureAt)}
-                      </Text>
+                    style={[
+                      styles.tripListCard,
+                      {
+                        backgroundColor: colors.surface,
+                        borderColor: selected ? colors.accent : colors.border,
+                        borderWidth: selected ? 1.5 : 1,
+                      },
+                    ]}>
+                    <View style={styles.tripListHeader}>
+                      <StatusBadge label={tripStatusLabel(trip.cruiseStatus)} tone={tone.tone} live={tone.live} size="sm" />
+                      {selected && <StatusBadge label="Đang chọn" tone="gold" size="sm" />}
                     </View>
+                    <View style={styles.stickyTitleRow}>
+                      <Text style={[typography.h3, { color: colors.textPrimary, flexShrink: 1 }]}>
+                        {parsedTrip.shipTitle}
+                      </Text>
+                      {parsedTrip.durationBadge && (
+                        <View style={[styles.durationPillCompact, { backgroundColor: colors.accentGoldSoft }]}>
+                          <Text style={[styles.durationPillCompactText, { color: colors.accentGoldText }]}>
+                            {parsedTrip.durationBadge}
+                          </Text>
+                        </View>
+                      )}
+                    </View>
+                    {parsedTrip.routeSubtitle ? (
+                      <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                        {parsedTrip.routeSubtitle}
+                      </Text>
+                    ) : null}
+                    <Text style={[typography.caption, { color: colors.textSecondary, fontVariant: ['tabular-nums'] }]}>
+                      Mã đặt chỗ: {trip.bookingCode} · {formatVietnamDateTime(trip.departureAt)} → {formatVietnamDateTime(trip.returnAt)}
+                    </Text>
                     {selected ? (
                       <SecondaryButton
                         label="Tiếp tục"
+                        icon="arrow_forward"
                         compact
                         onPress={() => selectTrip(trip.bookingId)}
                       />
                     ) : (
                       <PrimaryButton
                         label="Chọn chuyến này"
+                        icon="directions_boat"
                         compact
                         onPress={() => selectTrip(trip.bookingId)}
                       />
@@ -598,7 +666,8 @@ export function CleanCoreTripPickerScreen() {
 }
 
 export function CleanCoreItineraryScreen() {
-  const { colors } = useThemeTokens();
+  const { colors, elevation } = useThemeTokens();
+  const isDark = colors.scheme === 'dark';
   const reduced = useMotionPreference();
   const bookingId = useActiveBookingId();
   const detail = useTripDetailQuery(bookingId);
@@ -606,11 +675,23 @@ export function CleanCoreItineraryScreen() {
   const nextStopInfo = resolveNextStop(stops);
 
   const scrollY = useSharedValue(0);
+  const itineraryStickyThreshold = useSharedValue(0);
   const onScroll = useAnimatedScrollHandler({
     onScroll: event => {
       scrollY.value = event.contentOffset.y;
     },
   });
+
+  useEffect(() => {
+    itineraryStickyThreshold.set(0);
+  }, [bookingId, itineraryStickyThreshold]);
+
+  function handleItineraryHeroLayout(event: LayoutChangeEvent) {
+    const { y, height } = event.nativeEvent.layout;
+    if (height > 0) {
+      itineraryStickyThreshold.set(Math.max(96, y + height - 24));
+    }
+  }
 
   const heroScrollStyle = useAnimatedStyle(() => {
     if (reduced) return {};
@@ -622,12 +703,28 @@ export function CleanCoreItineraryScreen() {
     };
   });
 
-  const stickyHeaderStyle = useAnimatedStyle(() => ({
-    opacity: interpolate(scrollY.value, [75, 130], [0, 1], Extrapolation.CLAMP),
-    transform: [
-      { translateY: reduced ? 0 : interpolate(scrollY.value, [75, 130], [-12, 0], Extrapolation.CLAMP) },
-    ],
-  }));
+  const stickyHeaderStyle = useAnimatedStyle(() => {
+    const threshold = itineraryStickyThreshold.value;
+    if (threshold <= 0) {
+      return { opacity: 0, transform: [{ translateY: 0 }] };
+    }
+    const opacity = interpolate(
+      scrollY.value,
+      [threshold, threshold + 28],
+      [0, 1],
+      Extrapolation.CLAMP,
+    );
+    return {
+      opacity,
+      transform: [
+        {
+          translateY: reduced
+            ? 0
+            : interpolate(scrollY.value, [threshold, threshold + 28], [-8, 0], Extrapolation.CLAMP),
+        },
+      ],
+    };
+  });
 
   const parsedTitle = useMemo(() => parseVoyageTitle(detail.data?.cruiseTitle), [detail.data?.cruiseTitle]);
   const showStickyBar = Boolean(bookingId && stops.length > 0 && detail.data);
@@ -636,8 +733,20 @@ export function CleanCoreItineraryScreen() {
     <PassengerScaffold title="Lịch trình">
       <View style={styles.scrollHost}>
         {showStickyBar && (
-          <Animated.View style={[styles.stickyOverlay, stickyHeaderStyle]} pointerEvents="none">
-            <GlassContainer style={styles.stickyGlassBar}>
+          <Animated.View
+            style={[styles.stickyOverlay, stickyHeaderStyle]}
+            pointerEvents="none"
+            accessibilityElementsHidden
+            importantForAccessibility="no-hide-descendants">
+            <View
+              style={[
+                styles.stickySolidBar,
+                elevation.bento,
+                {
+                  backgroundColor: isDark ? colors.surfaceElevated : colors.surface,
+                  borderColor: isDark ? colors.glassBorder : colors.border,
+                },
+              ]}>
               <View style={styles.stickyTitleCol}>
                 <View style={styles.stickyTitleRow}>
                   <Text style={[typography.h3, { color: colors.textPrimary, flexShrink: 1 }]} numberOfLines={1}>
@@ -652,7 +761,7 @@ export function CleanCoreItineraryScreen() {
                   )}
                 </View>
                 <Text style={[typography.caption, { color: colors.textSecondary }]} numberOfLines={1}>
-                  {stops.length} điểm cảng
+                  {stops.length} điểm dừng
                   {detail.data?.durationDays ? ` · ${detail.data.durationDays} ngày hải trình` : ''}
                 </Text>
               </View>
@@ -662,7 +771,7 @@ export function CleanCoreItineraryScreen() {
                 live={tripStatusTone(detail.data?.cruiseStatus).live}
                 size="sm"
               />
-            </GlassContainer>
+            </View>
           </Animated.View>
         )}
         <Animated.ScrollView
@@ -693,7 +802,7 @@ export function CleanCoreItineraryScreen() {
                 cachedAtMs={detail.cachedAtMs}
                 staleNotice={detail.staleNotice}
               />
-              <Animated.View style={[styles.fullBleedHeroWrap, heroScrollStyle]}>
+              <Animated.View style={[styles.fullBleedHeroWrap, heroScrollStyle]} onLayout={handleItineraryHeroLayout}>
                 <LuxuryImageHero
                   media={resolveVoyageHeroMedia(detail.data?.cruiseTitle, detail.data?.shipSummary?.name)}
                   height={232}>
@@ -725,7 +834,7 @@ export function CleanCoreItineraryScreen() {
                         </View>
                       )}
                       <Text style={[typography.caption, { color: colors.textOnHeroSecondary }]}>
-                        {stops.length} điểm cảng
+                        {stops.length} điểm dừng
                         {detail.data?.durationDays ? ` · ${detail.data.durationDays} ngày hải trình` : ''}
                       </Text>
                     </View>
@@ -891,7 +1000,7 @@ const styles = StyleSheet.create({
     right: space.md,
     zIndex: 20,
   },
-  stickyGlassBar: {
+  stickySolidBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
@@ -899,6 +1008,8 @@ const styles = StyleSheet.create({
     paddingHorizontal: space.md,
     paddingVertical: space.xs + 2,
     borderRadius: radii.lg,
+    borderCurve: 'continuous',
+    borderWidth: 1,
   },
   stickyTitleCol: {
     flex: 1,
@@ -1001,7 +1112,12 @@ const styles = StyleSheet.create({
     flex: 1,
     minWidth: 0,
     alignItems: 'center',
+    justifyContent: 'center',
     gap: 2,
+    paddingHorizontal: 2,
+  },
+  statTextCenter: {
+    textAlign: 'center',
   },
   floatingStatDivider: {
     width: 1,
@@ -1256,4 +1372,15 @@ const styles = StyleSheet.create({
     borderTopWidth: 1,
   },
   form: { gap: space.sm, marginTop: space.xxs },
+  tripListCard: {
+    borderRadius: radii.lg,
+    padding: space.md,
+    gap: 6,
+  },
+  tripListHeader: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    alignItems: 'center',
+    gap: 6,
+  },
 });

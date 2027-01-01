@@ -101,7 +101,6 @@ export function PassengerPasswordRecoveryScreen() {
               label="Số điện thoại"
               value={phone}
               onChangeText={value => { setPhone(value); setErrorMessage(undefined); }}
-              icon="person"
               keyboardType="phone-pad"
               error={touched.phone ? phoneError : undefined}
               disabled={busy}
@@ -130,7 +129,6 @@ export function PassengerPasswordRecoveryScreen() {
               label="Số điện thoại"
               value={phone}
               onChangeText={value => { setPhone(value); setErrorMessage(undefined); }}
-              icon="person"
               keyboardType="phone-pad"
               error={touched.phone ? phoneError : undefined}
               disabled={busy}
@@ -142,6 +140,7 @@ export function PassengerPasswordRecoveryScreen() {
               label="Mã xác nhận"
               value={code}
               onChangeText={value => { setCode(value); setErrorMessage(undefined); }}
+              icon="vpn_key"
               error={touched.code ? resetErrors.code : undefined}
               disabled={busy}
               inputRef={codeRef}
