@@ -98,7 +98,9 @@ export type EditorialTimePair = {
   dateLabel: string | null;
 };
 
-function formatVnParts(iso: string | null | undefined): { hm: string; dm: string; dmy: string } | null {
+function formatVnParts(
+  iso: string | null | undefined,
+): { hm: string; dm: string; dmy: string; yyyy: number } | null {
   if (!iso) return null;
   const ms = Date.parse(iso);
   if (!Number.isFinite(ms)) return null;
@@ -109,7 +111,7 @@ function formatVnParts(iso: string | null | undefined): { hm: string; dm: string
   const dd = String(vn.getUTCDate()).padStart(2, '0');
   const mo = String(vn.getUTCMonth() + 1).padStart(2, '0');
   const yyyy = vn.getUTCFullYear();
-  return { hm: `${hh}:${mm}`, dm: `${dd}/${mo}`, dmy: `${dd}/${mo}/${yyyy}` };
+  return { hm: `${hh}:${mm}`, dm: `${dd}/${mo}`, dmy: `${dd}/${mo}/${yyyy}`, yyyy };
 }
 
 /**
@@ -124,8 +126,13 @@ export function formatEditorialTimePair(
   const end = formatVnParts(endIso);
 
   if (start && end) {
-    const timeRange = `${start.hm} → ${end.hm}`;
-    const dateLabel = start.dmy === end.dmy ? start.dmy : `${start.dm} → ${end.dmy}`;
+    const sameDay = start.dmy === end.dmy;
+    const timeRange = sameDay && start.hm === end.hm ? start.hm : `${start.hm} → ${end.hm}`;
+    const dateLabel = sameDay
+      ? start.dmy
+      : start.yyyy !== end.yyyy
+        ? `${start.dmy} → ${end.dmy}`
+        : `${start.dm} → ${end.dmy}`;
     return { timeRange, dateLabel };
   }
   if (start) {

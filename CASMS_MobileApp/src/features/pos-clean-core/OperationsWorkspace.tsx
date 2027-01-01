@@ -1,5 +1,4 @@
 import { CameraView, useCameraPermissions } from 'expo-camera';
-import { LinearGradient } from 'expo-linear-gradient';
 import { useFocusEffect, useRouter } from 'expo-router';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AppState, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
@@ -16,7 +15,13 @@ import { authActions, useAuth } from '@/features/auth/session-store';
 import { resolveOperationalGuardDecision } from '@/features/auth/passenger-guard-decision';
 import { workspaceRoleLabel } from '@/features/auth/workspace-navigation';
 import { ApiError, getApiUrl } from '@/lib/api';
-import { attendanceStatusLabel, checkinStatusLabel } from '@/lib/display-labels';
+import {
+  attendanceStatusLabel,
+  checkinStatusLabel,
+  cruiseStatusLabel,
+  passengerStatusLabel,
+  posDeviceStatusLabel,
+} from '@/lib/display-labels';
 import { hapticSelection, hapticSuccess } from '@/lib/haptics';
 import { OfflineStatusPanel } from '@/features/offline-clean-core/OfflineStatusPanel';
 import { buildOfflineOperationalViewModel } from '@/features/offline-clean-core/offline-workspace-viewmodel';
@@ -164,6 +169,8 @@ function OperationsWorkspaceContent() {
   const [ships, setShips] = useState<OperationalShipSummary[]>([]);
   const [selectedShipId, setSelectedShipId] = useState<string | null>(null);
   const [devices, setDevices] = useState<OperationalPosDeviceSummary[]>([]);
+  const [loadingDevices, setLoadingDevices] = useState(false);
+  const [devicesError, setDevicesError] = useState<string | null>(null);
   const [selectedDeviceId, setSelectedDeviceId] = useState<string | null>(null);
   const [ttlHours, setTtlHours] = useState('24');
   const [confirmProvisionTarget, setConfirmProvisionTarget] = useState<ImmutableProvisionConfirm | null>(null);
@@ -373,9 +380,18 @@ function OperationsWorkspaceContent() {
     const ac = new AbortController();
     void listShipPosDevices(selectedShipId, ac.signal)
       .then(list => {
-        if (!ac.signal.aborted) setDevices(list);
+        if (ac.signal.aborted) return;
+        setDevices(list);
+        setDevicesError(null);
       })
-      .catch(() => {});
+      .catch(err => {
+        if (ac.signal.aborted) return;
+        setDevices([]);
+        setDevicesError(err instanceof ApiError ? err.message : 'Không thể tải danh sách thiết bị POS.');
+      })
+      .finally(() => {
+        if (!ac.signal.aborted) setLoadingDevices(false);
+      });
     return () => ac.abort();
   }, [caps.canProvisionDevice, selectedShipId]);
 
@@ -605,6 +621,12 @@ function OperationsWorkspaceContent() {
 
   async function handleConfirmCheckin(immutable: ImmutableCheckinConfirm) {
     if (checkingIn) return;
+    const paxState = immutable.entry.passengerStatus.trim().toUpperCase();
+    if (immutable.entry.checkinStatus === 'CHECKED_IN' || (paxState !== 'CONFIRMED' && paxState !== 'ACTIVE')) {
+      setCheckinConfirm(null);
+      setNotice({ tone: 'error', text: 'Hành khách không đủ điều kiện check-in (trạng thái đã hủy hoặc không hợp lệ).' });
+      return;
+    }
     setCheckingIn(true);
     setNotice(null);
     try {
@@ -841,35 +863,29 @@ function OperationsWorkspaceContent() {
   ];
 
   return (
-    <PassengerScaffold title="Vận hành chuyến đi">
+    <PassengerScaffold
+      surface="operational"
+      title="Vận hành chuyến đi"
+      subtitle={`${workspaceRoleLabel(session.user.role)} · ${session.user.username}`}
+      headerRight={
+        <StatusBadge
+          label={isOnline ? 'Trực tuyến' : 'Ngoại tuyến'}
+          tone={isOnline ? 'success' : 'warning'}
+          live={isOnline}
+          size="sm"
+        />
+      }>
       <ScrollView contentContainerStyle={ui.content}>
-        <LinearGradient
-          colors={tokens.colors.heroGradient}
-          start={{ x: 0, y: 0 }}
-          end={{ x: 1, y: 1 }}
-          style={styles.opsHero}>
-          <View style={styles.goldTopHairline} accessible={false} pointerEvents="none" />
-          <View style={styles.opsHeroTop}>
-            <StatusBadge
-              label={isOnline ? 'Trực tuyến' : 'Ngoại tuyến'}
-              tone={isOnline ? 'gold' : 'warning'}
-              live={isOnline}
+        {availableTabs.length > 1 && (
+          <View style={{ marginBottom: spacing.sm }}>
+            <SlidingSegmentedControl
+              items={availableTabs}
+              selected={activeTab}
+              onSelect={setActiveTab}
+              tone="navy"
             />
-            <Text style={styles.opsHeroRole}>{workspaceRoleLabel(session.user.role)}</Text>
           </View>
-          <Text style={styles.opsHeroTitle}>Vận hành chuyến đi</Text>
-          <Text style={styles.opsHeroSub}>Tài khoản: {session.user.username}</Text>
-          {availableTabs.length > 1 && (
-            <View style={{ marginTop: spacing.xs }}>
-              <SlidingSegmentedControl
-                items={availableTabs}
-                selected={activeTab}
-                onSelect={setActiveTab}
-                tone="navy"
-              />
-            </View>
-          )}
-        </LinearGradient>
+        )}
 
         {notice && (
           <View style={{ marginBottom: spacing.md }}>
@@ -1141,7 +1157,7 @@ function OperationsWorkspaceContent() {
                       }}
                       style={[styles.chip, active && styles.chipActive]}>
                       <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                        {c.title} ({c.status})
+                        {c.title} · {cruiseStatusLabel(c.status)}
                       </Text>
                     </Pressable>
                   );
@@ -1177,24 +1193,30 @@ function OperationsWorkspaceContent() {
                   onBlur={() => {}}
                   onSubmitEditing={() => {}}
                 />
-                {filteredManifest.map(p => (
-                  <View key={p.bookingPassengerId} style={styles.listRow}>
-                    <Text style={styles.rowTitle}>{p.fullName}</Text>
-                    <Text style={styles.captionText}>
-                      {p.bookingCode} · Cabin {p.cabinCode ?? '—'} · {p.checkinStatus} ({p.passengerStatus})
-                    </Text>
-                    {p.checkinStatus !== 'CHECKED_IN' && selectedCruise && (
-                      <PassengerButton
-                        label="Thực hiện check-in"
-                        variant="secondary"
-                        onPress={() => {
-                          setCheckinConfirm({ cruiseId: selectedCruise.id, cruiseTitle: selectedCruise.title, entry: p });
-                          setCheckinNote('');
-                        }}
-                      />
-                    )}
-                  </View>
-                ))}
+                {filteredManifest.map(p => {
+                  const paxState = p.passengerStatus.trim().toUpperCase();
+                  const canCheckInRow =
+                    p.checkinStatus !== 'CHECKED_IN'
+                    && (paxState === 'CONFIRMED' || paxState === 'ACTIVE');
+                  return (
+                    <View key={p.bookingPassengerId} style={styles.listRow}>
+                      <Text style={styles.rowTitle}>{p.fullName}</Text>
+                      <Text style={styles.captionText}>
+                        {p.bookingCode} · Cabin {p.cabinCode ?? '—'} · {checkinStatusLabel(p.checkinStatus)} ({passengerStatusLabel(p.passengerStatus)})
+                      </Text>
+                      {canCheckInRow && selectedCruise && (
+                        <PassengerButton
+                          label="Thực hiện check-in"
+                          variant="secondary"
+                          onPress={() => {
+                            setCheckinConfirm({ cruiseId: selectedCruise.id, cruiseTitle: selectedCruise.title, entry: p });
+                            setCheckinNote('');
+                          }}
+                        />
+                      )}
+                    </View>
+                  );
+                })}
               </>
             )}
           </View>
@@ -1333,6 +1355,8 @@ function OperationsWorkspaceContent() {
                         setSelectedShipId(s.id);
                         setSelectedDeviceId(null);
                         setDevices([]);
+                        setDevicesError(null);
+                        setLoadingDevices(true);
                         setIssuedCredential(null);
                       }}
                       style={[styles.chip, active && styles.chipActive]}>
@@ -1342,15 +1366,26 @@ function OperationsWorkspaceContent() {
                 })}
               </ScrollView>
             )}
+            {selectedShipId && loadingDevices && (
+              <Text style={styles.captionText}>Đang tải danh sách thiết bị POS…</Text>
+            )}
+            {selectedShipId && devicesError && (
+              <StatusBanner tone="error" message={devicesError} />
+            )}
+            {selectedShipId && !loadingDevices && !devicesError && devices.length === 0 && (
+              <Text style={styles.captionText}>Tàu này chưa có thiết bị POS khả dụng.</Text>
+            )}
             {devices.length > 0 && (
               <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabRow}>
                 {devices.map(d => {
                   const active = d.id === selectedDeviceId;
+                  const label = d.deviceModel ? `${d.code} · ${d.deviceModel}` : d.name;
                   return (
                     <Pressable
                       hitSlop={4}
                       key={d.id}
                       accessibilityRole="button"
+                      accessibilityState={{ selected: active }}
                       onPress={() => {
                         hapticSelection();
                         setSelectedDeviceId(d.id);
@@ -1358,7 +1393,7 @@ function OperationsWorkspaceContent() {
                       }}
                       style={[styles.chip, active && styles.chipActive]}>
                       <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                        {d.name} ({d.status})
+                        {label} ({posDeviceStatusLabel(d.status)})
                       </Text>
                     </Pressable>
                   );

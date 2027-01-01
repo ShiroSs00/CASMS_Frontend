@@ -88,8 +88,11 @@ export type OperationalShipSummary = {
 
 export type OperationalPosDeviceSummary = {
   id: string;
+  shipId: string;
   code: string;
   name: string;
+  deviceModel: string | null;
+  serialNumber: string | null;
   status: string;
 };
 
@@ -202,23 +205,47 @@ export async function listOperationalShips(signal?: AbortSignal): Promise<Operat
   return out;
 }
 
-/** FIX-R08: Authorized POS devices list read (GET /api/ships/{id}/pos-devices) for named selection. */
+/** FIX-R08 + V4-00 (P0-2): Authorized POS devices list read (GET /api/ships/{id}/pos-devices) for named selection. */
 export async function listShipPosDevices(shipId: string, signal?: AbortSignal): Promise<OperationalPosDeviceSummary[]> {
   const origin = requireProvisioningScope();
   if (!isUuid(shipId)) throw new ApiError('Mã tàu không hợp lệ.', 400, 'INVALID_ID');
-  const raw = await api.request<unknown>(`/ships/${shipId.trim()}/pos-devices`, { method: 'GET', signal });
+  const expectedShipId = shipId.trim();
+  const raw = await api.request<unknown>(`/ships/${expectedShipId}/pos-devices`, { method: 'GET', signal });
   assertSameProvisioningScope(origin);
   const items = isObject(raw) && Array.isArray(raw.items) ? raw.items : Array.isArray(raw) ? raw : null;
   if (!items) throw new ApiError('Danh sách thiết bị POS không đúng định dạng.', 502, 'CONTRACT_VIOLATION');
   const out: OperationalPosDeviceSummary[] = [];
+  let sawMalformedRow = false;
   for (const row of items) {
-    if (!isObject(row) || !isUuid(row.id) || typeof row.name !== 'string') continue;
+    if (!isObject(row) || !isUuid(row.id)) {
+      sawMalformedRow = true;
+      continue;
+    }
+    if (typeof row.shipId === 'string' && row.shipId.trim().toLowerCase() !== expectedShipId.toLowerCase()) {
+      sawMalformedRow = true;
+      continue;
+    }
+    const rawName = typeof row.name === 'string' ? row.name.trim() : '';
+    const rawCode = typeof row.code === 'string' ? row.code.trim() : '';
+    const rawModel = typeof row.deviceModel === 'string' ? row.deviceModel.trim() : '';
+    const rawSerial = typeof row.serialNumber === 'string' ? row.serialNumber.trim() : '';
+    const displayName = rawName || rawCode || rawModel;
+    if (!displayName) {
+      sawMalformedRow = true;
+      continue;
+    }
     out.push({
-      id: row.id,
-      code: typeof row.code === 'string' ? row.code : '',
-      name: row.name,
-      status: typeof row.status === 'string' ? row.status : 'UNKNOWN',
+      id: row.id.trim(),
+      shipId: typeof row.shipId === 'string' && isUuid(row.shipId) ? row.shipId.trim() : expectedShipId,
+      code: rawCode || displayName,
+      name: displayName,
+      deviceModel: rawModel || null,
+      serialNumber: rawSerial || null,
+      status: typeof row.status === 'string' && row.status.trim() ? row.status.trim().toUpperCase() : 'UNKNOWN',
     });
+  }
+  if (items.length > 0 && out.length === 0 && sawMalformedRow) {
+    throw new ApiError('Danh sách thiết bị POS trả về không đúng định dạng hợp lệ.', 502, 'CONTRACT_VIOLATION');
   }
   return out;
 }

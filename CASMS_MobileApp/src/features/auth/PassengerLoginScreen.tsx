@@ -183,7 +183,7 @@ export function PassengerLoginScreen({
           bounces={false}>
           <LuxuryImageHero
             media={MEDIA.loginYachtNight}
-            height={224}
+            height={188}
             scrimColors={[
               'rgba(4, 15, 26, 0.34)',
               'rgba(5, 20, 34, 0.58)',
@@ -191,15 +191,17 @@ export function PassengerLoginScreen({
             ]}
             style={styles.hero}>
             <View style={styles.heroInner}>
-              {/* Hidden staff POS trigger: long-press 1.5s or 5 consecutive taps on brand logo */}
+              {/* Compatible staff POS shortcut: long-press 1.5s or 5 consecutive taps on brand logo */}
               <Pressable
                 disabled={busy}
                 delayLongPress={POS_TRIGGER_LONG_PRESS_MS}
                 onPress={handleBrandPress}
                 onLongPress={openPosDeviceMode}
                 hitSlop={12}
+                accessibilityRole="image"
+                accessibilityLabel="OceVie Cruises"
                 style={styles.brandTrigger}>
-                <OceVieBrand variant="horizontal" dark scale={1.12} />
+                <OceVieBrand variant="horizontal" dark scale={1.08} />
               </Pressable>
               <View style={styles.hairline} accessible={false} />
             </View>
@@ -247,7 +249,7 @@ export function PassengerLoginScreen({
 
               <View style={{ gap: space.md }}>
                 <AppInput
-                  label="Tên đăng nhập"
+                  label="Tên đăng nhập hoặc số điện thoại"
                   value={username}
                   onChangeText={handleUsernameChange}
                   icon="person"
@@ -294,6 +296,13 @@ export function PassengerLoginScreen({
                   icon="support_agent"
                   disabled={busy}
                   onPress={() => { nav.openDetail('/support'); }}
+                />
+                <PassengerButton
+                  label="Thiết bị POS nhân viên"
+                  variant="text"
+                  icon="vpn_key"
+                  disabled={busy}
+                  onPress={openPosDeviceMode}
                 />
               </View>
             </View>

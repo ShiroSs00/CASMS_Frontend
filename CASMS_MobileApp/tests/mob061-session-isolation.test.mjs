@@ -102,7 +102,11 @@ function makeBundle(sessionId, snapshotId, apiUrl = BACKEND) {
   };
 }
 
-test('FIX-11 (D03) & FIX-13 (D06): Session A event CANNOT be uploaded under Session B; foreign origin & expired credential rejected with 0 network calls', async () => {
+test('FIX-11 (D03) & FIX-13 (D06): Session A event CANNOT be uploaded under Session B; foreign origin & expired credential rejected with 0 network calls', async (t) => {
+  t.mock.timers.enable({
+    apis: ['Date'],
+    now: new Date('2026-12-22T09:00:05Z'),
+  });
   const keys = new Map();
   __setVaultKeyStorageForTest({
     getItemAsync: async k => keys.get(k) ?? null,

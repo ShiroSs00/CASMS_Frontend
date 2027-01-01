@@ -107,3 +107,29 @@ test('MOB03-F07: all 9 Backend syncCompleteness states map to explicit Vietnames
     assert.ok(label && label !== state, `missing Vietnamese label for ${state}`);
   }
 });
+
+test('V3-F02/F05: deckDisplayLabel prioritizes server displayName, maps known codes, and safely handles unknown/absent', async () => {
+  const { deckDisplayLabel } = await import('../src/lib/display-labels.ts');
+  assert.equal(deckDisplayLabel('D01_MAIN', 'Boong Panorama'), 'Boong Panorama');
+  assert.equal(deckDisplayLabel('D01_MAIN'), 'Boong chính');
+  assert.equal(deckDisplayLabel('D02_UPPER'), 'Boong trên');
+  assert.equal(deckDisplayLabel('D03_TERRACE'), 'Boong sân hiên');
+  assert.equal(deckDisplayLabel('D04_SUN'), 'Boong tắm nắng');
+  assert.equal(deckDisplayLabel('D99_SECRET'), 'Boong chưa xác định');
+  assert.equal(deckDisplayLabel(null), null);
+  assert.equal(deckDisplayLabel('   '), null);
+});
+
+test('V3-F05: formatEntitlementValidity handles range, one-sided, null, malformed, and inverted timestamps', () => {
+  const range = model.formatEntitlementValidity('2026-12-22T03:00:00Z', '2026-12-23T05:00:00Z');
+  assert.match(range ?? '', /10:00.*→.*12:00/);
+  assert.match(model.formatEntitlementValidity('2026-12-22T03:00:00Z', null) ?? '', /^Từ /);
+  assert.match(model.formatEntitlementValidity(null, '2026-12-23T05:00:00Z') ?? '', /^Đến /);
+  assert.equal(model.formatEntitlementValidity(null, null), null);
+  assert.equal(model.formatEntitlementValidity('bad-iso', null), 'Chưa xác minh thời gian hiệu lực');
+  assert.equal(
+    model.formatEntitlementValidity('2026-12-24T00:00:00Z', '2026-12-22T00:00:00Z'),
+    'Khoảng thời gian hiệu lực không hợp lệ',
+  );
+  assert.equal(model.entitlementSourceLabel(null), 'Chưa rõ nguồn');
+});

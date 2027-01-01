@@ -18,6 +18,9 @@ export function OutlinedField({
   password = false,
   username = false,
   disabled = false,
+  multiline = false,
+  numberOfLines,
+  rawCode = false,
   onFocus,
   onBlur,
   onSubmitEditing,
@@ -34,6 +37,9 @@ export function OutlinedField({
   password?: boolean;
   username?: boolean;
   disabled?: boolean;
+  multiline?: boolean;
+  numberOfLines?: number;
+  rawCode?: boolean;
   onFocus?: () => void;
   onBlur: () => void;
   onSubmitEditing: () => void;
@@ -65,7 +71,7 @@ export function OutlinedField({
   return (
     <View style={styles.group}>
       <Text style={[typography.label, { color: disabled ? colors.textTertiary : colors.textPrimary }]}>{label}</Text>
-      <View style={[styles.field, { borderRadius: radii.md, borderColor, backgroundColor: fieldBackground }]}>
+      <View style={[styles.field, multiline && styles.fieldMultiline, { borderRadius: radii.md, borderColor, backgroundColor: fieldBackground }]}>
         <MaterialIcon
           name={password ? 'lock' : icon ?? (username ? 'person' : 'mail')}
           color={iconColor}
@@ -75,24 +81,32 @@ export function OutlinedField({
           placeholder={placeholder}
           placeholderTextColor={colors.textTertiary}
           ref={inputRef}
-          style={[styles.input, { color: disabled ? colors.textTertiary : colors.textPrimary }]}
+          style={[styles.input, multiline && styles.inputMultiline, { color: disabled ? colors.textTertiary : colors.textPrimary }]}
           value={value}
           onChangeText={onChangeText}
           onFocus={() => { setFocused(true); onFocus?.(); }}
           onBlur={() => { setFocused(false); onBlur(); }}
           onSubmitEditing={onSubmitEditing}
           editable={!disabled}
+          multiline={multiline}
+          numberOfLines={numberOfLines}
+          textAlignVertical={multiline ? 'top' : 'center'}
           accessibilityLabel={label}
           accessibilityHint={error || helper || undefined}
           accessibilityState={{ disabled }}
           autoCapitalize="none"
           autoCorrect={false}
-          keyboardType={keyboardType ?? (password || username || icon ? 'default' : 'email-address')}
-          autoComplete={password ? 'current-password' : username ? 'username' : icon ? 'off' : 'email'}
-          textContentType={password ? 'password' : username ? 'username' : icon ? 'none' : 'emailAddress'}
+          spellCheck={!rawCode && !password && !username}
+          importantForAutofill={rawCode ? 'no' : 'auto'}
+          keyboardType={
+            keyboardType
+            ?? (rawCode && !multiline ? 'visible-password' : password || username || icon ? 'default' : 'email-address')
+          }
+          autoComplete={rawCode ? 'off' : password ? 'current-password' : username ? 'username' : icon ? 'off' : 'email'}
+          textContentType={rawCode ? 'none' : password ? 'password' : username ? 'username' : icon ? 'none' : 'emailAddress'}
           secureTextEntry={password && !visible}
-          returnKeyType={password ? 'go' : 'next'}
-          submitBehavior={password ? 'blurAndSubmit' : 'submit'}
+          returnKeyType={multiline ? 'default' : password ? 'go' : 'next'}
+          submitBehavior={multiline ? 'newline' : password ? 'blurAndSubmit' : 'submit'}
           selectionColor={colors.accent}
         />
         {password && (
@@ -137,6 +151,11 @@ const styles = StyleSheet.create({
     alignItems: 'center',
     gap: 10,
   },
+  fieldMultiline: {
+    alignItems: 'flex-start',
+    paddingTop: 12,
+    paddingBottom: 10,
+  },
   input: {
     outlineWidth: 0,
     flex: 1,
@@ -145,6 +164,12 @@ const styles = StyleSheet.create({
     fontSize: 16,
     lineHeight: 22,
     paddingVertical: 12,
+  },
+  inputMultiline: {
+    minHeight: 88,
+    paddingTop: 0,
+    fontSize: 14,
+    lineHeight: 20,
   },
   helper: { paddingHorizontal: 4 },
   eye: {

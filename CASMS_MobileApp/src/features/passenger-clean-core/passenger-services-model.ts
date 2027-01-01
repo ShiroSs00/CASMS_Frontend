@@ -71,6 +71,30 @@ export function entitlementSourceLabel(source: string | null | undefined): strin
   }
 }
 
+export function formatEntitlementValidity(
+  validFrom: string | null | undefined,
+  validTo: string | null | undefined,
+): string | null {
+  const fromParsed = parseStrictIsoTimestamp(validFrom);
+  const toParsed = parseStrictIsoTimestamp(validTo);
+  if (fromParsed === 'MALFORMED' || toParsed === 'MALFORMED') {
+    return 'Chưa xác minh thời gian hiệu lực';
+  }
+  if (fromParsed !== null && toParsed !== null && fromParsed > toParsed) {
+    return 'Khoảng thời gian hiệu lực không hợp lệ';
+  }
+  if (fromParsed !== null && toParsed !== null) {
+    return `${formatVietnamDateTime(validFrom)} → ${formatVietnamDateTime(validTo)}`;
+  }
+  if (fromParsed !== null) {
+    return `Từ ${formatVietnamDateTime(validFrom)}`;
+  }
+  if (toParsed !== null) {
+    return `Đến ${formatVietnamDateTime(validTo)}`;
+  }
+  return null;
+}
+
 function parseStrictIsoTimestamp(value: string | null | undefined): number | null | 'MALFORMED' {
   if (value === null || value === undefined) return null;
   if (typeof value !== 'string' || !value.trim()) return 'MALFORMED';

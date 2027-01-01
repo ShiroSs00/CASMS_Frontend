@@ -102,7 +102,11 @@ function makeDeviceBundle() {
   };
 }
 
-test('G5.1: source reconciliation blocks before COMPLETED, blocks NEEDS_REVIEW/omissions/duplicates, and reconciles exact online+offline manifest', async () => {
+test('G5.1: source reconciliation blocks before COMPLETED, blocks NEEDS_REVIEW/omissions/duplicates, and reconciles exact online+offline manifest', async (t) => {
+  t.mock.timers.enable({
+    apis: ['Date'],
+    now: new Date('2026-12-23T07:00:00Z'),
+  });
   const keys = new Map();
   __setVaultKeyStorageForTest({
     getItemAsync: async k => keys.get(k) ?? null,

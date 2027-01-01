@@ -108,7 +108,11 @@ function makeBundle(principalType, sessionId, snapshotId) {
   };
 }
 
-test('FIX-12 (D03) & FIX-14 (D04): dependent usage blocked until check-in is CONFIRMED; ACCEPTED with createdId=null remains UNCERTAIN', async () => {
+test('FIX-12 (D03) & FIX-14 (D04): dependent usage blocked until check-in is CONFIRMED; ACCEPTED with createdId=null remains UNCERTAIN', async (t) => {
+  t.mock.timers.enable({
+    apis: ['Date'],
+    now: new Date('2026-12-22T09:00:05Z'),
+  });
   const keys = new Map();
   __setVaultKeyStorageForTest({
     getItemAsync: async k => keys.get(k) ?? null,
