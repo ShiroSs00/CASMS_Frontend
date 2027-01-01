@@ -7,20 +7,32 @@ import {
   getSupplierOwnAnalytics,
   type SupplierAnalyticsDashboard,
   type SupplierCruiseSummary,
+  type SupplierObligationGrain,
 } from './dashboard-api'
 import {
   reportStartYmd,
   cruiseStatusTone,
   formatCompactVnd,
   formatCruiseStatusLabel,
+  formatDueDateStatusVi,
+  formatIsoDateVn,
+  formatObligationStatusLabel,
   formatPercent,
+  formatSettlementTypeLabel,
   formatSupplierDateBasisLabel,
+  formatSupplierDebtHeroBadge,
   formatSupplierKindLabel,
   formatVnd,
   formatYmdDisplay,
+  obligationStatusTone,
   todayVnYmd,
 } from './dashboard-format'
-import { prioritizeSupplierCruises } from './dashboard-logic'
+import {
+  prioritizeSupplierCruises,
+  prioritizeSupplierObligations,
+  resolveActiveDatePresetId,
+} from './dashboard-logic'
+import { formatReadinessIssueVi } from '@/shared/lib/clean-core-obligations'
 import {
   DashboardFilterFields,
   DashboardFreshnessBar,
@@ -65,6 +77,7 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
   const [todayYmd] = useState(() => todayVnYmd())
   const [from, setFrom] = useState('')
   const [to, setTo] = useState('')
+  const [selectedPresetId, setSelectedPresetId] = useState<'all' | '30d' | 'month' | '90d' | null>('all')
   const [fromInput, setFromInput] = useState('')
   const [toInput, setToInput] = useState('')
   const [fromBlurredIncomplete, setFromBlurredIncomplete] = useState(false)
@@ -92,8 +105,9 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
   const [productPage, setProductPage] = useState(0)
   const [productPageSize, setProductPageSize] = useState<number>(8)
 
-  // Slide-over detail drawer for a selected cruise
+  // Slide-over detail drawer for a selected cruise or obligation grain
   const [selectedCruise, setSelectedCruise] = useState<SupplierCruiseSummary | null>(null)
+  const [selectedObligation, setSelectedObligation] = useState<SupplierObligationGrain | null>(null)
 
   const reqSeqRef = useRef(0)
 
@@ -138,6 +152,57 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
   const prioritized = useMemo(
     () => (data ? prioritizeSupplierCruises(data) : { servingSchedule: [], settlementItems: [] }),
     [data],
+  )
+
+  const cruiseById = useMemo(
+    () => new Map((data?.cruiseBreakdown ?? []).map(c => [c.cruiseId, c])),
+    [data?.cruiseBreakdown],
+  )
+
+  const prioritizedObligations = useMemo(
+    () => (data?.hasCanonicalObligations ? prioritizeSupplierObligations(data.obligationBreakdown) : []),
+    [data],
+  )
+
+  const filteredObligations = useMemo(() => {
+    const q = settlementQuery.trim().toLowerCase()
+    const list = prioritizedObligations.filter(row => {
+      if (settlementStatus === 'PENDING_GROUP') {
+        if (!['AWAITING_SYNC', 'REVIEW_BLOCKED', 'ELIGIBLE_UNSETTLED', 'SETTLEMENT_DRAFT', 'SETTLEMENT_READY_FOR_REVIEW'].includes(row.obligationStatus)) {
+          return false
+        }
+      } else if (settlementStatus === 'COMMITTED_GROUP') {
+        if (!['PLANNED_COMMITMENT', 'IN_PROGRESS_COMMITMENT'].includes(row.obligationStatus)) {
+          return false
+        }
+      } else if (settlementStatus === 'ZERO_GROUP') {
+        if (!['ZERO_OBLIGATION', 'NO_OBLIGATION', 'CANCELLED_NO_NEW_OBLIGATION'].includes(row.obligationStatus)) {
+          return false
+        }
+      } else if (settlementStatus && row.obligationStatus !== settlementStatus) {
+        return false
+      }
+      if (
+        q
+        && !row.cruiseCode.toLowerCase().includes(q)
+        && !(row.settlementCode ?? '').toLowerCase().includes(q)
+      ) {
+        return false
+      }
+      return true
+    })
+    if (settlementSort === 'PAYABLE_DESC') {
+      return [...list].sort((a, b) => b.outstandingFinalizedVnd - a.outstandingFinalizedVnd || b.finalizedApprovedVnd - a.finalizedApprovedVnd || a.cruiseCode.localeCompare(b.cruiseCode))
+    }
+    if (settlementSort === 'GROSS_DESC') {
+      return [...list].sort((a, b) => Math.max(b.finalizedApprovedVnd, b.baseAmountVnd) - Math.max(a.finalizedApprovedVnd, a.baseAmountVnd) || a.cruiseCode.localeCompare(b.cruiseCode))
+    }
+    return list
+  }, [prioritizedObligations, settlementQuery, settlementSort, settlementStatus])
+
+  const pagedObligations = useMemo(
+    () => paginateItems(filteredObligations, settlementPage, settlementPageSize),
+    [filteredObligations, settlementPage, settlementPageSize],
   )
 
   const filteredSettlements = useMemo(() => {
@@ -201,16 +266,26 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
     [filteredProducts, productPage, productPageSize],
   )
 
+  const heroDebtBadge = useMemo(
+    () => (data ? formatSupplierDebtHeroBadge(data) : null),
+    [data],
+  )
+
   const kpiEntries: readonly KpiTileEntry[] = useMemo(() => {
     if (!data) return []
+    const finalizedOutstanding = data.hasCanonicalObligations ? data.outstandingFinalizedVnd : data.outstandingPayableVnd
+    const uncommittedTotal = data.plannedCommittedVnd + data.inProgressVnd + data.pendingSettlementVnd
+    const debtBadge = formatSupplierDebtHeroBadge(data)
     return [
       {
         id: 'outstanding',
         icon: 'wallet',
-        label: 'Công nợ còn phải nhận',
-        value: formatCompactVnd(data.outstandingPayableVnd),
-        caption: `Phát sinh ${formatCompactVnd(data.totalPayableVnd)} · Đã trả ${formatCompactVnd(data.settledPaidVnd)}`,
-        tone: data.outstandingPayableVnd > 0 ? 'warning' : 'success',
+        label: data.hasCanonicalObligations ? 'Công nợ đã chốt chờ nhận' : 'Công nợ còn phải nhận',
+        value: formatCompactVnd(finalizedOutstanding),
+        caption: data.hasCanonicalObligations
+          ? `Đã chốt ${formatCompactVnd(data.finalizedApprovedVnd)} · Đã nhận ${formatCompactVnd(data.settledPaidVnd)}${uncommittedTotal > 0 ? ` · Chưa chốt ${formatCompactVnd(uncommittedTotal)}` : ''}`
+          : `Phát sinh ${formatCompactVnd(data.totalPayableVnd)} · Đã trả ${formatCompactVnd(data.settledPaidVnd)}`,
+        tone: debtBadge.tone === 'warning' ? 'warning' : debtBadge.tone === 'success' ? 'success' : 'neutral',
         onClick: () => setActiveTab('SETTLEMENT'),
       },
       {
@@ -277,35 +352,40 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
         <div className={styles.filterToolbarHeader}>
           <div className={styles.presetRow} role="group" aria-label="Chọn nhanh khoảng thời gian đối tác">
             <span className={styles.presetLabel}>Kỳ thống kê:</span>
-            {([
-              { id: 'all', label: 'Toàn bộ', f: '', t: '' },
-              { id: '30d', label: '30 ngày', f: reportStartYmd(todayYmd, 30), t: todayYmd },
-              { id: 'month', label: 'Tháng này', f: `${todayYmd.slice(0, 7)}-01`, t: todayYmd },
-              { id: '90d', label: '90 ngày', f: reportStartYmd(todayYmd, 90), t: todayYmd },
-            ] as const).map(p => {
-              const active = from === p.f && to === p.t
-              return (
-                <button
-                  key={p.id}
-                  type="button"
-                  className={`${styles.presetBtn} ${active ? styles.presetBtnActive : ''}`.trim()}
-                  aria-pressed={active}
-                  onClick={() => {
-                    setFrom(p.f)
-                    setTo(p.t)
-                    setFromInput(p.f)
-                    setToInput(p.t)
-                    setFromBlurredIncomplete(false)
-                    setToBlurredIncomplete(false)
-                    setSettlementPage(0)
-                    setSchedulePage(0)
-                    setProductPage(0)
-                  }}
-                >
-                  {p.label}
-                </button>
-              )
-            })}
+            {(() => {
+              const supplierPresets = [
+                { id: 'all' as const, label: 'Toàn bộ', from: '', to: '' },
+                { id: '30d' as const, label: '30 ngày', from: reportStartYmd(todayYmd, 30), to: todayYmd },
+                { id: 'month' as const, label: 'Tháng này', from: `${todayYmd.slice(0, 7)}-01`, to: todayYmd },
+                { id: '90d' as const, label: '90 ngày', from: reportStartYmd(todayYmd, 90), to: todayYmd },
+              ]
+              const activePresetId = resolveActiveDatePresetId(supplierPresets, from, to, selectedPresetId)
+              return supplierPresets.map(p => {
+                const active = activePresetId === p.id
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    className={`${styles.presetBtn} ${active ? styles.presetBtnActive : ''}`.trim()}
+                    aria-pressed={active}
+                    onClick={() => {
+                      setSelectedPresetId(p.id)
+                      setFrom(p.from)
+                      setTo(p.to)
+                      setFromInput(p.from)
+                      setToInput(p.to)
+                      setFromBlurredIncomplete(false)
+                      setToBlurredIncomplete(false)
+                      setSettlementPage(0)
+                      setSchedulePage(0)
+                      setProductPage(0)
+                    }}
+                  >
+                    {p.label}
+                  </button>
+                )
+              })
+            })()}
           </div>
           <span className={styles.chartUnit}>
             {from || to
@@ -323,6 +403,7 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
               className={styles.filterControl}
               value={fromInput}
               onChangeIso={next => {
+                setSelectedPresetId(null)
                 setFromInput(next)
                 setFromBlurredIncomplete(false)
                 if (next === '' || isValidIsoDateString(next)) {
@@ -345,6 +426,7 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
               className={styles.filterControl}
               value={toInput}
               onChangeIso={next => {
+                setSelectedPresetId(null)
                 setToInput(next)
                 setToBlurredIncomplete(false)
                 if (next === '' || isValidIsoDateString(next)) {
@@ -386,6 +468,7 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
                   type="button"
                   className={styles.filterChip}
                   onClick={() => {
+                    setSelectedPresetId('all')
                     setFrom('')
                     setTo('')
                     setFromInput('')
@@ -423,6 +506,7 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
               size="compact"
               autoWidth
               onClick={() => {
+                setSelectedPresetId('all')
                 setFrom('')
                 setTo('')
                 setFromInput('')
@@ -470,28 +554,46 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
             activeId={activeTab}
             onChange={setActiveTab}
             items={[
-              { id: 'SETTLEMENT', label: 'Đối soát công nợ', count: prioritized.settlementItems.length },
+              {
+                id: 'SETTLEMENT',
+                label: 'Đối soát công nợ',
+                count: data.hasCanonicalObligations ? prioritizedObligations.length : prioritized.settlementItems.length,
+              },
               { id: 'SCHEDULE', label: 'Lịch phục vụ', count: prioritized.servingSchedule.length },
               { id: 'CATALOG', label: 'Danh mục & sản lượng', count: data.productBreakdown.length },
             ]}
           />
 
-          {activeTab === 'SETTLEMENT' && (
+          {activeTab === 'SETTLEMENT' && (() => {
+            const finalizedDenom = data.hasCanonicalObligations ? data.finalizedApprovedVnd : data.totalPayableVnd
+            const payableOutstanding = data.hasCanonicalObligations ? data.outstandingFinalizedVnd : data.outstandingPayableVnd
+            const plannedAndInProgress = data.plannedCommittedVnd + data.inProgressVnd
+            const badgeInfo = heroDebtBadge ?? formatSupplierDebtHeroBadge(data)
+            const totalListCount = data.hasCanonicalObligations ? prioritizedObligations.length : prioritized.settlementItems.length
+            const filteredListCount = data.hasCanonicalObligations ? filteredObligations.length : filteredSettlements.length
+
+            return (
             <>
               <section className={styles.card} aria-label="Tóm tắt công nợ đối tác">
                 <div className={styles.cardBody}>
                   <div className={styles.supplierDebtLayout}>
                     <DonutChart
-                      title="Tiến độ thanh toán công nợ"
-                      subtitle="Tỷ lệ đã nhận trên tổng phần đơn vị được hưởng"
+                      title={data.hasCanonicalObligations ? 'Tiến độ thanh toán công nợ đã chốt' : 'Tiến độ thanh toán công nợ'}
+                      subtitle={
+                        data.hasCanonicalObligations
+                          ? 'Chỉ tính trên các phiếu quyết toán đã chốt (đã bao gồm điều chỉnh)'
+                          : 'Tỷ lệ đã nhận trên tổng phần đơn vị được hưởng'
+                      }
                       unit="Đơn vị: VNĐ"
-                      centerValue={formatCompactVnd(data.totalPayableVnd)}
-                      centerLabel="tổng được hưởng"
+                      centerValue={formatCompactVnd(finalizedDenom)}
+                      centerLabel={data.hasCanonicalObligations ? 'đã chốt quyết toán' : 'tổng được hưởng'}
                       ariaLabel="Biểu đồ tròn tiến độ thanh toán công nợ đối tác"
                       summaryInsight={
-                        data.totalPayableVnd > 0
-                          ? `Đã nhận ${formatPercent((data.settledPaidVnd / data.totalPayableVnd) * 100)} · Còn phải nhận ${formatPercent((data.outstandingPayableVnd / data.totalPayableVnd) * 100)}.`
-                          : 'Chưa có phát sinh công nợ trong kỳ thống kê.'
+                        finalizedDenom > 0
+                          ? `Đã nhận ${formatPercent((data.settledPaidVnd / finalizedDenom) * 100)} · Chờ thanh toán ${formatPercent((payableOutstanding / finalizedDenom) * 100)}.`
+                          : data.hasCanonicalObligations && (data.pendingSettlementVnd > 0 || plannedAndInProgress > 0)
+                            ? 'Chưa có phiếu quyết toán đã chốt; các khoản phát sinh đang ở trạng thái dự kiến hoặc chờ lập phiếu.'
+                            : 'Chưa có phát sinh công nợ trong kỳ thống kê.'
                       }
                       slices={[
                         {
@@ -503,9 +605,9 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
                         },
                         {
                           id: 'outstanding',
-                          label: 'Còn phải nhận',
-                          value: data.outstandingPayableVnd,
-                          formattedValue: formatVnd(data.outstandingPayableVnd),
+                          label: data.hasCanonicalObligations ? 'Đã chốt chờ thanh toán' : 'Còn phải nhận',
+                          value: payableOutstanding,
+                          formattedValue: formatVnd(payableOutstanding),
                           tone: 'warn',
                         },
                       ]}
@@ -513,46 +615,113 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
 
                     <div className={styles.supplierDebtBreakdown}>
                       <div
-                        className={`${styles.supplierDebtHero} ${data.outstandingPayableVnd <= 0 ? styles.supplierDebtHeroSettled : ''}`.trim()}
+                        className={`${styles.supplierDebtHero} ${payableOutstanding <= 0 ? styles.supplierDebtHeroSettled : ''}`.trim()}
                       >
                         <div>
-                          <span className={styles.supplierDebtHeroLabel}>Công nợ còn phải nhận</span>
+                          <span className={styles.supplierDebtHeroLabel}>
+                            {data.hasCanonicalObligations ? 'Công nợ đã chốt chờ thanh toán' : 'Công nợ còn phải nhận'}
+                          </span>
                           <strong className={styles.supplierDebtHeroValue}>
-                            {formatVnd(data.outstandingPayableVnd)}
+                            {formatVnd(payableOutstanding)}
                           </strong>
                         </div>
-                        <Badge
-                          label={data.outstandingPayableVnd > 0 ? 'Chờ thanh toán' : 'Đã tất toán'}
-                          tone={data.outstandingPayableVnd > 0 ? 'warning' : 'success'}
-                        />
+                        <Badge label={badgeInfo.label} tone={badgeInfo.tone} />
                       </div>
 
                       <FactList
-                        items={[
-                          {
-                            term: 'Đã thanh toán',
-                            value: <strong style={{ color: 'var(--success, #167347)' }}>{formatVnd(data.settledPaidVnd)}</strong>,
-                          },
-                          {
-                            term: 'Tổng phát sinh được hưởng',
-                            value: <strong>{formatVnd(data.totalPayableVnd)}</strong>,
-                          },
-                          {
-                            term: 'Dịch vụ thương mại (sau hoa hồng)',
-                            value: (
-                              <span>
-                                <strong>{formatVnd(data.commercialPayableVnd)}</strong>
-                                <span className={styles.supplierSubCaption}>
-                                  Giá trị {formatCompactVnd(data.commercialGrossVnd)} · Hoa hồng {formatCompactVnd(data.commercialCommissionVnd)}
-                                </span>
-                              </span>
-                            ),
-                          },
-                          {
-                            term: 'Thuê đội nhân sự vận hành',
-                            value: <strong>{formatVnd(data.crewRentalPayableVnd)}</strong>,
-                          },
-                        ]}
+                        items={
+                          data.hasCanonicalObligations
+                            ? [
+                                {
+                                  term: 'Đã chốt quyết toán',
+                                  value: (
+                                    <span>
+                                      <strong>{formatVnd(data.finalizedApprovedVnd)}</strong>
+                                      {data.adjustmentVnd !== 0 && (
+                                        <span className={styles.supplierSubCaption}>
+                                          Gồm điều chỉnh {data.adjustmentVnd > 0 ? '+' : ''}{formatVnd(data.adjustmentVnd)}
+                                        </span>
+                                      )}
+                                    </span>
+                                  ),
+                                },
+                                {
+                                  term: 'Đã thanh toán',
+                                  value: <strong style={{ color: 'var(--success, #167347)' }}>{formatVnd(data.settledPaidVnd)}</strong>,
+                                },
+                                {
+                                  term: 'Chờ quyết toán (đã hoàn thành / phiếu nháp)',
+                                  value: <strong>{formatVnd(data.pendingSettlementVnd)}</strong>,
+                                },
+                                {
+                                  term: 'Dự kiến theo chuyến sắp chạy & đang vận hành',
+                                  value: (
+                                    <span>
+                                      <strong>{formatVnd(plannedAndInProgress)}</strong>
+                                      {(data.plannedCommittedVnd > 0 || data.inProgressVnd > 0) && (
+                                        <span className={styles.supplierSubCaption}>
+                                          Sắp chạy {formatCompactVnd(data.plannedCommittedVnd)} · Đang vận hành {formatCompactVnd(data.inProgressVnd)}
+                                        </span>
+                                      )}
+                                    </span>
+                                  ),
+                                },
+                                {
+                                  term: 'Phát sinh gốc (dịch vụ & đội nhân sự)',
+                                  value: (
+                                    <span>
+                                      <strong>{formatVnd(data.totalPayableVnd)}</strong>
+                                      <span className={styles.supplierSubCaption}>
+                                        Dịch vụ {formatCompactVnd(data.commercialPayableVnd)} · Đội nhân sự {formatCompactVnd(data.crewRentalPayableVnd)}
+                                      </span>
+                                    </span>
+                                  ),
+                                },
+                                ...(data.overdueFinalizedVnd > 0
+                                  ? [{
+                                      term: 'Quá hạn thanh toán',
+                                      value: <strong style={{ color: 'var(--danger, #c62828)' }}>{formatVnd(data.overdueFinalizedVnd)}</strong>,
+                                    }]
+                                  : []),
+                                ...(data.unknownDueDateOutstandingVnd > 0
+                                  ? [{
+                                      term: 'Công nợ đã chốt chưa có hạn thanh toán',
+                                      value: <strong>{formatVnd(data.unknownDueDateOutstandingVnd)}</strong>,
+                                    }]
+                                  : []),
+                                ...(data.discrepancyVnd > 0
+                                  ? [{
+                                      term: 'Chênh lệch cần đối soát',
+                                      value: <strong style={{ color: 'var(--warn, #995700)' }}>{formatVnd(data.discrepancyVnd)}</strong>,
+                                    }]
+                                  : []),
+                              ]
+                            : [
+                                {
+                                  term: 'Đã thanh toán',
+                                  value: <strong style={{ color: 'var(--success, #167347)' }}>{formatVnd(data.settledPaidVnd)}</strong>,
+                                },
+                                {
+                                  term: 'Tổng phát sinh được hưởng',
+                                  value: <strong>{formatVnd(data.totalPayableVnd)}</strong>,
+                                },
+                                {
+                                  term: 'Dịch vụ thương mại (sau hoa hồng)',
+                                  value: (
+                                    <span>
+                                      <strong>{formatVnd(data.commercialPayableVnd)}</strong>
+                                      <span className={styles.supplierSubCaption}>
+                                        Giá trị {formatCompactVnd(data.commercialGrossVnd)} · Hoa hồng {formatCompactVnd(data.commercialCommissionVnd)}
+                                      </span>
+                                    </span>
+                                  ),
+                                },
+                                {
+                                  term: 'Thuê đội nhân sự vận hành',
+                                  value: <strong>{formatVnd(data.crewRentalPayableVnd)}</strong>,
+                                },
+                              ]
+                        }
                       />
 
                       <div className={styles.headerControls}>
@@ -575,23 +744,27 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
                   <div className={styles.cardTitleGroup}>
                     <h2 className={styles.cardTitle}>Danh sách công nợ theo chuyến</h2>
                     <p className={styles.cardSubtitle}>
-                      Chọn <strong>Xem chi tiết</strong> trên từng chuyến để xem đầy đủ giá trị dịch vụ, hoa hồng và mức sử dụng
+                      {data.hasCanonicalObligations
+                        ? 'Hiển thị trạng thái công nợ thực tế của từng chuyến (tách bạch khoản đã chốt chờ thanh toán với khoản dự kiến / chưa quyết toán)'
+                        : 'Chọn Xem chi tiết trên từng chuyến để xem đầy đủ giá trị dịch vụ, hoa hồng và mức sử dụng'}
                     </p>
                   </div>
                   <span className={styles.chartUnit}>
-                    {filteredSettlements.length} / {prioritized.settlementItems.length} chuyến
+                    {filteredListCount} / {totalListCount} mục
                   </span>
                 </div>
 
-                {prioritized.settlementItems.length > 0 && (
+                {totalListCount > 0 && (
                   <div className={styles.supplierListToolbar}>
                     <div className={styles.filterField}>
-                      <label htmlFor="sup-settle-q" className={styles.filterLabel}>Tìm mã chuyến</label>
+                      <label htmlFor="sup-settle-q" className={styles.filterLabel}>
+                        {data.hasCanonicalObligations ? 'Tìm mã chuyến hoặc mã phiếu' : 'Tìm mã chuyến'}
+                      </label>
                       <input
                         id="sup-settle-q"
                         type="search"
                         className={styles.filterControlCompact}
-                        placeholder="Nhập mã chuyến…"
+                        placeholder={data.hasCanonicalObligations ? 'Nhập mã chuyến hoặc mã phiếu…' : 'Nhập mã chuyến…'}
                         value={settlementQuery}
                         onChange={e => {
                           setSettlementQuery(e.target.value)
@@ -600,7 +773,9 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
                       />
                     </div>
                     <div className={styles.filterFieldCompact}>
-                      <label htmlFor="sup-settle-status" className={styles.filterLabel}>Trạng thái chuyến</label>
+                      <label htmlFor="sup-settle-status" className={styles.filterLabel}>
+                        {data.hasCanonicalObligations ? 'Trạng thái công nợ' : 'Trạng thái chuyến'}
+                      </label>
                       <select
                         id="sup-settle-status"
                         className={styles.filterControlCompact}
@@ -610,13 +785,27 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
                           setSettlementPage(0)
                         }}
                       >
-                        <option value="">Tất cả trạng thái</option>
-                        <option value="IN_PROGRESS">Đang vận hành</option>
-                        <option value="APPROVED">Đã phê duyệt</option>
-                        <option value="COMPLETED">Hoàn thành</option>
-                        <option value="PENDING_APPROVAL">Chờ phê duyệt</option>
-                        <option value="DRAFT">Bản nháp</option>
-                        <option value="CANCELLED">Đã hủy</option>
+                        {data.hasCanonicalObligations ? (
+                          <>
+                            <option value="">Tất cả trạng thái công nợ</option>
+                            <option value="FINALIZED_UNPAID">Đã chốt — Chưa thanh toán</option>
+                            <option value="FINALIZED_PARTIALLY_PAID">Đã chốt — Thanh toán một phần</option>
+                            <option value="FINALIZED_PAID">Đã thanh toán đủ</option>
+                            <option value="PENDING_GROUP">Chờ lập / chốt quyết toán</option>
+                            <option value="COMMITTED_GROUP">Dự kiến (sắp chạy / đang chạy)</option>
+                            <option value="ZERO_GROUP">Không phát sinh công nợ</option>
+                          </>
+                        ) : (
+                          <>
+                            <option value="">Tất cả trạng thái</option>
+                            <option value="IN_PROGRESS">Đang vận hành</option>
+                            <option value="APPROVED">Đã phê duyệt</option>
+                            <option value="COMPLETED">Đã hoàn thành</option>
+                            <option value="PENDING_APPROVAL">Chờ phê duyệt</option>
+                            <option value="DRAFT">Bản nháp</option>
+                            <option value="CANCELLED">Đã hủy</option>
+                          </>
+                        )}
                       </select>
                     </div>
                     <div className={styles.filterFieldCompact}>
@@ -631,8 +820,8 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
                         }}
                       >
                         <option value="PRIORITY">Mặc định (ưu tiên)</option>
-                        <option value="PAYABLE_DESC">Được hưởng cao nhất</option>
-                        <option value="GROSS_DESC">Giá trị dịch vụ cao nhất</option>
+                        <option value="PAYABLE_DESC">{data.hasCanonicalObligations ? 'Chờ thanh toán cao nhất' : 'Được hưởng cao nhất'}</option>
+                        <option value="GROSS_DESC">{data.hasCanonicalObligations ? 'Giá trị lớn nhất' : 'Giá trị dịch vụ cao nhất'}</option>
                       </select>
                     </div>
                     <div className={styles.filterFieldCompact} style={{ flex: '0 0 118px' }}>
@@ -652,24 +841,112 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
                   </div>
                 )}
 
-                {filteredSettlements.length === 0 ? (
+                {filteredListCount === 0 ? (
                   <div className={styles.cardBody}>
                     <Empty
                       title={
-                        prioritized.settlementItems.length > 0
-                          ? 'Không có chuyến phù hợp bộ lọc'
-                          : data.crewRentalPayableVnd > 0
-                            ? 'Chưa có phát sinh dịch vụ thương mại theo chuyến'
-                            : 'Chưa có phát sinh công nợ theo chuyến'
+                        totalListCount > 0
+                          ? 'Không có khoản công nợ phù hợp bộ lọc'
+                          : 'Chưa có phát sinh công nợ theo chuyến'
                       }
                     >
-                      {prioritized.settlementItems.length > 0
-                        ? 'Thử xóa từ khóa tìm kiếm hoặc chọn lại trạng thái chuyến.'
-                        : data.crewRentalPayableVnd > 0
-                          ? `Đơn vị đang có ${formatVnd(data.crewRentalPayableVnd)} công nợ thuê đội nhân sự (xem ở thẻ tóm tắt phía trên).`
-                          : 'Số liệu sẽ hiển thị khi có đơn đặt chỗ xác nhận sử dụng dịch vụ của đơn vị.'}
+                      {totalListCount > 0
+                        ? 'Thử xóa từ khóa tìm kiếm hoặc chọn lại trạng thái công nợ.'
+                        : 'Số liệu công nợ sẽ tự động hiển thị khi đơn vị tham gia chuyến có xác nhận sử dụng dịch vụ hoặc thuê đội nhân sự.'}
                     </Empty>
                   </div>
+                ) : data.hasCanonicalObligations ? (
+                  <>
+                    <DataTable
+                      label="Bảng danh sách công nợ theo chuyến"
+                      numericColumns={[2, 3, 4]}
+                      headers={['Chuyến & loại', 'Trạng thái công nợ', 'Giá trị chốt / phát sinh', 'Đã thanh toán', 'Chờ thanh toán', 'Thao tác']}
+                      compact
+                      stickyLastColumn
+                    >
+                      {pagedObligations.slice.map(row => {
+                        const isFinalized = row.settlementStatus === 'FINALIZED' || row.settlementStatus === 'PAID'
+                        const uncommitted = row.plannedCommittedVnd + row.inProgressVnd + row.pendingSettlementVnd
+                        const dueBadge = formatDueDateStatusVi(row)
+                        return (
+                          <tr key={`${row.cruiseId}-${row.settlementType}`}>
+                            <td>
+                              <strong style={{ whiteSpace: 'nowrap' }}>{row.cruiseCode}</strong>
+                              <span className={styles.supplierSubCaption}>
+                                {formatSettlementTypeLabel(row.settlementType)}
+                                {row.settlementCode ? ` · ${row.settlementCode}` : ''}
+                              </span>
+                            </td>
+                            <td>
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
+                                <Badge
+                                  label={formatObligationStatusLabel(row.obligationStatus)}
+                                  tone={obligationStatusTone(row.obligationStatus)}
+                                />
+                                {dueBadge && (
+                                  <Badge label={dueBadge.label} tone={dueBadge.tone} />
+                                )}
+                              </div>
+                              <span className={styles.supplierSubCaption}>
+                                Chuyến: {formatCruiseStatusLabel(row.cruiseStatus)}
+                                {row.dueDate && (row.dueDateStatus === 'OVERDUE' || row.dueDateStatus === 'DUE_TODAY')
+                                  ? ` · Hạn ${formatIsoDateVn(row.dueDate)}`
+                                  : ''}
+                              </span>
+                              {row.readinessBlocker && (
+                                <span className={styles.supplierSubCaption}>
+                                  {formatReadinessIssueVi(row.readinessBlocker)}
+                                </span>
+                              )}
+                            </td>
+                            <td className={styles.numericCell}>
+                              <strong>{formatVnd(isFinalized ? row.finalizedApprovedVnd : row.baseAmountVnd)}</strong>
+                              {row.adjustmentVnd !== 0 && (
+                                <span className={styles.supplierSubCaption}>
+                                  Điều chỉnh: {row.adjustmentVnd > 0 ? '+' : ''}{formatVnd(row.adjustmentVnd)}
+                                </span>
+                              )}
+                              {!isFinalized && row.baseAmountVnd > 0 && (
+                                <span className={styles.supplierSubCaption}>Dự kiến / chưa chốt</span>
+                              )}
+                            </td>
+                            <td className={styles.numericCell}>{formatVnd(row.paidVnd)}</td>
+                            <td className={styles.numericCell}>
+                              <strong>{formatVnd(row.outstandingFinalizedVnd)}</strong>
+                              {!isFinalized && uncommitted > 0 && (
+                                <span className={styles.supplierSubCaption}>
+                                  Chưa chốt: {formatCompactVnd(uncommitted)}
+                                </span>
+                              )}
+                            </td>
+                            <td>
+                              <Button
+                                type="button"
+                                tone="secondary"
+                                size="compact"
+                                autoWidth
+                                onClick={() => {
+                                  setSelectedObligation(row)
+                                  setSelectedCruise(cruiseById.get(row.cruiseId) ?? null)
+                                }}
+                              >
+                                <Icon name="eye" size={14} />
+                                <span>Xem chi tiết</span>
+                              </Button>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </DataTable>
+
+                    <PaginationControls
+                      page={pagedObligations.safePage}
+                      size={settlementPageSize}
+                      totalElements={filteredObligations.length}
+                      loading={false}
+                      onPageChange={setSettlementPage}
+                    />
+                  </>
                 ) : (
                   <>
                     <DataTable
@@ -700,7 +977,10 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
                               tone="secondary"
                               size="compact"
                               autoWidth
-                              onClick={() => setSelectedCruise(row)}
+                              onClick={() => {
+                                setSelectedObligation(null)
+                                setSelectedCruise(row)
+                              }}
                             >
                               <Icon name="eye" size={14} />
                               <span>Xem chi tiết</span>
@@ -721,7 +1001,8 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
                 )}
               </section>
             </>
-          )}
+            )
+          })()}
 
           {activeTab === 'SCHEDULE' && (
             <section className={styles.card} aria-label="Danh sách lịch phục vụ theo chuyến">
@@ -842,7 +1123,10 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
                             tone="secondary"
                             size="compact"
                             autoWidth
-                            onClick={() => setSelectedCruise(row)}
+                            onClick={() => {
+                              setSelectedObligation(null)
+                              setSelectedCruise(row)
+                            }}
                           >
                             <Icon name="eye" size={14} />
                             <span>Xem chi tiết</span>
@@ -983,13 +1267,20 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
             </div>
           )}
 
-          {selectedCruise && (
+          {(selectedCruise || selectedObligation) && (() => {
+            const drawerCruiseCode = selectedObligation?.cruiseCode ?? selectedCruise?.cruiseCode ?? ''
+            const drawerCruiseStatus = selectedObligation?.cruiseStatus ?? selectedCruise?.cruiseStatus ?? ''
+            const closeDrawer = () => {
+              setSelectedCruise(null)
+              setSelectedObligation(null)
+            }
+            return (
             <Modal
               variant="drawer"
               protectChanges={false}
-              title={`Chi tiết chuyến ${selectedCruise.cruiseCode}`}
-              description="Đối soát công nợ và tình hình phục vụ chi tiết của đơn vị trên chuyến"
-              onClose={() => setSelectedCruise(null)}
+              title={`Chi tiết chuyến ${drawerCruiseCode}`}
+              description="Đối soát trạng thái công nợ và tình hình phục vụ chi tiết của đơn vị trên chuyến"
+              onClose={closeDrawer}
               footer={
                 <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, width: '100%', flexWrap: 'wrap' }}>
                   <Button
@@ -998,84 +1289,154 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
                     size="compact"
                     autoWidth
                     onClick={() => {
-                      setSelectedCruise(null)
+                      closeDrawer()
                       navigate('/supplier/contracts')
                     }}
                   >
                     Xem hợp đồng & đơn giá
                   </Button>
-                  <Button type="button" tone="primary" size="compact" autoWidth onClick={() => setSelectedCruise(null)}>
+                  <Button type="button" tone="primary" size="compact" autoWidth onClick={closeDrawer}>
                     Đóng
                   </Button>
                 </div>
               }
             >
               <div className={styles.drawerBody}>
+                {selectedObligation && (
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
+                    <span style={{ fontSize: 13, color: 'var(--muted)' }}>Trạng thái công nợ</span>
+                    <Badge
+                      label={formatObligationStatusLabel(selectedObligation.obligationStatus)}
+                      tone={obligationStatusTone(selectedObligation.obligationStatus)}
+                    />
+                  </div>
+                )}
                 <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, flexWrap: 'wrap' }}>
                   <span style={{ fontSize: 13, color: 'var(--muted)' }}>Trạng thái chuyến</span>
                   <Badge
-                    label={formatCruiseStatusLabel(selectedCruise.cruiseStatus)}
-                    tone={cruiseStatusTone(selectedCruise.cruiseStatus)}
+                    label={formatCruiseStatusLabel(drawerCruiseStatus)}
+                    tone={cruiseStatusTone(drawerCruiseStatus)}
                   />
                 </div>
 
-                <h3 className={styles.drawerSectionTitle}>1. Phân bổ tài chính & công nợ chuyến</h3>
-                <div className={styles.supplierDrawerMetrics}>
-                  <div className={styles.supplierDrawerMetricBox}>
-                    <span className={styles.supplierDrawerMetricLabel}>Giá trị dịch vụ</span>
-                    <strong className={styles.supplierDrawerMetricValue}>{formatVnd(selectedCruise.grossVnd)}</strong>
-                  </div>
-                  <div className={styles.supplierDrawerMetricBox}>
-                    <span className={styles.supplierDrawerMetricLabel}>Hoa hồng công ty</span>
-                    <strong className={styles.supplierDrawerMetricValue}>{formatVnd(selectedCruise.commissionVnd)}</strong>
-                  </div>
-                  <div className={`${styles.supplierDrawerMetricBox} ${styles.supplierDrawerMetricHighlight}`}>
-                    <span className={styles.supplierDrawerMetricLabel}>Đơn vị được hưởng</span>
-                    <strong className={styles.supplierDrawerMetricValue}>{formatVnd(selectedCruise.payableVnd)}</strong>
-                  </div>
-                </div>
-
-                {selectedCruise.grossVnd > 0 && (
-                  <StackedSplitBar
-                    ariaLabel="Tỷ lệ phân chia giá trị dịch vụ giữa đơn vị và hoa hồng công ty"
-                    segments={[
-                      {
-                        id: 'payable',
-                        label: `Đơn vị được hưởng (${formatPercent((selectedCruise.payableVnd / selectedCruise.grossVnd) * 100)})`,
-                        amount: selectedCruise.payableVnd,
-                        formattedValue: formatVnd(selectedCruise.payableVnd),
-                        tone: 'primary',
-                      },
-                      {
-                        id: 'commission',
-                        label: `Hoa hồng công ty (${formatPercent((selectedCruise.commissionVnd / selectedCruise.grossVnd) * 100)})`,
-                        amount: selectedCruise.commissionVnd,
-                        formattedValue: formatVnd(selectedCruise.commissionVnd),
-                        tone: 'gold',
-                      },
-                    ]}
-                  />
+                {selectedObligation && (
+                  <>
+                    <h3 className={styles.drawerSectionTitle}>
+                      1. Đối soát công nợ ({formatSettlementTypeLabel(selectedObligation.settlementType)})
+                    </h3>
+                    {selectedObligation.readinessBlocker && (
+                      <Notice tone="info" title="Điều kiện lập quyết toán đang chờ">
+                        {formatReadinessIssueVi(selectedObligation.readinessBlocker)}
+                      </Notice>
+                    )}
+                    <div className={styles.supplierDrawerMetrics}>
+                      <div className={styles.supplierDrawerMetricBox}>
+                        <span className={styles.supplierDrawerMetricLabel}>Phát sinh gốc</span>
+                        <strong className={styles.supplierDrawerMetricValue}>{formatVnd(selectedObligation.baseAmountVnd)}</strong>
+                      </div>
+                      <div className={styles.supplierDrawerMetricBox}>
+                        <span className={styles.supplierDrawerMetricLabel}>Đã chốt quyết toán</span>
+                        <strong className={styles.supplierDrawerMetricValue}>{formatVnd(selectedObligation.finalizedApprovedVnd)}</strong>
+                      </div>
+                      <div className={`${styles.supplierDrawerMetricBox} ${styles.supplierDrawerMetricHighlight}`}>
+                        <span className={styles.supplierDrawerMetricLabel}>Chờ thanh toán</span>
+                        <strong className={styles.supplierDrawerMetricValue}>{formatVnd(selectedObligation.outstandingFinalizedVnd)}</strong>
+                      </div>
+                    </div>
+                    <FactList
+                      items={[
+                        ...(selectedObligation.settlementCode ? [{ term: 'Mã phiếu quyết toán', value: <strong>{selectedObligation.settlementCode}</strong> }] : []),
+                        ...(() => {
+                          const dueBadge = formatDueDateStatusVi(selectedObligation)
+                          if (!dueBadge && !selectedObligation.dueDate) return []
+                          return [{
+                            term: 'Hạn thanh toán',
+                            value: (
+                              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                                {selectedObligation.dueDate && <strong>{formatIsoDateVn(selectedObligation.dueDate)}</strong>}
+                                {dueBadge && <Badge label={dueBadge.label} tone={dueBadge.tone} />}
+                              </span>
+                            ),
+                          }]
+                        })(),
+                        { term: 'Đã thanh toán', value: <strong style={{ color: 'var(--success, #167347)' }}>{formatVnd(selectedObligation.paidVnd)}</strong> },
+                        ...(selectedObligation.adjustmentVnd !== 0
+                          ? [{ term: 'Điều chỉnh quyết toán', value: <strong>{selectedObligation.adjustmentVnd > 0 ? '+' : ''}{formatVnd(selectedObligation.adjustmentVnd)}</strong> }]
+                          : []),
+                        ...(selectedObligation.pendingSettlementVnd > 0
+                          ? [{ term: 'Chờ lập / chốt quyết toán', value: formatVnd(selectedObligation.pendingSettlementVnd) }]
+                          : []),
+                        ...(selectedObligation.plannedCommittedVnd + selectedObligation.inProgressVnd > 0
+                          ? [{ term: 'Dự kiến theo chuyến', value: formatVnd(selectedObligation.plannedCommittedVnd + selectedObligation.inProgressVnd) }]
+                          : []),
+                      ]}
+                    />
+                  </>
                 )}
 
-                <h3 className={styles.drawerSectionTitle}>2. Tình hình phục vụ & sử dụng</h3>
-                <ProgressRow
-                  label="Tỷ lệ khách đã dùng dịch vụ"
-                  valueText={`${selectedCruise.servedPassengers} / ${selectedCruise.eligiblePassengers} khách (${formatPercent(selectedCruise.utilizationPercent)})`}
-                  current={selectedCruise.servedPassengers}
-                  total={Math.max(selectedCruise.eligiblePassengers, 1)}
-                />
+                {selectedCruise && (
+                  <>
+                    <h3 className={styles.drawerSectionTitle}>
+                      {selectedObligation ? '2. Phân bổ dịch vụ & tình hình phục vụ' : '1. Phân bổ tài chính & công nợ chuyến'}
+                    </h3>
+                    <div className={styles.supplierDrawerMetrics}>
+                      <div className={styles.supplierDrawerMetricBox}>
+                        <span className={styles.supplierDrawerMetricLabel}>Giá trị dịch vụ</span>
+                        <strong className={styles.supplierDrawerMetricValue}>{formatVnd(selectedCruise.grossVnd)}</strong>
+                      </div>
+                      <div className={styles.supplierDrawerMetricBox}>
+                        <span className={styles.supplierDrawerMetricLabel}>Hoa hồng công ty</span>
+                        <strong className={styles.supplierDrawerMetricValue}>{formatVnd(selectedCruise.commissionVnd)}</strong>
+                      </div>
+                      <div className={`${styles.supplierDrawerMetricBox} ${styles.supplierDrawerMetricHighlight}`}>
+                        <span className={styles.supplierDrawerMetricLabel}>Đơn vị được hưởng</span>
+                        <strong className={styles.supplierDrawerMetricValue}>{formatVnd(selectedCruise.payableVnd)}</strong>
+                      </div>
+                    </div>
 
-                <FactList
-                  items={[
-                    { term: 'Khách có quyền sử dụng', value: `${selectedCruise.eligiblePassengers} khách` },
-                    { term: 'Khách đã sử dụng dịch vụ', value: `${selectedCruise.servedPassengers} khách` },
-                    { term: 'Khách điểm danh hoạt động', value: `${selectedCruise.attendedPassengers} khách` },
-                    { term: 'Sản lượng món / sản phẩm', value: `${selectedCruise.productQuantity}` },
-                  ]}
-                />
+                    {selectedCruise.grossVnd > 0 && (
+                      <StackedSplitBar
+                        ariaLabel="Tỷ lệ phân chia giá trị dịch vụ giữa đơn vị và hoa hồng công ty"
+                        segments={[
+                          {
+                            id: 'payable',
+                            label: `Đơn vị được hưởng (${formatPercent((selectedCruise.payableVnd / selectedCruise.grossVnd) * 100)})`,
+                            amount: selectedCruise.payableVnd,
+                            formattedValue: formatVnd(selectedCruise.payableVnd),
+                            tone: 'primary',
+                          },
+                          {
+                            id: 'commission',
+                            label: `Hoa hồng công ty (${formatPercent((selectedCruise.commissionVnd / selectedCruise.grossVnd) * 100)})`,
+                            amount: selectedCruise.commissionVnd,
+                            formattedValue: formatVnd(selectedCruise.commissionVnd),
+                            tone: 'gold',
+                          },
+                        ]}
+                      />
+                    )}
+
+                    <ProgressRow
+                      label="Tỷ lệ khách đã dùng dịch vụ"
+                      valueText={`${selectedCruise.servedPassengers} / ${selectedCruise.eligiblePassengers} khách (${formatPercent(selectedCruise.utilizationPercent)})`}
+                      current={selectedCruise.servedPassengers}
+                      total={Math.max(selectedCruise.eligiblePassengers, 1)}
+                    />
+
+                    <FactList
+                      items={[
+                        { term: 'Khách có quyền sử dụng', value: `${selectedCruise.eligiblePassengers} khách` },
+                        { term: 'Khách đã sử dụng dịch vụ', value: `${selectedCruise.servedPassengers} khách` },
+                        { term: 'Khách điểm danh hoạt động', value: `${selectedCruise.attendedPassengers} khách` },
+                        { term: 'Sản lượng món / sản phẩm', value: `${selectedCruise.productQuantity}` },
+                      ]}
+                    />
+                  </>
+                )}
               </div>
             </Modal>
-          )}
+            )
+          })()}
         </>
       )}
     </div>

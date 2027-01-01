@@ -431,3 +431,158 @@ export function hasMatchingShoreStopAndOffering(
       && offeringPorts.has(s.portId),
   )
 }
+
+/**
+ * BE PR #160 (BE-02 / V50): Direct commercial rate creation & editing requires an ACTIVE unexpired contract.
+ */
+export function isContractEligibleForDirectRate(
+  contract: Pick<SupplierContract, 'status' | 'validTo'>,
+  vnToday: string,
+): boolean {
+  return contract.status === 'ACTIVE' && contract.validTo >= vnToday
+}
+
+/**
+ * BE PR #160 (BE-02 / V50): Direct commercial rate creation requires ACTIVE offerings matching supplier capabilities.
+ */
+export function filterActiveOfferingsForDirectRate(
+  offerings: readonly CatalogOffering[],
+  capabilities: readonly SupplierCapability[],
+): readonly CatalogOffering[] {
+  return offerings.filter(
+    o => o.status === 'ACTIVE' && isOfferingAllowedByCapabilities(o.kind, o.locationType, capabilities),
+  )
+}
+
+/**
+ * BE PR #160 (BE-03): Fail-closed crew team creation gate based on server-derived profile fields.
+ */
+export function canSupplierCreateCrewTeam(
+  profile: {
+    readonly status: string
+    readonly kind: string
+    readonly canCreateTeam?: boolean
+    readonly allowedTeamTypes?: readonly CrewTeamType[]
+    readonly capabilities?: readonly SupplierCapability[]
+  } | null | undefined,
+): boolean {
+  if (!profile) return false
+  if (typeof profile.canCreateTeam === 'boolean') return profile.canCreateTeam
+  if (profile.status !== 'ACTIVE' || profile.kind !== 'CREW') return false
+  const allowed = profile.allowedTeamTypes
+    ?? (profile.capabilities ?? []).filter((c): c is CrewTeamType => c === 'SHIP_CREW' || c === 'HOUSEKEEPING_CREW')
+  return allowed.length > 0
+}
+
+/**
+ * BE PR #160 (BE-03): Returns server-authorized crew team types for the supplier (empty when ineligible).
+ */
+export function getAllowedCrewTeamTypes(
+  profile: {
+    readonly status: string
+    readonly kind: string
+    readonly allowedTeamTypes?: readonly CrewTeamType[]
+    readonly capabilities?: readonly SupplierCapability[]
+  } | null | undefined,
+): readonly CrewTeamType[] {
+  if (!profile) return []
+  if (Array.isArray(profile.allowedTeamTypes)) return profile.allowedTeamTypes
+  if (profile.status !== 'ACTIVE' || profile.kind !== 'CREW') return []
+  return (profile.capabilities ?? []).filter(
+    (c): c is CrewTeamType => c === 'SHIP_CREW' || c === 'HOUSEKEEPING_CREW',
+  )
+}
+
+/**
+ * BE PR #160 (BE-04 / R04) & PR #162 (BE-SHORE-01):
+ * Translates shore confirmation discovery actionBlockers & per-row revokeBlockers into clean Vietnamese copy.
+ */
+export function formatShoreActionBlockerVi(code: string): string {
+  switch (code.trim().toUpperCase()) {
+    case 'SUPPLIER_NOT_ACTIVE':
+      return 'Hồ sơ đối tác chưa ở trạng thái Đang hoạt động.'
+    case 'SHORE_ACTIVITY_CAPABILITY_REQUIRED':
+      return 'Đơn vị chưa được cấp năng lực hoạt động trên bờ.'
+    case 'NO_ELIGIBLE_SHORE_STOP':
+      return 'Chưa có điểm dừng mở cửa sổ xuống bờ khớp cảng với hoạt động của đơn vị.'
+    case 'NO_ELIGIBLE_SHORE_OFFERING':
+      return 'Chưa có hoạt động trên bờ đang hoạt động và có đơn giá hợp lệ khớp với điểm dừng của chuyến này.'
+    case 'NO_COVERING_APPROVED_RATE':
+      return 'Chưa có đơn giá đang áp dụng trên hợp đồng phủ khoảng ngày điểm dừng.'
+    case 'REVOKE_BLOCKED_BY_OFFERING_WINDOW':
+      return 'Khung lịch trình hoạt động bờ trên chuyến đang phụ thuộc vào xác nhận này nên chưa thể thu hồi.'
+    case 'CRUISE_NOT_DRAFT':
+      return 'Chuyến đã rời trạng thái Bản nháp nên không thể thu hồi xác nhận.'
+    case 'CONFIRMATION_NOT_CONFIRMED':
+      return 'Xác nhận này không còn ở trạng thái Đã xác nhận.'
+    case 'NOT_AUTHORIZED':
+      return 'Tài khoản hiện tại không có quyền thu hồi xác nhận này.'
+    default:
+      return 'Chưa đáp ứng đủ điều kiện thao tác cho mục này.'
+  }
+}
+
+/**
+ * BE PR #162 (BE-SHORE-01): Resolves per-row revoke eligibility, falling back safely to cruise-level CAN_REVOKE on pre-V52 servers.
+ */
+export function canRevokeShoreConfirmationRow(
+  confirmation: { readonly status: string; readonly canRevoke?: boolean },
+  cruiseCanRevoke: boolean,
+): boolean {
+  if (confirmation.status !== 'CONFIRMED') return false
+  if (typeof confirmation.canRevoke === 'boolean') return confirmation.canRevoke
+  return cruiseCanRevoke
+}
+
+/**
+ * Adds N days to a strict YYYY-MM-DD local date using pure UTC calendar math.
+ */
+export function addDaysLocalDate(ymd: string, deltaDays: number): string {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(ymd.trim())
+  if (!m) return ymd
+  const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]) + deltaDays))
+  return `${String(d.getUTCFullYear()).padStart(4, '0')}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-${String(d.getUTCDate()).padStart(2, '0')}`
+}
+
+/**
+ * BE PR #162 (V51 / BE-RATE-01): Determines whether a supplier can edit or supersede a commercial rate.
+ */
+export function canRateBeEditedBySupplier(
+  rate: {
+    readonly status: string
+    readonly effectiveTo: string
+    readonly supersededAt?: string | null
+    readonly canEditInPlace?: boolean | null
+    readonly canSupersede?: boolean | null
+  },
+  vnToday: string,
+): boolean {
+  if (rate.status !== 'APPROVED') return false
+  if (rate.supersededAt) return false
+  if (rate.effectiveTo < vnToday) return false
+  if (typeof rate.canEditInPlace === 'boolean' || typeof rate.canSupersede === 'boolean') {
+    return rate.canEditInPlace === true || rate.canSupersede === true
+  }
+  return true
+}
+
+export function resolveRateEditModeKind(rate: {
+  readonly activationMode?: string | null
+  readonly isReferenced?: boolean | null
+  readonly canEditInPlace?: boolean | null
+  readonly canSupersede?: boolean | null
+}): 'IN_PLACE' | 'SUPERSEDE' {
+  if (rate.canEditInPlace === true) return 'IN_PLACE'
+  if (rate.canEditInPlace === false && rate.canSupersede === true) return 'SUPERSEDE'
+  if (rate.activationMode === 'LEGACY_APPROVAL' || rate.isReferenced === true) return 'SUPERSEDE'
+  return 'IN_PLACE'
+}
+
+/**
+ * BE PR #160 (BE-02 / V50): Human-readable provenance label for commercial rates.
+ */
+export function formatRateActivationModeVi(mode: string | null | undefined): string | null {
+  if (mode === 'DIRECT') return 'Áp dụng trực tiếp'
+  if (mode === 'LEGACY_APPROVAL') return 'Bản phê duyệt trước đây'
+  return null
+}

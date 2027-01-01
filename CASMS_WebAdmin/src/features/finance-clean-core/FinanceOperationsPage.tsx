@@ -50,15 +50,23 @@ import {
   formatCostHistoryActionVi,
   formatCostStatusVi,
   formatCostTypeVi,
+  formatDueDateStatusVi,
   formatFinanceDateTimeVi,
+  formatIsoDateVn,
   formatReadinessIssueVi,
   formatSettlementLineDescriptionVi,
   formatSettlementStatusVi,
   isDefinitiveNonCreatedFinanceError,
   parseSignedIntegerVnd,
   todayIctIsoDate,
+  validateSettlementFinalizeDueDate,
   validateSettlementPaymentInput,
 } from './finance-ops-logic'
+import {
+  formatObligationStatusLabel,
+  formatSettlementTypeLabel,
+  obligationStatusTone,
+} from '@/shared/lib/clean-core-obligations'
 import styles from './FinanceWorkspace.module.css'
 
 type FinanceOpsTab = 'costs' | 'settlements' | 'payables' | 'bank'
@@ -208,6 +216,8 @@ export function FinanceOperationsPage() {
   const settlementDetailError = settlementDetailReqKey && settlementDetailState.key === settlementDetailReqKey ? settlementDetailState.error : null
   const [selectedSettlement, setSelectedSettlement] = useState<SupplierSettlementView | null>(null)
   const [confirmFinalizeOpen, setConfirmFinalizeOpen] = useState(false)
+  const [finalizeDueDate, setFinalizeDueDate] = useState('')
+  const [finalizeDueDateError, setFinalizeDueDateError] = useState<string | null>(null)
   const [payAmount, setPayAmount] = useState('')
   const [payDate, setPayDate] = useState('')
   const [payRef, setPayRef] = useState('')
@@ -583,23 +593,51 @@ export function FinanceOperationsPage() {
 
   async function handleFinalizeSettlement() {
     if (!selectedSettlement || busy || !canEditOrFinalizeSettlement(selectedSettlement.status)) return
+    const dueCheck = validateSettlementFinalizeDueDate({
+      approvedAmountVnd: selectedSettlement.approvedAmountVnd,
+      dueDate: finalizeDueDate,
+    })
+    if (!dueCheck.ok) {
+      setFinalizeDueDateError(dueCheck.error)
+      window.requestAnimationFrame(() => document.getElementById('fin-finalize-due-date')?.focus())
+      return
+    }
     setBusy(true)
     setModalError(null)
+    setFinalizeDueDateError(null)
     setModalConflict(false)
     try {
-      const updated = await finalizeSettlement({ settlementId: selectedSettlement.id, revision: selectedSettlement.revision })
+      const updated = await finalizeSettlement({
+        settlementId: selectedSettlement.id,
+        revision: selectedSettlement.revision,
+        dueDate: dueCheck.dueDate,
+      })
       paymentAttemptRef.current.reset()
       setConfirmFinalizeOpen(false)
+      setFinalizeDueDate('')
+      setFinalizeDueDateError(null)
       setSelectedSettlement(updated)
-      setFeedback(`Đã chốt phiếu quyết toán ${updated.settlementCode}.`)
+      setFeedback(
+        updated.dueDate
+          ? `Đã chốt phiếu quyết toán ${updated.settlementCode} (hạn thanh toán ${formatIsoDateVn(updated.dueDate)}).`
+          : `Đã chốt phiếu quyết toán ${updated.settlementCode}.`,
+      )
       setReloadTick(t => t + 1)
     } catch (err) {
-      setConfirmFinalizeOpen(false)
-      if (err instanceof CleanCoreApiError && err.status === 409) {
-        setModalConflict(true)
-        setModalError('Phiếu quyết toán đã thay đổi phiên bản hoặc điều kiện quyết toán của chuyến chưa thỏa mãn. Bấm "Tải lại phiên bản mới nhất" để kiểm tra.')
+      if (
+        err instanceof CleanCoreApiError
+        && (err.code === 'SETTLEMENT_DUE_DATE_REQUIRED' || err.code === 'SETTLEMENT_DUE_DATE_INVALID' || err.field === 'dueDate')
+      ) {
+        setFinalizeDueDateError(err.message)
+        window.requestAnimationFrame(() => document.getElementById('fin-finalize-due-date')?.focus())
       } else {
-        setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể chốt phiếu quyết toán.')
+        setConfirmFinalizeOpen(false)
+        if (err instanceof CleanCoreApiError && err.status === 409) {
+          setModalConflict(true)
+          setModalError('Phiếu quyết toán đã thay đổi phiên bản hoặc điều kiện quyết toán của chuyến chưa thỏa mãn. Bấm "Tải lại phiên bản mới nhất" để kiểm tra.')
+        } else {
+          setModalError(err instanceof CleanCoreApiError ? err.message : 'Không thể chốt phiếu quyết toán.')
+        }
       }
     } finally {
       setBusy(false)
@@ -1098,7 +1136,8 @@ export function FinanceOperationsPage() {
                   stickyLastColumn
                 >
                   {pagedSettlements.map(s => {
-                    const st = formatSettlementStatusVi(s.status, s.paymentProgressStatus)
+                    const st = formatSettlementStatusVi(s.status, s.paymentProgressStatus, s.obligationStatus)
+                    const dueBadge = formatDueDateStatusVi(s)
                     const supName = resolveSupplierName(s.supplierId, s.supplierName)
                     const cruiseCode = resolveCruiseCode(s.cruiseId, s.cruiseCode)
                     return (
@@ -1112,7 +1151,17 @@ export function FinanceOperationsPage() {
                         <td className={styles.numericCell}><strong>{formatVnd(s.approvedAmountVnd)}</strong></td>
                         <td className={styles.numericCell}>{formatVnd(s.paidAmountVnd)}</td>
                         <td className={styles.numericCell}><strong>{formatVnd(s.outstandingAmountVnd)}</strong></td>
-                        <td className={styles.nowrap}><Badge label={st.label} tone={st.tone} /></td>
+                        <td className={styles.nowrap}>
+                          <div><Badge label={st.label} tone={st.tone} /></div>
+                          {dueBadge && (
+                            <div style={{ marginTop: 4 }}>
+                              <Badge label={dueBadge.label} tone={dueBadge.tone} />
+                            </div>
+                          )}
+                          {s.dueDate && (s.dueDateStatus === 'OVERDUE' || s.dueDateStatus === 'DUE_TODAY') && (
+                            <div className={styles.metaText}>Hạn: {formatIsoDateVn(s.dueDate)}</div>
+                          )}
+                        </td>
                         <td className={styles.nowrap}>
                           <Button type="button" tone="secondary" size="compact" autoWidth disabled={settlementDetailLoading} onClick={() => openSettlementDetail(s.id)}>
                             {canEditOrFinalizeSettlement(s.status) ? 'Rà soát & chốt' : 'Chi tiết & thanh toán'}
@@ -1182,17 +1231,41 @@ export function FinanceOperationsPage() {
           {payablesPage && (
             <div className={styles.kpiRow}>
               <div className={styles.kpiCard}>
-                <span className={styles.kpiLabel}>Tổng phát sinh phải trả</span>
-                <strong className={styles.kpiValue}>{formatVnd(payablesPage.totalAccruedPayableVnd)}</strong>
+                <span className={styles.kpiLabel}>
+                  {payablesPage.hasCanonicalBreakdown ? 'Đã chốt chờ thanh toán' : 'Còn phải trả'}
+                </span>
+                <strong className={styles.kpiValue}>
+                  {formatVnd(payablesPage.hasCanonicalBreakdown ? payablesPage.totalFinalizedOutstandingVnd : payablesPage.totalOutstandingVnd)}
+                </strong>
               </div>
               <div className={styles.kpiCard}>
                 <span className={styles.kpiLabel}>Tổng đã thanh toán</span>
                 <strong className={styles.kpiValue}>{formatVnd(payablesPage.totalPaidVnd)}</strong>
               </div>
               <div className={styles.kpiCard}>
-                <span className={styles.kpiLabel}>Còn phải trả</span>
-                <strong className={styles.kpiValue}>{formatVnd(payablesPage.totalOutstandingVnd)}</strong>
+                <span className={styles.kpiLabel}>
+                  {payablesPage.hasCanonicalBreakdown ? 'Chờ lập / chốt quyết toán' : 'Tổng phát sinh phải trả'}
+                </span>
+                <strong className={styles.kpiValue}>
+                  {formatVnd(payablesPage.hasCanonicalBreakdown ? payablesPage.totalPendingSettlementVnd : payablesPage.totalAccruedPayableVnd)}
+                </strong>
               </div>
+              {payablesPage.hasCanonicalBreakdown && (
+                <div className={styles.kpiCard}>
+                  <span className={styles.kpiLabel}>Dự kiến chuyến sắp & đang chạy</span>
+                  <strong className={styles.kpiValue}>
+                    {formatVnd(payablesPage.totalPlannedCommittedVnd + payablesPage.totalInProgressVnd)}
+                  </strong>
+                </div>
+              )}
+              {payablesPage.totalOverdueFinalizedVnd > 0 && (
+                <div className={styles.kpiCard}>
+                  <span className={styles.kpiLabel}>Quá hạn thanh toán</span>
+                  <strong className={styles.kpiValue} style={{ color: 'var(--danger, #c62828)' }}>
+                    {formatVnd(payablesPage.totalOverdueFinalizedVnd)}
+                  </strong>
+                </div>
+              )}
             </div>
           )}
           {payablesLoading ? (
@@ -1207,7 +1280,11 @@ export function FinanceOperationsPage() {
               <>
                 <DataTable
                   label="Bảng công nợ đối tác"
-                  headers={['Đối tác', 'Phát sinh', 'Đã quyết toán', 'Đã thanh toán', 'Còn nợ', 'Chưa lập phiếu', '']}
+                  headers={
+                    payablesPage.hasCanonicalBreakdown
+                      ? ['Đối tác', 'Đã chốt (gồm ĐC)', 'Đã thanh toán', 'Đã chốt chờ trả', 'Chờ quyết toán', 'Dự kiến chuyến', '']
+                      : ['Đối tác', 'Phát sinh', 'Đã quyết toán', 'Đã thanh toán', 'Còn nợ', 'Chưa lập phiếu', '']
+                  }
                   numericColumns={[1, 2, 3, 4, 5]}
                   compact
                   stickyLastColumn
@@ -1219,17 +1296,44 @@ export function FinanceOperationsPage() {
                         <div className={styles.metaText}>
                           {row.supplierKind === 'CREW' ? 'Đối tác đội nhân sự' : 'Đối tác dịch vụ & hoạt động'}
                         </div>
+                        {row.adjustmentVnd !== 0 && (
+                          <div className={styles.metaText}>
+                            Điều chỉnh quyết toán: {row.adjustmentVnd > 0 ? '+' : ''}{formatVnd(row.adjustmentVnd)}
+                          </div>
+                        )}
                         {row.discrepancyVnd !== 0 && (
                           <div className={styles.warnText}>
                             Chênh lệch quyết toán: {row.discrepancyVnd > 0 ? '+' : ''}{formatVnd(row.discrepancyVnd)}
                           </div>
                         )}
+                        {row.overdueFinalizedVnd > 0 && (
+                          <div className={styles.warnText} style={{ color: 'var(--danger, #c62828)' }}>
+                            Quá hạn thanh toán: {formatVnd(row.overdueFinalizedVnd)}
+                          </div>
+                        )}
+                        {row.unknownDueDateOutstandingVnd > 0 && (
+                          <div className={styles.metaText}>
+                            Chưa có hạn thanh toán: {formatVnd(row.unknownDueDateOutstandingVnd)}
+                          </div>
+                        )}
                       </td>
-                      <td className={styles.numericCell}>{formatVnd(row.accruedPayableVnd)}</td>
-                      <td className={styles.numericCell}>{formatVnd(row.approvedSettlementVnd)}</td>
-                      <td className={styles.numericCell}>{formatVnd(row.paidVnd)}</td>
-                      <td className={styles.numericCell}><strong>{formatVnd(row.outstandingVnd)}</strong></td>
-                      <td className={styles.numericCell}>{formatVnd(row.unsettledAccruedVnd)}</td>
+                      {payablesPage.hasCanonicalBreakdown ? (
+                        <>
+                          <td className={styles.numericCell}>{formatVnd(row.approvedSettlementVnd)}</td>
+                          <td className={styles.numericCell}>{formatVnd(row.paidVnd)}</td>
+                          <td className={styles.numericCell}><strong>{formatVnd(row.outstandingFinalizedVnd)}</strong></td>
+                          <td className={styles.numericCell}>{formatVnd(row.pendingSettlementVnd)}</td>
+                          <td className={styles.numericCell}>{formatVnd(row.plannedCommittedVnd + row.inProgressVnd)}</td>
+                        </>
+                      ) : (
+                        <>
+                          <td className={styles.numericCell}>{formatVnd(row.accruedPayableVnd)}</td>
+                          <td className={styles.numericCell}>{formatVnd(row.approvedSettlementVnd)}</td>
+                          <td className={styles.numericCell}>{formatVnd(row.paidVnd)}</td>
+                          <td className={styles.numericCell}><strong>{formatVnd(row.outstandingVnd)}</strong></td>
+                          <td className={styles.numericCell}>{formatVnd(row.unsettledAccruedVnd)}</td>
+                        </>
+                      )}
                       <td className={styles.nowrap}>
                         <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => handleOpenSupplierStatement(row.supplierId)}>
                           Xem sao kê
@@ -1594,7 +1698,17 @@ export function FinanceOperationsPage() {
                 Đóng
               </Button>
               {selectedSettlementEditable && (
-                <Button type="button" tone="primary" autoWidth disabled={busy} onClick={() => setConfirmFinalizeOpen(true)}>
+                <Button
+                  type="button"
+                  tone="primary"
+                  autoWidth
+                  disabled={busy}
+                  onClick={() => {
+                    setFinalizeDueDate('')
+                    setFinalizeDueDateError(null)
+                    setConfirmFinalizeOpen(true)
+                  }}
+                >
                   Chốt quyết toán
                 </Button>
               )}
@@ -1624,12 +1738,17 @@ export function FinanceOperationsPage() {
 
             <div className={styles.actionRow}>
               <Badge
-                label={formatSettlementStatusVi(selectedSettlement.status, selectedSettlement.paymentProgressStatus).label}
-                tone={formatSettlementStatusVi(selectedSettlement.status, selectedSettlement.paymentProgressStatus).tone}
+                label={formatSettlementStatusVi(selectedSettlement.status, selectedSettlement.paymentProgressStatus, selectedSettlement.obligationStatus).label}
+                tone={formatSettlementStatusVi(selectedSettlement.status, selectedSettlement.paymentProgressStatus, selectedSettlement.obligationStatus).tone}
               />
+              {(() => {
+                const dueBadge = formatDueDateStatusVi(selectedSettlement)
+                return dueBadge ? <Badge label={dueBadge.label} tone={dueBadge.tone} /> : null
+              })()}
               <span className={styles.metaText}>
                 {selectedSettlement.settlementType === 'CREW_RENTAL' ? 'Quyết toán thuê đội nhân sự' : 'Quyết toán dịch vụ thương mại'}
                 {selectedSettlement.finalizedAt ? ` · Chốt lúc ${formatVnDateTime(selectedSettlement.finalizedAt)}` : ''}
+                {selectedSettlement.dueDate ? ` · Hạn thanh toán ${formatIsoDateVn(selectedSettlement.dueDate)}` : ''}
               </span>
             </div>
 
@@ -1812,11 +1931,11 @@ export function FinanceOperationsPage() {
         </Modal>
       )}
 
-      {/* Confirm Finalize Settlement Modal (R4-P0-01) */}
+      {/* Confirm Finalize Settlement Modal (R4-P0-01 + BE-SETTLE-01 V52 dueDate) */}
       {confirmFinalizeOpen && selectedSettlement && (
         <Modal
           title={`Xác nhận chốt phiếu quyết toán ${selectedSettlement.settlementCode}`}
-          description="Thao tác chốt quyết toán sẽ khóa vĩnh viễn các dòng điều chỉnh."
+          description="Thao tác chốt quyết toán sẽ khóa vĩnh viễn các dòng điều chỉnh và ngày đến hạn thanh toán."
           onClose={() => { if (!busy) setConfirmFinalizeOpen(false) }}
           busy={busy}
           protectChanges={false}
@@ -1833,7 +1952,7 @@ export function FinanceOperationsPage() {
         >
           <div className={styles.sectionStack}>
             <Notice tone="warning" title="Không thể chỉnh sửa sau khi chốt">
-              Sau khi chốt, phiếu quyết toán sẽ bị khóa không cho phép thêm hoặc sửa dòng điều chỉnh và mở trạng thái ghi nhận thanh toán cho đối tác.
+              Sau khi chốt, phiếu quyết toán sẽ bị khóa không cho phép thêm/sửa dòng điều chỉnh hoặc thay đổi ngày đến hạn thanh toán, đồng thời mở trạng thái ghi nhận thanh toán cho đối tác.
             </Notice>
             <p className={styles.summaryParagraph}>
               Đối tác: <strong>{resolveSupplierName(selectedSettlement.supplierId, selectedSettlement.supplierName)}</strong> · Chuyến{' '}
@@ -1842,6 +1961,29 @@ export function FinanceOperationsPage() {
             <p className={styles.summaryParagraph}>
               Tổng giá trị phê duyệt phải trả: <strong>{formatVnd(selectedSettlement.approvedAmountVnd)}</strong> ({selectedSettlement.lines.length} dòng quyết toán)
             </p>
+            {selectedSettlement.approvedAmountVnd > 0 ? (
+              <Field
+                htmlFor="fin-finalize-due-date"
+                label="Ngày đến hạn thanh toán *"
+                hint="Bắt buộc chọn ngày đến hạn thanh toán (không trước ngày hôm nay theo giờ Việt Nam). Ngày này không thể thay đổi sau khi chốt."
+                error={finalizeDueDateError ?? undefined}
+              >
+                <CleanCoreDateInput
+                  id="fin-finalize-due-date"
+                  emitSentinels
+                  value={finalizeDueDate}
+                  onChangeIso={next => {
+                    setFinalizeDueDate(next)
+                    if (finalizeDueDateError) setFinalizeDueDateError(null)
+                  }}
+                  disabled={busy}
+                />
+              </Field>
+            ) : (
+              <Notice tone="info" title="Phiếu không phát sinh công nợ (0 ₫)">
+                Phiếu có tổng phê duyệt bằng 0&nbsp;₫ sẽ chuyển thẳng sang trạng thái kết thúc mà không cần chọn ngày đến hạn thanh toán.
+              </Notice>
+            )}
           </div>
         </Modal>
       )}
@@ -1919,15 +2061,7 @@ export function FinanceOperationsPage() {
               <>
                 <div className={styles.statementFacts}>
                   <div className={styles.factItem}>
-                    <span className={styles.factLabel}>Phát sinh dịch vụ</span>
-                    <strong className={styles.factValue}>{formatVnd(statementTarget.commercialPayableVnd)}</strong>
-                  </div>
-                  <div className={styles.factItem}>
-                    <span className={styles.factLabel}>Phát sinh thuê đội</span>
-                    <strong className={styles.factValue}>{formatVnd(statementTarget.crewRentalPayableVnd)}</strong>
-                  </div>
-                  <div className={styles.factItem}>
-                    <span className={styles.factLabel}>Đã quyết toán</span>
+                    <span className={styles.factLabel}>Đã chốt quyết toán</span>
                     <strong className={styles.factValue}>{formatVnd(statementTarget.approvedSettlementVnd)}</strong>
                   </div>
                   <div className={styles.factItem}>
@@ -1935,10 +2069,101 @@ export function FinanceOperationsPage() {
                     <strong className={styles.factValue}>{formatVnd(statementTarget.paidVnd)}</strong>
                   </div>
                   <div className={styles.factItem}>
-                    <span className={styles.factLabel}>Còn phải trả</span>
-                    <strong className={styles.factValue}>{formatVnd(statementTarget.outstandingVnd)}</strong>
+                    <span className={styles.factLabel}>
+                      {statementTarget.hasCanonicalBreakdown ? 'Đã chốt chờ trả' : 'Còn phải trả'}
+                    </span>
+                    <strong className={styles.factValue}>
+                      {formatVnd(statementTarget.hasCanonicalBreakdown ? statementTarget.outstandingFinalizedVnd : statementTarget.outstandingVnd)}
+                    </strong>
                   </div>
+                  {statementTarget.hasCanonicalBreakdown ? (
+                    <>
+                      <div className={styles.factItem}>
+                        <span className={styles.factLabel}>Chờ quyết toán</span>
+                        <strong className={styles.factValue}>{formatVnd(statementTarget.pendingSettlementVnd)}</strong>
+                      </div>
+                      <div className={styles.factItem}>
+                        <span className={styles.factLabel}>Dự kiến chuyến</span>
+                        <strong className={styles.factValue}>
+                          {formatVnd(statementTarget.plannedCommittedVnd + statementTarget.inProgressVnd)}
+                        </strong>
+                      </div>
+                      {statementTarget.adjustmentVnd !== 0 && (
+                        <div className={styles.factItem}>
+                          <span className={styles.factLabel}>Điều chỉnh quyết toán</span>
+                          <strong className={styles.factValue}>
+                            {statementTarget.adjustmentVnd > 0 ? '+' : ''}{formatVnd(statementTarget.adjustmentVnd)}
+                          </strong>
+                        </div>
+                      )}
+                      {statementTarget.overdueFinalizedVnd > 0 && (
+                        <div className={styles.factItem}>
+                          <span className={styles.factLabel}>Quá hạn thanh toán</span>
+                          <strong className={styles.factValue} style={{ color: 'var(--danger, #c62828)' }}>
+                            {formatVnd(statementTarget.overdueFinalizedVnd)}
+                          </strong>
+                        </div>
+                      )}
+                      {statementTarget.unknownDueDateOutstandingVnd > 0 && (
+                        <div className={styles.factItem}>
+                          <span className={styles.factLabel}>Chưa có hạn thanh toán</span>
+                          <strong className={styles.factValue}>
+                            {formatVnd(statementTarget.unknownDueDateOutstandingVnd)}
+                          </strong>
+                        </div>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      <div className={styles.factItem}>
+                        <span className={styles.factLabel}>Phát sinh dịch vụ</span>
+                        <strong className={styles.factValue}>{formatVnd(statementTarget.commercialPayableVnd)}</strong>
+                      </div>
+                      <div className={styles.factItem}>
+                        <span className={styles.factLabel}>Phát sinh thuê đội</span>
+                        <strong className={styles.factValue}>{formatVnd(statementTarget.crewRentalPayableVnd)}</strong>
+                      </div>
+                    </>
+                  )}
                 </div>
+                {statementTarget.obligationBreakdown.length > 0 && (
+                  <div className={styles.blockStack}>
+                    <strong>Phân rã công nợ theo chuyến ({statementTarget.obligationBreakdown.length})</strong>
+                    <DataTable
+                      label="Phân rã công nợ theo chuyến của đối tác"
+                      headers={['Chuyến / Loại', 'Trạng thái công nợ', 'Đã chốt / Gốc', 'Đã trả', 'Chờ trả']}
+                      numericColumns={[2, 3, 4]}
+                      compact
+                    >
+                      {statementTarget.obligationBreakdown.map(g => {
+                        const isFin = g.settlementStatus === 'FINALIZED' || g.settlementStatus === 'PAID'
+                        const dueBadge = formatDueDateStatusVi(g)
+                        return (
+                          <tr key={`${g.cruiseId}-${g.settlementType}`}>
+                            <td>
+                              <strong>{g.cruiseCode}</strong>
+                              <div className={styles.metaText}>{formatSettlementTypeLabel(g.settlementType)}</div>
+                            </td>
+                            <td>
+                              <div><Badge label={formatObligationStatusLabel(g.obligationStatus)} tone={obligationStatusTone(g.obligationStatus)} /></div>
+                              {dueBadge && (
+                                <div style={{ marginTop: 4 }}><Badge label={dueBadge.label} tone={dueBadge.tone} /></div>
+                              )}
+                              {g.readinessBlocker && (
+                                <div className={styles.metaText}>{formatReadinessIssueVi(g.readinessBlocker)}</div>
+                              )}
+                            </td>
+                            <td className={styles.numericCell}>
+                              {formatVnd(isFin ? g.finalizedApprovedVnd : g.baseAmountVnd)}
+                            </td>
+                            <td className={styles.numericCell}>{formatVnd(g.paidVnd)}</td>
+                            <td className={styles.numericCell}><strong>{formatVnd(g.outstandingFinalizedVnd)}</strong></td>
+                          </tr>
+                        )
+                      })}
+                    </DataTable>
+                  </div>
+                )}
                 {statementTarget.settlements.length === 0 ? (
                   <Empty title="Đối tác chưa có phiếu quyết toán nào trong kỳ đã chọn" />
                 ) : (
@@ -1950,7 +2175,8 @@ export function FinanceOperationsPage() {
                     stickyLastColumn
                   >
                     {statementTarget.settlements.map(s => {
-                      const st = formatSettlementStatusVi(s.status, s.paymentProgressStatus)
+                      const st = formatSettlementStatusVi(s.status, s.paymentProgressStatus, s.obligationStatus)
+                      const dueBadge = formatDueDateStatusVi(s)
                       const cruiseCode = resolveCruiseCode(s.cruiseId, s.cruiseCode)
                       return (
                         <tr key={s.id}>
@@ -1959,7 +2185,12 @@ export function FinanceOperationsPage() {
                           <td className={styles.numericCell}>{formatVnd(s.approvedAmountVnd)}</td>
                           <td className={styles.numericCell}>{formatVnd(s.paidAmountVnd)}</td>
                           <td className={styles.numericCell}><strong>{formatVnd(s.outstandingAmountVnd)}</strong></td>
-                          <td className={styles.nowrap}><Badge label={st.label} tone={st.tone} /></td>
+                          <td className={styles.nowrap}>
+                            <div><Badge label={st.label} tone={st.tone} /></div>
+                            {dueBadge && (
+                              <div style={{ marginTop: 4 }}><Badge label={dueBadge.label} tone={dueBadge.tone} /></div>
+                            )}
+                          </td>
                           <td className={styles.nowrap}>
                             <Button
                               type="button"

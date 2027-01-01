@@ -1254,6 +1254,37 @@ export type SupplierCruiseSummary = {
   payableVnd: number
 }
 
+export type SupplierObligationGrain = {
+  supplierId: string
+  cruiseId: string
+  cruiseCode: string
+  cruiseStatus: string
+  settlementType: string
+  settlementId: string | null
+  settlementCode: string | null
+  settlementStatus: string | null
+  obligationStatus: string
+  paymentProgressStatus: string
+  canRecordPayment: boolean
+  readinessBlocker: string | null
+  baseAmountVnd: number
+  adjustmentVnd: number
+  finalizedApprovedVnd: number
+  plannedCommittedVnd: number
+  inProgressVnd: number
+  pendingSettlementVnd: number
+  paidVnd: number
+  outstandingFinalizedVnd: number
+  totalOpenObligationVnd: number
+  discrepancyVnd: number
+  dueDate: string | null
+  dueDateStatus: string | null
+  isOverdue: boolean | null
+  overdueDays: number | null
+  overdueFinalizedVnd: number
+  unknownDueDateOutstandingVnd: number
+}
+
 export type SupplierAnalyticsDashboard = {
   meta: ReportMetadata
   supplierId: string
@@ -1283,14 +1314,81 @@ export type SupplierAnalyticsDashboard = {
   totalPayableVnd: number
   settledPaidVnd: number
   outstandingPayableVnd: number
+  plannedCommittedVnd: number
+  inProgressVnd: number
+  pendingSettlementVnd: number
+  finalizedApprovedVnd: number
+  outstandingFinalizedVnd: number
+  totalOpenObligationVnd: number
+  adjustmentVnd: number
+  discrepancyVnd: number
+  overdueFinalizedVnd: number
+  unknownDueDateOutstandingVnd: number
+  hasCanonicalObligations: boolean
+  obligationBreakdown: readonly SupplierObligationGrain[]
   productBreakdown: readonly ProductUsageSummary[]
   cruiseBreakdown: readonly SupplierCruiseSummary[]
+}
+
+export function decodeSupplierObligationGrain(raw: unknown): SupplierObligationGrain {
+  if (!isRecord(raw)) malformed('INVALID_SU_OBLIGATION_GRAIN', 'Dòng chi tiết công nợ đối tác không hợp lệ.')
+  return {
+    supplierId: reqUuid(raw, 'supplierId', 'INVALID_SU_OG_SUP_ID'),
+    cruiseId: reqUuid(raw, 'cruiseId', 'INVALID_SU_OG_CRUISE_ID'),
+    cruiseCode: reqStr(raw, 'cruiseCode', 'INVALID_SU_OG_CRUISE_CODE'),
+    cruiseStatus: reqStr(raw, 'cruiseStatus', 'INVALID_SU_OG_CRUISE_STATUS'),
+    settlementType: reqStr(raw, 'settlementType', 'INVALID_SU_OG_TYPE'),
+    settlementId: optUuid(raw, 'settlementId', 'INVALID_SU_OG_STL_ID'),
+    settlementCode: optStr(raw, 'settlementCode', 'INVALID_SU_OG_STL_CODE'),
+    settlementStatus: optStr(raw, 'settlementStatus', 'INVALID_SU_OG_STL_STATUS'),
+    obligationStatus: reqStr(raw, 'obligationStatus', 'INVALID_SU_OG_OBL_STATUS'),
+    paymentProgressStatus: optStr(raw, 'paymentProgressStatus', 'INVALID_SU_OG_PROGRESS') ?? 'NOT_PAYABLE',
+    canRecordPayment: typeof raw.canRecordPayment === 'boolean' ? raw.canRecordPayment : false,
+    readinessBlocker: optStr(raw, 'readinessBlocker', 'INVALID_SU_OG_BLOCKER'),
+    baseAmountVnd: reqSafeInt(raw, 'baseAmountVnd', 'INVALID_SU_OG_BASE'),
+    adjustmentVnd: reqSafeInt(raw, 'adjustmentVnd', 'INVALID_SU_OG_ADJ'),
+    finalizedApprovedVnd: reqSafeInt(raw, 'finalizedApprovedVnd', 'INVALID_SU_OG_FIN_APP'),
+    plannedCommittedVnd: reqSafeInt(raw, 'plannedCommittedVnd', 'INVALID_SU_OG_PLANNED'),
+    inProgressVnd: reqSafeInt(raw, 'inProgressVnd', 'INVALID_SU_OG_IN_PROG'),
+    pendingSettlementVnd: reqSafeInt(raw, 'pendingSettlementVnd', 'INVALID_SU_OG_PENDING'),
+    paidVnd: reqSafeInt(raw, 'paidVnd', 'INVALID_SU_OG_PAID'),
+    outstandingFinalizedVnd: reqSafeInt(raw, 'outstandingFinalizedVnd', 'INVALID_SU_OG_FIN_OUT'),
+    totalOpenObligationVnd: reqSafeInt(raw, 'totalOpenObligationVnd', 'INVALID_SU_OG_OPEN'),
+    discrepancyVnd: reqSafeInt(raw, 'discrepancyVnd', 'INVALID_SU_OG_DISC'),
+    dueDate: optStr(raw, 'dueDate', 'INVALID_SU_OG_DUE_DATE'),
+    dueDateStatus: optStr(raw, 'dueDateStatus', 'INVALID_SU_OG_DUE_STATUS'),
+    isOverdue: typeof raw.isOverdue === 'boolean' ? raw.isOverdue : null,
+    overdueDays: optSafeInt(raw, 'overdueDays', 'INVALID_SU_OG_OVERDUE_DAYS'),
+    overdueFinalizedVnd: optSafeInt(raw, 'overdueFinalizedVnd', 'INVALID_SU_OG_OVERDUE_VND') ?? 0,
+    unknownDueDateOutstandingVnd: optSafeInt(raw, 'unknownDueDateOutstandingVnd', 'INVALID_SU_OG_UNKNOWN_DUE_VND') ?? 0,
+  }
 }
 
 export function decodeSupplierAnalyticsDashboard(raw: unknown): SupplierAnalyticsDashboard {
   if (!isRecord(raw) || !Array.isArray(raw.productBreakdown) || !Array.isArray(raw.cruiseBreakdown)) {
     malformed('INVALID_SUPPLIER_ANALYTICS', 'Dữ liệu tổng quan đối tác cung ứng không đúng định dạng.')
   }
+  const totalPayableVnd = reqSafeInt(raw, 'totalPayableVnd', 'INVALID_SU_TOTAL_PAYABLE')
+  const settledPaidVnd = reqSafeInt(raw, 'settledPaidVnd', 'INVALID_SU_SETTLED_PAID')
+  const outstandingPayableVnd = reqSafeInt(raw, 'outstandingPayableVnd', 'INVALID_SU_OUTSTANDING')
+  const hasCanonicalObligations =
+    Array.isArray(raw.obligationBreakdown)
+    || typeof raw.outstandingFinalizedVnd === 'number'
+    || typeof raw.finalizedApprovedVnd === 'number'
+  const plannedCommittedVnd = optSafeInt(raw, 'plannedCommittedVnd', 'INVALID_SU_PLANNED') ?? 0
+  const inProgressVnd = optSafeInt(raw, 'inProgressVnd', 'INVALID_SU_IN_PROG_VND') ?? 0
+  const pendingSettlementVnd = optSafeInt(raw, 'pendingSettlementVnd', 'INVALID_SU_PENDING_VND') ?? 0
+  const finalizedApprovedVnd = optSafeInt(raw, 'finalizedApprovedVnd', 'INVALID_SU_FIN_APPROVED') ?? (hasCanonicalObligations ? 0 : totalPayableVnd)
+  const outstandingFinalizedVnd = optSafeInt(raw, 'outstandingFinalizedVnd', 'INVALID_SU_FIN_OUTSTANDING') ?? (hasCanonicalObligations ? 0 : outstandingPayableVnd)
+  const totalOpenObligationVnd = optSafeInt(raw, 'totalOpenObligationVnd', 'INVALID_SU_TOTAL_OPEN') ?? outstandingPayableVnd
+  const adjustmentVnd = optSafeInt(raw, 'adjustmentVnd', 'INVALID_SU_ADJUSTMENT') ?? 0
+  const discrepancyVnd = optSafeInt(raw, 'discrepancyVnd', 'INVALID_SU_DISCREPANCY') ?? 0
+  const overdueFinalizedVnd = optSafeInt(raw, 'overdueFinalizedVnd', 'INVALID_SU_OVERDUE_VND') ?? 0
+  const unknownDueDateOutstandingVnd = optSafeInt(raw, 'unknownDueDateOutstandingVnd', 'INVALID_SU_UNKNOWN_DUE_VND') ?? 0
+  const obligationBreakdown = Array.isArray(raw.obligationBreakdown)
+    ? raw.obligationBreakdown.map(decodeSupplierObligationGrain)
+    : []
+
   return {
     meta: decodeReportMetadata(raw.meta),
     supplierId: reqUuid(raw, 'supplierId', 'INVALID_SU_ID'),
@@ -1317,9 +1415,21 @@ export function decodeSupplierAnalyticsDashboard(raw: unknown): SupplierAnalytic
     commercialCommissionVnd: reqSafeInt(raw, 'commercialCommissionVnd', 'INVALID_SU_COMM_COMM'),
     commercialPayableVnd: reqSafeInt(raw, 'commercialPayableVnd', 'INVALID_SU_COMM_PAYABLE'),
     crewRentalPayableVnd: reqSafeInt(raw, 'crewRentalPayableVnd', 'INVALID_SU_CREW_PAYABLE'),
-    totalPayableVnd: reqSafeInt(raw, 'totalPayableVnd', 'INVALID_SU_TOTAL_PAYABLE'),
-    settledPaidVnd: reqSafeInt(raw, 'settledPaidVnd', 'INVALID_SU_SETTLED_PAID'),
-    outstandingPayableVnd: reqSafeInt(raw, 'outstandingPayableVnd', 'INVALID_SU_OUTSTANDING'),
+    totalPayableVnd,
+    settledPaidVnd,
+    outstandingPayableVnd,
+    plannedCommittedVnd,
+    inProgressVnd,
+    pendingSettlementVnd,
+    finalizedApprovedVnd,
+    outstandingFinalizedVnd,
+    totalOpenObligationVnd,
+    adjustmentVnd,
+    discrepancyVnd,
+    overdueFinalizedVnd,
+    unknownDueDateOutstandingVnd,
+    hasCanonicalObligations,
+    obligationBreakdown,
     productBreakdown: raw.productBreakdown.map(p => {
       if (!isRecord(p)) malformed('INVALID_SU_PRODUCT', 'Dòng sản phẩm sử dụng không hợp lệ.')
       return {

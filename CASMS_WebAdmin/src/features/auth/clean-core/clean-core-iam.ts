@@ -40,6 +40,11 @@ export type CleanCoreIdentity = {
   role: CleanCoreHumanRole
   supplierId: string | null
   fleetCapabilities?: readonly string[]
+  supplierKind?: 'SERVICE_ACTIVITY' | 'CREW' | 'COMBINED' | null
+  supplierStatus?: string | null
+  supplierCapabilities?: readonly string[]
+  allowedTeamTypes?: readonly string[]
+  canCreateTeam?: boolean
 }
 
 export type CleanCoreStaffSession = {
@@ -135,7 +140,33 @@ export function decodeCleanCoreIdentity(raw: unknown): CleanCoreIdentity {
   const fleetCapabilities = Array.isArray(raw.fleetCapabilities)
     ? raw.fleetCapabilities.filter((c): c is string => typeof c === 'string' && c.trim().length > 0).map(c => c.trim())
     : []
-  return { id, username: username.trim(), role: typedRole, supplierId: normalizedSupplierId, fleetCapabilities }
+  const rawSupplierKind = typeof raw.supplierKind === 'string' ? raw.supplierKind.trim().toUpperCase() : null
+  const supplierKind: CleanCoreIdentity['supplierKind'] =
+    rawSupplierKind === 'SERVICE_ACTIVITY' || rawSupplierKind === 'CREW' || rawSupplierKind === 'COMBINED'
+      ? rawSupplierKind
+      : null
+  const supplierStatus = typeof raw.supplierStatus === 'string' && raw.supplierStatus.trim()
+    ? raw.supplierStatus.trim()
+    : null
+  const supplierCapabilities = Array.isArray(raw.supplierCapabilities)
+    ? raw.supplierCapabilities.filter((c): c is string => typeof c === 'string' && c.trim().length > 0).map(c => c.trim())
+    : undefined
+  const allowedTeamTypes = Array.isArray(raw.allowedTeamTypes)
+    ? raw.allowedTeamTypes.filter((c): c is string => typeof c === 'string' && c.trim().length > 0).map(c => c.trim())
+    : undefined
+  const canCreateTeam = typeof raw.canCreateTeam === 'boolean' ? raw.canCreateTeam : undefined
+  return {
+    id,
+    username: username.trim(),
+    role: typedRole,
+    supplierId: normalizedSupplierId,
+    fleetCapabilities,
+    ...(supplierKind !== null ? { supplierKind } : {}),
+    ...(supplierStatus !== null ? { supplierStatus } : {}),
+    ...(supplierCapabilities !== undefined ? { supplierCapabilities } : {}),
+    ...(allowedTeamTypes !== undefined ? { allowedTeamTypes } : {}),
+    ...(canCreateTeam !== undefined ? { canCreateTeam } : {}),
+  }
 }
 
 export function validateCleanCoreLoginInput(username: string, password: string): { username?: string; password?: string } {
@@ -419,5 +450,50 @@ export async function changeCleanCorePassword(params: {
     signal: params.signal,
     decode: () => undefined,
     fetchImpl: params.fetchImpl,
+  })
+}
+
+export async function fetchOwnSupplierNavProfile(params: {
+  supplierId: string
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+}): Promise<{
+  readonly kind: 'SERVICE_ACTIVITY' | 'CREW' | 'COMBINED'
+  readonly capabilities: readonly string[]
+  readonly canCreateTeam?: boolean
+}> {
+  if (!STRICT_UUID.test(params.supplierId)) {
+    throw new CleanCoreApiError({
+      message: 'Mã định danh nhà cung cấp không hợp lệ.',
+      status: 400,
+      kind: 'config',
+      code: 'INVALID_SUPPLIER_ID',
+    })
+  }
+  return cleanCoreRequest({
+    method: 'GET',
+    path: `/suppliers/${params.supplierId}`,
+    auth: 'required',
+    context: 'default',
+    signal: params.signal,
+    fetchImpl: params.fetchImpl,
+    decode: raw => {
+      if (!isRecord(raw) || (raw.kind !== 'SERVICE_ACTIVITY' && raw.kind !== 'CREW' && raw.kind !== 'COMBINED')) {
+        throw new CleanCoreApiError({
+          message: 'Hồ sơ đối tác cung ứng không hợp lệ.',
+          status: 502,
+          kind: 'malformed',
+          code: 'INVALID_SUPPLIER_PROFILE',
+        })
+      }
+      const rawCaps = Array.isArray(raw.capabilities) ? raw.capabilities : []
+      const capabilities = rawCaps.filter((c): c is string => typeof c === 'string' && c.trim().length > 0)
+      const rawCanCreate = raw.can_create_team !== undefined ? raw.can_create_team : raw.canCreateTeam
+      return {
+        kind: raw.kind,
+        capabilities,
+        canCreateTeam: typeof rawCanCreate === 'boolean' ? rawCanCreate : undefined,
+      }
+    },
   })
 }

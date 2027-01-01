@@ -63,6 +63,10 @@ import {
 } from '../src/features/booking/lib/ocevie-media.ts'
 import { PUBLIC_SALE_STATE_LABELS } from '../src/features/booking/api/clean-core-public-booking-api.ts'
 import { safeNextPath } from '../src/features/customer-auth/login-redirect.ts'
+import {
+  buildCalendarMonthGrid,
+  isIncompleteOrInvalidDateSentinel,
+} from '../src/shared/lib/clean-core-date-input.ts'
 
 const PAX_ID = 'cccccccc-cccc-4ccc-8ccc-cccccccccccc'
 
@@ -922,4 +926,25 @@ test('SYNC-BE157-158 (839592bf): BE-G5-01 unmasked accountNumber copy in qr_read
     /isDisplayableUnmaskedAccountNumber\(instruction\.accountNumber\)/,
     'CleanCoreBookingDetailPage must display & allow copying full BE-G5-01 accountNumber in qr_ready mode',
   )
+})
+
+test('UI-V1 Item 3 (WebBooking): Picker-first OceVie calendar selector & leap-year grid', () => {
+  const febLeap = buildCalendarMonthGrid(2028, 2)
+  assert.equal(febLeap.length % 7, 0)
+  assert.equal(febLeap.filter(c => c.inCurrentMonth).length, 29)
+  assert.ok(febLeap.some(c => c.iso === '2028-02-29' && c.inCurrentMonth))
+  assert.equal(isIncompleteOrInvalidDateSentinel('INVALID:31/02/2026'), true)
+  assert.equal(isIncompleteOrInvalidDateSentinel('PARTIAL:12/05'), true)
+  assert.equal(isIncompleteOrInvalidDateSentinel('2026-12-31'), false)
+
+  const dateInputSrc = readFileSync(
+    resolve(process.cwd(), 'src/shared/ui/CleanCoreDateInput.tsx'),
+    'utf8',
+  )
+  assert.match(dateInputSrc, /createPortal/)
+  assert.match(dateInputSrc, /closest\('dialog'\)/)
+  assert.match(dateInputSrc, /allowManualInput\s*=\s*false/)
+  assert.match(dateInputSrc, /readOnly=\{readOnly \|\| isPickerOnly\}/)
+  assert.match(dateInputSrc, /1920/)
+  assert.match(dateInputSrc, /Chọn ngày/)
 })

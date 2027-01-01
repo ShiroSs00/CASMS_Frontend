@@ -233,7 +233,7 @@ export function ShipActivitiesPage() {
     const trimmedName = name.trim()
     const trimmedDesc = description.trim()
     const nextFieldErrors: { code?: string; name?: string; description?: string; cap?: string; dur?: string } = {}
-    if (!editTarget && !isValidCatalogCode(trimmedCode)) {
+    if (!editTarget && trimmedCode && !isValidCatalogCode(trimmedCode)) {
       nextFieldErrors.code = 'Mã hoạt động bắt đầu bằng chữ/số, gồm A–Z, 0–9, _, ., - (tối đa 60 ký tự).'
     }
     if (!trimmedName || trimmedName.length > 200) {
@@ -279,7 +279,7 @@ export function ShipActivitiesPage() {
       } else {
         const created = await createOffering({
           shipIncluded: true,
-          code: trimmedCode,
+          code: trimmedCode || undefined,
           name: trimmedName,
           description: trimmedDesc || undefined,
           kind: 'ACTIVITY',
@@ -288,7 +288,7 @@ export function ShipActivitiesPage() {
           durationMinutes: durVal,
           requiresReservation: false,
         })
-        setFeedback(`Đã tạo hoạt động trên tàu ${created.name}.`)
+        setFeedback(`Đã tạo hoạt động trên tàu ${created.name} (${created.code}).`)
       }
       setOpenCreate(false)
       setEditTarget(null)
@@ -610,11 +610,12 @@ export function ShipActivitiesPage() {
           <form id="cc-ship-act-form" className={styles.formStack} onSubmit={handleCreate} noValidate>
             {formError && <Notice tone="error" title="Không thể lưu">{formError}</Notice>}
             {!editTarget && (
-              <Field htmlFor="sa-code" label="Mã hoạt động *" hint="Chữ, số, dấu chấm, gạch dưới hoặc gạch ngang (tối đa 60 ký tự)" error={fieldErrors.code}>
+              <Field htmlFor="sa-code" label="Mã hoạt động (tùy chọn)" hint="Có thể bỏ trống để hệ thống tự sinh mã (hoặc nhập A–Z, 0–9, _, ., - tối đa 60 ký tự)." error={fieldErrors.code}>
                 <input
                   id="sa-code"
                   type="text"
                   maxLength={60}
+                  placeholder="Để trống để hệ thống tự sinh mã"
                   value={code}
                   onChange={e => {
                     setCode(e.target.value.toUpperCase())

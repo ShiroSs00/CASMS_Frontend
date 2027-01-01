@@ -2512,7 +2512,7 @@ export function StudioResourcesTab({
                         />
                       </td>
                       <td className={styles.nowrap}>
-                        {actorMode === 'asm' && cruise.status === 'DRAFT' && (sc.status === 'CONFIRMED' || sc.status === 'ACTIVE') && (
+                        {actorMode === 'asm' && cruise.status === 'DRAFT' && (sc.status === 'CONFIRMED' || sc.status === 'ACTIVE') && sc.canRevoke !== false ? (
                           <Button
                             type="button"
                             tone="danger"
@@ -2527,7 +2527,9 @@ export function StudioResourcesTab({
                           >
                             Thu hồi
                           </Button>
-                        )}
+                        ) : actorMode === 'asm' && sc.canRevoke === false && sc.revokeBlocker === 'REVOKE_BLOCKED_BY_OFFERING_WINDOW' ? (
+                          <span className={styles.metaText}>Đang gắn khung phục vụ</span>
+                        ) : null}
                       </td>
                     </tr>
                   )

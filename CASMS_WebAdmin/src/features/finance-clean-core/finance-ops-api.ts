@@ -109,6 +109,37 @@ export type SettlementPaymentView = {
   recordedAt: string | null
 }
 
+export type FinanceObligationGrainView = {
+  supplierId: string
+  cruiseId: string
+  cruiseCode: string
+  cruiseStatus: string
+  settlementType: string
+  settlementId: string | null
+  settlementCode: string | null
+  settlementStatus: string | null
+  obligationStatus: string
+  paymentProgressStatus: string
+  canRecordPayment: boolean
+  readinessBlocker: string | null
+  baseAmountVnd: number
+  adjustmentVnd: number
+  finalizedApprovedVnd: number
+  plannedCommittedVnd: number
+  inProgressVnd: number
+  pendingSettlementVnd: number
+  paidVnd: number
+  outstandingFinalizedVnd: number
+  totalOpenObligationVnd: number
+  discrepancyVnd: number
+  dueDate: string | null
+  dueDateStatus: string | null
+  isOverdue: boolean | null
+  overdueDays: number | null
+  overdueFinalizedVnd: number
+  unknownDueDateOutstandingVnd: number
+}
+
 export type SupplierSettlementView = {
   id: string
   settlementCode: string
@@ -119,6 +150,12 @@ export type SupplierSettlementView = {
   settlementType: string
   status: string
   paymentProgressStatus: string
+  obligationStatus: string | null
+  canRecordPayment: boolean
+  dueDate: string | null
+  dueDateStatus: string | null
+  isOverdue: boolean | null
+  overdueDays: number | null
   grossAmountVnd: number
   commissionAmountVnd: number
   payableAmountVnd: number
@@ -143,12 +180,31 @@ export type SupplierPayableRow = {
   outstandingVnd: number
   unsettledAccruedVnd: number
   discrepancyVnd: number
+  plannedCommittedVnd: number
+  inProgressVnd: number
+  pendingSettlementVnd: number
+  outstandingFinalizedVnd: number
+  totalOpenObligationVnd: number
+  adjustmentVnd: number
+  overdueFinalizedVnd: number
+  unknownDueDateOutstandingVnd: number
+  hasCanonicalBreakdown: boolean
 }
 
 export type SupplierPayablesPage = {
   totalAccruedPayableVnd: number
   totalPaidVnd: number
   totalOutstandingVnd: number
+  totalFinalizedApprovedVnd: number
+  totalFinalizedOutstandingVnd: number
+  totalPendingSettlementVnd: number
+  totalPlannedCommittedVnd: number
+  totalInProgressVnd: number
+  totalOpenObligationVnd: number
+  totalDiscrepancyVnd: number
+  totalOverdueFinalizedVnd: number
+  totalUnknownDueDateOutstandingVnd: number
+  hasCanonicalBreakdown: boolean
   totalSuppliers: number
   page: number
   size: number
@@ -166,6 +222,17 @@ export type SupplierStatementView = {
   approvedSettlementVnd: number
   paidVnd: number
   outstandingVnd: number
+  plannedCommittedVnd: number
+  inProgressVnd: number
+  pendingSettlementVnd: number
+  outstandingFinalizedVnd: number
+  totalOpenObligationVnd: number
+  adjustmentVnd: number
+  discrepancyVnd: number
+  overdueFinalizedVnd: number
+  unknownDueDateOutstandingVnd: number
+  hasCanonicalBreakdown: boolean
+  obligationBreakdown: readonly FinanceObligationGrainView[]
   settlements: readonly SupplierSettlementView[]
 }
 
@@ -207,8 +274,51 @@ export function decodeCostRow(raw: unknown): FinanceCostVerificationView {
   }
 }
 
+function decodeObligationGrain(raw: Record<string, unknown>): FinanceObligationGrainView {
+  return {
+    supplierId: str(raw, 'supplierId'),
+    cruiseId: str(raw, 'cruiseId'),
+    cruiseCode: str(raw, 'cruiseCode'),
+    cruiseStatus: str(raw, 'cruiseStatus'),
+    settlementType: str(raw, 'settlementType'),
+    settlementId: optStr(raw, 'settlementId'),
+    settlementCode: optStr(raw, 'settlementCode'),
+    settlementStatus: optStr(raw, 'settlementStatus'),
+    obligationStatus: str(raw, 'obligationStatus'),
+    paymentProgressStatus: str(raw, 'paymentProgressStatus', 'NOT_PAYABLE'),
+    canRecordPayment: raw.canRecordPayment === true,
+    readinessBlocker: optStr(raw, 'readinessBlocker'),
+    baseAmountVnd: num(raw, 'baseAmountVnd', 0),
+    adjustmentVnd: num(raw, 'adjustmentVnd', 0),
+    finalizedApprovedVnd: num(raw, 'finalizedApprovedVnd', 0),
+    plannedCommittedVnd: num(raw, 'plannedCommittedVnd', 0),
+    inProgressVnd: num(raw, 'inProgressVnd', 0),
+    pendingSettlementVnd: num(raw, 'pendingSettlementVnd', 0),
+    paidVnd: num(raw, 'paidVnd', 0),
+    outstandingFinalizedVnd: num(raw, 'outstandingFinalizedVnd', 0),
+    totalOpenObligationVnd: num(raw, 'totalOpenObligationVnd', 0),
+    discrepancyVnd: num(raw, 'discrepancyVnd', 0),
+    dueDate: optStr(raw, 'dueDate'),
+    dueDateStatus: optStr(raw, 'dueDateStatus'),
+    isOverdue: typeof raw.isOverdue === 'boolean' ? raw.isOverdue : null,
+    overdueDays: optNum(raw, 'overdueDays'),
+    overdueFinalizedVnd: num(raw, 'overdueFinalizedVnd', 0),
+    unknownDueDateOutstandingVnd: num(raw, 'unknownDueDateOutstandingVnd', 0),
+  }
+}
+
 export function decodeSettlement(raw: unknown): SupplierSettlementView {
   if (!isRecord(raw)) malformed('INVALID_SETTLEMENT', 'Dữ liệu phiếu quyết toán không hợp lệ.')
+  const status = str(raw, 'status')
+  const outstandingAmountVnd = num(raw, 'outstandingAmountVnd')
+  const approvedAmountVnd = num(raw, 'approvedAmountVnd')
+  const paidAmountVnd = num(raw, 'paidAmountVnd')
+  const obligationStatus = optStr(raw, 'obligationStatus')
+    ?? ((status === 'FINALIZED' || status === 'PAID') && approvedAmountVnd === 0 ? 'ZERO_OBLIGATION' : null)
+  const canRecordPayment =
+    typeof raw.canRecordPayment === 'boolean'
+      ? raw.canRecordPayment
+      : status.trim().toUpperCase() === 'FINALIZED' && outstandingAmountVnd > 0 && approvedAmountVnd > 0
   return {
     id: str(raw, 'id'),
     settlementCode: str(raw, 'settlementCode'),
@@ -217,15 +327,21 @@ export function decodeSettlement(raw: unknown): SupplierSettlementView {
     supplierId: str(raw, 'supplierId'),
     supplierName: optStr(raw, 'supplierName'),
     settlementType: str(raw, 'settlementType'),
-    status: str(raw, 'status'),
+    status,
     paymentProgressStatus: str(raw, 'paymentProgressStatus'),
+    obligationStatus,
+    canRecordPayment,
+    dueDate: optStr(raw, 'dueDate'),
+    dueDateStatus: optStr(raw, 'dueDateStatus'),
+    isOverdue: typeof raw.isOverdue === 'boolean' ? raw.isOverdue : null,
+    overdueDays: optNum(raw, 'overdueDays'),
     grossAmountVnd: num(raw, 'grossAmountVnd'),
     commissionAmountVnd: num(raw, 'commissionAmountVnd'),
     payableAmountVnd: num(raw, 'payableAmountVnd'),
     adjustmentAmountVnd: num(raw, 'adjustmentAmountVnd'),
-    approvedAmountVnd: num(raw, 'approvedAmountVnd'),
-    paidAmountVnd: num(raw, 'paidAmountVnd'),
-    outstandingAmountVnd: num(raw, 'outstandingAmountVnd'),
+    approvedAmountVnd,
+    paidAmountVnd,
+    outstandingAmountVnd,
     revision: num(raw, 'revision', 0),
     createdAt: optStr(raw, 'createdAt'),
     finalizedAt: optStr(raw, 'finalizedAt'),
@@ -445,14 +561,19 @@ export function getFinanceSettlement(params: {
 export function finalizeSettlement(params: {
   settlementId: string
   revision: number
+  dueDate?: string | null
   signal?: AbortSignal
   fetchImpl?: typeof fetch
 }) {
+  const trimmedDue = params.dueDate?.trim() ?? ''
   return cleanCoreRequest({
     method: 'POST',
     path: `/internal/finance/settlements/${params.settlementId}/finalize`,
     auth: 'required',
-    body: { revision: params.revision },
+    body: {
+      revision: params.revision,
+      ...(trimmedDue ? { dueDate: trimmedDue } : {}),
+    },
     signal: params.signal,
     decode: decodeSettlement,
     fetchImpl: params.fetchImpl,
@@ -533,24 +654,58 @@ export function listSupplierPayables(params: {
       if (!isRecord(raw) || !Array.isArray(raw.items)) {
         malformed('INVALID_SUPPLIER_PAYABLES', 'Dữ liệu công nợ đối tác không hợp lệ.')
       }
+      const hasCanonicalBreakdown =
+        typeof raw.totalFinalizedOutstandingVnd === 'number'
+        || typeof raw.totalFinalizedApprovedVnd === 'number'
+      const totalOutstandingVnd = num(raw, 'totalOutstandingVnd', 0)
       return {
         totalAccruedPayableVnd: num(raw, 'totalAccruedPayableVnd', 0),
         totalPaidVnd: num(raw, 'totalPaidVnd', 0),
-        totalOutstandingVnd: num(raw, 'totalOutstandingVnd', 0),
+        totalOutstandingVnd,
+        totalFinalizedApprovedVnd: num(raw, 'totalFinalizedApprovedVnd', 0),
+        totalFinalizedOutstandingVnd: hasCanonicalBreakdown ? num(raw, 'totalFinalizedOutstandingVnd', 0) : totalOutstandingVnd,
+        totalPendingSettlementVnd: num(raw, 'totalPendingSettlementVnd', 0),
+        totalPlannedCommittedVnd: num(raw, 'totalPlannedCommittedVnd', 0),
+        totalInProgressVnd: num(raw, 'totalInProgressVnd', 0),
+        totalOpenObligationVnd: hasCanonicalBreakdown ? num(raw, 'totalOpenObligationVnd', 0) : totalOutstandingVnd,
+        totalDiscrepancyVnd: num(raw, 'totalDiscrepancyVnd', 0),
+        totalOverdueFinalizedVnd: num(raw, 'totalOverdueFinalizedVnd', 0),
+        totalUnknownDueDateOutstandingVnd: num(raw, 'totalUnknownDueDateOutstandingVnd', 0),
+        hasCanonicalBreakdown,
         totalSuppliers: num(raw, 'totalSuppliers', 0),
         page: num(raw, 'page', 0),
         size: num(raw, 'size', 20),
-        items: raw.items.filter(isRecord).map(r => ({
-          supplierId: str(r, 'supplierId'),
-          supplierName: str(r, 'supplierName'),
-          supplierKind: str(r, 'supplierKind'),
-          accruedPayableVnd: num(r, 'accruedPayableVnd', 0),
-          approvedSettlementVnd: num(r, 'approvedSettlementVnd', 0),
-          paidVnd: num(r, 'paidVnd', 0),
-          outstandingVnd: num(r, 'outstandingVnd', 0),
-          unsettledAccruedVnd: num(r, 'unsettledAccruedVnd', 0),
-          discrepancyVnd: num(r, 'discrepancyVnd', 0),
-        })),
+        items: raw.items.filter(isRecord).map(r => {
+          const rowCanonical =
+            typeof r.outstandingFinalizedVnd === 'number'
+            || typeof r.pendingSettlementVnd === 'number'
+          const approvedSettlementVnd = num(r, 'approvedSettlementVnd', 0)
+          const paidVnd = num(r, 'paidVnd', 0)
+          const outstandingVnd = num(r, 'outstandingVnd', 0)
+          const unsettledAccruedVnd = num(r, 'unsettledAccruedVnd', 0)
+          return {
+            supplierId: str(r, 'supplierId'),
+            supplierName: str(r, 'supplierName'),
+            supplierKind: str(r, 'supplierKind'),
+            accruedPayableVnd: num(r, 'accruedPayableVnd', 0),
+            approvedSettlementVnd,
+            paidVnd,
+            outstandingVnd,
+            unsettledAccruedVnd,
+            discrepancyVnd: num(r, 'discrepancyVnd', 0),
+            plannedCommittedVnd: num(r, 'plannedCommittedVnd', 0),
+            inProgressVnd: num(r, 'inProgressVnd', 0),
+            pendingSettlementVnd: rowCanonical ? num(r, 'pendingSettlementVnd', 0) : unsettledAccruedVnd,
+            outstandingFinalizedVnd: rowCanonical
+              ? num(r, 'outstandingFinalizedVnd', 0)
+              : Math.max(0, approvedSettlementVnd - paidVnd),
+            totalOpenObligationVnd: rowCanonical ? num(r, 'totalOpenObligationVnd', 0) : outstandingVnd,
+            adjustmentVnd: num(r, 'adjustmentVnd', 0),
+            overdueFinalizedVnd: num(r, 'overdueFinalizedVnd', 0),
+            unknownDueDateOutstandingVnd: num(r, 'unknownDueDateOutstandingVnd', 0),
+            hasCanonicalBreakdown: rowCanonical,
+          }
+        }),
       }
     },
     fetchImpl: params.fetchImpl,
@@ -575,6 +730,12 @@ export function getSupplierStatement(params: {
     signal: params.signal,
     decode: (raw): SupplierStatementView => {
       if (!isRecord(raw)) malformed('INVALID_SUPPLIER_STATEMENT', 'Sao kê tài chính đối tác không hợp lệ.')
+      const hasCanonicalBreakdown =
+        Array.isArray(raw.obligationBreakdown)
+        || typeof raw.outstandingFinalizedVnd === 'number'
+      const approvedSettlementVnd = num(raw, 'approvedSettlementVnd', 0)
+      const paidVnd = num(raw, 'paidVnd', 0)
+      const outstandingVnd = num(raw, 'outstandingVnd', 0)
       return {
         supplierId: str(raw, 'supplierId', params.supplierId),
         supplierName: str(raw, 'supplierName'),
@@ -583,9 +744,24 @@ export function getSupplierStatement(params: {
         commercialPayableVnd: num(raw, 'commercialPayableVnd', 0),
         crewRentalPayableVnd: num(raw, 'crewRentalPayableVnd', 0),
         totalPayableVnd: num(raw, 'totalPayableVnd', 0),
-        approvedSettlementVnd: num(raw, 'approvedSettlementVnd', 0),
-        paidVnd: num(raw, 'paidVnd', 0),
-        outstandingVnd: num(raw, 'outstandingVnd', 0),
+        approvedSettlementVnd,
+        paidVnd,
+        outstandingVnd,
+        plannedCommittedVnd: num(raw, 'plannedCommittedVnd', 0),
+        inProgressVnd: num(raw, 'inProgressVnd', 0),
+        pendingSettlementVnd: num(raw, 'pendingSettlementVnd', 0),
+        outstandingFinalizedVnd: hasCanonicalBreakdown
+          ? num(raw, 'outstandingFinalizedVnd', 0)
+          : Math.max(0, approvedSettlementVnd - paidVnd),
+        totalOpenObligationVnd: hasCanonicalBreakdown ? num(raw, 'totalOpenObligationVnd', 0) : outstandingVnd,
+        adjustmentVnd: num(raw, 'adjustmentVnd', 0),
+        discrepancyVnd: num(raw, 'discrepancyVnd', 0),
+        overdueFinalizedVnd: num(raw, 'overdueFinalizedVnd', 0),
+        unknownDueDateOutstandingVnd: num(raw, 'unknownDueDateOutstandingVnd', 0),
+        hasCanonicalBreakdown,
+        obligationBreakdown: Array.isArray(raw.obligationBreakdown)
+          ? raw.obligationBreakdown.filter(isRecord).map(decodeObligationGrain)
+          : [],
         settlements: Array.isArray(raw.settlements) ? raw.settlements.map(decodeSettlement) : [],
       }
     },

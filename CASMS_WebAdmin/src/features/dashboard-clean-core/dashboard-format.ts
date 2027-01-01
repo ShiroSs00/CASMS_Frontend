@@ -540,6 +540,17 @@ export function formatSettlementStatusLabel(status: string | null | undefined): 
   }
 }
 
+export {
+  formatDueDateStatusVi,
+  formatIsoDateVn,
+  formatObligationStatusLabel,
+  formatSettlementTypeLabel,
+  formatSupplierDebtHeroBadge,
+  obligationStatusTone,
+  type ObligationBadgeTone,
+  type SettlementDueDateStatus,
+} from '@/shared/lib/clean-core-obligations'
+
 /** Calendar reports include both from and to in Vietnam time. */
 export function reportStartYmd(to: string, days: 7 | 30 | 90): string {
   return addDaysYmd(to, 1 - days)

@@ -4,6 +4,13 @@
  */
 
 import { isValidIsoDateString } from '@/shared/lib/clean-core-date-input'
+export {
+  formatCostTypeVi,
+  formatDueDateStatusVi,
+  formatIsoDateVn,
+  formatReadinessIssueVi,
+  type SettlementDueDateStatus,
+} from '@/shared/lib/clean-core-obligations'
 
 export function todayIctIsoDate(now: Date = new Date()): string {
   const parts = new Intl.DateTimeFormat('en-GB', {
@@ -86,22 +93,6 @@ export function formatCostHistoryActionVi(action: string): string {
   }
 }
 
-export function formatCostTypeVi(type: string): string {
-  switch (type.trim().toUpperCase()) {
-    case 'SHIP_CREW_RENTAL':
-      return 'Thuê đội thuyền viên'
-    case 'HOUSEKEEPING_RENTAL':
-      return 'Thuê đội buồng phòng'
-    case 'FUEL':
-      return 'Nhiên liệu vận hành'
-    case 'SHIP_PORT_FEE':
-    case 'PORT_FEE':
-      return 'Phí cảng & neo đậu'
-    default:
-      return 'Chi phí vận hành khác'
-  }
-}
-
 /**
  * Mirrors BE ReportingSettlementService.java:
  * - Generated settlements start at READY_FOR_REVIEW (or legacy DRAFT)
@@ -111,7 +102,12 @@ export function formatCostTypeVi(type: string): string {
 export function formatSettlementStatusVi(
   status: string,
   paymentProgressStatus?: string | null,
+  obligationStatus?: string | null,
 ): SettlementStatusDisplay {
+  const normObligation = (obligationStatus ?? '').trim().toUpperCase()
+  if (normObligation === 'ZERO_OBLIGATION') {
+    return { label: 'Không phát sinh công nợ (0\u00A0₫)', tone: 'neutral' }
+  }
   const normStatus = status.trim().toUpperCase()
   const normProgress = (paymentProgressStatus ?? '').trim().toUpperCase()
   switch (normStatus) {
@@ -139,66 +135,16 @@ export function canEditOrFinalizeSettlement(status: string): boolean {
   return norm === 'DRAFT' || norm === 'READY_FOR_REVIEW'
 }
 
-/** BE recordSettlementPayment strictly requires status === FINALIZED and remaining > 0. */
+/** BE recordSettlementPayment strictly requires status === FINALIZED, approved > 0, and remaining > 0. */
 export function canRecordSettlementPayment(settlement: {
   readonly status: string
   readonly outstandingAmountVnd: number
+  readonly canRecordPayment?: boolean
+  readonly approvedAmountVnd?: number
 }): boolean {
+  if (typeof settlement.canRecordPayment === 'boolean') return settlement.canRecordPayment
+  if (typeof settlement.approvedAmountVnd === 'number' && settlement.approvedAmountVnd <= 0) return false
   return settlement.status.trim().toUpperCase() === 'FINALIZED' && settlement.outstandingAmountVnd > 0
-}
-
-/**
- * Translates all BE ReportingSettlementService.evaluateSettlementReadinessInternal blocking issue codes.
- */
-export function formatReadinessIssueVi(raw: string): string {
-  const trimmed = raw.trim()
-  if (!trimmed) return 'Còn điều kiện bắt buộc trước khi lập phiếu quyết toán.'
-  const upper = trimmed.toUpperCase()
-  const colonIdx = upper.indexOf(':')
-  const prefix = colonIdx >= 0 ? upper.slice(0, colonIdx) : upper
-  const suffix = colonIdx >= 0 ? trimmed.slice(colonIdx + 1).trim() : ''
-
-  switch (prefix) {
-    case 'CRUISE_NOT_COMPLETED':
-      return 'Chuyến du thuyền chưa ở trạng thái Hoàn thành vận hành.'
-    case 'MISSING_SYNC_STATE':
-      return 'Chưa khởi tạo trạng thái đồng bộ dữ liệu ngoại tuyến của chuyến.'
-    case 'ZERO_SOURCES_NOT_CONFIRMED':
-      return 'Quản lý vận hành chưa xác nhận chuyến không phát sinh nguồn đồng bộ ngoại tuyến.'
-    case 'VOYAGE_SYNC_NOT_CLOSED':
-    case 'SYNC_NOT_CLOSED':
-      return 'Chuyến chưa chốt đồng bộ dữ liệu ngoại tuyến (cần chốt đồng bộ tại hồ sơ chuyến trước khi quyết toán).'
-    case 'OPEN_OFFLINE_REVIEWS': {
-      const count = /^\d+$/.test(suffix) ? Number(suffix) : null
-      return count && count > 0
-        ? `Còn ${count} bản ghi ngoại tuyến đang chờ rà soát.`
-        : 'Còn bản ghi ngoại tuyến chưa được rà soát.'
-    }
-    case 'OPEN_PAYMENT_RECONCILIATIONS':
-    case 'REFUND_PENDING': {
-      const count = /^\d+$/.test(suffix) ? Number(suffix) : null
-      return count && count > 0
-        ? `Còn ${count} hồ sơ đối soát thanh toán đang mở liên quan đến chuyến này.`
-        : 'Còn hồ sơ đối soát hoặc hoàn tiền liên quan đến chuyến chưa xử lý xong.'
-    }
-    case 'UNVERIFIED_COSTS':
-    case 'UNVERIFIED_ACTUAL_COSTS': {
-      const count = /^\d+$/.test(suffix) ? Number(suffix) : null
-      if (count !== null && count > 0) {
-        return `Còn ${count} khoản chi phí thực tế chưa được Tài chính xác minh.`
-      }
-      return 'Chưa có đủ khoản chi phí thực tế được Tài chính xác minh.'
-    }
-    case 'MISSING_MANDATORY_COST':
-      return suffix
-        ? `Thiếu khoản chi phí thực tế bắt buộc đã xác minh: ${formatCostTypeVi(suffix)}.`
-        : 'Thiếu khoản chi phí thực tế bắt buộc đã xác minh.'
-    default:
-      if (/^[A-Z0-9_]+(?::[A-Z0-9_.-]+)?$/.test(trimmed)) {
-        return 'Còn điều kiện bắt buộc trước khi lập phiếu quyết toán.'
-      }
-      return trimmed
-  }
 }
 
 /**
@@ -310,4 +256,44 @@ export function isDefinitiveNonCreatedFinanceError(status: number | null | undef
   if (kind === 'timeout' || kind === 'network' || kind === 'abort') return false
   if (typeof status !== 'number' || status === 0 || status === 408 || status === 429 || status >= 500) return false
   return status >= 400 && status < 500
+}
+
+export type SettlementFinalizeDueDateValidationResult =
+  | { readonly ok: true; readonly dueDate: string | null }
+  | { readonly ok: false; readonly error: string }
+
+/**
+ * Mirrors BE PR #162 (V52 / BE-SETTLE-01) ReportingSettlementService.finalizeSettlement():
+ * - approvedAmountVnd > 0: requires strict YYYY-MM-DD >= todayVnIso
+ * - approvedAmountVnd === 0: omits dueDate (transitions directly to PAID / NOT_APPLICABLE)
+ */
+export function validateSettlementFinalizeDueDate(params: {
+  readonly approvedAmountVnd: number
+  readonly dueDate: string
+  readonly todayVnIso?: string
+}): SettlementFinalizeDueDateValidationResult {
+  if (params.approvedAmountVnd <= 0) {
+    return { ok: true, dueDate: null }
+  }
+  const trimmed = params.dueDate.trim()
+  if (!trimmed) {
+    return {
+      ok: false,
+      error: 'Vui lòng chọn ngày đến hạn thanh toán trước khi chốt phiếu quyết toán.',
+    }
+  }
+  if (!isValidIsoDateString(trimmed)) {
+    return {
+      ok: false,
+      error: 'Ngày đến hạn thanh toán chưa hợp lệ (định dạng dd/MM/yyyy).',
+    }
+  }
+  const todayIso = params.todayVnIso ?? todayIctIsoDate()
+  if (trimmed < todayIso) {
+    return {
+      ok: false,
+      error: 'Ngày đến hạn thanh toán không được trước ngày hôm nay theo giờ Việt Nam.',
+    }
+  }
+  return { ok: true, dueDate: trimmed }
 }

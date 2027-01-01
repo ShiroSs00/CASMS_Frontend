@@ -12,6 +12,20 @@
   font-variant-numeric: tabular-nums;
 }
 
+.dateFieldWrap .pickerInput {
+  cursor: pointer;
+  caret-color: transparent;
+  user-select: none;
+}
+
+.dateFieldWrap .pickerInput:hover:not(:disabled) {
+  border-color: var(--brand-teal, #0e6b7a);
+}
+
+.dateFieldWrap .pickerInput:disabled {
+  cursor: not-allowed;
+}
+
 .triggerBtn {
   position: absolute;
   inset-inline-end: 4px;
