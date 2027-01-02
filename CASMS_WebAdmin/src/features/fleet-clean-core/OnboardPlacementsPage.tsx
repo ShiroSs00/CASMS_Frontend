@@ -14,7 +14,7 @@ import {
   Panel,
 } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
-import { formatDeckCodeOrFallback } from '@/shared/lib/clean-core-labels'
+import { formatDeckCodeOrFallback, formatPosDeviceModelVi } from '@/shared/lib/clean-core-labels'
 import {
   FLEET_AREA_TYPE_LABELS,
   FLEET_DEVICE_STATUS_LABELS,
@@ -1070,7 +1070,7 @@ export function OnboardPlacementsPage({
                         <td className={styles.wrapCodeCell}>
                           <EntityIdentity name={dev.code} code={dev.serialNumber} />
                         </td>
-                        <td style={{ minWidth: 145 }}>{dev.deviceModel ? `${typeLabel} · ${dev.deviceModel}` : typeLabel}</td>
+                        <td style={{ minWidth: 145 }}>{formatPosDeviceModelVi(typeLabel, dev.deviceModel)}</td>
                         <td className={styles.wrapCodeCell}>
                           {area ? `${area.name} (${formatDeckCodeOrFallback(area.deckCode)})` : dev.currentPlacementId ? 'Đang gắn khu vực' : 'Chưa gắn khu vực'}
                         </td>
@@ -1112,7 +1112,7 @@ export function OnboardPlacementsPage({
                         />
                       </div>
                       <div className={styles.mobileCardMeta}>
-                        <span>{dev.deviceModel ? `${typeLabel} · ${dev.deviceModel}` : typeLabel}</span>
+                        <span>{formatPosDeviceModelVi(typeLabel, dev.deviceModel)}</span>
                         <span>{area ? `${area.name} (${formatDeckCodeOrFallback(area.deckCode)})` : dev.currentPlacementId ? 'Đang gắn khu vực' : 'Chưa gắn khu vực'}</span>
                       </div>
                       <div className={styles.mobileCardActions}>

@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, Navigate, useNavigate, useSearchParams } from 'react-router'
-import { Badge, BrandLogo, Button, Field, Notice, PageHeader, Panel, PasswordInput } from '@/shared/ui'
+import { Badge, BrandLogo, Button, Field, Loading, Notice, PageHeader, Panel, PasswordInput } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import { useCleanCoreAuth } from './clean-core-auth-context'
 import {
@@ -32,6 +32,16 @@ export function CleanCoreLoginPage() {
     document.title = 'Đăng nhập cổng vận hành — OceVie'
     return () => { document.title = prevTitle }
   }, [])
+
+  if (status === 'restoring') {
+    return (
+      <main className={styles.authPage}>
+        <Panel className={styles.authCard}>
+          <Loading label="Đang kiểm tra phiên đăng nhập…" />
+        </Panel>
+      </main>
+    )
+  }
 
   if (status === 'authenticated' && session) {
     const dest = safeCleanCoreStaffReturnTo(searchParams.get('returnTo'), session.identity.role)
@@ -155,6 +165,16 @@ export function CleanCoreActivatePage() {
     document.title = 'Kích hoạt tài khoản — OceVie'
     return () => { document.title = prevTitle }
   }, [])
+
+  if (status === 'restoring') {
+    return (
+      <main className={styles.authPage}>
+        <Panel className={styles.authCard}>
+          <Loading label="Đang kiểm tra phiên đăng nhập…" />
+        </Panel>
+      </main>
+    )
+  }
 
   if (status === 'authenticated' && session) {
     return <Navigate to={CLEAN_CORE_ROLE_HOME[session.identity.role]} replace />
@@ -314,6 +334,13 @@ export function CleanCoreRoleWorkspacePlaceholder({ requiredRole }: { requiredRo
 
 export function CleanCoreRootRedirect() {
   const { status, session } = useCleanCoreAuth()
+  if (status === 'restoring') {
+    return (
+      <main style={{ minHeight: '60dvh', display: 'grid', placeItems: 'center', padding: '24px' }}>
+        <Loading label="Đang khôi phục phiên đăng nhập…" />
+      </main>
+    )
+  }
   if (status === 'authenticated' && session) {
     return <Navigate to={CLEAN_CORE_ROLE_HOME[session.identity.role]} replace />
   }
@@ -331,6 +358,16 @@ export function CleanCoreNotAvailablePage() {
     return () => { document.title = prevTitle }
   }, [])
 
+  if (status === 'restoring') {
+    return (
+      <main style={{ maxWidth: '720px', margin: '48px auto', padding: '0 16px' }}>
+        <Panel>
+          <Loading label="Đang kiểm tra phiên đăng nhập…" />
+        </Panel>
+      </main>
+    )
+  }
+
   return (
     <main style={{ maxWidth: '720px', margin: '48px auto', padding: '0 16px' }}>
       <Panel>
@@ -340,7 +377,7 @@ export function CleanCoreNotAvailablePage() {
         </Notice>
         <div style={{ marginTop: '16px' }}>
           <Button type="button" tone="primary" autoWidth onClick={() => navigate(home)}>
-            {status === 'authenticated' ? 'Quay về không gian làm việc của bạn' : 'Đi tới trang đăng nhập'}
+            {status === 'authenticated' && session ? 'Quay lại Tổng quan' : 'Đi tới trang đăng nhập'}
           </Button>
         </div>
       </Panel>

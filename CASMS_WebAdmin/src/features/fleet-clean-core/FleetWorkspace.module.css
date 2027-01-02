@@ -32,9 +32,17 @@
 
 .viewerSplit {
   display: grid;
-  grid-template-columns: minmax(0, 1.4fr) minmax(280px, 0.9fr);
+  grid-template-columns: minmax(0, 1.3fr) minmax(355px, 1fr);
   gap: 16px;
   align-items: start;
+}
+
+.structureTabsWrap [role='tablist'] {
+  flex-wrap: wrap;
+}
+
+.structureTabsWrap [role='tab'] {
+  padding-inline: 10px;
 }
 
 .metaGrid {

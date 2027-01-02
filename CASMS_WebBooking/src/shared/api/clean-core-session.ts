@@ -1,9 +1,14 @@
 /**
- * Clean Core in-memory token & session generation isolation (CC-FE-01C / 01E).
- * - Token is stored strictly in JS module memory (NEVER localStorage/sessionStorage/cookie/URL).
- * - Every login attempt, account switch, or logout increments sessionGeneration and aborts in-flight requests.
+ * Clean Core token & session generation isolation (CC-FE-01C / 01E + FE-WB-02).
+ * - Token lives in JS module memory and is mirrored ONLY to tab-scoped `sessionStorage`
+ *   so hard reloads / direct URL visits in the same tab rehydrate cleanly via GET /api/auth/me.
+ * - NEVER writes to `localStorage`, cookies, or URLs.
+ * - Every login attempt, account switch, 401 unauthorized, or logout increments sessionGeneration,
+ *   aborts in-flight requests, and clears `sessionStorage`.
  * - Stale 401 responses from an older generation are ignored and never log out a newer session.
  */
+
+const SESSION_TOKEN_STORAGE_KEY = 'ocevie.booking.cc.token.v1'
 
 let cleanCoreToken: string | null = null
 let sessionGeneration = 0
@@ -11,6 +16,59 @@ let serverClockOffsetMs = 0
 const activeControllers = new Set<AbortController>()
 const unauthorizedListeners = new Set<() => void>()
 const cleanupHooks = new Set<() => void>()
+
+function getSafeSessionStorage(): Storage | null {
+  try {
+    const storage = globalThis.sessionStorage
+    if (
+      storage
+      && typeof storage.getItem === 'function'
+      && typeof storage.setItem === 'function'
+      && typeof storage.removeItem === 'function'
+    ) {
+      return storage
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+function persistTabSessionToken(token: string | null): void {
+  const storage = getSafeSessionStorage()
+  if (!storage) return
+  try {
+    if (token) {
+      storage.setItem(SESSION_TOKEN_STORAGE_KEY, token)
+    } else {
+      storage.removeItem(SESSION_TOKEN_STORAGE_KEY)
+    }
+  } catch {
+    // Ignore storage restrictions (e.g. private browsing / quota errors)
+  }
+}
+
+export function readPersistedCleanCoreAccessToken(nowMs: number = getCleanCoreServerNowMs()): string | null {
+  const storage = getSafeSessionStorage()
+  if (!storage) return null
+  try {
+    const raw = storage.getItem(SESSION_TOKEN_STORAGE_KEY)
+    const token = typeof raw === 'string' ? raw.trim() : ''
+    if (!token) return null
+    const expMs = decodeJwtExpMs(token)
+    if (expMs !== null && expMs <= nowMs) {
+      storage.removeItem(SESSION_TOKEN_STORAGE_KEY)
+      return null
+    }
+    return token
+  } catch {
+    return null
+  }
+}
+
+export function hasRestorableCleanCoreSessionToken(): boolean {
+  return Boolean(cleanCoreToken || readPersistedCleanCoreAccessToken())
+}
 
 export function recordCleanCoreServerDate(dateHeader: string | null | undefined): void {
   if (!dateHeader) return
@@ -33,6 +91,15 @@ export function getCleanCoreSessionGeneration(): number {
 
 export function beginCleanCoreAuthAttempt(): number {
   sessionGeneration += 1
+  cleanCoreToken = null
+  persistTabSessionToken(null)
+  abortAllCleanCoreRequests()
+  return sessionGeneration
+}
+
+export function beginCleanCoreSessionRestore(): number {
+  sessionGeneration += 1
+  cleanCoreToken = null
   abortAllCleanCoreRequests()
   return sessionGeneration
 }
@@ -49,12 +116,14 @@ export function setCleanCoreAccessToken(token: string | null, expectedGeneration
     abortAllCleanCoreRequests()
   }
   cleanCoreToken = token
+  persistTabSessionToken(token)
   return sessionGeneration
 }
 
 export function clearCleanCoreSession(): number {
   sessionGeneration += 1
   cleanCoreToken = null
+  persistTabSessionToken(null)
   abortAllCleanCoreRequests()
   cleanupHooks.forEach(fn => {
     try { fn() } catch { /* ignore cleanup errors */ }

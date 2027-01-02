@@ -87,7 +87,8 @@
 .panel { border-color:var(--ui-border,var(--border-default)); border-radius:var(--ui-panel-radius,14px); box-shadow:var(--ui-shadow,0 2px 8px rgb(6 23 37 / 4%)); gap:20px; margin-bottom:24px; }
 .panel h2 { font-family:var(--font-family-heading); line-height:1.35; }
 .field { gap:8px; }
-.field input,.field select,.field textarea { width:100%; min-height:var(--ui-control-height,var(--control-height-default)); padding:10px 12px; border:1px solid var(--border-control); border-radius:var(--radius-control); color:var(--ui-ink,var(--brand-navy)); background:var(--ui-surface,#fff); font-family:var(--ui-font,inherit); font-size:14px; line-height:1.5; }
+.field input,.field select,.field textarea { width:100%; min-height:var(--ui-control-height,var(--control-height-default)); padding:10px 12px; border:1px solid var(--border-control); border-radius:var(--radius-control); color:var(--ui-ink,var(--brand-navy)); background:var(--ui-surface,#fff); font-family:var(--ui-font,inherit); font-size:14px; line-height:1.5; box-sizing:border-box; }
+.field select { height:var(--ui-control-height,var(--control-height-default)); padding:10px 12px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; line-height:1.4; }
 .field textarea { min-height:112px; resize:vertical; }
 .field :is(input,select,textarea):hover:not(:disabled):not([readonly]):not([aria-invalid='true']) { border-color:var(--ui-focus,var(--brand-teal)); }
 .field :is(input,select,textarea):focus-visible { outline:3px solid var(--ui-focus,var(--brand-teal)); outline-offset:2px; }

@@ -231,7 +231,7 @@ export function CabinTypesPage({ canCreate = false }: { canCreate?: boolean }) {
             {items.map(ct => (
               <tr key={ct.id}>
                 <td className={styles.nowrap}>
-                  <EntityIdentity name={ct.name} code={ct.code} />
+                  <EntityIdentity name={ct.name} />
                 </td>
                 <td className={styles.numericCell}>{ct.minOccupancy}</td>
                 <td className={styles.numericCell}>{ct.maxOccupancy}</td>

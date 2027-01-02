@@ -421,7 +421,7 @@ export function CruiseManagerOverviewView({ actorId }: { actorId: string }) {
                     <option value="APPROVED">Đã phê duyệt</option>
                   </select>
                 </div>
-                <div className={styles.filterFieldCompact} style={{ flex: '0 0 118px' }}>
+                <div className={styles.filterFieldCompact} style={{ flex: '0 0 148px' }}>
                   <label htmlFor="cm-table-size" className={styles.filterLabel}>Hiển thị</label>
                   <select
                     id="cm-table-size"

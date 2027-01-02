@@ -333,6 +333,8 @@ export async function cleanCoreBinaryRequest(options: {
   path: string
   signal?: AbortSignal
   timeoutMs?: number
+  stallTimeoutMs?: number
+  onProgress?: (loaded: number, total: number | null) => void
   bearerOverride?: string
   expectedGeneration?: number
   fetchImpl?: typeof fetch
@@ -359,11 +361,21 @@ export async function cleanCoreBinaryRequest(options: {
   if (options.signal?.aborted) controller.abort()
 
   let timedOut = false
-  const timeoutMs = options.timeoutMs ?? 180000
-  const timer = setTimeout(() => {
+  const timeoutMs = options.timeoutMs ?? 90_000
+  const stallTimeoutMs = options.stallTimeoutMs ?? 25_000
+  const totalTimer = setTimeout(() => {
     timedOut = true
     controller.abort()
   }, timeoutMs)
+  let stallTimer: ReturnType<typeof setTimeout> | undefined
+  const resetStallTimer = () => {
+    if (stallTimer !== undefined) clearTimeout(stallTimer)
+    stallTimer = setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, stallTimeoutMs)
+  }
+  resetStallTimer()
 
   const doFetch = options.fetchImpl ?? fetch
 
@@ -378,6 +390,7 @@ export async function cleanCoreBinaryRequest(options: {
       credentials: 'same-origin',
       cache: 'no-store',
     })
+    resetStallTimer()
 
     recordCleanCoreServerDate(response.headers.get('date'))
 
@@ -408,7 +421,50 @@ export async function cleanCoreBinaryRequest(options: {
       })
     }
 
-    const bytes = await response.arrayBuffer()
+    const contentLengthHeader = response.headers.get('content-length')
+    const parsedLength = contentLengthHeader ? Number(contentLengthHeader) : NaN
+    const total = Number.isFinite(parsedLength) && parsedLength > 0 ? parsedLength : null
+
+    let bytes: ArrayBuffer
+    if (response.body && typeof response.body.getReader === 'function') {
+      const reader = response.body.getReader()
+      const chunks: Uint8Array[] = []
+      let loaded = 0
+      try {
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+          resetStallTimer()
+          if (generation !== getCleanCoreSessionGeneration()) {
+            await reader.cancel().catch(() => {})
+            throw new CleanCoreApiError({
+              message: 'Phiên đăng nhập đã thay đổi. Tải sơ đồ đã bị hủy.',
+              status: 0,
+              kind: 'abort',
+              code: 'SESSION_CHANGED',
+            })
+          }
+          if (value && value.byteLength > 0) {
+            chunks.push(value)
+            loaded += value.byteLength
+            options.onProgress?.(loaded, total)
+          }
+        }
+      } finally {
+        reader.releaseLock()
+      }
+      const merged = new Uint8Array(loaded)
+      let offset = 0
+      for (const chunk of chunks) {
+        merged.set(chunk, offset)
+        offset += chunk.byteLength
+      }
+      bytes = merged.buffer
+    } else {
+      bytes = await response.arrayBuffer()
+      options.onProgress?.(bytes.byteLength, total ?? bytes.byteLength)
+    }
+
     if (generation !== getCleanCoreSessionGeneration()) {
       throw new CleanCoreApiError({
         message: 'Phiên đăng nhập đã thay đổi. Tải sơ đồ đã bị hủy.',
@@ -448,7 +504,7 @@ export async function cleanCoreBinaryRequest(options: {
     if (err instanceof CleanCoreApiError) throw err
     if (timedOut) {
       throw new CleanCoreApiError({
-        message: 'Hết thời gian chờ tải mô hình tàu 3D. Bạn có thể xem danh sách boong bên dưới.',
+        message: 'Hết thời gian chờ tải mô hình tàu 3D. Bạn có thể thử tải lại hoặc xem danh sách boong bên dưới.',
         status: 0,
         kind: 'timeout',
         code: 'REQUEST_TIMEOUT',
@@ -457,7 +513,7 @@ export async function cleanCoreBinaryRequest(options: {
     }
     if (controller.signal.aborted) {
       throw new CleanCoreApiError({
-        message: 'Đã hủy tải mô hình tàu.',
+        message: 'Quá trình tải mô hình tàu 3D bị gián đoạn. Vui lòng thử tải lại.',
         status: 0,
         kind: 'abort',
         code: 'REQUEST_ABORTED',
@@ -471,7 +527,8 @@ export async function cleanCoreBinaryRequest(options: {
       retryableRead: true,
     })
   } finally {
-    clearTimeout(timer)
+    clearTimeout(totalTimer)
+    if (stallTimer !== undefined) clearTimeout(stallTimer)
     untrack()
     options.signal?.removeEventListener('abort', onExternalAbort)
   }

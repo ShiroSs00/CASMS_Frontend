@@ -62,6 +62,18 @@ export function CleanCoreCustomerLoginPage() {
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
 
+  if (status === 'restoring') {
+    return (
+      <main className={styles.page} style={{ minHeight: '100dvh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div style={{ width: '100%', maxWidth: '460px' }}>
+          <Panel>
+            <Loading label="Đang kiểm tra phiên đăng nhập…" />
+          </Panel>
+        </div>
+      </main>
+    )
+  }
+
   if (status === 'authenticated' && session) {
     return <Navigate to={safeCleanCoreCustomerNextPath(searchParams.get('next'))} replace />
   }
@@ -211,6 +223,18 @@ export function CleanCoreCustomerRegisterPage() {
   const [submitError, setSubmitError] = useState<string | null>(null)
   const [phoneConflict, setPhoneConflict] = useState(false)
   const [submitting, setSubmitting] = useState(false)
+
+  if (status === 'restoring') {
+    return (
+      <main className={styles.page} style={{ minHeight: '100dvh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div style={{ width: '100%', maxWidth: '460px' }}>
+          <Panel>
+            <Loading label="Đang kiểm tra phiên đăng nhập…" />
+          </Panel>
+        </div>
+      </main>
+    )
+  }
 
   if (status === 'authenticated' && session) {
     return <Navigate to={safeNextPath} replace />
@@ -476,6 +500,18 @@ export function CleanCoreCustomerActivatePage() {
     return () => window.clearInterval(timer)
   }, [resendCooldownSec])
 
+  if (status === 'restoring') {
+    return (
+      <main className={styles.page} style={{ minHeight: '100dvh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div style={{ width: '100%', maxWidth: '460px' }}>
+          <Panel>
+            <Loading label="Đang kiểm tra phiên đăng nhập…" />
+          </Panel>
+        </div>
+      </main>
+    )
+  }
+
   if (status === 'authenticated' && session) {
     return <Navigate to={safeNextPath} replace />
   }
@@ -678,6 +714,18 @@ export function CleanCoreCustomerForgotPasswordPage() {
     return () => window.clearInterval(timer)
   }, [cooldownSec])
 
+  if (status === 'restoring') {
+    return (
+      <main className={styles.page} style={{ minHeight: '100dvh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div style={{ width: '100%', maxWidth: '460px' }}>
+          <Panel>
+            <Loading label="Đang kiểm tra phiên đăng nhập…" />
+          </Panel>
+        </div>
+      </main>
+    )
+  }
+
   if (status === 'authenticated' && session) {
     return <Navigate to={safeNextPath} replace />
   }
@@ -792,6 +840,18 @@ export function CleanCoreCustomerResetPasswordPage() {
     }, 1000)
     return () => window.clearInterval(timer)
   }, [resendCooldownSec])
+
+  if (status === 'restoring') {
+    return (
+      <main className={styles.page} style={{ minHeight: '100dvh', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+        <div style={{ width: '100%', maxWidth: '460px' }}>
+          <Panel>
+            <Loading label="Đang kiểm tra phiên đăng nhập…" />
+          </Panel>
+        </div>
+      </main>
+    )
+  }
 
   if (status === 'authenticated' && session) {
     return <Navigate to={safeNextPath} replace />
@@ -1042,6 +1102,14 @@ export function CleanCoreCustomerProfilePage() {
       })
     return () => controller.abort()
   }, [requestKey, session, status])
+
+  if (status === 'restoring') {
+    return (
+      <div style={{ maxWidth: 880, margin: '48px auto', padding: '0 16px' }}>
+        <Loading label="Đang khôi phục phiên đăng nhập…" />
+      </div>
+    )
+  }
 
   if (status !== 'authenticated' || !session) {
     return <Navigate to={passwordChangedRedirect ? '/login?passwordChanged=1' : '/login?next=%2Fprofile'} replace />

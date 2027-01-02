@@ -782,7 +782,7 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
                   onChange={e => { setBoardSearch(e.target.value); setBoardPage(0) }}
                 />
               </div>
-              <div className={styles.filterFieldCompact} style={{ flex: '0 0 118px' }}>
+              <div className={styles.filterFieldCompact} style={{ flex: '0 0 148px' }}>
                 <label htmlFor="ops-board-size" className={styles.filterLabel}>Hiển thị</label>
                 <select
                   id="ops-board-size"

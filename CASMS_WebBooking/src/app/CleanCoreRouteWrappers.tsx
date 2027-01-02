@@ -40,9 +40,18 @@ export function CleanCoreCruiseDetailRoute() {
   )
 }
 
+function SessionRestoringView() {
+  return (
+    <div style={{ maxWidth: 880, margin: '48px auto', padding: '0 16px' }}>
+      <Loading label="Đang khôi phục phiên đăng nhập…" />
+    </div>
+  )
+}
+
 export function CleanCoreCheckoutRoute() {
   const { status, session } = useCleanCoreCustomerAuth()
   const { cruiseId } = useParams()
+  if (status === 'restoring') return <SessionRestoringView />
   return (
     <CleanCoreCheckoutPage
       key={`${session?.identity.id ?? 'anon'}:${cruiseId ?? ''}`}
@@ -54,6 +63,7 @@ export function CleanCoreCheckoutRoute() {
 
 export function CleanCoreMyBookingsRoute() {
   const { status, session } = useCleanCoreCustomerAuth()
+  if (status === 'restoring') return <SessionRestoringView />
   return (
     <CleanCoreMyBookingsPage
       key={session?.identity.id ?? 'anon'}
@@ -65,6 +75,7 @@ export function CleanCoreMyBookingsRoute() {
 export function CleanCoreBookingDetailRoute() {
   const { status, session } = useCleanCoreCustomerAuth()
   const { bookingId } = useParams()
+  if (status === 'restoring') return <SessionRestoringView />
   return (
     <CleanCoreBookingDetailPage
       key={`${session?.identity.id ?? 'anon'}:${bookingId ?? ''}`}
@@ -75,6 +86,7 @@ export function CleanCoreBookingDetailRoute() {
 
 export function CleanCoreMyTripsRoute() {
   const { status, session } = useCleanCoreCustomerAuth()
+  if (status === 'restoring') return <SessionRestoringView />
   return (
     <CleanCoreMyTripsPage
       key={session?.identity.id ?? 'anon'}
@@ -129,22 +141,24 @@ class ShipMap3DErrorBoundary extends Component<
 export function CleanCorePersonalTripRoute() {
   const { status, session } = useCleanCoreCustomerAuth()
   const { bookingId } = useParams()
+  if (status === 'restoring') return <SessionRestoringView />
   return (
     <CleanCorePersonalTripPage
       key={`${session?.identity.id ?? 'anon'}:${bookingId ?? ''}`}
       isAuthenticated={status === 'authenticated' && session !== null}
       username={session?.identity.username ?? ''}
-      render3DShipMap={({ bookingId, modelVersionId, selectedNode, onPickNode }) => (
+      render3DShipMap={({ bookingId, modelVersionId, selectedNode, onPickNode, onClose3D }) => (
         <ShipMap3DErrorBoundary resetKey={`${bookingId}:${modelVersionId ?? 'default'}`}>
           <Suspense fallback={<Loading label="Đang khởi tạo khung xem 3D…" />}>
             <LazyShipMapCanvas
               cacheKey={`${bookingId}:${modelVersionId ?? 'default'}`}
-              loadAsset={async signal => {
-                const res = await fetchPersonalTripShipMapAsset({ bookingId, signal })
+              loadAsset={async (signal, onProgress) => {
+                const res = await fetchPersonalTripShipMapAsset({ bookingId, signal, onProgress })
                 return res.bytes
               }}
               selectedNode={selectedNode}
               onPickNode={onPickNode}
+              onClose3D={onClose3D}
             />
           </Suspense>
         </ShipMap3DErrorBoundary>

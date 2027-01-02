@@ -776,7 +776,7 @@ export function StudioCommercialTab({
             >
               {packages.map(pkg => (
                 <tr key={pkg.id}>
-                  <td style={{ maxWidth: 200 }}><EntityIdentity name={pkg.name} code={pkg.code} /></td>
+                  <td style={{ maxWidth: 200 }}><EntityIdentity name={pkg.name} /></td>
                   <td style={{ maxWidth: 240 }}>
                     {pkg.cruiseOfferingIds.map(id => offeringById.get(id)?.offeringName ?? 'Dịch vụ thương mại').join(', ')}
                   </td>
@@ -827,7 +827,7 @@ export function StudioCommercialTab({
               <strong style={{ fontSize: '0.875rem' }}>So sánh quyền lợi giữa các gói nghỉ dưỡng</strong>
               <DataTable
                 label="Ma trận quyền lợi các gói nghỉ dưỡng"
-                headers={['Dịch vụ / Hoạt động thương mại', ...packages.map(p => `${p.name} (${p.code})`)]}
+                headers={['Dịch vụ / Hoạt động thương mại', ...packages.map(p => p.name)]}
                 compact
               >
                 {commercialOfferings.map(off => (

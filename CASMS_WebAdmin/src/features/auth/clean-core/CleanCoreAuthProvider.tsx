@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import {
   clearCleanCoreSession,
   getCleanCoreServerNowMs,
+  hasRestorableCleanCoreSessionToken,
   subscribeCleanCoreUnauthorized,
 } from '@/shared/api/clean-core-session'
 import {
@@ -11,17 +12,21 @@ import {
 } from './clean-core-auth-context'
 import {
   loginCleanCoreStaff,
+  restoreCleanCoreStaffSession,
   type CleanCoreStaffSession,
 } from './clean-core-iam'
 
 /**
- * Clean Core in-memory auth provider (CC-FE-01E).
- * - Never reads or writes localStorage/sessionStorage.
- * - Reload starts anonymous (user re-authenticates).
+ * Clean Core staff auth provider (CC-FE-01E + FE-ADM-01).
+ * - Mirrors the access token strictly in tab-scoped `sessionStorage` (NEVER `localStorage`).
+ * - On hard reload / direct URL load in the same tab, rehydrates via GET /api/auth/me
+ *   before route guards redirect to /login.
  * - No /auth/refresh or /auth/logout calls (Clean Core BE has no refresh/logout endpoints).
  */
 export function CleanCoreAuthProvider({ children }: { children: ReactNode }) {
-  const [status, setStatus] = useState<CleanCoreAuthStatus>('anonymous')
+  const [status, setStatus] = useState<CleanCoreAuthStatus>(() =>
+    hasRestorableCleanCoreSessionToken() ? 'restoring' : 'anonymous',
+  )
   const [session, setSession] = useState<CleanCoreStaffSession | null>(null)
 
   useEffect(() => {
@@ -29,6 +34,28 @@ export function CleanCoreAuthProvider({ children }: { children: ReactNode }) {
       setSession(null)
       setStatus('expired')
     })
+  }, [])
+
+  useEffect(() => {
+    if (!hasRestorableCleanCoreSessionToken()) return
+    const controller = new AbortController()
+    restoreCleanCoreStaffSession({ signal: controller.signal })
+      .then(restored => {
+        if (controller.signal.aborted) return
+        if (restored) {
+          setSession(restored)
+          setStatus('authenticated')
+        } else {
+          setSession(null)
+          setStatus(prev => (prev === 'restoring' ? 'anonymous' : prev))
+        }
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return
+        setSession(null)
+        setStatus(prev => (prev === 'restoring' ? 'anonymous' : prev))
+      })
+    return () => controller.abort()
   }, [])
 
   // UX-only expiry notification timer derived from JWT `exp` claim (BE 401 remains authoritative).

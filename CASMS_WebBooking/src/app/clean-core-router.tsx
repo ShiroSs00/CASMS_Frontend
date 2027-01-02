@@ -44,6 +44,7 @@ export function createCleanCoreBookingRouter() {
             { path: '/my-trips/:bookingId', Component: CleanCorePersonalTripRoute },
             { path: '/check-in', loader: () => redirect('/my-trips') },
             { path: '/lookup', loader: () => redirect('/my-bookings') },
+            { path: '/me', loader: () => redirect('/my-trips') },
             { path: '/profile', Component: CleanCoreCustomerProfilePage },
             { path: '*', Component: CleanCoreCustomerNotAvailablePage },
           ],

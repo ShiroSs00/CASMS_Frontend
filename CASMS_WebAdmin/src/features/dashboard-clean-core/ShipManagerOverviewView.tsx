@@ -149,7 +149,7 @@ export function ShipManagerOverviewView({ actorId, ports }: { actorId: string; p
         icon: 'clipboardCheck',
         label: 'Kiểm tra tàu đang chờ',
         value: String(data.pendingInspectionsCount),
-        caption: data.pendingInspectionsCount > 0 ? 'Bấm để mở ngay phiếu kiểm tra T-3' : 'Chưa có phiếu kiểm tra chờ',
+        caption: data.pendingInspectionsCount > 0 ? 'Bấm để mở ngay phiếu kiểm tra T\u20113' : 'Chưa có phiếu kiểm tra chờ',
         tone: data.pendingInspectionsCount > 0 ? 'warning' : 'success',
         onClick: data.pendingInspectionsCount > 0
           ? () => {

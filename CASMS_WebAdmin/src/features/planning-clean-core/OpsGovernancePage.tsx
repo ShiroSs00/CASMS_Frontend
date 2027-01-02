@@ -14,6 +14,7 @@ import {
   Tabs,
 } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
+import { formatRegulationCodeVi } from '@/shared/lib/clean-core-labels'
 import {
   createInspectionChecklistTemplate,
   createRegulation,
@@ -430,16 +431,20 @@ export function OpsGovernancePage() {
             const pagedRegs = filteredRegs.slice(start, start + GOV_PAGE_SIZE)
             return (
               <>
-                <DataTable label="Danh mục quy định chuyến" headers={['Mã & phiên bản', 'Phạm vi', 'Tiêu đề', 'Nội dung tóm tắt']} compact>
+                <DataTable label="Danh mục quy định chuyến" headers={['Tiêu đề & nhóm', 'Phiên bản', 'Phạm vi', 'Nội dung tóm tắt']} compact>
                   {pagedRegs.map(r => {
                     const isLongBody = r.body.length > 180 || r.body.includes('\n')
+                    const groupLabel = formatRegulationCodeVi(r.code)
                     return (
                     <tr key={r.regulationId}>
-                      <td className={styles.nowrap}><strong>{r.code}</strong> · Phiên bản {r.version}</td>
+                      <td style={{ minWidth: 180 }}>
+                        <strong>{r.title}</strong>
+                        {groupLabel && <div className={styles.metaText}>{groupLabel}</div>}
+                      </td>
+                      <td className={styles.nowrap}>Phiên bản {r.version}</td>
                       <td className={styles.nowrap}>
                         <Badge label={r.scopeKind === 'COMMON' ? 'Áp dụng chung' : 'Áp dụng riêng'} tone={r.scopeKind === 'COMMON' ? 'success' : 'neutral'} />
                       </td>
-                      <td><strong>{r.title}</strong></td>
                       <td>
                         {isLongBody ? (
                           <details>

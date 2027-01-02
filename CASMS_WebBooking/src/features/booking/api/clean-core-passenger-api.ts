@@ -1041,11 +1041,17 @@ export function getPersonalTripShipMap(params: {
 export function fetchPersonalTripShipMapAsset(params: {
   bookingId: string
   signal?: AbortSignal
+  timeoutMs?: number
+  stallTimeoutMs?: number
+  onProgress?: (loaded: number, total: number | null) => void
   fetchImpl?: typeof fetch
 }): Promise<CleanCoreBinaryAssetResult> {
   return cleanCoreBinaryRequest({
     path: `/passenger/me/trips/${params.bookingId}/ship-map/asset`,
     signal: params.signal,
+    timeoutMs: params.timeoutMs,
+    stallTimeoutMs: params.stallTimeoutMs,
+    onProgress: params.onProgress,
     fetchImpl: params.fetchImpl,
   })
 }

@@ -1,7 +1,7 @@
-.dialog { width:min(560px,calc(100vw - 32px)); max-width:none; max-height:min(90dvh,960px); margin:auto; padding:0; overflow:hidden; border:0; border-radius:var(--radius-dialog); background:var(--ui-surface); color:var(--ui-ink); box-shadow:var(--ocevie-shadow-dialog); color-scheme:light; }
+.dialog { position:fixed; inset:0; z-index:1000; width:min(560px,calc(100vw - 32px)); max-width:none; max-height:min(90dvh,960px); margin:auto; padding:0; overflow:hidden; border:0; border-radius:var(--radius-dialog); background:var(--ui-surface); color:var(--ui-ink); box-shadow:var(--ocevie-shadow-dialog); color-scheme:light; }
 .wide { width:min(720px,calc(100vw - 32px)); }
 .large { width:min(1120px,calc(100vw - 32px)); }
-.dialog::backdrop { background:rgb(6 23 37 / 46%); }
+.dialog::backdrop { background:rgb(6 23 37 / 58%); backdrop-filter:blur(2px); }
 .frame { display:flex; flex-direction:column; max-height:inherit; min-height:0; }
 .header { display:flex; flex:0 0 auto; justify-content:space-between; align-items:flex-start; gap:var(--space-4); padding:var(--space-5); border-block-end:1px solid var(--ui-border); background:var(--ui-surface); max-height:35dvh; overflow:auto; }
 .header > div { min-width:0; }
@@ -12,6 +12,7 @@
 .close:hover:not(:disabled) { background:var(--ui-subtle); }
 .close:disabled { color:var(--ui-muted); cursor:not-allowed; }
 .body { min-height:0; flex:1 1 auto; overflow:auto; overscroll-behavior:contain; padding:var(--space-5); display:flex; flex-direction:column; gap:var(--space-4); overflow-wrap:anywhere; scrollbar-gutter:stable; }
+.body > [role='region'] { flex-shrink:0; }
 .body > :where(p) { margin:0; line-height:var(--leading-body); }
 .body :where(form) { min-width:0; }
 .body :where(input,select,textarea) { max-width:100%; }

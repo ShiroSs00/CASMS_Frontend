@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react'
 import { Link, Navigate, useLocation, useNavigate } from 'react-router'
-import { Button, Field, Icon, Modal, Notice, PageHeader, Panel, PasswordInput } from '@/shared/ui'
+import { Button, Field, Icon, Loading, Modal, Notice, PageHeader, Panel, PasswordInput } from '@/shared/ui'
 import {
   AdminShellFrame,
   type AdminShellNavGroup,
@@ -139,7 +139,7 @@ function CleanCoreAccountMenu({
             <strong className={accountStyles.menuName}>{username}</strong>
             <span className={accountStyles.menuRole}>{roleLabel}</span>
             <span className={accountStyles.email}>
-              Phiên đăng nhập sẽ kết thúc khi bạn đóng hoặc tải lại trang.
+              Phiên đăng nhập được duy trì trong tab hiện tại và tự động kết thúc khi đóng tab hoặc hết hạn.
             </span>
           </div>
 
@@ -308,6 +308,14 @@ export function CleanCoreShell({
 
   if (passwordChangedRedirect) {
     return <Navigate to="/login?passwordChanged=1" replace />
+  }
+
+  if (status === 'restoring') {
+    return (
+      <main style={{ minHeight: '60dvh', display: 'grid', placeItems: 'center', padding: '24px' }}>
+        <Loading label="Đang khôi phục phiên đăng nhập…" />
+      </main>
+    )
   }
 
   if (status !== 'authenticated' || !session) {

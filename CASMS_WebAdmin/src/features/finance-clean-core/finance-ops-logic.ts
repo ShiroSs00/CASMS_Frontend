@@ -153,6 +153,12 @@ export function canRecordSettlementPayment(settlement: {
 export function formatSettlementLineDescriptionVi(raw: string): string {
   const trimmed = raw.trim()
   if (!trimmed) return '—'
+  const normalizeVndUnit = (text: string) =>
+    text
+      .replace(/(\d[\d.,]*)\s*VND\b/gi, '$1\u00A0₫')
+      .replace(/\bVND\b/g, '₫')
+      .replace(/\bCASE-COST-[A-Z0-9-]+\b/gi, 'Khoản chi phí vận hành')
+
   const crewMatch = /^Crew\s+rental:\s*(.+)$/i.exec(trimmed)
   if (crewMatch) {
     const role = crewMatch[1].trim().toUpperCase()
@@ -162,7 +168,7 @@ export function formatSettlementLineDescriptionVi(raw: string): string {
   }
   const adjMatch = /^Adjustment:\s*(.+)$/i.exec(trimmed)
   if (adjMatch) {
-    return `Điều chỉnh: ${adjMatch[1].trim()}`
+    return normalizeVndUnit(`Điều chỉnh: ${adjMatch[1].trim()}`)
   }
   const derivedCrewMatch = /^Derived\s+(SHIP_CREW|HOUSEKEEPING_CREW)\s+rental(?:\s*\((\d+)\s*days?\))?/i.exec(trimmed)
   if (derivedCrewMatch) {
@@ -173,18 +179,20 @@ export function formatSettlementLineDescriptionVi(raw: string): string {
   }
   const fuelMatch = /^Estimated\s+fuel\s+allocation(?:\s+for\s+(.+))?$/i.exec(trimmed)
   if (fuelMatch) {
-    return fuelMatch[1] ? `Dự toán nhiên liệu cho hải trình ${fuelMatch[1]}` : 'Dự toán nhiên liệu cho hải trình'
+    return normalizeVndUnit(fuelMatch[1] ? `Dự toán nhiên liệu cho hải trình ${fuelMatch[1]}` : 'Dự toán nhiên liệu cho hải trình')
   }
   const portFeeMatch = /^Derived\s+(?:ship\s+)?port(?:[-\s]call)?\s+fee(?:s)?(?:\s+for\s+(.+))?$/i.exec(trimmed)
   if (portFeeMatch) {
-    return portFeeMatch[1] ? `Phí cảng theo lịch dừng ${portFeeMatch[1]}` : 'Tổng phí cảng theo lịch trình'
+    return normalizeVndUnit(portFeeMatch[1] ? `Phí cảng theo lịch dừng ${portFeeMatch[1]}` : 'Tổng phí cảng theo lịch trình')
   }
   if (/^estimated$/i.test(trimmed)) return 'Dự toán'
   const genericEstimatedMatch = /^Estimated\s+(.+)$/i.exec(trimmed)
   if (genericEstimatedMatch) {
-    return `Dự toán ${genericEstimatedMatch[1].trim()}`
+    return normalizeVndUnit(`Dự toán ${genericEstimatedMatch[1].trim()}`)
   }
-  return trimmed.replace(/\(\s*estimated\s*\)/gi, '(dự toán)').replace(/\bestimated\b/gi, 'dự toán')
+  return normalizeVndUnit(
+    trimmed.replace(/\(\s*estimated\s*\)/gi, '(dự toán)').replace(/\bestimated\b/gi, 'dự toán'),
+  )
 }
 
 export type SettlementPaymentValidationResult =
@@ -216,7 +224,7 @@ export function validateSettlementPaymentInput(params: {
 }): SettlementPaymentValidationResult {
   const amt = parseSignedIntegerVnd(params.amountRaw)
   if (amt === null || amt <= 0) {
-    return { ok: false, error: 'Vui lòng nhập số tiền thanh toán nguyên dương (VND).' }
+    return { ok: false, error: 'Vui lòng nhập số tiền thanh toán nguyên dương (₫).' }
   }
   if (amt > params.outstandingAmountVnd) {
     return {

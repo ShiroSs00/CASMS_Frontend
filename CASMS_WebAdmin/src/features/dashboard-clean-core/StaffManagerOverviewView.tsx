@@ -305,7 +305,7 @@ export function StaffManagerOverviewView({ actorId, ports }: { actorId: string; 
           <>
             <Panel title="Chọn chuyến du thuyền đang phụ trách">
               <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: 12 }}>
-                <div style={{ flex: '1 1 440px', minWidth: 'min(300px, 100%)' }}>
+                <div style={{ flex: '1 1 540px', minWidth: 'min(340px, 100%)' }}>
                   <Field htmlFor="staff-cruise-select" label="Chuyến du thuyền">
                     <select
                       id="staff-cruise-select"
@@ -317,8 +317,8 @@ export function StaffManagerOverviewView({ actorId, ports }: { actorId: string; 
                     >
                       {data.cruises.map(c => (
                         <option key={c.cruiseId} value={c.cruiseId}>
-                          {c.code} — {c.title} ({formatCruiseStatusLabel(c.status)}
-                          {c.openOfflineReviews > 0 ? ` · ${c.openOfflineReviews} cần rà soát` : ''})
+                          {c.code} · {formatCruiseStatusLabel(c.status)} — {c.title}
+                          {c.openOfflineReviews > 0 ? ` (${c.openOfflineReviews} cần rà soát)` : ''}
                         </option>
                       ))}
                     </select>

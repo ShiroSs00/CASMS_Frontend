@@ -830,7 +830,7 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
                         <option value="PROFIT_DESC">Lợi nhuận thực tế cao nhất</option>
                       </select>
                     </div>
-                    <div className={styles.filterFieldCompact} style={{ flex: '0 0 118px' }}>
+                    <div className={styles.filterFieldCompact} style={{ flex: '0 0 148px' }}>
                       <label htmlFor="fin-cruise-size" className={styles.filterLabel}>Hiển thị</label>
                       <select
                         id="fin-cruise-size"
@@ -983,7 +983,7 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
                         onChange={e => { setPartnerQuery(e.target.value); setPartnerPage(0) }}
                       />
                     </div>
-                    <div className={styles.filterFieldCompact} style={{ flex: '0 0 118px' }}>
+                    <div className={styles.filterFieldCompact} style={{ flex: '0 0 148px' }}>
                       <label htmlFor="fin-partner-size" className={styles.filterLabel}>Hiển thị</label>
                       <select
                         id="fin-partner-size"

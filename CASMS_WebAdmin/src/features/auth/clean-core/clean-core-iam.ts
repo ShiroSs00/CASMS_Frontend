@@ -8,9 +8,12 @@ import { cleanCoreRequest } from '@/shared/api/clean-core-client'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import {
   beginCleanCoreAuthAttempt,
+  beginCleanCoreSessionRestore,
   clearCleanCoreSession,
   decodeJwtExpMs,
+  getCleanCoreAccessToken,
   getCleanCoreSessionGeneration,
+  readPersistedCleanCoreAccessToken,
   setCleanCoreAccessToken,
 } from '@/shared/api/clean-core-session'
 
@@ -273,6 +276,54 @@ export async function loginCleanCoreStaff(params: {
   return {
     identity: identity as CleanCoreIdentity & { role: WebAdminCleanCoreRole },
     expiresAtMs: decodeJwtExpMs(accessToken),
+    generation,
+  }
+}
+
+export async function restoreCleanCoreStaffSession(params: {
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+} = {}): Promise<CleanCoreStaffSession | null> {
+  const storedToken = getCleanCoreAccessToken() ?? readPersistedCleanCoreAccessToken()
+  if (!storedToken) return null
+
+  const generation = beginCleanCoreSessionRestore()
+  let identity: CleanCoreIdentity
+  try {
+    identity = await cleanCoreRequest({
+      method: 'GET',
+      path: '/auth/me',
+      auth: 'required',
+      context: 'me',
+      bearerOverride: storedToken,
+      signal: params.signal,
+      expectedGeneration: generation,
+      decode: raw => decodeCleanCoreIdentity(raw),
+      fetchImpl: params.fetchImpl,
+    })
+  } catch (err) {
+    if (params.signal?.aborted) {
+      throw err
+    }
+    if (generation === getCleanCoreSessionGeneration()) {
+      clearCleanCoreSession()
+    }
+    return null
+  }
+
+  if (generation !== getCleanCoreSessionGeneration()) {
+    return null
+  }
+
+  if (!isWebAdminCleanCoreRole(identity.role)) {
+    clearCleanCoreSession()
+    return null
+  }
+
+  setCleanCoreAccessToken(storedToken, generation)
+  return {
+    identity: identity as CleanCoreIdentity & { role: WebAdminCleanCoreRole },
+    expiresAtMs: decodeJwtExpMs(storedToken),
     generation,
   }
 }

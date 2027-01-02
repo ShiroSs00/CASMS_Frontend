@@ -319,6 +319,7 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
   }, [data, navigate])
 
   const isCrewSupplier = data?.supplierKind === 'CREW'
+  const isServiceOnlySupplier = data?.supplierKind === 'SERVICE_ACTIVITY'
 
   return (
     <div className={styles.dashboardRoot}>
@@ -667,13 +668,19 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
                                   ),
                                 },
                                 {
-                                  term: 'Phát sinh gốc (dịch vụ & đội nhân sự)',
+                                  term: isCrewSupplier
+                                    ? 'Phát sinh gốc (đội nhân sự)'
+                                    : isServiceOnlySupplier
+                                      ? 'Phát sinh gốc (dịch vụ & hoạt động)'
+                                      : 'Phát sinh gốc (dịch vụ & đội nhân sự)',
                                   value: (
                                     <span>
                                       <strong>{formatVnd(data.totalPayableVnd)}</strong>
-                                      <span className={styles.supplierSubCaption}>
-                                        Dịch vụ {formatCompactVnd(data.commercialPayableVnd)} · Đội nhân sự {formatCompactVnd(data.crewRentalPayableVnd)}
-                                      </span>
+                                      {!isServiceOnlySupplier && !isCrewSupplier && (
+                                        <span className={styles.supplierSubCaption}>
+                                          Dịch vụ {formatCompactVnd(data.commercialPayableVnd)} · Đội nhân sự {formatCompactVnd(data.crewRentalPayableVnd)}
+                                        </span>
+                                      )}
                                     </span>
                                   ),
                                 },
@@ -716,10 +723,12 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
                                     </span>
                                   ),
                                 },
-                                {
-                                  term: 'Thuê đội nhân sự vận hành',
-                                  value: <strong>{formatVnd(data.crewRentalPayableVnd)}</strong>,
-                                },
+                                ...(!isServiceOnlySupplier
+                                  ? [{
+                                      term: 'Thuê đội nhân sự vận hành',
+                                      value: <strong>{formatVnd(data.crewRentalPayableVnd)}</strong>,
+                                    }]
+                                  : []),
                               ]
                         }
                       />
@@ -824,7 +833,7 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
                         <option value="GROSS_DESC">{data.hasCanonicalObligations ? 'Giá trị lớn nhất' : 'Giá trị dịch vụ cao nhất'}</option>
                       </select>
                     </div>
-                    <div className={styles.filterFieldCompact} style={{ flex: '0 0 118px' }}>
+                    <div className={styles.filterFieldCompact} style={{ flex: '0 0 148px' }}>
                       <label htmlFor="sup-settle-size" className={styles.filterLabel}>Hiển thị</label>
                       <select
                         id="sup-settle-size"
@@ -874,7 +883,6 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
                               <strong style={{ whiteSpace: 'nowrap' }}>{row.cruiseCode}</strong>
                               <span className={styles.supplierSubCaption}>
                                 {formatSettlementTypeLabel(row.settlementType)}
-                                {row.settlementCode ? ` · ${row.settlementCode}` : ''}
                               </span>
                             </td>
                             <td>
@@ -1065,7 +1073,7 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
                       }}
                     />
                   </div>
-                  <div className={styles.filterFieldCompact} style={{ flex: '0 0 118px' }}>
+                  <div className={styles.filterFieldCompact} style={{ flex: '0 0 148px' }}>
                     <label htmlFor="sup-sched-size" className={styles.filterLabel}>Hiển thị</label>
                     <select
                       id="sup-sched-size"
@@ -1212,7 +1220,7 @@ export function SupplierOverviewView({ actorId }: { actorId: string }) {
                         }}
                       />
                     </div>
-                    <div className={styles.filterFieldCompact} style={{ flex: '0 0 118px' }}>
+                    <div className={styles.filterFieldCompact} style={{ flex: '0 0 148px' }}>
                       <label htmlFor="sup-prod-size" className={styles.filterLabel}>Hiển thị</label>
                       <select
                         id="sup-prod-size"

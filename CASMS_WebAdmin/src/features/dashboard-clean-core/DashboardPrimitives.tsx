@@ -178,7 +178,10 @@ export function KpiTileStrip({
               <span>{entry.label}</span>
               {entry.onClick && <Icon name="chevronRight" size={14} className={styles.kpiChevron} />}
             </span>
-            <strong className={`${styles.kpiValue} ${valueToneClass}`.trim()}>{entry.value}</strong>
+            <strong className={`${styles.kpiValue} ${valueToneClass}`.trim()}>
+              {entry.value}
+              <span className={styles.srOnly}> — </span>
+            </strong>
             <span className={styles.kpiCaption}>{entry.caption}</span>
           </>
         )

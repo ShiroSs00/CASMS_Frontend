@@ -130,15 +130,15 @@ export function localizeVenueSummary(raw: string | null | undefined): string | n
   for (const [pattern, replacement] of VENUE_EN_TO_VI) {
     result = result.replace(pattern, replacement)
   }
-  // Also replace any embedded technical deck codes like D01_MAIN, D02_UPPER, D03_TERRACE, D04_SUN
-  result = result.replace(/\bD0*(\d+)_([A-Z]+)\b/g, (_match, num: string, suffix: string) => {
+  // Also replace any embedded technical deck codes like D01_MAIN, BHAYA_SOUL_DECK_01_MAIN, D04_SUN
+  result = result.replace(/\b(?:[A-Z0-9]+_)?(?:D|DECK_?)0*(\d+)_([A-Z]+)\b/g, (_match, num: string, suffix: string) => {
     return DECK_TOKEN_VI[suffix] ?? `Boong ${num}`
   })
   return result
 }
 
 /**
- * Formats a deck display name or raw technical deck code (e.g. D02_UPPER, Main Deck, Terrace Deck)
+ * Formats a deck display name or raw technical deck code (e.g. D02_UPPER, BHAYA_SOUL_DECK_01_MAIN, Main Deck)
  * into clean Vietnamese without exposing internal enum tokens or repeating "Boong".
  */
 export function formatDeckLabelVi(deckName?: string | null, deckCode?: string | null): string | null {
@@ -152,7 +152,7 @@ export function formatDeckLabelVi(deckName?: string | null, deckCode?: string | 
     const directSuffix = DECK_TOKEN_VI[upper.replace(/_DECK$/, '')]
     if (directSuffix) return directSuffix
 
-    const codeMatch = /^(?:D|DECK_?)0*(\d+)(?:[_-]([A-Z]+))?$/.exec(upper)
+    const codeMatch = /(?:^|[_-])(?:D|DECK_?)0*(\d+)(?:[_-]([A-Z]+))?$/.exec(upper)
     if (codeMatch) {
       const deckNum = codeMatch[1]
       const suffix = codeMatch[2]
