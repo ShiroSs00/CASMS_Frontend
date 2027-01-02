@@ -50,6 +50,8 @@ export function DonutChart({
   onSelectSlice,
   summaryInsight,
   footerNote,
+  hideHeader = false,
+  hideInsight = false,
 }: {
   title: string
   subtitle?: string
@@ -62,6 +64,8 @@ export function DonutChart({
   onSelectSlice?: (slice: DonutSlice) => void
   summaryInsight?: string
   footerNote?: string
+  hideHeader?: boolean
+  hideInsight?: boolean
 }) {
   const [hoveredId, setHoveredId] = useState<string | null>(null)
   const total = slices.reduce((sum, s) => sum + Math.max(0, s.value), 0)
@@ -98,15 +102,17 @@ export function DonutChart({
 
   return (
     <div className={styles.chartBlock} role="figure" aria-label={ariaLabel}>
-      <div className={styles.chartHeaderRow}>
-        <div className={styles.cardTitleGroup}>
-          <h3 className={styles.chartTitle}>{title}</h3>
-          {subtitle && <p className={styles.cardSubtitle}>{subtitle}</p>}
+      {!hideHeader && (
+        <div className={styles.chartHeaderRow}>
+          <div className={styles.cardTitleGroup}>
+            <h3 className={styles.chartTitle}>{title}</h3>
+            {subtitle && <p className={styles.cardSubtitle}>{subtitle}</p>}
+          </div>
+          <span className={styles.chartUnit}>{unit}</span>
         </div>
-        <span className={styles.chartUnit}>{unit}</span>
-      </div>
+      )}
 
-      {defaultTakeaway && (
+      {!hideInsight && defaultTakeaway && (
         <div className={styles.chartInsightBanner}>
           <Icon name="info" size={14} />
           <span>{defaultTakeaway}</span>
@@ -436,6 +442,8 @@ export function HorizontalBarChart({
   scaleLabels,
   initialLimit,
   emptyText = 'Chưa có dữ liệu để hiển thị.',
+  hideHeader = false,
+  hideInsight = false,
 }: {
   title: string
   subtitle?: string
@@ -448,6 +456,8 @@ export function HorizontalBarChart({
   scaleLabels?: readonly [string, string, string]
   initialLimit?: number
   emptyText?: string
+  hideHeader?: boolean
+  hideInsight?: boolean
 }) {
   const [focusedId, setFocusedId] = useState<string | null>(null)
   const [expanded, setExpanded] = useState(false)
@@ -458,15 +468,17 @@ export function HorizontalBarChart({
 
   return (
     <div className={styles.chartBlock} role="figure" aria-label={ariaLabel}>
-      <div className={styles.chartHeaderRow}>
-        <div className={styles.cardTitleGroup}>
-          <h3 className={styles.chartTitle}>{title}</h3>
-          {subtitle && <p className={styles.cardSubtitle}>{subtitle}</p>}
+      {!hideHeader && (
+        <div className={styles.chartHeaderRow}>
+          <div className={styles.cardTitleGroup}>
+            <h3 className={styles.chartTitle}>{title}</h3>
+            {subtitle && <p className={styles.cardSubtitle}>{subtitle}</p>}
+          </div>
+          <span className={styles.chartUnit}>{unit}</span>
         </div>
-        <span className={styles.chartUnit}>{unit}</span>
-      </div>
+      )}
 
-      {summaryInsight && (
+      {!hideInsight && summaryInsight && (
         <div className={styles.chartInsightBanner}>
           <Icon name="info" size={14} />
           <span>{summaryInsight}</span>
@@ -604,6 +616,8 @@ export function GroupedHorizontalBarChart({
   formatScaleTick,
   initialLimit,
   emptyText = 'Chưa có số liệu so sánh.',
+  hideHeader = false,
+  hideInsight = false,
 }: {
   title: string
   subtitle?: string
@@ -616,6 +630,8 @@ export function GroupedHorizontalBarChart({
   formatScaleTick?: (value: number) => string
   initialLimit?: number
   emptyText?: string
+  hideHeader?: boolean
+  hideInsight?: boolean
 }) {
   const [focusedId, setFocusedId] = useState<string | null>(null)
   const [expanded, setExpanded] = useState(false)
@@ -632,15 +648,17 @@ export function GroupedHorizontalBarChart({
 
   return (
     <div className={styles.chartBlock} role="figure" aria-label={ariaLabel}>
-      <div className={styles.chartHeaderRow}>
-        <div className={styles.cardTitleGroup}>
-          <h3 className={styles.chartTitle}>{title}</h3>
-          {subtitle && <p className={styles.cardSubtitle}>{subtitle}</p>}
+      {!hideHeader && (
+        <div className={styles.chartHeaderRow}>
+          <div className={styles.cardTitleGroup}>
+            <h3 className={styles.chartTitle}>{title}</h3>
+            {subtitle && <p className={styles.cardSubtitle}>{subtitle}</p>}
+          </div>
+          <span className={styles.chartUnit}>{unit}</span>
         </div>
-        <span className={styles.chartUnit}>{unit}</span>
-      </div>
+      )}
 
-      {summaryInsight && (
+      {!hideInsight && summaryInsight && (
         <div className={styles.chartInsightBanner}>
           <Icon name="info" size={14} />
           <span>{summaryInsight}</span>
@@ -1459,10 +1477,12 @@ export function CheckinProgressRing({
   checkedIn,
   confirmed,
   cruiseCode,
+  compact = false,
 }: {
   checkedIn: number
   confirmed: number
   cruiseCode: string
+  compact?: boolean
 }) {
   const pct = confirmed > 0 ? Math.min(100, (checkedIn / confirmed) * 100) : 0
   const remaining = Math.max(0, confirmed - checkedIn)
@@ -1476,7 +1496,7 @@ export function CheckinProgressRing({
       role="figure"
       aria-label={`Tiến độ thủ tục đầu chuyến ${cruiseCode}: ${checkedIn} trên ${confirmed} hành khách (${formatPercent(pct)})`}
     >
-      <div className={styles.checkinRingGraphic}>
+      <div className={styles.checkinRingGraphic} style={compact ? { width: 84, height: 84 } : undefined}>
         <svg viewBox="0 0 112 112" className={styles.checkinRingSvg} role="img" aria-hidden="true">
           <circle cx="56" cy="56" r={radius} fill="none" stroke="var(--border-soft, #D5E0E4)" strokeWidth="12" />
           <circle
@@ -1492,36 +1512,186 @@ export function CheckinProgressRing({
           />
         </svg>
         <div className={styles.checkinRingCenter}>
-          <strong>{confirmed > 0 ? `${Math.round(pct)}%` : '—'}</strong>
+          <strong style={compact ? { fontSize: 16 } : undefined}>{confirmed > 0 ? `${Math.round(pct)}%` : '—'}</strong>
           <span>đã làm</span>
         </div>
       </div>
 
-      <div className={styles.checkinRingStats}>
+      <div className={styles.checkinRingStats} style={compact ? { minWidth: 140 } : undefined}>
         <div className={styles.cardTitleGroup}>
-          <h3 className={styles.chartTitle}>Tiến độ làm thủ tục lên tàu · {cruiseCode}</h3>
+          <h3 className={styles.chartTitle}>{compact ? 'Thủ tục đầu chuyến' : `Tiến độ làm thủ tục lên tàu · ${cruiseCode}`}</h3>
           <p className={styles.cardSubtitle}>
             {confirmed === 0
-              ? 'Chưa có hành khách xác nhận cho chuyến này.'
+              ? 'Chưa có hành khách xác nhận'
               : remaining === 0
-                ? `Đã hoàn tất thủ tục cho toàn bộ ${confirmed} hành khách xác nhận.`
-                : `Đã làm thủ tục ${checkedIn}/${confirmed} khách · còn ${remaining} khách chưa lên tàu.`}
+                ? `Hoàn tất ${confirmed}/${confirmed} khách`
+                : `${checkedIn}/${confirmed} khách · còn ${remaining} chưa lên tàu`}
           </p>
         </div>
-        <div className={styles.checkinStatRow}>
-          <span className={styles.legendStaticItem}>
-            <span className={styles.legendDot} style={{ background: remaining === 0 && confirmed > 0 ? CHART_TONE_COLOR.success : CHART_TONE_COLOR.teal }} aria-hidden="true" />
-            <span>Đã làm thủ tục: <strong>{checkedIn} khách</strong></span>
-          </span>
-          <span className={styles.legendStaticItem}>
-            <span className={styles.legendDot} style={{ background: 'var(--border-soft, #D5E0E4)' }} aria-hidden="true" />
-            <span>Chưa làm thủ tục: <strong>{remaining} khách</strong></span>
-          </span>
-          <span className={styles.legendStaticItem}>
-            <span>Tổng khách xác nhận: <strong>{confirmed} khách</strong></span>
-          </span>
+        {!compact && (
+          <div className={styles.checkinStatRow}>
+            <span className={styles.legendStaticItem}>
+              <span className={styles.legendDot} style={{ background: remaining === 0 && confirmed > 0 ? CHART_TONE_COLOR.success : CHART_TONE_COLOR.teal }} aria-hidden="true" />
+              <span>Đã làm thủ tục: <strong>{checkedIn} khách</strong></span>
+            </span>
+            <span className={styles.legendStaticItem}>
+              <span className={styles.legendDot} style={{ background: 'var(--border-soft, #D5E0E4)' }} aria-hidden="true" />
+              <span>Chưa làm thủ tục: <strong>{remaining} khách</strong></span>
+            </span>
+            <span className={styles.legendStaticItem}>
+              <span>Tổng khách xác nhận: <strong>{confirmed} khách</strong></span>
+            </span>
+          </div>
+        )}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * Compact 3-tier proportional Obligation Bar for Supplier Overview Tab 1.
+ * Truthfully separates: (1) Settled/Paid, (2) Finalized Outstanding (+ overdue/unknown-due badges),
+ * and (3) Pending Settlement / Planned & In-Progress uncommitted obligations.
+ */
+export function ObligationTierBar({
+  paidVnd,
+  outstandingFinalizedVnd,
+  uncommittedVnd,
+  finalizedApprovedVnd,
+  pendingSettlementVnd,
+  plannedAndInProgressVnd,
+  hasCanonicalObligations,
+  badgeLabel,
+  badgeTone,
+  overdueFinalizedVnd = 0,
+  unknownDueDateOutstandingVnd = 0,
+  adjustmentVnd = 0,
+  discrepancyVnd = 0,
+  originBreakdownNote,
+}: {
+  paidVnd: number
+  outstandingFinalizedVnd: number
+  uncommittedVnd: number
+  finalizedApprovedVnd: number
+  pendingSettlementVnd: number
+  plannedAndInProgressVnd: number
+  hasCanonicalObligations: boolean
+  badgeLabel: string
+  badgeTone: 'neutral' | 'success' | 'warning' | 'info' | 'error'
+  overdueFinalizedVnd?: number
+  unknownDueDateOutstandingVnd?: number
+  adjustmentVnd?: number
+  discrepancyVnd?: number
+  originBreakdownNote?: string | null
+}) {
+  const segments = [
+    { id: 'paid', label: 'Đã thanh toán', value: Math.max(0, paidVnd), color: CHART_TONE_COLOR.success },
+    { id: 'outstanding', label: hasCanonicalObligations ? 'Đã chốt chờ thanh toán' : 'Còn phải nhận', value: Math.max(0, outstandingFinalizedVnd), color: CHART_TONE_COLOR.warn },
+    ...(hasCanonicalObligations
+      ? [{ id: 'uncommitted', label: 'Chờ quyết toán & dự kiến', value: Math.max(0, uncommittedVnd), color: CHART_TONE_COLOR.muted }]
+      : []),
+  ]
+  const totalBar = segments.reduce((s, item) => s + item.value, 0)
+  const paidPctOfFinalized = finalizedApprovedVnd > 0 ? (paidVnd / finalizedApprovedVnd) * 100 : null
+
+  return (
+    <div className={styles.obligationTierWrap} role="figure" aria-label="Tiến độ thanh toán và cơ cấu công nợ 3 tầng">
+      <div className={styles.obligationTierHeader}>
+        <div className={styles.cardTitleGroup}>
+          <h2 className={styles.cardTitle}>Cơ cấu công nợ &amp; tiến độ thanh toán</h2>
+          <p className={styles.cardSubtitle}>
+            {hasCanonicalObligations
+              ? finalizedApprovedVnd > 0
+                ? `Đã thanh toán ${formatPercent(paidPctOfFinalized)} trên tổng ${formatVnd(finalizedApprovedVnd)} đã chốt quyết toán`
+                : 'Tách bạch công nợ đã chốt quyết toán với khoản chờ lập phiếu và dự kiến theo chuyến'
+              : 'Tỷ lệ đã nhận trên tổng phần đơn vị được hưởng'}
+          </p>
+        </div>
+        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+          <Badge label={badgeLabel} tone={badgeTone} />
+          {overdueFinalizedVnd > 0 && (
+            <Badge label={`Quá hạn: ${formatCompactVnd(overdueFinalizedVnd)}`} tone="error" />
+          )}
         </div>
       </div>
+
+      {totalBar > 0 && (
+        <div className={styles.splitBar} style={{ height: 12 }} role="img" aria-label="Thanh tỷ lệ công nợ đã trả, đã chốt chờ trả và chưa chốt">
+          {segments.map(seg => {
+            const pct = (seg.value / totalBar) * 100
+            if (pct <= 0) return null
+            return (
+              <div
+                key={seg.id}
+                style={{ width: `${pct}%`, background: seg.color }}
+                title={`${seg.label}: ${formatVnd(seg.value)}`}
+              />
+            )
+          })}
+        </div>
+      )}
+
+      <div
+        className={styles.obligationTierGrid}
+        style={!hasCanonicalObligations ? { gridTemplateColumns: 'repeat(2, minmax(0, 1fr))' } : undefined}
+      >
+        <div className={`${styles.obligationTierCell} ${styles.obligationTierCellSuccess}`}>
+          <span className={styles.obligationTierCellLabel}>
+            <span className={styles.legendDotSmall} style={{ background: CHART_TONE_COLOR.success }} aria-hidden="true" />
+            Đã thanh toán
+          </span>
+          <strong className={styles.obligationTierCellValue} style={{ color: 'var(--success, #167347)' }}>
+            {formatVnd(paidVnd)}
+          </strong>
+          <span className={styles.supplierSubCaption}>
+            {paidPctOfFinalized !== null ? `${formatPercent(paidPctOfFinalized)} tổng đã chốt` : 'Chưa có phiếu đã chốt'}
+          </span>
+        </div>
+
+        <div className={`${styles.obligationTierCell} ${outstandingFinalizedVnd > 0 ? styles.obligationTierCellWarn : ''}`.trim()}>
+          <span className={styles.obligationTierCellLabel}>
+            <span className={styles.legendDotSmall} style={{ background: CHART_TONE_COLOR.warn }} aria-hidden="true" />
+            {hasCanonicalObligations ? 'Đã chốt chờ thanh toán' : 'Còn phải nhận'}
+          </span>
+          <strong className={styles.obligationTierCellValue}>
+            {formatVnd(outstandingFinalizedVnd)}
+          </strong>
+          <span className={styles.supplierSubCaption}>
+            {hasCanonicalObligations
+              ? `Tổng đã chốt: ${formatCompactVnd(finalizedApprovedVnd)}${adjustmentVnd !== 0 ? ` (điều chỉnh ${adjustmentVnd > 0 ? '+' : ''}${formatCompactVnd(adjustmentVnd)})` : ''}`
+              : `Tổng được hưởng: ${formatCompactVnd(finalizedApprovedVnd)}`}
+          </span>
+        </div>
+
+        {hasCanonicalObligations && (
+          <div className={styles.obligationTierCell}>
+            <span className={styles.obligationTierCellLabel}>
+              <span className={styles.legendDotSmall} style={{ background: CHART_TONE_COLOR.muted }} aria-hidden="true" />
+              Chờ quyết toán &amp; dự kiến
+            </span>
+            <strong className={styles.obligationTierCellValue}>
+              {formatVnd(uncommittedVnd)}
+            </strong>
+            <span className={styles.supplierSubCaption}>
+              Chờ quyết toán {formatCompactVnd(pendingSettlementVnd)} · Dự kiến {formatCompactVnd(plannedAndInProgressVnd)}
+            </span>
+          </div>
+        )}
+      </div>
+
+      {(originBreakdownNote || unknownDueDateOutstandingVnd > 0 || discrepancyVnd > 0) && (
+        <div className={styles.obligationTierFoot}>
+          {originBreakdownNote && <span>{originBreakdownNote}</span>}
+          {unknownDueDateOutstandingVnd > 0 && (
+            <span>· Chưa có hạn thanh toán: <strong>{formatVnd(unknownDueDateOutstandingVnd)}</strong></span>
+          )}
+          {discrepancyVnd > 0 && (
+            <span style={{ color: 'var(--warn, #995700)' }}>
+              · Chênh lệch cần đối soát: <strong>{formatVnd(discrepancyVnd)}</strong>
+            </span>
+          )}
+        </div>
+      )}
     </div>
   )
 }

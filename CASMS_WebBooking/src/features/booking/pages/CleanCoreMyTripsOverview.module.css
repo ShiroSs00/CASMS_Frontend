@@ -449,3 +449,274 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* Tabbed Active-Trip Details & Compact Phase Filter Pills */
+.activeTripTabsWrap {
+  display: grid;
+  gap: 12px;
+}
+
+.activeTripTabBar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.activeTripTabBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid var(--border-soft, #d5e0e4);
+  background: var(--surface, #ffffff);
+  color: var(--fg, #0b2a4a);
+  font-family: var(--font-body, "Be Vietnam Pro", sans-serif);
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.activeTripTabBtn:hover {
+  border-color: var(--fg-2, #0e6b7a);
+  background: #f0f7f8;
+}
+
+.activeTripTabBtnActive {
+  background: var(--fg, #0b2a4a);
+  border-color: var(--fg, #0b2a4a);
+  color: #ffffff;
+}
+
+.activeTripTabBtnActive:hover {
+  background: var(--accent-hover, #123c61);
+  border-color: var(--accent-hover, #123c61);
+}
+
+.activeTripTabBtn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.activeTripTabCount {
+  font-size: 12px;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: rgba(11, 42, 74, 0.08);
+}
+
+.activeTripTabBtnActive .activeTripTabCount {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff;
+}
+
+.phasePillStrip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.phasePillBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border-soft, #d5e0e4);
+  background: var(--surface, #ffffff);
+  color: var(--fg, #0b2a4a);
+  font-family: var(--font-body, "Be Vietnam Pro", sans-serif);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.phasePillBtn:hover {
+  border-color: var(--fg-2, #0e6b7a);
+  background: #f0f7f8;
+}
+
+.phasePillBtnActive {
+  background: var(--fg, #0b2a4a);
+  border-color: var(--fg, #0b2a4a);
+  color: #ffffff;
+}
+
+.phasePillBtnActive:hover {
+  background: var(--accent-hover, #123c61);
+}
+
+.phasePillBtn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.phasePillWarn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid #e6cb99;
+  background: #fff8ea;
+  color: #7c4700;
+  font-size: 13px;
+}
+
+.entitlementExpandBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 8px;
+  border-top: 1px solid #eef2f4;
+}
+
+.entitlementExpandBtn {
+  min-height: 32px;
+  padding: 2px 12px;
+  border-radius: 6px;
+  border: 1px solid var(--border-soft, #d5e0e4);
+  background: var(--surface, #ffffff);
+  color: var(--fg-2, #0e6b7a);
+  font-family: var(--font-body, "Be Vietnam Pro", sans-serif);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.entitlementExpandBtn:hover {
+  border-color: var(--fg-2, #0e6b7a);
+  background: #edf6f7;
+}
+
+.entitlementExpandBtn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* Pass 2: Unified Upcoming Boarding-Pass Card & Separated Directory Header */
+.upcomingPassCard {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  border-radius: var(--radius-lg, 16px);
+  border: 1px solid var(--border-soft, #d5e0e4);
+  background: var(--surface, #ffffff);
+  overflow: hidden;
+  box-shadow: var(--ocevie-shadow-panel, 0 4px 20px rgb(6 26 43 / 4%));
+}
+
+.upcomingPassMain {
+  padding: 24px 26px;
+  background: linear-gradient(150deg, #f8f6ec 0%, #ffffff 72%);
+  border-right: 1px dashed var(--border-soft, #d5e0e4);
+  display: grid;
+  gap: 14px;
+  align-content: space-between;
+}
+
+.upcomingPassSide {
+  padding: 22px 24px;
+  display: grid;
+  gap: 14px;
+  align-content: space-between;
+  background: var(--surface, #ffffff);
+}
+
+.upcomingPassBadges {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.upcomingCountdownPill {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 12px;
+  border-radius: 999px;
+  background: var(--fg, #0b2a4a);
+  color: #f8f6ec;
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.upcomingPassTitle {
+  margin: 0;
+  font-family: var(--font-display, "Sora", sans-serif);
+  font-size: clamp(20px, 2.2vw, 25px);
+  font-weight: 600;
+  line-height: 1.28;
+  color: var(--fg, #0b2a4a);
+}
+
+.upcomingPassDates {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  padding-top: 12px;
+  border-top: 1px solid #e6edf0;
+}
+
+.upcomingPassMetaLabel {
+  display: block;
+  font-size: 12px;
+  color: var(--muted, #506777);
+  margin-bottom: 2px;
+}
+
+.upcomingPassMetaVal {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--fg, #0b2a4a);
+  font-variant-numeric: tabular-nums;
+}
+
+.tripsDirectorySection {
+  display: grid;
+  gap: 12px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border-soft, #d5e0e4);
+}
+
+.tripsDirectoryHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+}
+
+.tripsDirectoryTitle {
+  margin: 0;
+  font-family: var(--font-display, "Sora", sans-serif);
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--fg, #0b2a4a);
+}
+
+@media (max-width: 900px) {
+  .upcomingPassCard {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .upcomingPassMain {
+    border-right: 0;
+    border-bottom: 1px dashed var(--border-soft, #d5e0e4);
+    padding: 20px;
+  }
+
+  .upcomingPassSide {
+    padding: 18px 20px;
+  }
+
+  .upcomingPassDates {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

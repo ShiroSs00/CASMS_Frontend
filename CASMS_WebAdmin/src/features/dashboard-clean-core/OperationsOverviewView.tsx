@@ -8,6 +8,7 @@ import type {
   DashboardDepartureReadinessPort,
   DashboardPorts,
   DashboardTimelinePort,
+  DashboardWeatherAlertsSummaryPort,
 } from './dashboard-ports'
 import {
   getOperationsDashboard,
@@ -26,6 +27,7 @@ import {
   formatVnDateTime,
   formatVnShortDateTime,
   formatYmdDisplay,
+  formatYmdShort,
   todayVnYmd,
 } from './dashboard-format'
 import {
@@ -39,24 +41,33 @@ import {
 } from './dashboard-logic'
 import {
   ActionRow,
-  CommandLeadCard,
-  DashboardFreshnessBar,
+  DashboardHeader,
   DashboardTabs,
   FactList,
   FleetCalendarPanel,
   KpiTileStrip,
   PaginationControls,
+  PriorityAlertStrip,
+  ViewToggle,
   type KpiTileEntry,
-  DashboardFilterFields,
 } from './DashboardPrimitives'
-import { StackedStatusBarChart, type ChartTone } from './DashboardCharts'
 import styles from './Dashboard.module.css'
 
 type OpsPhaseTab = 'UPCOMING' | 'IN_PROGRESS' | 'COMPLETED'
-type OpsQueueTab = 'ACTIONABLE' | 'COORDINATION'
+type OpsQueueTab = 'ACTIONABLE' | 'WEATHER' | 'COORDINATION'
+type OpsMainViewMode = 'CALENDAR' | 'TABLE'
 type OpsMetricDrawerKind = 'IN_PROGRESS' | 'APPROVAL' | 'OPEN_SALE' | 'OPEN_SALE_NOT_READY' | null
 
 const STRICT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+const STATUS_DOT_COLOR: Record<string, string> = {
+  IN_PROGRESS: 'var(--fg-2, #0E6B7A)',
+  APPROVED: 'var(--fg, #0B2A4A)',
+  PENDING_APPROVAL: 'var(--warn, #995700)',
+  DRAFT: 'var(--border, #718391)',
+  COMPLETED: 'var(--success, #167347)',
+  CANCELLED: 'var(--danger, #B42318)',
+}
 
 type PersistedOpsFilter = {
   anchorYmd: string
@@ -107,7 +118,7 @@ function loadOpsFilter(actorId: string): PersistedOpsFilter {
       shipCode: validShipId && typeof parsed.shipCode === 'string' ? parsed.shipCode : '',
       shipName: validShipId && typeof parsed.shipName === 'string' ? parsed.shipName : '',
       phaseTab: parsed.phaseTab === 'IN_PROGRESS' || parsed.phaseTab === 'COMPLETED' ? parsed.phaseTab : 'UPCOMING',
-      queueTab: parsed.queueTab === 'COORDINATION' ? 'COORDINATION' : 'ACTIONABLE',
+      queueTab: parsed.queueTab === 'COORDINATION' || parsed.queueTab === 'WEATHER' ? parsed.queueTab : 'ACTIONABLE',
     }
   } catch {
     return fallback
@@ -125,6 +136,8 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
   const [statusFilter, setStatusFilter] = useState('')
   const [saleControlFilter, setSaleControlFilter] = useState('')
   const [blockerFilter, setBlockerFilter] = useState('')
+  const [advancedOpen, setAdvancedOpen] = useState(false)
+  const [mainViewMode, setMainViewMode] = useState<OpsMainViewMode>('CALENDAR')
   const [boardSearch, setBoardSearch] = useState('')
   const [boardPage, setBoardPage] = useState(0)
   const [boardPageSize, setBoardPageSize] = useState(8)
@@ -134,6 +147,7 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
   const [reloadTick, setReloadTick] = useState(0)
 
   const [dashSnap, setDashSnap] = useState<OpsDashSnapshot | null>(null)
+  const [weatherSummary, setWeatherSummary] = useState<DashboardWeatherAlertsSummaryPort | null>(null)
   const [knownShips, setKnownShips] = useState<ReadonlyArray<{ shipId: string; shipCode: string; shipName: string }>>(() =>
     initialFilter.shipId
       ? [{
@@ -151,7 +165,6 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
 
   const reqSeqRef = useRef(0)
   const detailSeqRef = useRef(0)
-  const boardSectionRef = useRef<HTMLElement>(null)
 
   useEffect(() => {
     const loadShips = ports.loadAuthorizedShips
@@ -173,6 +186,20 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
       })
     return () => controller.abort()
   }, [actorId, ports])
+
+  useEffect(() => {
+    const loadWeather = ports.loadOpsWeatherAlertsSummary
+    if (!loadWeather) return
+    const controller = new AbortController()
+    loadWeather(controller.signal)
+      .then(summary => {
+        if (!controller.signal.aborted) setWeatherSummary(summary)
+      })
+      .catch(() => {
+        // Non-blocking fail-safe: main operations dashboard stays fully usable
+      })
+    return () => controller.abort()
+  }, [actorId, ports, reloadTick])
 
   useEffect(() => {
     try {
@@ -317,12 +344,16 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
   }, [asOfIso, fallbackNowMs])
 
   const overlapConfirmed = isScheduleWindowOverlapConfirmed(data?.meta)
-
   const cruisesList = useMemo(() => data?.cruises ?? [], [data])
 
   const classified = useMemo(
     () => classifyOperationsWorkItems(cruisesList, nowMs),
     [cruisesList, nowMs],
+  )
+
+  const statusBreakdown = useMemo(
+    () => buildOperationsStatusBreakdown(cruisesList),
+    [cruisesList],
   )
 
   const phaseBuckets = useMemo(() => {
@@ -346,16 +377,19 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
     [navigate],
   )
 
+  const weatherOpenTotal = weatherSummary ? weatherSummary.openCount + weatherSummary.reviewRequiredCount : 0
   const kpiEntries: readonly KpiTileEntry[] = useMemo(() => {
     if (!data) return []
     const needsReview = data.cruises.filter(needsSaleReview).length
+    const hasWeatherIssue = weatherOpenTotal > 0
+    const hasOfflineIssue = data.totalOpenOfflineReviews > 0
     return [
       {
         id: 'in-progress',
         icon: 'ship',
         label: 'Đang vận hành',
         value: String(data.inProgressCount),
-        caption: data.inProgressCount > 0 ? 'Xem chuyến đang chạy' : 'Chưa có chuyến đang chạy',
+        caption: data.inProgressCount > 0 ? 'Bấm để xem chuyến đang chạy' : 'Không có chuyến đang chạy',
         tone: data.inProgressCount > 0 ? 'info' : 'neutral',
         onClick: () => setMetricDrawer('IN_PROGRESS'),
       },
@@ -364,30 +398,48 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
         icon: 'clipboardList',
         label: 'Chờ phê duyệt',
         value: String(data.approvalQueueCount),
-        caption: data.approvalQueueCount > 0 ? 'Hồ sơ cần xét duyệt' : 'Không còn hồ sơ chờ',
+        caption: data.approvalQueueCount > 0
+          ? 'Trong cửa sổ lịch · Bấm xét duyệt'
+          : '0 trong cửa sổ lịch · Bấm xem thêm',
+        hint: 'Đếm số hồ sơ chờ duyệt có lịch chạy giao với cửa sổ ngày đang chọn; bấm "Phê duyệt & mở bán" để xem toàn bộ hồ sơ mọi kỳ.',
         tone: data.approvalQueueCount > 0 ? 'warning' : 'neutral',
         onClick: () => setMetricDrawer('APPROVAL'),
       },
       {
         id: 'open-sale',
         icon: 'calendarCheck',
-        label: 'Nhận đặt / Đã bật bán',
+        label: 'Sẵn sàng đặt / Bật bán',
         value: `${data.sellableTransactionReadyCount} / ${data.openSaleCount}`,
-        caption: `${data.openSaleCount} chuyến đã bật bán · ${data.sellableTransactionReadyCount} sẵn sàng nhận đặt chỗ`,
-        tone: needsReview > 0 ? 'warning' : 'success',
-        onClick: () => setMetricDrawer('OPEN_SALE'),
+        caption: needsReview > 0
+          ? `${needsReview} chuyến bật bán chưa nhận đặt chỗ`
+          : `${data.openSaleCount} chuyến bật bán ổn định`,
+        tone: needsReview > 0 ? 'error' : 'success',
+        onClick: () => setMetricDrawer(needsReview > 0 ? 'OPEN_SALE_NOT_READY' : 'OPEN_SALE'),
       },
       {
-        id: 'not-tx-ready',
-        icon: 'triangleAlert',
-        label: 'Đang mở bán, chưa nhận đặt',
-        value: String(needsReview),
-        caption: needsReview > 0 ? 'Cần kiểm tra điều kiện giao dịch' : 'Không có chuyến bị chặn trong giờ bán',
-        tone: needsReview > 0 ? 'error' : 'success',
-        onClick: () => setMetricDrawer('OPEN_SALE_NOT_READY'),
+        id: 'weather-offline',
+        icon: hasWeatherIssue ? 'radar' : 'triangleAlert',
+        label: 'Thời tiết & Ngoại tuyến',
+        value: weatherSummary
+          ? `${weatherOpenTotal} cảnh báo`
+          : `${data.totalOpenOfflineReviews} ngoại tuyến`,
+        caption: weatherSummary
+          ? `${weatherSummary.criticalOrHighCount > 0 ? `${weatherSummary.criticalOrHighCount} khẩn/cao · ` : ''}${data.totalOpenOfflineReviews} ngoại tuyến chờ rà soát`
+          : hasOfflineIssue
+            ? 'Bản ghi ngoại tuyến cần theo dõi'
+            : 'Chưa ghi nhận cảnh báo tồn',
+        tone: (weatherSummary?.criticalOrHighCount ?? 0) > 0
+          ? 'error'
+          : hasWeatherIssue || hasOfflineIssue
+            ? 'warning'
+            : 'success',
+        onClick: () => {
+          if (weatherSummary && weatherOpenTotal > 0) setQueueTab('WEATHER')
+          else navigate('/ops/weather')
+        },
       },
     ]
-  }, [data])
+  }, [data, navigate, weatherOpenTotal, weatherSummary])
 
   const detailReadiness = detailData?.readiness ?? null
   const discrepancy = useMemo(() => {
@@ -417,7 +469,12 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
     )
   }, [boardSearch, phaseBuckets.completed, phaseBuckets.inProgress, phaseBuckets.upcoming, phaseTab])
 
-  const hasOpsFilters = Boolean(shipId || statusFilter || saleControlFilter || blockerFilter)
+  const advancedFilterCount = [statusFilter, saleControlFilter, blockerFilter].filter(Boolean).length
+  const hasOpsFilters = Boolean(shipId || advancedFilterCount > 0)
+
+  const rangeLabel = windowSpec.spanDays === 1
+    ? formatYmdShort(windowSpec.anchorYmd)
+    : `${formatYmdShort(windowSpec.daysYmd[0])} – ${formatYmdShort(windowSpec.daysYmd[windowSpec.daysYmd.length - 1])}`
 
   const metricDrawerList = useMemo(() => {
     switch (metricDrawer) {
@@ -426,51 +483,80 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
       case 'APPROVAL':
         return { title: 'Hồ sơ kế hoạch chờ phê duyệt', list: cruisesList.filter(c => c.status === 'PENDING_APPROVAL') }
       case 'OPEN_SALE':
-        return {
-          title: 'Chuyến đã bật bán trong phạm vi lọc',
-          list: cruisesList.filter(c => c.saleControl === 'OPEN'),
-        }
+        return { title: 'Chuyến đã bật bán trong phạm vi lọc', list: cruisesList.filter(c => c.saleControl === 'OPEN') }
       case 'OPEN_SALE_NOT_READY':
-        return {
-          title: 'Chuyến trong giờ bán chưa nhận đặt chỗ',
-          list: cruisesList.filter(needsSaleReview),
-        }
+        return { title: 'Chuyến trong giờ bán chưa nhận đặt chỗ', list: cruisesList.filter(needsSaleReview) }
       default:
         return null
     }
   }, [cruisesList, metricDrawer])
 
+  const urgentLead = classified.actionable[0] ?? null
+  const topUrgentWeather = weatherSummary && weatherOpenTotal > 0 ? (weatherSummary.items[0] ?? null) : null
+  const weatherIsTopPriority = Boolean(topUrgentWeather && (topUrgentWeather.priority === 'CRITICAL' || topUrgentWeather.priority === 'HIGH'))
+
   return (
     <div className={styles.dashboardRoot}>
-      <div className={styles.pageTop}>
-        <div className={styles.pageTitleBlock}>
-          <h1 className={styles.pageTitle}>Tổng quan vận hành</h1>
-          <p className={styles.pageSubtitle}>
-            Phạm vi đang xem: <strong>{selectedShipLabel}</strong> · Cửa sổ từ {formatYmdDisplay(anchorYmd)} ({spanDays === 1 ? '1 ngày' : '7 ngày'} theo giờ Việt Nam)
-          </p>
-        </div>
-
-        <div className={styles.headerControls}>
-          <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/ops/port-operations')}>
-            Vận hành cảng
-          </Button>
-          <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/ops/weather')}>
-            Thời tiết
-          </Button>
+      <DashboardHeader
+        title="Tổng quan vận hành"
+        subtitle={
+          <>
+            <strong>{selectedShipLabel}</strong> · Cửa sổ {rangeLabel} ({spanDays === 1 ? '1 ngày' : '7 ngày'} giờ VN)
+          </>
+        }
+        meta={data?.meta ?? null}
+        staleNotice={staleNotice}
+        loading={loading}
+        onReload={() => setReloadTick(t => t + 1)}
+        primaryAction={
           <Button type="button" tone="primary" autoWidth onClick={() => navigate('/ops/cruises')}>
             <span>Phê duyệt &amp; mở bán</span>
             <Icon name="chevronRight" size={16} />
           </Button>
-        </div>
-      </div>
+        }
+      />
 
-      <section className={styles.filterBar} aria-label="Bộ lọc vận hành theo tàu và trạng thái">
-        <DashboardFilterFields label="Lọc tàu và trạng thái" grid={styles.filterGrid4}>
-          <div className={styles.filterField}>
-            <label htmlFor="ops-ship-filter" className={styles.filterLabel}>Lọc theo tàu</label>
+      {/* Unified 1-row Control Bar: Window navigation + Ship + Collapsible Advanced Filters */}
+      <section className={styles.compactFilterBar} aria-label="Điều khiển thời gian và bộ lọc vận hành">
+        <div className={styles.compactFilterPrimary}>
+          <div className={styles.compactFilterGroup}>
+            <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setAnchorYmd(todayVnYmd(nowMs))}>
+              Hôm nay
+            </Button>
+            <div className={styles.segmentedGroup} role="group" aria-label="Điều hướng thời gian lịch">
+              <button type="button" className={styles.segmentedBtn} aria-label="Kỳ trước" onClick={() => setAnchorYmd(prev => addDaysYmd(prev, -spanDays))}>
+                <Icon name="chevronLeft" size={15} />
+              </button>
+              <button type="button" className={styles.segmentedBtn} aria-label="Kỳ sau" onClick={() => setAnchorYmd(prev => addDaysYmd(prev, spanDays))}>
+                <Icon name="chevronRight" size={15} />
+              </button>
+            </div>
+            <div className={styles.segmentedGroup} role="group" aria-label="Chế độ cửa sổ thời gian">
+              <button
+                type="button"
+                className={`${styles.segmentedBtn} ${spanDays === 1 ? styles.segmentedBtnActive : ''}`.trim()}
+                aria-pressed={spanDays === 1}
+                onClick={() => setSpanDays(1)}
+              >
+                Ngày
+              </button>
+              <button
+                type="button"
+                className={`${styles.segmentedBtn} ${spanDays === 7 ? styles.segmentedBtnActive : ''}`.trim()}
+                aria-pressed={spanDays === 7}
+                onClick={() => setSpanDays(7)}
+              >
+                Tuần
+              </button>
+            </div>
+            <span className={styles.chartUnit}>{rangeLabel}</span>
+          </div>
+
+          <div className={styles.compactFilterGroup}>
+            <label htmlFor="ops-ship-filter" className={styles.srOnly}>Lọc theo tàu</label>
             <select
               id="ops-ship-filter"
-              className={styles.filterControl}
+              className={styles.compactSelect}
               value={shipId}
               onChange={e => setShipId(e.target.value)}
             >
@@ -481,59 +567,76 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
                 </option>
               ))}
             </select>
-          </div>
 
-          <div className={styles.filterField}>
-            <label htmlFor="ops-status-filter" className={styles.filterLabel}>Trạng thái chuyến</label>
-            <select
-              id="ops-status-filter"
-              className={styles.filterControl}
-              value={statusFilter}
-              onChange={e => setStatusFilter(e.target.value)}
+            <button
+              type="button"
+              className={`${styles.filterToggleBtn} ${advancedOpen || advancedFilterCount > 0 ? styles.filterToggleBtnActive : ''}`.trim()}
+              aria-expanded={advancedOpen}
+              onClick={() => setAdvancedOpen(v => !v)}
             >
-              <option value="">Tất cả trạng thái</option>
-              <option value="DRAFT">Bản nháp</option>
-              <option value="PENDING_APPROVAL">Chờ phê duyệt</option>
-              <option value="APPROVED">Đã phê duyệt</option>
-              <option value="IN_PROGRESS">Đang vận hành</option>
-              <option value="COMPLETED">Đã hoàn thành</option>
-              <option value="CANCELLED">Đã hủy</option>
-            </select>
+              <span>Lọc nâng cao</span>
+              {advancedFilterCount > 0 && <span className={styles.filterCountBadge}>{advancedFilterCount}</span>}
+              <Icon name={advancedOpen ? 'chevronUp' : 'chevronDown'} size={14} />
+            </button>
           </div>
+        </div>
 
-          <div className={styles.filterField}>
-            <label htmlFor="ops-sale-filter" className={styles.filterLabel}>Điều khiển mở bán</label>
-            <select
-              id="ops-sale-filter"
-              className={styles.filterControl}
-              value={saleControlFilter}
-              onChange={e => setSaleControlFilter(e.target.value)}
-            >
-              <option value="">Tất cả trạng thái bán</option>
-              <option value="NOT_OPEN">Chưa bật bán</option>
-              <option value="OPEN">Đã bật bán</option>
-              <option value="SUSPENDED">Tạm dừng bán</option>
-              <option value="CLOSED">Đã đóng bán</option>
-            </select>
-          </div>
+        {advancedOpen && (
+          <div className={styles.advancedFilterPanel}>
+            <div className={styles.filterGrid3}>
+              <div className={styles.filterField}>
+                <label htmlFor="ops-status-filter" className={styles.filterLabel}>Trạng thái chuyến</label>
+                <select
+                  id="ops-status-filter"
+                  className={styles.filterControlCompact}
+                  value={statusFilter}
+                  onChange={e => setStatusFilter(e.target.value)}
+                >
+                  <option value="">Tất cả trạng thái</option>
+                  <option value="DRAFT">Bản nháp</option>
+                  <option value="PENDING_APPROVAL">Chờ phê duyệt</option>
+                  <option value="APPROVED">Đã phê duyệt</option>
+                  <option value="IN_PROGRESS">Đang vận hành</option>
+                  <option value="COMPLETED">Đã hoàn thành</option>
+                  <option value="CANCELLED">Đã hủy</option>
+                </select>
+              </div>
 
-          <div className={styles.filterField}>
-            <label htmlFor="ops-blocker-filter" className={styles.filterLabel}>Nhóm vướng mắc</label>
-            <select
-              id="ops-blocker-filter"
-              className={styles.filterControl}
-              value={blockerFilter}
-              onChange={e => setBlockerFilter(e.target.value)}
-            >
-              <option value="">Tất cả</option>
-              <option value="ASSIGNMENT">Thiếu phân công</option>
-              <option value="PRICING">Thiếu giá phòng</option>
-              <option value="TEAMS">Thiếu đội nhân sự</option>
-              <option value="ITINERARY">Thiếu hải trình</option>
-              <option value="INSPECTION">Chưa đạt kiểm tra tàu</option>
-            </select>
+              <div className={styles.filterField}>
+                <label htmlFor="ops-sale-filter" className={styles.filterLabel}>Điều khiển mở bán</label>
+                <select
+                  id="ops-sale-filter"
+                  className={styles.filterControlCompact}
+                  value={saleControlFilter}
+                  onChange={e => setSaleControlFilter(e.target.value)}
+                >
+                  <option value="">Tất cả trạng thái bán</option>
+                  <option value="NOT_OPEN">Chưa bật bán</option>
+                  <option value="OPEN">Đã bật bán</option>
+                  <option value="SUSPENDED">Tạm dừng bán</option>
+                  <option value="CLOSED">Đã đóng bán</option>
+                </select>
+              </div>
+
+              <div className={styles.filterField}>
+                <label htmlFor="ops-blocker-filter" className={styles.filterLabel}>Nhóm vướng mắc</label>
+                <select
+                  id="ops-blocker-filter"
+                  className={styles.filterControlCompact}
+                  value={blockerFilter}
+                  onChange={e => setBlockerFilter(e.target.value)}
+                >
+                  <option value="">Tất cả</option>
+                  <option value="ASSIGNMENT">Thiếu phân công</option>
+                  <option value="PRICING">Thiếu giá phòng</option>
+                  <option value="TEAMS">Thiếu đội nhân sự</option>
+                  <option value="ITINERARY">Thiếu hải trình</option>
+                  <option value="INSPECTION">Chưa đạt kiểm tra tàu</option>
+                </select>
+              </div>
+            </div>
           </div>
-        </DashboardFilterFields>
+        )}
 
         {hasOpsFilters && (
           <div className={styles.filterActiveRow}>
@@ -581,14 +684,6 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
         )}
       </section>
 
-      <DashboardFreshnessBar
-        meta={data?.meta ?? null}
-        staleNotice={staleNotice}
-        loading={loading}
-        onReload={() => setReloadTick(t => t + 1)}
-        extraScopeNote="Cùng bộ lọc tàu và cửa sổ thời gian áp dụng cho chỉ số, lịch và danh sách bên dưới"
-      />
-
       {error && !data && (
         <Notice tone="error" title="Chưa thể tải tổng quan vận hành">
           <p style={{ margin: '0 0 10px' }}>{error}</p>
@@ -602,60 +697,254 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
         <Loading label="Đang tải dữ liệu vận hành theo cửa sổ lịch…" />
       ) : data && (
         <>
-          <div className={styles.commandGrid}>
-            {classified.leadItem ? (
-              <CommandLeadCard
-                eyebrow={`${classified.leadItem.cruise.code} · ${classified.leadItem.cruise.shipName}`}
-                title={classified.leadItem.title}
-                description={`${classified.leadItem.summary.replace(/[.\s]+$/, '')} · Khởi hành: ${formatVnShortDateTime(classified.leadItem.cruise.departureAt)}.`}
-                tone={classified.leadItem.tone === 'neutral' ? 'info' : classified.leadItem.tone}
-                primaryLabel={classified.leadItem.scope === 'ACTIONABLE' ? 'Kiểm tra & mở hồ sơ' : 'Xem chi tiết theo dõi'}
-                onPrimary={() => setSelectedCruise(classified.leadItem!.cruise)}
-                secondaryAction={
-                  <Button
-                    type="button"
-                    tone="secondary"
-                    size="compact"
-                    autoWidth
-                    disabled={Boolean(staleNotice)}
-                    onClick={() => handleOpenStudio(classified.leadItem!.cruise.cruiseId)}
-                  >
-                    Mở hồ sơ chuyến
-                  </Button>
-                }
-              />
-            ) : (
-              <CommandLeadCard
-                eyebrow={selectedShipLabel}
-                title="Không có vướng mắc ưu tiên trong cửa sổ hiện tại"
-                description="Các chuyến trong cửa sổ lịch này chưa ghi nhận hồ sơ chờ duyệt hoặc tình trạng bật bán chưa nhận đặt chỗ."
-                tone="info"
-                primaryLabel="Xem danh sách phê duyệt & mở bán"
-                onPrimary={() => navigate('/ops/cruises')}
-              />
-            )}
-
-            <KpiTileStrip entries={kpiEntries} layout="grid2x2" ariaLabel="Chỉ số vận hành trong phạm vi lọc" />
-          </div>
-
-          <div className={styles.opsMainGrid}>
-            <FleetCalendarPanel
-              windowSpec={windowSpec}
-              cruises={data.cruises}
-              overlapConfirmed={overlapConfirmed}
-              nowMs={nowMs}
-              onPrev={() => setAnchorYmd(prev => addDaysYmd(prev, -spanDays))}
-              onNext={() => setAnchorYmd(prev => addDaysYmd(prev, spanDays))}
-              onToday={() => setAnchorYmd(todayVnYmd(nowMs))}
-              onSpanChange={nextSpan => setSpanDays(nextSpan)}
-              onSelectCruise={cruise => setSelectedCruise(cruise)}
+          {/* Compact 1-row urgent alert strip prioritizing severe weather > blocked sale / approvals > advisory weather */}
+          {weatherIsTopPriority && topUrgentWeather ? (
+            <PriorityAlertStrip
+              tone="error"
+              title={`Cảnh báo thời tiết mức ${topUrgentWeather.priorityLabel.toLowerCase()}: ${topUrgentWeather.hazardLabel} · ${topUrgentWeather.cruiseCode}`}
+              description={`${topUrgentWeather.reason || topUrgentWeather.cruiseTitle}${weatherOpenTotal > 1 ? ` · Tổng ${weatherOpenTotal} cảnh báo thời tiết đang mở` : ''}`}
+              primaryLabel="Mở giám sát thời tiết"
+              onPrimary={() => navigate('/ops/weather')}
+              secondaryAction={urgentLead ? (
+                <Button
+                  type="button"
+                  tone="secondary"
+                  size="compact"
+                  autoWidth
+                  onClick={() => setSelectedCruise(urgentLead.cruise)}
+                >
+                  Xem {urgentLead.cruise.code}
+                </Button>
+              ) : undefined}
             />
+          ) : urgentLead ? (
+            <PriorityAlertStrip
+              tone={urgentLead.tone === 'error' ? 'error' : 'warning'}
+              title={urgentLead.title}
+              description={`${urgentLead.summary.replace(/[.\s]+$/, '')} · Khởi hành ${formatVnShortDateTime(urgentLead.cruise.departureAt)}${classified.actionable.length > 1 ? ` · Còn ${classified.actionable.length - 1} việc ưu tiên khác` : ''}`}
+              primaryLabel="Kiểm tra ngay"
+              onPrimary={() => setSelectedCruise(urgentLead.cruise)}
+              secondaryAction={
+                <Button
+                  type="button"
+                  tone="secondary"
+                  size="compact"
+                  autoWidth
+                  disabled={Boolean(staleNotice)}
+                  onClick={() => handleOpenStudio(urgentLead.cruise.cruiseId)}
+                >
+                  Mở hồ sơ chuyến
+                </Button>
+              }
+            />
+          ) : topUrgentWeather ? (
+            <PriorityAlertStrip
+              tone="warning"
+              title={`Có ${weatherOpenTotal} cảnh báo thời tiết cần rà soát · ${topUrgentWeather.cruiseCode}`}
+              description={`${topUrgentWeather.hazardLabel}: ${topUrgentWeather.reason || topUrgentWeather.cruiseTitle}`}
+              primaryLabel="Mở giám sát thời tiết"
+              onPrimary={() => navigate('/ops/weather')}
+            />
+          ) : null}
 
-            <section className={styles.card} aria-label="Danh sách công việc vận hành">
+          <KpiTileStrip entries={kpiEntries} layout="row4" ariaLabel="Chỉ số vận hành trong phạm vi lọc" />
+
+          {/* Balanced 65/35 Command Split: Fleet Schedule/Table (view toggle) + Actionable Queue */}
+          <div className={styles.commandSplitGrid}>
+            <section className={styles.card} aria-label="Lịch khai thác và danh sách chuyến trong cửa sổ">
+              <div className={styles.cardHeader}>
+                <div className={styles.cardTitleGroup}>
+                  <h2 className={styles.cardTitle}>
+                    {mainViewMode === 'CALENDAR' ? 'Lịch đội tàu' : 'Danh sách chuyến trong cửa sổ'}
+                  </h2>
+                  <p className={styles.cardSubtitle}>
+                    {data.cruises.length} chuyến · {rangeLabel} (giờ Việt Nam)
+                  </p>
+                </div>
+                <ViewToggle<OpsMainViewMode>
+                  ariaLabel="Chế độ xem lịch hoặc bảng chuyến"
+                  activeId={mainViewMode}
+                  onChange={setMainViewMode}
+                  items={[
+                    { id: 'CALENDAR', label: 'Lịch đội tàu' },
+                    { id: 'TABLE', label: `Bảng (${data.cruises.length})` },
+                  ]}
+                />
+              </div>
+
+              {mainViewMode === 'CALENDAR' ? (
+                <FleetCalendarPanel
+                  embedded
+                  hideToolbarNavigation
+                  windowSpec={windowSpec}
+                  cruises={data.cruises}
+                  overlapConfirmed={overlapConfirmed}
+                  nowMs={nowMs}
+                  onPrev={() => setAnchorYmd(prev => addDaysYmd(prev, -spanDays))}
+                  onNext={() => setAnchorYmd(prev => addDaysYmd(prev, spanDays))}
+                  onToday={() => setAnchorYmd(todayVnYmd(nowMs))}
+                  onSpanChange={nextSpan => setSpanDays(nextSpan)}
+                  onSelectCruise={cruise => setSelectedCruise(cruise)}
+                  footerExtra={
+                    statusBreakdown.length > 0 ? (
+                      <div className={styles.inlineStatusStrip} aria-label="Lọc nhanh theo trạng thái chuyến">
+                        <span className={styles.inlineStatusLabel}>Trạng thái:</span>
+                        {statusBreakdown.map(seg => {
+                          const isActive = statusFilter === seg.status
+                          return (
+                            <button
+                              key={seg.status}
+                              type="button"
+                              className={`${styles.legendPillBtn} ${isActive ? styles.legendPillBtnActive : ''}`.trim()}
+                              aria-pressed={isActive}
+                              onClick={() => {
+                                setStatusFilter(prev => (prev === seg.status ? '' : seg.status))
+                                setBoardPage(0)
+                              }}
+                            >
+                              <span
+                                className={styles.legendDotSmall}
+                                style={{ background: STATUS_DOT_COLOR[seg.status] ?? 'var(--border)' }}
+                                aria-hidden="true"
+                              />
+                              <span>{formatCruiseStatusLabel(seg.status)}</span>
+                              <strong>{seg.count}</strong>
+                            </button>
+                          )
+                        })}
+                      </div>
+                    ) : null
+                  }
+                />
+              ) : (
+                <>
+                  <DashboardTabs<OpsPhaseTab>
+                    flush
+                    ariaLabel="Nhóm trạng thái chuyến"
+                    activeId={phaseTab}
+                    onChange={next => { setPhaseTab(next); setBoardPage(0) }}
+                    items={[
+                      { id: 'UPCOMING', label: 'Chuẩn bị & sắp đi', count: phaseBuckets.upcoming.length },
+                      { id: 'IN_PROGRESS', label: 'Đang vận hành', count: phaseBuckets.inProgress.length },
+                      { id: 'COMPLETED', label: 'Hoàn thành / hủy', count: phaseBuckets.completed.length },
+                    ]}
+                  />
+
+                  <div className={styles.filterInlineBar}>
+                    <div className={styles.filterField} style={{ maxWidth: 320 }}>
+                      <label htmlFor="ops-board-search" className={styles.filterLabel}>Tìm trong bảng</label>
+                      <input
+                        id="ops-board-search"
+                        type="search"
+                        className={styles.filterControlCompact}
+                        placeholder="Mã chuyến, hải trình, tàu…"
+                        value={boardSearch}
+                        onChange={e => { setBoardSearch(e.target.value); setBoardPage(0) }}
+                      />
+                    </div>
+                    <div className={styles.filterFieldCompact} style={{ flex: '0 0 148px' }}>
+                      <label htmlFor="ops-board-size" className={styles.filterLabel}>Hiển thị</label>
+                      <select
+                        id="ops-board-size"
+                        className={styles.filterControlCompact}
+                        value={boardPageSize}
+                        onChange={e => { setBoardPageSize(Number(e.target.value)); setBoardPage(0) }}
+                      >
+                        {[8, 15, 30].map(n => <option key={n} value={n}>{n} dòng/trang</option>)}
+                      </select>
+                    </div>
+                    {boardSearch && (
+                      <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => { setBoardSearch(''); setBoardPage(0) }}>
+                        Xóa từ khóa
+                      </Button>
+                    )}
+                  </div>
+
+                  {activePhaseList.length === 0 ? (
+                    <div className={styles.cardBody}>
+                      <Empty title="Không có chuyến trong nhóm trạng thái này">
+                        Thử đổi cửa sổ ngày hoặc bỏ bộ lọc tàu để mở rộng phạm vi tìm kiếm.
+                      </Empty>
+                    </div>
+                  ) : (() => {
+                    const totalPages = Math.max(1, Math.ceil(activePhaseList.length / boardPageSize))
+                    const safePage = Math.min(boardPage, totalPages - 1)
+                    const pagedList = activePhaseList.slice(safePage * boardPageSize, (safePage + 1) * boardPageSize)
+                    return (
+                      <>
+                        <DataTable
+                          label="Danh sách chuyến vận hành"
+                          compact
+                          stickyLastColumn
+                          headers={['Chuyến & tàu', 'Thời gian (VN)', 'Trạng thái', 'Mở bán & đặt chỗ', 'Phụ trách & kiểm tra', '']}
+                        >
+                          {pagedList.map(c => (
+                            <tr key={c.cruiseId}>
+                              <td>
+                                <div className={styles.tableCellStack}>
+                                  <button type="button" className={styles.inlineLinkBtn} onClick={() => setSelectedCruise(c)}>
+                                    <span>{c.code}</span>
+                                    <Icon name="chevronRight" size={14} />
+                                  </button>
+                                  <span className={styles.tableCellSub}>{c.shipName} · {c.title}</span>
+                                </div>
+                              </td>
+                              <td>
+                                <div className={styles.tableCellStack}>
+                                  <span>Đi: {formatVnShortDateTime(c.departureAt)}</span>
+                                  <span className={styles.tableCellSub}>Về: {formatVnShortDateTime(c.returnAt)}</span>
+                                </div>
+                              </td>
+                              <td>
+                                <Badge label={formatCruiseStatusLabel(c.status)} tone={cruiseStatusTone(c.status)} />
+                              </td>
+                              <td>
+                                <div className={styles.tableCellStack}>
+                                  <span>{formatSaleControlLabel(c.saleControl)}</span>
+                                  <span className={styles.tableCellSub}>
+                                    {c.saleControl === 'OPEN' && c.saleState === 'OPEN'
+                                      ? (c.transactionReady ? 'Đang nhận đặt chỗ' : 'Chưa nhận được đặt chỗ')
+                                      : formatSaleStateLabel(c.saleState)}
+                                  </span>
+                                </div>
+                              </td>
+                              <td>
+                                <div className={styles.tableCellStack}>
+                                  <span>{c.planningOwnerName ? `Kế hoạch: ${c.planningOwnerName}` : 'Chưa ghi nhận'}</span>
+                                  <span className={styles.tableCellSub}>
+                                    {formatInspectionStatusLabel(c.inspectionStatus)}
+                                    {c.openOfflineReviews > 0 ? ` · ${c.openOfflineReviews} ngoại tuyến` : ''}
+                                  </span>
+                                </div>
+                              </td>
+                              <td>
+                                <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setSelectedCruise(c)}>
+                                  Chi tiết
+                                </Button>
+                              </td>
+                            </tr>
+                          ))}
+                        </DataTable>
+                        <PaginationControls
+                          page={safePage}
+                          size={boardPageSize}
+                          totalElements={activePhaseList.length}
+                          loading={false}
+                          onPageChange={setBoardPage}
+                        />
+                      </>
+                    )
+                  })()}
+                </>
+              )}
+            </section>
+
+            {/* Right Column (35%): Compact Prioritized Queue */}
+            <section className={`${styles.card} ${styles.masterRailCard}`} aria-label="Danh sách công việc vận hành">
               <div className={styles.cardHeader}>
                 <div className={styles.cardTitleGroup}>
                   <h2 className={styles.cardTitle}>Việc trong phạm vi</h2>
-                  <p className={styles.cardSubtitle}>Tách biệt việc có quyền xử lý với mục theo dõi phối hợp</p>
+                  <p className={styles.cardSubtitle}>Tách việc có quyền xử lý với mục phối hợp</p>
                 </div>
               </div>
               <DashboardTabs<OpsQueueTab>
@@ -665,23 +954,76 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
                 onChange={next => { setQueueTab(next); setQueueExpanded(false) }}
                 items={[
                   { id: 'ACTIONABLE', label: 'Cần xử lý', count: classified.actionable.length },
-                  { id: 'COORDINATION', label: 'Theo dõi phối hợp', count: classified.coordination.length },
+                  ...(weatherSummary ? [{ id: 'WEATHER' as const, label: 'Thời tiết', count: weatherOpenTotal }] : []),
+                  { id: 'COORDINATION', label: 'Phối hợp', count: classified.coordination.length },
                 ]}
               />
-              {activeQueueItems.length === 0 ? (
+              {queueTab === 'WEATHER' ? (
+                weatherSummary && weatherSummary.items.length > 0 ? (
+                  <>
+                    <div className={`${styles.rowList} ${styles.queueScrollBody}`}>
+                      {weatherSummary.items.slice(0, 7).map(alert => (
+                        <ActionRow
+                          key={alert.id}
+                          compact
+                          truncate
+                          eyebrow={`${alert.cruiseCode} · ${alert.priorityLabel}`}
+                          eyebrowTone={alert.priority === 'CRITICAL' || alert.priority === 'HIGH' ? 'error' : 'warning'}
+                          title={alert.hazardLabel}
+                          subtitle={alert.reason || alert.cruiseTitle}
+                          badgeLabel={alert.statusLabel}
+                          badgeTone={alert.priority === 'CRITICAL' || alert.priority === 'HIGH' ? 'error' : 'warning'}
+                          onClick={() => navigate('/ops/weather')}
+                        />
+                      ))}
+                    </div>
+                    <div className={styles.listExpandFooter}>
+                      <span className={styles.cardSubtitle}>
+                        {weatherOpenTotal} cảnh báo thời tiết đang mở
+                      </span>
+                      <button
+                        type="button"
+                        className={styles.chartToggleBtn}
+                        onClick={() => navigate('/ops/weather')}
+                      >
+                        Mở giám sát thời tiết
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <div className={styles.cardBody}>
+                    <p className={styles.cardSubtitle}>
+                      Hiện không có cảnh báo thời tiết nào đang mở hoặc cần rà soát lại.
+                    </p>
+                  </div>
+                )
+              ) : activeQueueItems.length === 0 ? (
                 <div className={styles.cardBody}>
                   <p className={styles.cardSubtitle}>
                     {queueTab === 'ACTIONABLE'
-                      ? 'Hiện chưa có hồ sơ chờ duyệt hoặc lỗi bật bán trong phạm vi lọc.'
-                      : 'Hiện chưa có mục theo dõi phối hợp nào trong phạm vi lọc.'}
+                      ? 'Không còn hồ sơ chờ duyệt hoặc lỗi bật bán trong cửa sổ lịch đang chọn.'
+                      : 'Không có mục theo dõi phối hợp nào trong phạm vi lọc.'}
                   </p>
+                  {queueTab === 'ACTIONABLE' && (
+                    <Button
+                      type="button"
+                      tone="secondary"
+                      size="compact"
+                      autoWidth
+                      onClick={() => navigate('/ops/cruises')}
+                    >
+                      Xem toàn bộ hàng đợi duyệt (mọi kỳ)
+                    </Button>
+                  )}
                 </div>
               ) : (
                 <>
-                  <div className={styles.rowList}>
-                    {(queueExpanded ? activeQueueItems : activeQueueItems.slice(0, 6)).map(item => (
+                  <div className={`${styles.rowList} ${styles.queueScrollBody}`}>
+                    {(queueExpanded ? activeQueueItems : activeQueueItems.slice(0, 7)).map(item => (
                       <ActionRow
                         key={`${item.kind}-${item.cruise.cruiseId}`}
+                        compact
+                        truncate
                         eyebrow={`${item.cruise.code} · ${formatVnShortDateTime(item.cruise.departureAt)}`}
                         eyebrowTone={item.tone === 'error' ? 'error' : item.tone === 'warning' ? 'warning' : 'info'}
                         title={item.title}
@@ -692,17 +1034,17 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
                       />
                     ))}
                   </div>
-                  {activeQueueItems.length > 6 && (
+                  {activeQueueItems.length > 7 && (
                     <div className={styles.listExpandFooter}>
                       <span className={styles.cardSubtitle}>
-                        Đang hiện {queueExpanded ? activeQueueItems.length : 6} / {activeQueueItems.length} mục
+                        {queueExpanded ? activeQueueItems.length : 7} / {activeQueueItems.length} mục
                       </span>
                       <button
                         type="button"
                         className={styles.chartToggleBtn}
                         onClick={() => setQueueExpanded(v => !v)}
                       >
-                        {queueExpanded ? 'Thu gọn' : `Xem thêm ${activeQueueItems.length - 6} mục`}
+                        {queueExpanded ? 'Thu gọn' : `Xem thêm ${activeQueueItems.length - 7}`}
                       </button>
                     </div>
                   )}
@@ -710,173 +1052,6 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
               )}
             </section>
           </div>
-
-          <section className={styles.card} aria-label="Phân bổ trạng thái chuyến trong cửa sổ lịch">
-            <div className={styles.cardBody}>
-              <StackedStatusBarChart
-                title="Phân bổ trạng thái chuyến"
-                subtitle={`Đồng bộ với bộ lọc ${selectedShipLabel} và cửa sổ lịch hiện tại — chọn từng nhóm để lọc bảng bên dưới`}
-                unit="Đơn vị: chuyến"
-                ariaLabel="Biểu đồ thanh xếp chồng trạng thái chuyến trong cửa sổ lọc"
-                segments={buildOperationsStatusBreakdown(data.cruises).map(seg => {
-                  const toneMap: Record<string, ChartTone> = {
-                    IN_PROGRESS: 'teal',
-                    APPROVED: 'navy',
-                    PENDING_APPROVAL: 'warn',
-                    DRAFT: 'muted',
-                    COMPLETED: 'success',
-                    CANCELLED: 'danger',
-                  }
-                  return {
-                    id: seg.status,
-                    label: formatCruiseStatusLabel(seg.status),
-                    value: seg.count,
-                    formattedValue: `${seg.count} chuyến`,
-                    tone: toneMap[seg.status] ?? 'muted',
-                    detail: `Lọc theo trạng thái "${formatCruiseStatusLabel(seg.status)}" và cuộn tới bảng chuyến`,
-                  }
-                })}
-                onSelectSegment={seg => {
-                  setStatusFilter(prev => (prev === seg.id ? '' : seg.id))
-                  if (seg.id === 'IN_PROGRESS') setPhaseTab('IN_PROGRESS')
-                  else if (seg.id === 'COMPLETED' || seg.id === 'CANCELLED') setPhaseTab('COMPLETED')
-                  else setPhaseTab('UPCOMING')
-                  setBoardPage(0)
-                  requestAnimationFrame(() => {
-                    boardSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-                  })
-                }}
-              />
-            </div>
-          </section>
-
-          <section ref={boardSectionRef} className={styles.card} aria-label="Bảng theo dõi chuyến trong phạm vi">
-            <div className={styles.cardHeader}>
-              <div className={styles.cardTitleGroup}>
-                <h2 className={styles.cardTitle}>Theo dõi chuyến</h2>
-                <p className={styles.cardSubtitle}>
-                  Kết quả ở danh sách chỉ dùng để sàng lọc nhanh; mở chi tiết chuyến để xác minh đầy đủ bảo trì, hải trình và hợp đồng.
-                </p>
-              </div>
-              <DashboardTabs<OpsPhaseTab>
-                ariaLabel="Nhóm trạng thái chuyến"
-                activeId={phaseTab}
-                onChange={next => { setPhaseTab(next); setBoardPage(0) }}
-                items={[
-                  { id: 'UPCOMING', label: 'Chuẩn bị & sắp đi', count: phaseBuckets.upcoming.length },
-                  { id: 'IN_PROGRESS', label: 'Đang vận hành', count: phaseBuckets.inProgress.length },
-                  { id: 'COMPLETED', label: 'Đã hoàn thành / hủy', count: phaseBuckets.completed.length },
-                ]}
-              />
-            </div>
-
-            <div className={styles.filterInlineBar}>
-              <div className={styles.filterField} style={{ maxWidth: 340 }}>
-                <label htmlFor="ops-board-search" className={styles.filterLabel}>Tìm nhanh trong bảng chuyến</label>
-                <input
-                  id="ops-board-search"
-                  type="search"
-                  className={styles.filterControlCompact}
-                  placeholder="Mã chuyến, tên hải trình, tên tàu…"
-                  value={boardSearch}
-                  onChange={e => { setBoardSearch(e.target.value); setBoardPage(0) }}
-                />
-              </div>
-              <div className={styles.filterFieldCompact} style={{ flex: '0 0 148px' }}>
-                <label htmlFor="ops-board-size" className={styles.filterLabel}>Hiển thị</label>
-                <select
-                  id="ops-board-size"
-                  className={styles.filterControlCompact}
-                  value={boardPageSize}
-                  onChange={e => { setBoardPageSize(Number(e.target.value)); setBoardPage(0) }}
-                >
-                  {[8, 15, 30].map(n => <option key={n} value={n}>{n} dòng/trang</option>)}
-                </select>
-              </div>
-              {boardSearch && (
-                <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => { setBoardSearch(''); setBoardPage(0) }}>
-                  Xóa từ khóa
-                </Button>
-              )}
-            </div>
-
-            {activePhaseList.length === 0 ? (
-              <div className={styles.cardBody}>
-                <Empty title="Không có chuyến trong nhóm trạng thái này">
-                  Thử đổi cửa sổ ngày hoặc bỏ bộ lọc tàu để mở rộng phạm vi tìm kiếm.
-                </Empty>
-              </div>
-            ) : (() => {
-              const totalPages = Math.max(1, Math.ceil(activePhaseList.length / boardPageSize))
-              const safePage = Math.min(boardPage, totalPages - 1)
-              const pagedList = activePhaseList.slice(safePage * boardPageSize, (safePage + 1) * boardPageSize)
-              return (
-              <>
-              <DataTable
-                label="Danh sách chuyến vận hành"
-                compact
-                stickyLastColumn
-                headers={['Chuyến & tàu', 'Hải trình', 'Thời gian (VN)', 'Trạng thái kế hoạch', 'Mở bán & nhận đặt chỗ', 'Phụ trách & rà soát', '']}
-              >
-                {pagedList.map(c => (
-                  <tr key={c.cruiseId}>
-                    <td>
-                      <div className={styles.tableCellStack}>
-                        <button type="button" className={styles.inlineLinkBtn} onClick={() => setSelectedCruise(c)}>
-                          <span>{c.code}</span>
-                          <Icon name="chevronRight" size={14} />
-                        </button>
-                        <span className={styles.tableCellSub}>{c.shipName} ({c.shipCode})</span>
-                      </div>
-                    </td>
-                    <td>{c.title}</td>
-                    <td>
-                      <div className={styles.tableCellStack}>
-                        <span>Đi: {formatVnShortDateTime(c.departureAt)}</span>
-                        <span className={styles.tableCellSub}>Về: {formatVnShortDateTime(c.returnAt)}</span>
-                      </div>
-                    </td>
-                    <td>
-                      <Badge label={formatCruiseStatusLabel(c.status)} tone={cruiseStatusTone(c.status)} />
-                    </td>
-                    <td>
-                      <div className={styles.tableCellStack}>
-                        <span>{formatSaleControlLabel(c.saleControl)}</span>
-                        <span className={styles.tableCellSub}>
-                          {c.saleControl === 'OPEN' && c.saleState === 'OPEN'
-                            ? (c.transactionReady ? 'Đang nhận đặt chỗ' : 'Chưa nhận được đặt chỗ')
-                            : formatSaleStateLabel(c.saleState)}
-                        </span>
-                      </div>
-                    </td>
-                    <td>
-                      <div className={styles.tableCellStack}>
-                        <span>{c.planningOwnerName ? `Kế hoạch: ${c.planningOwnerName}` : 'Chưa ghi nhận tài khoản kế hoạch'}</span>
-                        <span className={styles.tableCellSub}>
-                          {formatInspectionStatusLabel(c.inspectionStatus)}
-                          {c.openOfflineReviews > 0 ? ` · ${c.openOfflineReviews} ngoại tuyến cần rà soát` : ''}
-                        </span>
-                      </div>
-                    </td>
-                    <td>
-                      <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setSelectedCruise(c)}>
-                        Chi tiết
-                      </Button>
-                    </td>
-                  </tr>
-                ))}
-              </DataTable>
-              <PaginationControls
-                page={safePage}
-                size={boardPageSize}
-                totalElements={activePhaseList.length}
-                loading={false}
-                onPageChange={setBoardPage}
-              />
-              </>
-              )
-            })()}
-          </section>
         </>
       )}
 
@@ -895,7 +1070,27 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
         >
           {metricDrawerList.list.length === 0 ? (
             <Empty title="Không có chuyến phù hợp trong chỉ số này">
-              Chưa ghi nhận bản ghi nào thuộc nhóm này trong phạm vi đang lọc.
+              {metricDrawer === 'APPROVAL' ? (
+                <>
+                  <p style={{ margin: '0 0 10px' }}>
+                    Không có hồ sơ chờ phê duyệt nào nằm trong cửa sổ lịch hiện tại. Các hồ sơ khởi hành ở tuần hoặc tháng sau có thể xem đầy đủ tại trang Phê duyệt &amp; mở bán.
+                  </p>
+                  <Button
+                    type="button"
+                    tone="secondary"
+                    size="compact"
+                    autoWidth
+                    onClick={() => {
+                      setMetricDrawer(null)
+                      navigate('/ops/cruises')
+                    }}
+                  >
+                    Mở toàn bộ hàng đợi phê duyệt
+                  </Button>
+                </>
+              ) : (
+                'Chưa ghi nhận bản ghi nào thuộc nhóm này trong phạm vi đang lọc.'
+              )}
             </Empty>
           ) : (
             <div className={styles.rowList}>
@@ -1086,47 +1281,47 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
             {detailData?.timeline && (() => {
               const activeWarnings = detailData.timeline.affectedActivities.filter(isActiveActivityImpactWarning)
               return (
-              <>
-                <h3 className={styles.drawerSectionTitle}>Nhật trình vận hành thực tế (Kế hoạch · Dự kiến · Thực tế)</h3>
-                {activeWarnings.length > 0 && (
-                  <Notice tone="warning" title={`Có ${activeWarnings.length} cảnh báo ảnh hưởng hoạt động`}>
-                    {activeWarnings.map(w => `${w.offeringName}: ${w.impactReason}`).join(' · ')}
-                  </Notice>
-                )}
-                <div className={styles.timelineList} style={{ padding: '4px 0' }}>
-                  {detailData.timeline.stops.map(stop => {
-                    const effectiveArrival = stop.actualArrivalAt ?? stop.estimatedArrivalAt ?? stop.plannedArrivalAt
-                    const delay = stop.actualDelayMinutes ?? stop.estimatedDelayMinutes
-                    return (
-                      <div key={stop.stopId} className={styles.timelineStop}>
-                        <div className={styles.timelineTime}>
-                          {formatVnShortDateTime(effectiveArrival)}
-                        </div>
-                        <div
-                          className={`${styles.timelineDot} ${stop.actualArrivalAt ? styles.timelineDotDone : delay && delay > 0 ? styles.timelineDotWarn : ''}`.trim()}
-                        />
-                        <div className={styles.timelineContent}>
-                          <strong>{stop.portName ?? stop.portCode}</strong>
-                          <span className={styles.tableCellSub}>
-                            Kế hoạch: {formatVnShortDateTime(stop.plannedArrivalAt)} – {formatVnShortDateTime(stop.plannedDepartureAt)}
-                          </span>
-                          {(stop.estimatedArrivalAt || stop.estimatedDepartureAt) && (
+                <>
+                  <h3 className={styles.drawerSectionTitle}>Nhật trình vận hành thực tế (Kế hoạch · Dự kiến · Thực tế)</h3>
+                  {activeWarnings.length > 0 && (
+                    <Notice tone="warning" title={`Có ${activeWarnings.length} cảnh báo ảnh hưởng hoạt động`}>
+                      {activeWarnings.map(w => `${w.offeringName}: ${w.impactReason}`).join(' · ')}
+                    </Notice>
+                  )}
+                  <div className={styles.timelineList} style={{ padding: '4px 0' }}>
+                    {detailData.timeline.stops.map(stop => {
+                      const effectiveArrival = stop.actualArrivalAt ?? stop.estimatedArrivalAt ?? stop.plannedArrivalAt
+                      const delay = stop.actualDelayMinutes ?? stop.estimatedDelayMinutes
+                      return (
+                        <div key={stop.stopId} className={styles.timelineStop}>
+                          <div className={styles.timelineTime}>
+                            {formatVnShortDateTime(effectiveArrival)}
+                          </div>
+                          <div
+                            className={`${styles.timelineDot} ${stop.actualArrivalAt ? styles.timelineDotDone : delay && delay > 0 ? styles.timelineDotWarn : ''}`.trim()}
+                          />
+                          <div className={styles.timelineContent}>
+                            <strong>{stop.portName ?? stop.portCode}</strong>
                             <span className={styles.tableCellSub}>
-                              Dự kiến: {formatVnShortDateTime(stop.estimatedArrivalAt)} – {formatVnShortDateTime(stop.estimatedDepartureAt)}
+                              Kế hoạch: {formatVnShortDateTime(stop.plannedArrivalAt)} – {formatVnShortDateTime(stop.plannedDepartureAt)}
                             </span>
-                          )}
-                          {(stop.actualArrivalAt || stop.actualDepartureAt) && (
-                            <span className={styles.tableCellSub}>
-                              Thực tế: đến {formatVnShortDateTime(stop.actualArrivalAt)}
-                              {stop.actualDepartureAt ? ` · rời ${formatVnShortDateTime(stop.actualDepartureAt)}` : ''}
-                            </span>
-                          )}
+                            {(stop.estimatedArrivalAt || stop.estimatedDepartureAt) && (
+                              <span className={styles.tableCellSub}>
+                                Dự kiến: {formatVnShortDateTime(stop.estimatedArrivalAt)} – {formatVnShortDateTime(stop.estimatedDepartureAt)}
+                              </span>
+                            )}
+                            {(stop.actualArrivalAt || stop.actualDepartureAt) && (
+                              <span className={styles.tableCellSub}>
+                                Thực tế: đến {formatVnShortDateTime(stop.actualArrivalAt)}
+                                {stop.actualDepartureAt ? ` · rời ${formatVnShortDateTime(stop.actualDepartureAt)}` : ''}
+                              </span>
+                            )}
+                          </div>
                         </div>
-                      </div>
-                    )
-                  })}
-                </div>
-              </>
+                      )
+                    })}
+                  </div>
+                </>
               )
             })()}
 

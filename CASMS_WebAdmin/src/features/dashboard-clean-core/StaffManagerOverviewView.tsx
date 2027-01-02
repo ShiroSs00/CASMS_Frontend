@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { useNavigate } from 'react-router'
-import { Badge, Button, DataTable, Empty, Field, Icon, Loading, Modal, Notice, Panel } from '@/shared/ui'
+import { Badge, Button, DataTable, Empty, Field, Icon, Loading, Modal, Notice } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import type { DashboardPorts, DashboardTimelinePort } from './dashboard-ports'
 import {
@@ -26,9 +26,10 @@ import {
 } from './dashboard-logic'
 import {
   ActionRow,
-  DashboardFreshnessBar,
+  DashboardHeader,
   FactList,
   KpiTileStrip,
+  PriorityAlertStrip,
   type KpiTileEntry,
 } from './DashboardPrimitives'
 import { CheckinProgressRing } from './DashboardCharts'
@@ -182,44 +183,73 @@ export function StaffManagerOverviewView({ actorId, ports }: { actorId: string; 
     return () => controller.abort()
   }, [reviewsKey, selectedCruiseIdForEffect])
 
+  // Phase-aware operational KPIs beside Check-in Ring: hide 0 usage/attendance metrics before departure
   const kpiEntries: readonly KpiTileEntry[] = useMemo(() => {
     if (!selectedCruise) return []
+    if (phaseGroup === 'PRE_DEPARTURE') {
+      return [
+        {
+          id: 'not-checked-in',
+          icon: 'users',
+          label: 'Chưa làm thủ tục',
+          value: String(selectedCruise.notCheckedInPassengers),
+          caption: selectedCruise.notCheckedInPassengers > 0
+            ? 'Khách dự kiến check-in tại bến'
+            : 'Tất cả khách đã hoàn tất thủ tục',
+          tone: selectedCruise.notCheckedInPassengers > 0 ? 'info' : 'success',
+        },
+        {
+          id: 'confirmed-pax',
+          icon: 'checkCheck',
+          label: 'Khách đã xác nhận',
+          value: String(selectedCruise.confirmedPassengers),
+          caption: 'Sẵn sàng đối chiếu danh sách lên tàu',
+          tone: 'neutral',
+        },
+        {
+          id: 'offline-reviews',
+          icon: 'clipboardList',
+          label: 'Ngoại tuyến chờ rà soát',
+          value: String(selectedCruise.openOfflineReviews),
+          caption: selectedCruise.openOfflineReviews > 0 ? 'Bấm để mở danh sách xử lý' : 'Không còn bản ghi tồn',
+          tone: selectedCruise.openOfflineReviews > 0 ? 'warning' : 'success',
+          onClick: () => setReviewsOpen(true),
+        },
+      ]
+    }
     return [
-      {
-        id: 'checkin',
-        icon: 'users',
-        label: 'Thủ tục đầu chuyến',
-        value: `${selectedCruise.checkedInPassengers} / ${selectedCruise.confirmedPassengers}`,
-        caption: `${selectedCruise.notCheckedInPassengers} khách chưa làm thủ tục`,
-        tone: selectedCruise.notCheckedInPassengers > 0 && phaseGroup === 'PRE_DEPARTURE' ? 'warning' : 'info',
-      },
       {
         id: 'usage',
         icon: 'conciergeBell',
         label: 'Lượt dùng dịch vụ',
         value: String(selectedCruise.validUsageEvents),
-        caption: 'Tính riêng với lượt điểm danh hoạt động',
+        caption: 'Tính riêng với điểm danh hoạt động',
         tone: 'info',
       },
       {
         id: 'attendance',
         icon: 'checkCheck',
-        label: 'Lượt điểm danh hoạt động',
+        label: 'Điểm danh hoạt động',
         value: String(selectedCruise.attendanceEvents),
-        caption: 'Ghi nhận riêng, không cộng gộp lượt dịch vụ',
+        caption: 'Ghi nhận riêng, không cộng gộp',
         tone: 'neutral',
       },
       {
         id: 'offline-reviews',
         icon: 'clipboardList',
-        label: 'Cần rà soát ngoại tuyến',
+        label: 'Ngoại tuyến chờ rà soát',
         value: String(selectedCruise.openOfflineReviews),
-        caption: selectedCruise.openOfflineReviews > 0 ? 'Bấm để xem bản ghi cần đối chiếu' : 'Không còn bản ghi chờ rà soát',
+        caption: selectedCruise.openOfflineReviews > 0 ? 'Bấm để mở danh sách xử lý' : 'Không còn bản ghi tồn',
         tone: selectedCruise.openOfflineReviews > 0 ? 'warning' : 'success',
         onClick: () => setReviewsOpen(true),
       },
     ]
   }, [phaseGroup, selectedCruise])
+
+  const activeTimelineWarnings = useMemo(
+    () => (timeline?.affectedActivities.filter(isActiveActivityImpactWarning) ?? []),
+    [timeline],
+  )
 
   function openPortWorkspace(cruiseId: string) {
     navigate('/staff', { state: { selectedCruiseId: cruiseId } })
@@ -259,30 +289,26 @@ export function StaffManagerOverviewView({ actorId, ports }: { actorId: string; 
 
   return (
     <div className={styles.dashboardRoot}>
-      <div className={styles.pageTop}>
-        <div className={styles.pageTitleBlock}>
-          <h1 className={styles.pageTitle}>Công việc trên chuyến</h1>
-          <p className={styles.pageSubtitle}>
-            {data
-              ? `${data.assignedCruiseCount} chuyến được phân công · Tổng ${data.totalOpenOfflineReviews} bản ghi ngoại tuyến chờ rà soát`
-              : 'Theo dõi thủ tục, lịch cảng và bản ghi ngoại tuyến theo từng chuyến phụ trách'}
-          </p>
-        </div>
-        {selectedCruise && (
-          <div className={styles.headerControls}>
-            <Button type="button" tone="primary" autoWidth onClick={() => openPortWorkspace(selectedCruise.cruiseId)}>
-              <span>Mở không gian vận hành chuyến</span>
-              <Icon name="chevronRight" size={16} />
-            </Button>
-          </div>
-        )}
-      </div>
-
-      <DashboardFreshnessBar
+      <DashboardHeader
+        title="Công việc trên chuyến"
+        subtitle={
+          data
+            ? `${data.assignedCruiseCount} chuyến được phân công · ${data.totalOpenOfflineReviews} bản ghi ngoại tuyến chờ rà soát`
+            : 'Theo dõi thủ tục, lịch cảng và bản ghi ngoại tuyến theo chuyến phụ trách'
+        }
         meta={data?.meta ?? null}
         staleNotice={staleNotice}
         loading={loading}
-        onReload={() => setReloadTick(t => t + 1)}
+        onReload={() => {
+          setReloadTick(t => t + 1)
+          setTimelineReloadTick(t => t + 1)
+        }}
+        primaryAction={selectedCruise ? (
+          <Button type="button" tone="primary" autoWidth onClick={() => openPortWorkspace(selectedCruise.cruiseId)}>
+            <span>Vận hành chuyến</span>
+            <Icon name="chevronRight" size={16} />
+          </Button>
+        ) : undefined}
       />
 
       {error && !data && (
@@ -303,12 +329,40 @@ export function StaffManagerOverviewView({ actorId, ports }: { actorId: string; 
           </Empty>
         ) : (
           <>
-            <Panel title="Chọn chuyến du thuyền đang phụ trách">
-              <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'flex-end', gap: 12 }}>
-                <div style={{ flex: '1 1 540px', minWidth: 'min(340px, 100%)' }}>
-                  <Field htmlFor="staff-cruise-select" label="Chuyến du thuyền">
+            {/* Visible Assigned-Cruise Switcher (horizontal pills when <= 6, compact selector when > 6) */}
+            {data.cruises.length <= 6 ? (
+              <nav className={styles.cruiseChipStrip} aria-label="Chọn chuyến phụ trách">
+                {data.cruises.map(c => {
+                  const isActive = c.cruiseId === selectedCruiseId
+                  return (
+                    <button
+                      key={c.cruiseId}
+                      type="button"
+                      className={`${styles.cruiseChipBtn} ${isActive ? styles.cruiseChipBtnActive : ''}`.trim()}
+                      aria-current={isActive ? 'true' : undefined}
+                      onClick={() => {
+                        setSelectedCruiseId(c.cruiseId)
+                        setReviewsOpen(false)
+                      }}
+                    >
+                      <strong>{c.code}</strong>
+                      <Badge label={formatCruiseStatusLabel(c.status)} tone={cruiseStatusTone(c.status)} />
+                      {c.openOfflineReviews > 0 && (
+                        <Badge label={`${c.openOfflineReviews} rà soát`} tone="warning" />
+                      )}
+                    </button>
+                  )
+                })}
+              </nav>
+            ) : (
+              <section className={styles.compactFilterBar} aria-label="Chọn chuyến du thuyền phụ trách">
+                <div className={styles.compactFilterPrimary}>
+                  <div className={styles.compactFilterGroup} style={{ flex: '1 1 360px' }}>
+                    <label htmlFor="staff-cruise-select" className={styles.filterLabel}>Chuyến phụ trách:</label>
                     <select
                       id="staff-cruise-select"
+                      className={styles.compactSelect}
+                      style={{ flex: '1 1 280px', maxWidth: 520 }}
                       value={selectedCruiseId}
                       onChange={e => {
                         setSelectedCruiseId(e.target.value)
@@ -322,103 +376,104 @@ export function StaffManagerOverviewView({ actorId, ports }: { actorId: string; 
                         </option>
                       ))}
                     </select>
-                  </Field>
-                </div>
-                {selectedCruise && (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, paddingBottom: 8, flexWrap: 'wrap' }}>
-                    <Badge
-                      label={formatCruiseStatusLabel(selectedCruise.status)}
-                      tone={cruiseStatusTone(selectedCruise.status)}
-                    />
-                    {selectedCruise.openOfflineReviews > 0 && (
-                      <Badge
-                        label={`${selectedCruise.openOfflineReviews} cần rà soát`}
-                        tone="warning"
-                      />
-                    )}
                   </div>
-                )}
-              </div>
-            </Panel>
+                  {selectedCruise && (
+                    <div className={styles.compactFilterGroup}>
+                      <Badge label={formatCruiseStatusLabel(selectedCruise.status)} tone={cruiseStatusTone(selectedCruise.status)} />
+                      {selectedCruise.openOfflineReviews > 0 && (
+                        <Badge label={`${selectedCruise.openOfflineReviews} cần rà soát`} tone="warning" />
+                      )}
+                    </div>
+                  )}
+                </div>
+              </section>
+            )}
 
             {selectedCruise && (
               <>
-                <KpiTileStrip entries={kpiEntries} layout="row4" ariaLabel={`Chỉ số vận hành chuyến ${selectedCruise.code}`} />
+                {/* Urgent Operational Alert Strip: Port Activity Conflicts > Pending Offline Sync Reviews */}
+                {activeTimelineWarnings.length > 0 ? (
+                  <PriorityAlertStrip
+                    tone="warning"
+                    title={`${activeTimelineWarnings.length} hoạt động bị ảnh hưởng bởi lịch cảng · ${selectedCruise.code}`}
+                    description={`Ưu tiên rà soát ${activeTimelineWarnings[0].offeringName} và phối hợp cập nhật lịch dừng tại cảng.`}
+                    primaryLabel="Mở vận hành chuyến"
+                    onPrimary={() => openPortWorkspace(selectedCruise.cruiseId)}
+                    secondaryAction={selectedCruise.openOfflineReviews > 0 ? (
+                      <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setReviewsOpen(true)}>
+                        Rà soát ngoại tuyến ({selectedCruise.openOfflineReviews})
+                      </Button>
+                    ) : undefined}
+                  />
+                ) : selectedCruise.openOfflineReviews > 0 ? (
+                  <PriorityAlertStrip
+                    tone="warning"
+                    title={`Có ${selectedCruise.openOfflineReviews} bản ghi đồng bộ ngoại tuyến cần rà soát · ${selectedCruise.code}`}
+                    description="Đối chiếu và chốt các bản ghi thủ tục hoặc điểm danh bị lệch thời điểm đồng bộ."
+                    primaryLabel="Xử lý ngay"
+                    onPrimary={() => setReviewsOpen(true)}
+                  />
+                ) : null}
 
-                <section className={styles.card} aria-label={`Tiến độ thủ tục đầu chuyến ${selectedCruise.code}`}>
-                  <div className={styles.cardBody}>
-                    <CheckinProgressRing
-                      checkedIn={selectedCruise.checkedInPassengers}
-                      confirmed={selectedCruise.confirmedPassengers}
-                      cruiseCode={selectedCruise.code}
-                    />
-                  </div>
-                </section>
+                {/* Unified Command Row: Compact Check-in Ring (35%) + 3 Phase-Aware Operational KPIs (65%) */}
+                <div className={styles.staffCommandGrid}>
+                  <section className={styles.card} aria-label={`Tiến độ thủ tục đầu chuyến ${selectedCruise.code}`}>
+                    <div className={styles.cardBody} style={{ height: '100%', alignContent: 'center' }}>
+                      <CheckinProgressRing
+                        compact
+                        checkedIn={selectedCruise.checkedInPassengers}
+                        confirmed={selectedCruise.confirmedPassengers}
+                        cruiseCode={selectedCruise.code}
+                      />
+                    </div>
+                  </section>
+
+                  <KpiTileStrip entries={kpiEntries} layout="row3" ariaLabel={`Chỉ số vận hành chuyến ${selectedCruise.code}`} />
+                </div>
 
                 {phaseGroup === 'PRE_DEPARTURE' && (
-                  <div className={styles.pairGrid}>
-                    <section className={styles.card} aria-label="Chuẩn bị thủ tục đầu chuyến">
-                      <div className={styles.cardHeader}>
-                        <div className={styles.cardTitleGroup}>
-                          <h2 className={styles.cardTitle}>Ưu tiên trước giờ khởi hành</h2>
-                          <p className={styles.cardSubtitle}>{selectedCruise.code} · {selectedCruise.title}</p>
-                        </div>
-                        <Badge label={formatCruiseStatusLabel(selectedCruise.status)} tone={cruiseStatusTone(selectedCruise.status)} />
+                  <section className={styles.card} aria-label="Chuẩn bị thủ tục đầu chuyến">
+                    <div className={styles.cardHeader}>
+                      <div className={styles.cardTitleGroup}>
+                        <h2 className={styles.cardTitle}>Chuẩn bị trước giờ khởi hành · {selectedCruise.code}</h2>
+                        <p className={styles.cardSubtitle}>{selectedCruise.title}</p>
                       </div>
-                      <div className={styles.cardBody}>
-                        <Notice
-                          tone={
-                            selectedCruise.confirmedPassengers === 0
-                              ? 'info'
-                              : selectedCruise.notCheckedInPassengers > 0
-                                ? 'info'
-                                : 'success'
-                          }
-                          title={
-                            selectedCruise.confirmedPassengers === 0
-                              ? 'Chưa có hành khách xác nhận trên chuyến này'
-                              : selectedCruise.notCheckedInPassengers > 0
-                                ? `${selectedCruise.notCheckedInPassengers}/${selectedCruise.confirmedPassengers} hành khách sẽ làm thủ tục khi đến ngày khởi hành`
-                                : 'Tất cả hành khách xác nhận đã hoàn tất thủ tục'
-                          }
-                        >
-                          Mở không gian vận hành chuyến để theo dõi hải trình, chuẩn bị lịch dừng tại cảng và sẵn sàng cập nhật mốc thực tế khi chuyến khởi hành.
-                        </Notice>
-                        <div>
-                          <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => openPortWorkspace(selectedCruise.cruiseId)}>
-                            Mở màn vận hành chuyến
+                      <Badge label={formatCruiseStatusLabel(selectedCruise.status)} tone={cruiseStatusTone(selectedCruise.status)} />
+                    </div>
+                    <div className={styles.cardBody}>
+                      <Notice
+                        tone={selectedCruise.confirmedPassengers > 0 && selectedCruise.notCheckedInPassengers === 0 ? 'success' : 'info'}
+                        title={
+                          selectedCruise.confirmedPassengers === 0
+                            ? 'Chưa có hành khách xác nhận trên chuyến này'
+                            : selectedCruise.notCheckedInPassengers > 0
+                              ? `${selectedCruise.notCheckedInPassengers}/${selectedCruise.confirmedPassengers} hành khách sẽ làm thủ tục khi đến ngày khởi hành`
+                              : 'Tất cả hành khách xác nhận đã hoàn tất thủ tục'
+                        }
+                      >
+                        Mở không gian vận hành chuyến để theo dõi hải trình, chuẩn bị lịch dừng tại cảng và sẵn sàng cập nhật mốc thực tế khi chuyến khởi hành.
+                      </Notice>
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>
+                        <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => openPortWorkspace(selectedCruise.cruiseId)}>
+                          Mở không gian vận hành chuyến
+                        </Button>
+                        {selectedCruise.openOfflineReviews > 0 && (
+                          <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setReviewsOpen(true)}>
+                            Rà soát {selectedCruise.openOfflineReviews} bản ghi ngoại tuyến
                           </Button>
-                        </div>
+                        )}
                       </div>
-                    </section>
-
-                    <section className={styles.card} aria-label="Ghi nhận dịch vụ và ngoại tuyến">
-                      <div className={styles.cardHeader}>
-                        <div className={styles.cardTitleGroup}>
-                          <h2 className={styles.cardTitle}>Theo dõi ghi nhận</h2>
-                          <p className={styles.cardSubtitle}>Dữ liệu cập nhật khi chuyến đi bắt đầu vận hành</p>
-                        </div>
-                      </div>
-                      <div className={styles.rowList}>
-                        <ActionRow
-                          title="Bản ghi ngoại tuyến cần rà soát"
-                          subtitle={`${selectedCruise.openOfflineReviews} bản ghi đang chờ đối chiếu`}
-                          badgeLabel={selectedCruise.openOfflineReviews > 0 ? 'Cần rà soát' : 'Đã sạch'}
-                          badgeTone={selectedCruise.openOfflineReviews > 0 ? 'warning' : 'success'}
-                          onClick={() => setReviewsOpen(true)}
-                        />
-                      </div>
-                    </section>
-                  </div>
+                    </div>
+                  </section>
                 )}
 
                 {phaseGroup === 'IN_PROGRESS' && (
-                  <div className={styles.pairGrid}>
+                  <div className={styles.commandSplitGrid}>
                     <section className={styles.card} aria-label="Lịch dừng tại cảng">
                       <div className={styles.cardHeader}>
                         <div className={styles.cardTitleGroup}>
-                          <h2 className={styles.cardTitle}>Điểm dừng & giờ rời cảng</h2>
-                          <p className={styles.cardSubtitle}>{selectedCruise.code} · {selectedCruise.title}</p>
+                          <h2 className={styles.cardTitle}>Điểm dừng &amp; giờ rời cảng · {selectedCruise.code}</h2>
+                          <p className={styles.cardSubtitle}>{selectedCruise.title}</p>
                         </div>
                         <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => openPortWorkspace(selectedCruise.cruiseId)}>
                           Cập nhật tại cảng
@@ -445,49 +500,66 @@ export function StaffManagerOverviewView({ actorId, ports }: { actorId: string; 
                               Mở không gian vận hành chuyến để kiểm tra cấu hình hải trình.
                             </Empty>
                           </div>
-                        ) : (
-                        <div className={styles.timelineList}>
-                          {timeline.stops.map(stop => {
-                            const effectiveArrival = stop.actualArrivalAt ?? stop.estimatedArrivalAt ?? stop.plannedArrivalAt
-                            const effectiveDeparture = stop.actualDepartureAt ?? stop.estimatedDepartureAt ?? stop.plannedDepartureAt
-                            const delay = stop.actualDelayMinutes ?? stop.estimatedDelayMinutes
-                            return (
-                              <div key={stop.stopId} className={styles.timelineStop}>
-                                <div className={styles.timelineTime}>
-                                  {formatVnShortDateTime(effectiveArrival)}
-                                </div>
-                                <div
-                                  className={`${styles.timelineDot} ${stop.actualDepartureAt ? styles.timelineDotDone : delay && delay > 0 ? styles.timelineDotWarn : ''}`.trim()}
-                                />
-                                <div className={styles.timelineContent}>
-                                  <strong>Chặng {stop.seq} · {stop.portName ?? stop.portCode}</strong>
-                                  <span className={styles.tableCellSub}>
-                                    Kế hoạch: {formatVnShortDateTime(stop.plannedArrivalAt)} – {formatVnShortDateTime(stop.plannedDepartureAt)}
-                                  </span>
-                                  <span className={styles.tableCellSub}>
-                                    Giờ rời cảng (hiệu lực): <strong>{formatVnShortDateTime(effectiveDeparture)}</strong>
-                                    {delay && delay > 0 ? ` · Lệch ${delay} phút` : ''}
-                                  </span>
-                                </div>
-                              </div>
-                            )
-                          })}
-                        </div>
-                        )
+                        ) : (() => {
+                          const dockedStopId = timeline.stops.find(s => Boolean(s.actualArrivalAt) && !s.actualDepartureAt)?.stopId ?? null
+                          const nextStopId = dockedStopId
+                            ? null
+                            : (timeline.stops.find(s => !s.actualDepartureAt)?.stopId ?? null)
+                          return (
+                            <div className={styles.timelineList}>
+                              {timeline.stops.map(stop => {
+                                const effectiveArrival = stop.actualArrivalAt ?? stop.estimatedArrivalAt ?? stop.plannedArrivalAt
+                                const effectiveDeparture = stop.actualDepartureAt ?? stop.estimatedDepartureAt ?? stop.plannedDepartureAt
+                                const delay = stop.actualDelayMinutes ?? stop.estimatedDelayMinutes
+                                const isDocked = stop.stopId === dockedStopId
+                                const isNext = stop.stopId === nextStopId
+                                const isDone = Boolean(stop.actualDepartureAt)
+                                return (
+                                  <div
+                                    key={stop.stopId}
+                                    className={`${styles.timelineStop} ${isDocked ? styles.timelineStopCurrent : isNext ? styles.timelineStopNext : ''}`.trim()}
+                                  >
+                                    <div className={styles.timelineTime}>
+                                      {formatVnShortDateTime(effectiveArrival)}
+                                    </div>
+                                    <div
+                                      className={`${styles.timelineDot} ${isDone ? styles.timelineDotDone : delay && delay > 0 ? styles.timelineDotWarn : ''}`.trim()}
+                                    />
+                                    <div className={styles.timelineContent}>
+                                      <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 6 }}>
+                                        <strong>Chặng {stop.seq} · {stop.portName ?? stop.portCode}</strong>
+                                        {isDocked && <Badge label="Đang tại cảng" tone="info" />}
+                                        {isNext && <Badge label="Điểm dừng kế tiếp" tone="warning" />}
+                                        {isDone && <Badge label="Đã rời cảng" tone="success" />}
+                                      </div>
+                                      <span className={styles.tableCellSub}>
+                                        Kế hoạch: {formatVnShortDateTime(stop.plannedArrivalAt)} – {formatVnShortDateTime(stop.plannedDepartureAt)}
+                                      </span>
+                                      <span className={styles.tableCellSub}>
+                                        Giờ rời cảng (hiệu lực): <strong>{formatVnShortDateTime(effectiveDeparture)}</strong>
+                                        {delay && delay > 0 ? ` · Lệch ${delay} phút` : ''}
+                                      </span>
+                                    </div>
+                                  </div>
+                                )
+                              })}
+                            </div>
+                          )
+                        })()
                       ) : null}
                     </section>
 
                     <section className={styles.card} aria-label="Hoạt động bị ảnh hưởng và đồng bộ">
                       <div className={styles.cardHeader}>
                         <div className={styles.cardTitleGroup}>
-                          <h2 className={styles.cardTitle}>Theo dõi trong chuyến</h2>
-                          <p className={styles.cardSubtitle}>Ảnh hưởng hoạt động và đồng bộ ngoại tuyến</p>
+                          <h2 className={styles.cardTitle}>Cảnh báo &amp; đồng bộ</h2>
+                          <p className={styles.cardSubtitle}>Ảnh hưởng lịch cảng và bản ghi ngoại tuyến</p>
                         </div>
                       </div>
                       <div className={styles.cardBody}>
                         {!timeline ? (
                           <p className={styles.cardSubtitle}>
-                            {timelineLoading ? 'Đang đối chiếu cảnh báo…' : 'Chưa thể kiểm tra ảnh hưởng của lịch cảng. Hãy thử tải lại lịch.'}
+                            {timelineLoading ? 'Đang đối chiếu cảnh báo…' : 'Chưa thể kiểm tra ảnh hưởng của lịch cảng. Hãy thử tải lại.'}
                           </p>
                         ) : (() => {
                           const activeWarnings = timeline.affectedActivities.filter(isActiveActivityImpactWarning)
@@ -504,19 +576,20 @@ export function StaffManagerOverviewView({ actorId, ports }: { actorId: string; 
                               </ul>
                             </Notice>
                           ) : (
-                            <Notice tone="info" title="Chưa ghi nhận cảnh báo lệch giờ hoạt động">
-                              Chưa có hoạt động bị cảnh báo trong lần cập nhật này.
+                            <Notice tone="info" title="Không có cảnh báo lệch giờ hoạt động">
+                              Các hoạt động trên chuyến đang khớp lịch dừng tại cảng.
                             </Notice>
                           )
                         })()}
                       </div>
                       <div className={styles.rowList}>
                         <ActionRow
+                          compact
                           eyebrow="Đồng bộ ngoại tuyến"
                           eyebrowTone={selectedCruise.openOfflineReviews > 0 ? 'warning' : 'info'}
-                          title={`${selectedCruise.openOfflineReviews} bản ghi ngoại tuyến cần rà soát`}
-                          subtitle="Mở danh sách để xem loại sự kiện, thời điểm ghi nhận và xử lý các bản ghi thuộc phạm vi phụ trách."
-                          badgeLabel={selectedCruise.openOfflineReviews > 0 ? 'Xem bản ghi' : 'Đã xử lý'}
+                          title={`${selectedCruise.openOfflineReviews} bản ghi cần rà soát`}
+                          subtitle="Xem loại sự kiện và xử lý các bản ghi thuộc phạm vi nhân sự chuyến."
+                          badgeLabel={selectedCruise.openOfflineReviews > 0 ? 'Xử lý' : 'Đã sạch'}
                           badgeTone={selectedCruise.openOfflineReviews > 0 ? 'warning' : 'success'}
                           onClick={() => setReviewsOpen(true)}
                         />
@@ -530,7 +603,7 @@ export function StaffManagerOverviewView({ actorId, ports }: { actorId: string; 
                     <div className={styles.cardHeader}>
                       <div className={styles.cardTitleGroup}>
                         <h2 className={styles.cardTitle}>Rà soát sau chuyến · {selectedCruise.code}</h2>
-                        <p className={styles.cardSubtitle}>Hoàn tất đối chiếu các bản ghi ngoại tuyến còn tồn đọng</p>
+                        <p className={styles.cardSubtitle}>{selectedCruise.title} · Hoàn tất đối chiếu bản ghi ngoại tuyến còn tồn đọng</p>
                       </div>
                       <Badge
                         label={selectedCruise.openOfflineReviews > 0 ? `${selectedCruise.openOfflineReviews} cần rà soát` : 'Không còn bản ghi tồn'}
@@ -544,7 +617,6 @@ export function StaffManagerOverviewView({ actorId, ports }: { actorId: string; 
                           { term: 'Hành khách làm thủ tục / xác nhận', value: `${selectedCruise.checkedInPassengers} / ${selectedCruise.confirmedPassengers}` },
                           { term: 'Lượt sử dụng dịch vụ hợp lệ', value: `${selectedCruise.validUsageEvents} lượt` },
                           { term: 'Lượt điểm danh hoạt động', value: `${selectedCruise.attendanceEvents} lượt` },
-                          { term: 'Bản ghi ngoại tuyến chờ rà soát', value: `${selectedCruise.openOfflineReviews} bản ghi` },
                         ]}
                       />
                       <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10 }}>

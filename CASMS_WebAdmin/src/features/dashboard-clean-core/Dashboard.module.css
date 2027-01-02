@@ -45,6 +45,229 @@
   gap: 8px;
 }
 
+.headerMetaInline {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.headerRefreshBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 32px;
+  padding: 0 10px;
+  border-radius: var(--ocevie-radius-sm, 6px);
+  border: 1px solid var(--border-soft);
+  background: var(--surface);
+  color: var(--fg);
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background var(--motion-fast) var(--ease-standard), border-color var(--motion-fast) var(--ease-standard);
+}
+
+.headerRefreshBtn:hover:not(:disabled) {
+  border-color: var(--fg-2);
+  background: #f0f7f8;
+}
+
+.headerRefreshBtn:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.headerRefreshBtn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+/* Compact 1-row priority alert strip (replaces bulky CommandLeadCard) */
+.priorityStrip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  padding: 12px 16px;
+  border-radius: 10px;
+  border: 1px solid var(--border-soft);
+  border-left: 4px solid var(--fg-2);
+  background: linear-gradient(90deg, #f3f9fa 0%, var(--surface) 60%);
+  box-shadow: var(--ocevie-shadow-panel);
+}
+
+.priorityStripWarning {
+  border-color: #e6cb99;
+  border-left-color: var(--warn);
+  background: linear-gradient(90deg, #fff8ea 0%, var(--surface) 60%);
+}
+
+.priorityStripError {
+  border-color: #ebbcb7;
+  border-left-color: var(--danger);
+  background: linear-gradient(90deg, #fff2f0 0%, var(--surface) 60%);
+}
+
+.priorityStripMain {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  min-width: 0;
+  flex: 1 1 320px;
+}
+
+.priorityStripIcon {
+  flex: none;
+  margin-top: 2px;
+  color: var(--fg-2);
+}
+
+.priorityStripWarning .priorityStripIcon {
+  color: var(--warn);
+}
+
+.priorityStripError .priorityStripIcon {
+  color: var(--danger);
+}
+
+.priorityStripText {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+
+.priorityStripTitle {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--fg);
+  line-height: 1.35;
+}
+
+.priorityStripBody {
+  font-size: 12.5px;
+  color: var(--muted);
+  line-height: 1.45;
+}
+
+.priorityStripActions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+/* Compact 1-row unified filter toolbar */
+.compactFilterBar {
+  display: grid;
+  gap: 10px;
+  padding: 10px 14px;
+  background: var(--surface);
+  border: 1px solid var(--border-soft);
+  border-radius: 10px;
+  box-shadow: var(--ocevie-shadow-panel);
+}
+
+.compactFilterPrimary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+
+.compactFilterGroup {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.compactSelect {
+  min-height: 36px;
+  padding: 0 10px;
+  border-radius: var(--ocevie-radius-sm, 6px);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg);
+  font-family: var(--font-body);
+  font-size: 13px;
+  box-sizing: border-box;
+}
+
+.compactSelect:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.advancedFilterPanel {
+  padding-top: 10px;
+  border-top: 1px solid #eef2f4;
+  display: grid;
+  gap: 10px;
+}
+
+.filterToggleBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+  padding: 0 11px;
+  border-radius: var(--ocevie-radius-sm, 6px);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--fg);
+  font-family: var(--font-body);
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.filterToggleBtn:hover {
+  border-color: var(--fg-2);
+  background: #f0f7f8;
+}
+
+.filterToggleBtnActive {
+  border-color: var(--fg-2);
+  background: #eaf5f7;
+  color: var(--fg-2);
+}
+
+.filterToggleBtn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.filterCountBadge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  background: var(--fg-2);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.kpiHintIcon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--muted);
+  margin-left: 2px;
+}
+
 .freshnessRow {
   display: flex;
   flex-wrap: wrap;
@@ -472,7 +695,7 @@
   line-height: 1.4;
 }
 
-/* Main 2-column splits */
+/* Semantic balanced & asymmetric layout grids (eliminating dead whitespace) */
 .opsMainGrid {
   display: grid;
   grid-template-columns: minmax(0, 1.8fr) minmax(300px, 1fr);
@@ -480,11 +703,332 @@
   align-items: start;
 }
 
+.commandSplitGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.75fr) minmax(320px, 1fr);
+  gap: 16px;
+  align-items: stretch;
+}
+
+.masterDetailGrid {
+  display: grid;
+  grid-template-columns: minmax(320px, 38%) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+}
+
+.masterRailCard {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.masterRailScroll {
+  max-height: calc(100vh - 300px);
+  min-height: 320px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+.masterRailSearchWrap {
+  padding: 10px 14px;
+  border-bottom: 1px solid var(--border-soft);
+  background: #fafcfd;
+}
+
+.masterRailPager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-top: 1px solid var(--border-soft);
+  background: #fafcfd;
+  font-size: 12px;
+  color: var(--muted);
+}
+
 .pairGrid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
   align-items: start;
+}
+
+.balancedPairGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  align-items: stretch;
+}
+
+.financePairGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(320px, 1fr);
+  gap: 16px;
+  align-items: stretch;
+}
+
+.analyticsPairGrid {
+  display: grid;
+  grid-template-columns: minmax(300px, 0.92fr) minmax(0, 1.38fr);
+  gap: 16px;
+  align-items: stretch;
+}
+
+.staffCommandGrid {
+  display: grid;
+  grid-template-columns: minmax(270px, 0.95fr) minmax(0, 1.85fr);
+  gap: 16px;
+  align-items: stretch;
+}
+
+.queueScrollBody {
+  max-height: 460px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+
+/* Inline interactive status pills bar (replaces heavy stacked chart card) */
+.inlineStatusStrip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 18px;
+  border-top: 1px solid #eef2f4;
+  background: #fafcfd;
+}
+
+.inlineStatusLabel {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+  margin-right: 4px;
+}
+
+/* Staff Manager horizontal assigned-cruise switcher */
+.cruiseChipStrip {
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 8px;
+  overflow-x: auto;
+  padding: 2px 2px 6px;
+  scrollbar-width: thin;
+}
+
+.cruiseChipBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 42px;
+  padding: 6px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-soft);
+  background: var(--surface);
+  color: var(--fg);
+  font-family: var(--font-body);
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex: none;
+  transition: border-color var(--motion-fast) var(--ease-standard), background var(--motion-fast) var(--ease-standard);
+}
+
+.cruiseChipBtn:hover {
+  border-color: var(--fg-2);
+  background: #f3f9fa;
+}
+
+.cruiseChipBtnActive {
+  border-color: var(--fg-2);
+  background: #eaf5f7;
+  box-shadow: inset 0 0 0 1px var(--fg-2);
+}
+
+.cruiseChipBtn:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+
+.cruiseChipMeta {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-weight: 500;
+}
+
+/* Compact Supplier 3-tier obligation bar & Finance summary strip */
+.obligationTierWrap {
+  display: grid;
+  gap: 12px;
+}
+
+.obligationTierHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 14px;
+}
+
+.obligationTierGrid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.obligationTierCell {
+  display: grid;
+  gap: 3px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border-soft);
+  background: #f9fbfc;
+  min-width: 0;
+}
+
+.obligationTierCellSuccess {
+  border-color: #b7dfc8;
+  background: #f1faf4;
+}
+
+.obligationTierCellWarn {
+  border-color: #e6cb99;
+  background: #fff9ee;
+}
+
+.obligationTierCellLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.obligationTierCellValue {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.obligationTierFoot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  font-size: 12.5px;
+  color: var(--muted);
+}
+
+.metricPillRow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.metricPill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border-soft);
+  background: #f8fbfc;
+  font-size: 12.5px;
+  color: var(--fg);
+}
+
+.metricPillLabel {
+  color: var(--muted);
+}
+
+/* Wide single/pair ship card layout (for Ship Managers with 1–2 ships) */
+.shipCardWideGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(260px, 1fr);
+  gap: 16px 22px;
+  align-items: start;
+}
+
+.shipMetricRow {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.shipMetricBox {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-soft);
+  background: #f9fbfc;
+}
+
+.shipMetricLabel {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.shipMetricVal {
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
+}
+
+.shipMetricSub {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+
+.readinessInlinePills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.readinessActionChip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  font-family: var(--font-body);
+  font-size: 11.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  border: 1px solid transparent;
+}
+
+.readinessActionChipOk {
+  background: #e5f6eb;
+  color: #0e4f31;
+  border-color: #b9e3c8;
+  cursor: default;
+}
+
+.readinessActionChipMissing {
+  background: #fff5e3;
+  color: #7c4700;
+  border: 1px dashed var(--warn, #995700);
+}
+
+.readinessActionChipMissing:hover {
+  background: #ffebd0;
+  border-style: solid;
+}
+
+.readinessActionChipMissing:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
 }
 
 /* Card surfaces */
@@ -644,6 +1188,30 @@
 
 .actionRowHighlight {
   background: var(--surface-tinted);
+}
+
+.actionRowCompact {
+  padding: 10px 14px;
+  gap: 10px;
+}
+
+.actionRowSelected {
+  background: var(--surface-tinted);
+  box-shadow: inset 3px 0 0 var(--fg-2);
+}
+
+.actionRowTitleEllipsis {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.actionRowSubEllipsis {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .actionRowMain {
@@ -1236,8 +1804,22 @@
 @media (max-width: 1120px) {
   .commandGrid,
   .opsMainGrid,
-  .pairGrid {
+  .commandSplitGrid,
+  .masterDetailGrid,
+  .pairGrid,
+  .balancedPairGrid,
+  .financePairGrid,
+  .analyticsPairGrid,
+  .staffCommandGrid,
+  .shipCardWideGrid {
     grid-template-columns: minmax(0, 1fr);
+  }
+
+  .masterRailScroll,
+  .queueScrollBody {
+    max-height: none;
+    min-height: 0;
+    overflow-y: visible;
   }
 
   .filterGrid5,
@@ -2204,62 +2786,101 @@
   background: #fafcfd;
 }
 
-.shipCardActionBtn {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  min-height: 34px;
-  padding: 4px 12px;
-  border-radius: var(--ocevie-radius-sm, 6px);
-  border: 1px solid transparent;
-  font-family: var(--font-body);
-  font-size: 12.5px;
-  font-weight: 600;
-  cursor: pointer;
-  white-space: nowrap;
-  transition: background var(--motion-fast) var(--ease-standard), border-color var(--motion-fast) var(--ease-standard);
+/* Pass 2: Admin 62/38 above-the-fold workdesk split, Finance scope drawer note, Staff current-stop highlight */
+.adminWorkSplitGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(300px, 1fr);
+  gap: 16px;
+  align-items: start;
 }
 
-.shipCardActionBtn:focus-visible {
+.scopeHelpBox {
+  padding: 10px 14px;
+  border-radius: 8px;
+  border: 1px solid #d5e6ea;
+  background: #f4f9fa;
+  font-size: 12.5px;
+  color: var(--fg);
+  display: grid;
+  gap: 4px;
+  line-height: 1.45;
+}
+
+.timelineStopCurrent {
+  background: #eef7f8;
+  border-left: 3px solid var(--fg-2, #0e6b7a);
+  margin: 0 -18px;
+  padding: 12px 18px 12px 15px;
+  border-radius: 6px;
+}
+
+.timelineStopNext {
+  background: #fffaf0;
+  border-left: 3px solid var(--warn, #995700);
+  margin: 0 -18px;
+  padding: 12px 18px 12px 15px;
+  border-radius: 6px;
+}
+
+.catalogHealthGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.catalogHealthBox {
+  display: grid;
+  gap: 3px;
+  padding: 12px 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border-soft);
+  background: #fafcfd;
+  text-align: left;
+  cursor: pointer;
+  font-family: var(--font-body);
+  color: var(--fg);
+  transition: border-color var(--motion-fast) var(--ease-standard), background var(--motion-fast) var(--ease-standard);
+}
+
+.catalogHealthBox:hover {
+  border-color: var(--fg-2);
+  background: #f0f7f8;
+}
+
+.catalogHealthBox:focus-visible {
   outline: none;
   box-shadow: var(--focus-ring);
 }
 
-.shipCardBtnTeal {
-  background: #e6f4f6;
-  border-color: #79b8c2;
-  color: #0b4f5a;
+.catalogHealthLabel {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
 }
 
-.shipCardBtnTeal:hover {
-  background: #d2ebef;
-  border-color: var(--fg-2, #0e6b7a);
+.catalogHealthVal {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 700;
+  color: var(--fg);
+  font-variant-numeric: tabular-nums;
 }
 
-.shipCardBtnWarn {
-  background: #fbf3e2;
-  border-color: #d6a449;
-  color: #7a4b00;
+.catalogHealthSub {
+  font-size: 11.5px;
+  color: var(--muted);
 }
 
-.shipCardBtnWarn:hover {
-  background: #f5e5c4;
-  border-color: var(--warn, #995700);
-}
-
-.shipCardBtnNavy {
-  background: #eaf0f8;
-  border-color: #8ca8ca;
-  color: var(--fg, #0b2a4a);
-}
-
-.shipCardBtnNavy:hover {
-  background: #d9e5f4;
-  border-color: var(--fg, #0b2a4a);
+@media (max-width: 1040px) {
+  .adminWorkSplitGrid {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 
 @media (max-width: 960px) {
-  .supplierDebtLayout {
+  .supplierDebtLayout,
+  .obligationTierGrid,
+  .shipMetricRow {
     grid-template-columns: minmax(0, 1fr);
   }
 

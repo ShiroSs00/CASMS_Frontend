@@ -1,5 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { CleanCoreApiError } from '../src/shared/api/clean-core-errors.ts'
 import { clearCleanCoreSession, setCleanCoreAccessToken } from '../src/shared/api/clean-core-session.ts'
 import { getPassengerHome } from '../src/features/booking/api/clean-core-passenger-api.ts'
@@ -263,3 +266,16 @@ test('PAX-R1: HAS_ENTITLEMENT preserves status and separates service window from
   assert.equal(passengerBenefitState({ ...item, status: 'REVOKED' }, now), 'expired')
   assert.equal(passengerBenefitState({ ...item, status: 'UNKNOWN' }, now), 'unknown')
 })
+
+test('PAX-REDESIGN-20270102: Passenger /my-trips uses unified upcoming boarding pass, separated directory header, tabbed active details & collapsible entitlements', () => {
+  const dir = dirname(fileURLToPath(import.meta.url))
+  const myTripsSrc = readFileSync(resolve(dir, '../src/features/booking/pages/CleanCoreMyTripsPage.tsx'), 'utf8')
+  const chartsSrc = readFileSync(resolve(dir, '../src/features/booking/components/PassengerOverviewCharts.tsx'), 'utf8')
+  assert.match(myTripsSrc, /activeTripDetailTab/)
+  assert.match(myTripsSrc, /overviewStyles\.phasePillStrip/)
+  assert.match(myTripsSrc, /overviewStyles\.upcomingPassCard/)
+  assert.match(myTripsSrc, /overviewStyles\.tripsDirectorySection/)
+  assert.doesNotMatch(myTripsSrc, /overviewStyles\.statsStrip/)
+  assert.match(chartsSrc, /initialLimit = 5/)
+})
+

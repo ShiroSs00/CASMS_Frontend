@@ -63,6 +63,7 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
   const [detailSnap, setDetailSnap] = useState<DetailSnapshot | null>(null)
 
   const [phase, setPhase] = useState('')
+  const [activeTripDetailTab, setActiveTripDetailTab] = useState<'TIMELINE' | 'ENTITLEMENTS'>('TIMELINE')
   const [q, setQ] = useState('')
   const [debouncedQ, setDebouncedQ] = useState('')
   const [listReloadTick, setListReloadTick] = useState(0)
@@ -626,7 +627,7 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
 
                     {scheduledBenefits.length > 0 && (
                       <div className={overviewStyles.stopTimeline}>
-                        {scheduledBenefits.map(item => (
+                        {scheduledBenefits.slice(0, 2).map(item => (
                           <div key={item.entitlement.entitlementId} className={overviewStyles.stopRow}>
                             <strong>{item.entitlement.offeringName}</strong>
                             {item.nextWindowStart && (
@@ -649,124 +650,151 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
           )}
 
           {focus === 'CURRENT' && home.currentTrip?.isParticipant && currentDetail && !currentDetailLoading && (
-            <div className={overviewStyles.vizGrid}>
-              <PassengerJourneyTimeline detail={currentDetail} nowMs={nowMs} />
-              <PassengerEntitlementProgress detail={currentDetail} nowMs={nowMs} />
+            <div className={overviewStyles.activeTripTabsWrap}>
+              <div className={overviewStyles.activeTripTabBar} role="tablist" aria-label="Chi tiết chuyến đang diễn ra">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTripDetailTab === 'TIMELINE'}
+                  className={`${overviewStyles.activeTripTabBtn} ${activeTripDetailTab === 'TIMELINE' ? overviewStyles.activeTripTabBtnActive : ''}`.trim()}
+                  onClick={() => setActiveTripDetailTab('TIMELINE')}
+                >
+                  <span>Hành trình các chặng</span>
+                  <span className={overviewStyles.activeTripTabCount}>{currentDetail.itinerary.length}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTripDetailTab === 'ENTITLEMENTS'}
+                  className={`${overviewStyles.activeTripTabBtn} ${activeTripDetailTab === 'ENTITLEMENTS' ? overviewStyles.activeTripTabBtnActive : ''}`.trim()}
+                  onClick={() => setActiveTripDetailTab('ENTITLEMENTS')}
+                >
+                  <span>Quyền lợi cá nhân</span>
+                  <span className={overviewStyles.activeTripTabCount}>{currentDetail.entitlements.length}</span>
+                </button>
+              </div>
+              {activeTripDetailTab === 'TIMELINE' ? (
+                <PassengerJourneyTimeline detail={currentDetail} nowMs={nowMs} />
+              ) : (
+                <PassengerEntitlementProgress detail={currentDetail} nowMs={nowMs} initialLimit={5} />
+              )}
             </div>
           )}
 
-          {focus === 'UPCOMING' && home.nearestUpcomingTrip && (
-            <div className={overviewStyles.overviewGrid}>
-              <article className={overviewStyles.summaryCard} aria-label="Chuyến đi sắp tới gần nhất">
-                <div className={overviewStyles.summaryCardHeader}>
-                  <h2 className={overviewStyles.summaryCardTitle}>Chuyến đi sắp tới gần nhất</h2>
-                  <div className={styles.chipRow}>
+          {focus === 'UPCOMING' && home.nearestUpcomingTrip && (() => {
+            const upcoming = home.nearestUpcomingTrip
+            const depMs = Date.parse(upcoming.departureAt)
+            const daysUntil = Number.isFinite(depMs) ? Math.ceil((depMs - nowMs) / 86_400_000) : null
+            const countdownLabel = daysUntil === null
+              ? 'Sắp khởi hành'
+              : daysUntil <= 0
+                ? 'Khởi hành hôm nay'
+                : daysUntil === 1
+                  ? 'Khởi hành ngày mai'
+                  : `Còn ${daysUntil} ngày nữa khởi hành`
+            return (
+              <article className={overviewStyles.upcomingPassCard} aria-label="Thẻ chuyến đi sắp tới gần nhất">
+                <div className={overviewStyles.upcomingPassMain}>
+                  <div className={overviewStyles.upcomingPassBadges}>
+                    <span className={overviewStyles.upcomingCountdownPill}>{countdownLabel}</span>
                     <Badge
-                      label={home.nearestUpcomingTrip.isParticipant ? 'Bạn tham gia' : 'Bạn đặt hộ'}
-                      tone={home.nearestUpcomingTrip.isParticipant ? 'success' : 'info'}
+                      label={upcoming.isParticipant ? 'Bạn tham gia' : 'Bạn đặt hộ'}
+                      tone={upcoming.isParticipant ? 'success' : 'info'}
                     />
-                    {home.nearestUpcomingTrip.isParticipant && (
+                    {upcoming.isParticipant && (
                       <Badge
-                        label={home.nearestUpcomingTrip.qrEligible ? 'Đủ điều kiện mở QR' : 'Chưa mở QR'}
-                        tone={home.nearestUpcomingTrip.qrEligible ? 'info' : 'neutral'}
+                        label={upcoming.qrEligible ? 'Sẵn sàng mở QR' : 'Chưa đến giờ mở QR'}
+                        tone={upcoming.qrEligible ? 'info' : 'neutral'}
                       />
                     )}
                   </div>
-                </div>
-                <div>
-                  <h3 style={{ margin: '0 0 4px', fontFamily: 'var(--font-display)' }}>
-                    {home.nearestUpcomingTrip.cruiseTitle}
-                  </h3>
-                  <div className={styles.mutedText}>
-                    Mã đơn {home.nearestUpcomingTrip.bookingCode}
+
+                  <div>
+                    <h2 className={overviewStyles.upcomingPassTitle}>{upcoming.cruiseTitle}</h2>
+                    <p className={styles.mutedText} style={{ margin: '4px 0 0' }}>
+                      Tàu <strong>{upcoming.shipName}</strong> · Mã đơn <strong>{upcoming.bookingCode}</strong>
+                    </p>
                   </div>
-                </div>
-                <dl className={overviewStyles.factList}>
-                  <div className={overviewStyles.factRow}>
-                    <dt className={overviewStyles.factTerm}>Tàu</dt>
-                    <dd className={overviewStyles.factValue}>{home.nearestUpcomingTrip.shipName}</dd>
-                  </div>
-                  <div className={overviewStyles.factRow}>
-                    <dt className={overviewStyles.factTerm}>Khởi hành (giờ VN)</dt>
-                    <dd className={overviewStyles.factValue}>{formatDateTimeIct(home.nearestUpcomingTrip.departureAt)}</dd>
-                  </div>
-                  <div className={overviewStyles.factRow}>
-                    <dt className={overviewStyles.factTerm}>Trở về (giờ VN)</dt>
-                    <dd className={overviewStyles.factValue}>{formatDateTimeIct(home.nearestUpcomingTrip.returnAt)}</dd>
-                  </div>
-                  {home.nearestUpcomingTrip.myCabinCode && (
-                    <div className={overviewStyles.factRow}>
-                      <dt className={overviewStyles.factTerm}>Phòng của bạn</dt>
-                      <dd className={overviewStyles.factValue}>{home.nearestUpcomingTrip.myCabinCode}</dd>
+
+                  <div className={overviewStyles.upcomingPassDates}>
+                    <div>
+                      <span className={overviewStyles.upcomingPassMetaLabel}>Khởi hành (giờ VN)</span>
+                      <strong className={overviewStyles.upcomingPassMetaVal}>{formatDateTimeIct(upcoming.departureAt)}</strong>
                     </div>
-                  )}
-                  {home.nearestUpcomingTrip.isParticipant && (
+                    <div>
+                      <span className={overviewStyles.upcomingPassMetaLabel}>Trở về (giờ VN)</span>
+                      <strong className={overviewStyles.upcomingPassMetaVal}>{formatDateTimeIct(upcoming.returnAt)}</strong>
+                    </div>
+                  </div>
+                </div>
+
+                <div className={overviewStyles.upcomingPassSide}>
+                  <dl className={overviewStyles.factList}>
+                    {upcoming.myCabinCode && (
+                      <div className={overviewStyles.factRow}>
+                        <dt className={overviewStyles.factTerm}>Phòng của bạn</dt>
+                        <dd className={overviewStyles.factValue}>{upcoming.myCabinCode}</dd>
+                      </div>
+                    )}
+                    {upcoming.isParticipant && (
+                      <div className={overviewStyles.factRow}>
+                        <dt className={overviewStyles.factTerm}>Quyền lợi đã cấp</dt>
+                        <dd className={overviewStyles.factValue}>
+                          {formatPassengerCount(upcoming.activeEntitlementCount, 'mục')}
+                        </dd>
+                      </div>
+                    )}
+                    {(home.managedCompanionCount ?? 0) > 0 && (
+                      <div className={overviewStyles.factRow}>
+                        <dt className={overviewStyles.factTerm}>Người đi cùng được quản lý</dt>
+                        <dd className={overviewStyles.factValue}>
+                          {formatPassengerCount(home.managedCompanionCount, 'người')}
+                        </dd>
+                      </div>
+                    )}
                     <div className={overviewStyles.factRow}>
-                      <dt className={overviewStyles.factTerm}>Quyền lợi đã cấp</dt>
+                      <dt className={overviewStyles.factTerm}>Mã QR lên tàu</dt>
                       <dd className={overviewStyles.factValue}>
-                        {formatPassengerCount(home.nearestUpcomingTrip.activeEntitlementCount, 'mục')}
+                        {upcoming.isParticipant
+                          ? upcoming.qrEligible
+                            ? 'Mở trong chi tiết chuyến'
+                            : 'Mở khi đến giờ làm thủ tục'
+                          : 'Cấp cho hành khách tham gia'}
                       </dd>
                     </div>
-                  )}
-                </dl>
-                {!home.nearestUpcomingTrip.isParticipant && (
-                  <Notice tone="info" title="Đặt hộ cho người khác">
-                    Bạn không có mã QR cá nhân cho chuyến này. Hành khách tham gia sẽ dùng mã QR trong tài khoản đã liên kết của họ.
-                  </Notice>
-                )}
-                <div className={styles.actionRow}>
-                  {home.nearestUpcomingTrip.isParticipant ? (
-                    <Button
-                      type="button"
-                      tone="primary"
-                      autoWidth
-                      onClick={() => navigate(`/my-trips/${home.nearestUpcomingTrip!.bookingId}`)}
-                    >
-                      Xem chi tiết chuyến đi
-                    </Button>
-                  ) : (
-                    <Button
-                      type="button"
-                      tone="primary"
-                      autoWidth
-                      onClick={() => navigate(`/my-bookings/${home.nearestUpcomingTrip!.bookingId}`)}
-                    >
-                      Xem đơn đặt hộ
-                    </Button>
-                  )}
+                  </dl>
+
+                  <p className={styles.mutedText} style={{ margin: 0, fontSize: 12.5 }}>
+                    {upcoming.isParticipant
+                      ? 'Trang tổng quan không tự phát mã QR; hãy mở chi tiết chuyến khi cần cấp mã.'
+                      : 'Bạn đặt hộ chuyến này — hành khách tham gia sẽ dùng mã QR trong tài khoản đã liên kết.'}
+                  </p>
+
+                  <div className={styles.actionRow}>
+                    {upcoming.isParticipant ? (
+                      <Button
+                        type="button"
+                        tone="primary"
+                        autoWidth
+                        onClick={() => navigate(`/my-trips/${upcoming.bookingId}`)}
+                      >
+                        Xem chi tiết chuyến đi
+                      </Button>
+                    ) : (
+                      <Button
+                        type="button"
+                        tone="primary"
+                        autoWidth
+                        onClick={() => navigate(`/my-bookings/${upcoming.bookingId}`)}
+                      >
+                        Xem đơn đặt hộ
+                      </Button>
+                    )}
+                  </div>
                 </div>
               </article>
-
-              <article className={overviewStyles.summaryCard} aria-label="Chuẩn bị trước chuyến">
-                <h2 className={overviewStyles.summaryCardTitle}>Chuẩn bị trước khi lên tàu</h2>
-                <dl className={overviewStyles.factList}>
-                  <div className={overviewStyles.factRow}>
-                    <dt className={overviewStyles.factTerm}>Mã QR lên tàu</dt>
-                    <dd className={overviewStyles.factValue}>
-                      {home.nearestUpcomingTrip.isParticipant
-                        ? home.nearestUpcomingTrip.qrEligible
-                          ? 'Sẵn sàng mở trong chi tiết chuyến'
-                          : 'Mở khi đến thời điểm làm thủ tục'
-                        : 'Cấp cho hành khách tham gia'}
-                    </dd>
-                  </div>
-                  <div className={overviewStyles.factRow}>
-                    <dt className={overviewStyles.factTerm}>Người đi cùng được quản lý</dt>
-                    <dd className={overviewStyles.factValue}>{formatPassengerCount(home.managedCompanionCount, 'người')}</dd>
-                  </div>
-                  <div className={overviewStyles.factRow}>
-                    <dt className={overviewStyles.factTerm}>Phân bổ phòng</dt>
-                    <dd className={overviewStyles.factValue}>
-                      {home.nearestUpcomingTrip.myCabinCode ? `Phòng ${home.nearestUpcomingTrip.myCabinCode}` : 'Xem trong chi tiết đơn'}
-                    </dd>
-                  </div>
-                </dl>
-                <Notice tone="info" title="Lưu ý mã QR cá nhân">
-                  Mã QR chỉ được cấp khi bạn mở chi tiết chuyến và chọn cấp mã theo đúng điều kiện của chuyến đi; trang tổng quan không tự phát mã QR.
-                </Notice>
-              </article>
-            </div>
-          )}
+            )
+          })()}
 
           {focus === 'BOOKER_ONLY' && (
             <Notice tone="info" title="Bạn hiện chỉ có đơn đặt hộ cho người khác">
@@ -778,31 +806,6 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
               </Button>
             </Notice>
           )}
-
-          <div className={overviewStyles.statsStrip} aria-label="Thống kê chuyến đi của bạn">
-            <div className={overviewStyles.statBox}>
-              <span className={overviewStyles.statLabel}>Sắp khởi hành</span>
-              <strong className={overviewStyles.statValue}>{formatPassengerCount(home.upcomingTripCount, 'chuyến')}</strong>
-            </div>
-            <div className={overviewStyles.statBox}>
-              <span className={overviewStyles.statLabel}>Đã hoàn thành</span>
-              <strong className={overviewStyles.statValue}>{formatPassengerCount(home.completedTripCount, 'chuyến')}</strong>
-            </div>
-            <div className={overviewStyles.statBox}>
-              <span className={overviewStyles.statLabel}>Quyền lợi đã cấp</span>
-              <strong className={overviewStyles.statValue}>{formatPassengerCount(home.totalActiveEntitlementCount, 'mục')}</strong>
-            </div>
-            <div className={overviewStyles.statBox}>
-              <span className={overviewStyles.statLabel}>Đơn đặt hộ</span>
-              <strong className={overviewStyles.statValue}>{formatPassengerCount(home.bookerOnlyBookingCount, 'đơn')}</strong>
-            </div>
-            {(home.pendingClaimCount ?? 0) > 0 && (
-              <div className={overviewStyles.statBox}>
-                <span className={overviewStyles.statLabel}>Chờ xác minh liên kết</span>
-                <strong className={overviewStyles.statValue}>{formatPassengerCount(home.pendingClaimCount, 'chuyến')}</strong>
-              </div>
-            )}
-          </div>
 
           {(home.pendingClaimCount ?? 0) > 0 && (claimByCode || !trips.some(t => t.linkStatus === 'PENDING_VERIFICATION' && t.myBookingPassengerId)) && (
             <Notice tone="info" title={`Bạn có ${home.pendingClaimCount} chuyến đang chờ xác minh liên kết`}>
@@ -838,53 +841,105 @@ export function CleanCoreMyTripsPage({ isAuthenticated }: { isAuthenticated: boo
         </section>
       )}
 
-      {/* Search & Phase Filter (operates strictly on listMyPersonalTrips without reloading overview) */}
-      <div className={styles.filterPanel}>
-        <div className={styles.filterTwoColRow}>
-          <Field htmlFor="cc-mt-q" label="Tìm theo tên chuyến hoặc mã đơn">
-            <input
-              id="cc-mt-q"
-              type="search"
-              maxLength={120}
-              placeholder="Tên chuyến, mã đơn…"
-              value={q}
-              onChange={e => setQ(e.target.value)}
-            />
-          </Field>
-
-          <Field htmlFor="cc-mt-phase" label="Giai đoạn chuyến">
-            <select id="cc-mt-phase" value={phase} onChange={e => setPhase(e.target.value)}>
-              <option value="">Tất cả giai đoạn</option>
-              {(['UPCOMING', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'] as const).map(p => (
-                <option key={p} value={p}>{PERSONAL_TRIP_PHASE_LABELS[p]}</option>
-              ))}
-            </select>
-          </Field>
+      {/* Section 2: Personal Trips Directory — visually separated from Active/Upcoming Focus above */}
+      <section aria-label="Danh sách tất cả chuyến đi của bạn" className={overviewStyles.tripsDirectorySection}>
+        <div className={overviewStyles.tripsDirectoryHeader}>
+          <h2 className={overviewStyles.tripsDirectoryTitle}>Danh sách chuyến đi của bạn</h2>
+          {home && (
+            <div className={overviewStyles.phasePillStrip} aria-label="Lọc nhanh theo trạng thái chuyến đi của bạn">
+              <button
+                type="button"
+                className={`${overviewStyles.phasePillBtn} ${phase === '' ? overviewStyles.phasePillBtnActive : ''}`.trim()}
+                aria-pressed={phase === ''}
+                onClick={() => setPhase('')}
+              >
+                <span>Tất cả</span>
+              </button>
+              <button
+                type="button"
+                className={`${overviewStyles.phasePillBtn} ${phase === 'UPCOMING' ? overviewStyles.phasePillBtnActive : ''}`.trim()}
+                aria-pressed={phase === 'UPCOMING'}
+                onClick={() => setPhase(prev => (prev === 'UPCOMING' ? '' : 'UPCOMING'))}
+              >
+                <span>Sắp khởi hành:</span>
+                <strong>{formatPassengerCount(home.upcomingTripCount, 'chuyến')}</strong>
+              </button>
+              <button
+                type="button"
+                className={`${overviewStyles.phasePillBtn} ${phase === 'COMPLETED' ? overviewStyles.phasePillBtnActive : ''}`.trim()}
+                aria-pressed={phase === 'COMPLETED'}
+                onClick={() => setPhase(prev => (prev === 'COMPLETED' ? '' : 'COMPLETED'))}
+              >
+                <span>Đã hoàn thành:</span>
+                <strong>{formatPassengerCount(home.completedTripCount, 'chuyến')}</strong>
+              </button>
+              {(home.bookerOnlyBookingCount ?? 0) > 0 && (
+                <button
+                  type="button"
+                  className={overviewStyles.phasePillBtn}
+                  onClick={() => navigate('/my-bookings')}
+                >
+                  <span>Đơn đặt hộ:</span>
+                  <strong>{formatPassengerCount(home.bookerOnlyBookingCount, 'đơn')}</strong>
+                </button>
+              )}
+              {(home.pendingClaimCount ?? 0) > 0 && (
+                <span className={overviewStyles.phasePillWarn}>
+                  Chờ xác minh liên kết: <strong>{formatPassengerCount(home.pendingClaimCount, 'chuyến')}</strong>
+                </span>
+              )}
+            </div>
+          )}
         </div>
 
-        {(q.trim() || phase) && (
-          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--border-soft, #d5e0e4)' }}>
-            <span className={styles.mutedText}>
-              Đang lọc danh sách chuyến đi
-              {q.trim() ? ` · Từ khóa "${q.trim()}"` : ''}
-              {phase ? ` · ${PERSONAL_TRIP_PHASE_LABELS[phase as PersonalTripPhase] ?? 'Giai đoạn chuyến'}` : ''}
-            </span>
-            <Button
-              type="button"
-              tone="secondary"
-              size="compact"
-              autoWidth
-              onClick={() => {
-                setQ('')
-                setDebouncedQ('')
-                setPhase('')
-              }}
-            >
-              Xóa bộ lọc
-            </Button>
+        {/* Search & Phase Filter (operates strictly on listMyPersonalTrips without reloading overview) */}
+        <div className={styles.filterPanel}>
+          <div className={styles.filterTwoColRow}>
+            <Field htmlFor="cc-mt-q" label="Tìm theo tên chuyến hoặc mã đơn">
+              <input
+                id="cc-mt-q"
+                type="search"
+                maxLength={120}
+                placeholder="Tên chuyến, mã đơn…"
+                value={q}
+                onChange={e => setQ(e.target.value)}
+              />
+            </Field>
+
+            <Field htmlFor="cc-mt-phase" label="Giai đoạn chuyến">
+              <select id="cc-mt-phase" value={phase} onChange={e => setPhase(e.target.value)}>
+                <option value="">Tất cả giai đoạn</option>
+                {(['UPCOMING', 'IN_PROGRESS', 'COMPLETED', 'CANCELLED'] as const).map(p => (
+                  <option key={p} value={p}>{PERSONAL_TRIP_PHASE_LABELS[p]}</option>
+                ))}
+              </select>
+            </Field>
           </div>
-        )}
-      </div>
+
+          {(q.trim() || phase) && (
+            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8, marginTop: 10, paddingTop: 10, borderTop: '1px solid var(--border-soft, #d5e0e4)' }}>
+              <span className={styles.mutedText}>
+                Đang lọc danh sách chuyến đi
+                {q.trim() ? ` · Từ khóa "${q.trim()}"` : ''}
+                {phase ? ` · ${PERSONAL_TRIP_PHASE_LABELS[phase as PersonalTripPhase] ?? 'Giai đoạn chuyến'}` : ''}
+              </span>
+              <Button
+                type="button"
+                tone="secondary"
+                size="compact"
+                autoWidth
+                onClick={() => {
+                  setQ('')
+                  setDebouncedQ('')
+                  setPhase('')
+                }}
+              >
+                Xóa bộ lọc
+              </Button>
+            </div>
+          )}
+        </div>
+      </section>
 
       {listError && (
         <Notice tone="error" title="Không thể tải danh sách chuyến đi">
