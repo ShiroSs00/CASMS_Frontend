@@ -200,3 +200,67 @@ export function deriveAccountInitials(username: string): string {
   }
   return cleaned.slice(0, 2).toLocaleUpperCase('vi-VN')
 }
+
+/**
+ * Formats internal model cabin codes (e.g. BHAYA_SOUL_CABIN_0101, OCV_CABIN_204)
+ * into clean Vietnamese room labels without exposing raw model/snake_case prefixes.
+ */
+export function formatModelCabinCodeVi(code: string | null | undefined): string {
+  const trimmed = code?.trim()
+  if (!trimmed) return '—'
+  const cabinMatch = /^[A-Z0-9_]+_CABIN_0*(\d+[A-Z0-9-]*)$/i.exec(trimmed)
+  if (cabinMatch) {
+    return `Phòng ${cabinMatch[1]}`
+  }
+  const simpleCabinMatch = /^CABIN_0*(\d+[A-Z0-9-]*)$/i.exec(trimmed)
+  if (simpleCabinMatch) {
+    return `Phòng ${simpleCabinMatch[1]}`
+  }
+  return trimmed
+}
+
+/**
+ * Maps internal regulation codes (e.g. CHECKIN, ONBOARD-SAFETY, SHORE-TIME) to Vietnamese category labels.
+ */
+export function formatRegulationCodeVi(code: string | null | undefined): string | null {
+  const norm = (code ?? '').trim().toUpperCase().replace(/_/g, '-')
+  if (!norm) return null
+  switch (norm) {
+    case 'CHECKIN':
+    case 'CHECK-IN':
+    case 'BOARDING':
+      return 'Thủ tục lên tàu'
+    case 'ONBOARD-SAFETY':
+    case 'SAFETY':
+    case 'MARITIME-SAFETY':
+      return 'An toàn trên tàu'
+    case 'SHORE-TIME':
+    case 'SHORE-EXCURSION':
+    case 'SHORE-RETURN':
+      return 'Giờ lên xuống bờ'
+    case 'BAGGAGE':
+      return 'Quy định hành lý'
+    case 'CANCELLATION':
+    case 'REFUND':
+      return 'Chính sách hủy & hoàn'
+    case 'ENVIRONMENT':
+      return 'Bảo vệ môi trường vịnh'
+    default:
+      return null
+  }
+}
+
+/**
+ * Deduplicates POS device type & model names (e.g. "Máy tính bảng" + "Máy tính bảng POS" -> "Máy tính bảng POS").
+ */
+export function formatPosDeviceModelVi(typeLabel: string, deviceModel?: string | null): string {
+  const cleanType = typeLabel.trim()
+  const cleanModel = deviceModel?.trim() ?? ''
+  if (!cleanModel) return cleanType || 'Thiết bị POS'
+  if (!cleanType) return cleanModel
+  const normType = cleanType.toLocaleLowerCase('vi-VN')
+  const normModel = cleanModel.toLocaleLowerCase('vi-VN')
+  if (normModel.includes(normType)) return cleanModel
+  if (normType.includes(normModel)) return cleanType
+  return `${cleanType} · ${cleanModel}`
+}

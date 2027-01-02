@@ -1794,7 +1794,7 @@ export function FinanceOperationsPage() {
                   <div className={styles.formGrid}>
                     <Field
                       htmlFor="adj-amount"
-                      label="Số tiền điều chỉnh (VND, +/-) *"
+                      label="Số tiền điều chỉnh (₫, +/-) *"
                       hint={(() => {
                         const parsed = parseSignedIntegerVnd(adjAmount)
                         if (parsed !== null && parsed !== 0) {
@@ -1840,7 +1840,7 @@ export function FinanceOperationsPage() {
                   <div className={styles.formGrid}>
                     <Field
                       htmlFor="pay-amount"
-                      label="Số tiền thanh toán (VND) *"
+                      label="Số tiền thanh toán (₫) *"
                       hint={(() => {
                         const parsed = parseSignedIntegerVnd(payAmount)
                         if (parsed !== null && parsed > 0) {

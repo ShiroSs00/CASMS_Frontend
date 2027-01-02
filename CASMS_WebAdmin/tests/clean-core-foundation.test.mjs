@@ -332,21 +332,26 @@ test('R02: Rejects Clean Core runtime flag in legacy/deploy modes & conflicting 
   assert.doesNotThrow(() => assertLegacyTransportAllowed('apiRequest:/cruises', false))
 })
 
-test('R03: Real async concurrent Login A/B race, zero /refresh or /logout calls, memory-only storage & network error', async () => {
+test('R03: Real async concurrent Login A/B race, zero /refresh or /logout calls, tab-scoped sessionStorage only (0 localStorage) & network error', async () => {
   clearCleanCoreSession()
   const jwtA = makeFakeJwt(Math.floor(Date.now() / 1000) + 900)
   const jwtB = makeFakeJwt(Math.floor(Date.now() / 1000) + 1200)
   const calledPaths = []
 
-  // Spy on global storage to prove 0 reads/writes during Clean Core auth lifecycle
-  let storageTouches = 0
+  // Spy on localStorage to prove 0 reads/writes; provide real in-memory sessionStorage to verify tab-scoped mirroring & cleanup.
+  let localStorageTouches = 0
+  const sessionMap = new Map()
   const prevLocal = globalThis.localStorage
   const prevSession = globalThis.sessionStorage
-  const trap = new Proxy({}, {
-    get() { storageTouches += 1; return () => { storageTouches += 1 } },
+  const localTrap = new Proxy({}, {
+    get() { localStorageTouches += 1; return () => { localStorageTouches += 1 } },
   })
-  globalThis.localStorage = trap
-  globalThis.sessionStorage = trap
+  globalThis.localStorage = localTrap
+  globalThis.sessionStorage = {
+    getItem: key => (sessionMap.has(key) ? sessionMap.get(key) : null),
+    setItem: (key, value) => { sessionMap.set(key, String(value)) },
+    removeItem: key => { sessionMap.delete(key) },
+  }
 
   try {
     let releaseLoginA
@@ -379,6 +384,7 @@ test('R03: Real async concurrent Login A/B race, zero /refresh or /logout calls,
     await assert.rejects(() => loginAPromise, err => err instanceof CleanCoreApiError && err.code === 'SESSION_CHANGED')
     assert.equal(sessionB.identity.role, 'SHIP_MANAGER')
     assert.equal(getCleanCoreAccessToken(), jwtB)
+    assert.equal(sessionMap.get('ocevie.admin.cc.token.v1'), jwtB)
 
     // Backend unreachable -> clean network error, never fallback
     await assert.rejects(
@@ -391,7 +397,8 @@ test('R03: Real async concurrent Login A/B race, zero /refresh or /logout calls,
     )
 
     clearCleanCoreSession()
-    assert.equal(storageTouches, 0)
+    assert.equal(localStorageTouches, 0)
+    assert.equal(sessionMap.size, 0)
     assert.ok(!calledPaths.some(p => p.includes('/auth/refresh') || p.includes('/auth/logout')))
   } finally {
     globalThis.localStorage = prevLocal

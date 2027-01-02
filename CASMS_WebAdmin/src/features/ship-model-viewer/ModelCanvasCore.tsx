@@ -5,6 +5,22 @@ import { createModelScene, type ModelScene, type CameraView } from './scene'
 import styles from './Viewer.module.css'
 import type { Point, SceneMarker } from './ble'
 
+const MODEL_LOAD_TIMEOUT_MS = 90_000
+const MODEL_PARSE_TIMEOUT_MS = 20_000
+const SLOW_CONNECT_HINT_MS = 10_000
+
+function raceTimeout<T>(promise: Promise<T>, timeoutMs: number, message: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  return Promise.race([
+    promise.finally(() => {
+      if (timer !== undefined) clearTimeout(timer)
+    }),
+    new Promise<T>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(message)), timeoutMs)
+    }),
+  ])
+}
+
 export type ModelCanvasCoreProps = {
   workspace?: boolean
   sourcePath?: string
@@ -49,17 +65,35 @@ export function ModelCanvasCore({
   const pick = useRef(onPick)
   const [state, setState] = useState<{
     loading: boolean
+    stage: 'connecting' | 'downloading' | 'parsing'
+    slowLoading: boolean
     loaded: number
     total: number
     error: string
     emptyGeometry: boolean
-  }>({ loading: true, loaded: 0, total: 0, error: '', emptyGeometry: false })
+  }>({ loading: true, stage: 'connecting', slowLoading: false, loaded: 0, total: 0, error: '', emptyGeometry: false })
   const [attempt, setAttempt] = useState(0)
   const [wire, setWire] = useState(false)
   const [focused, setFocused] = useState(false)
   const [cameraView, setCameraView] = useState<CameraView | null>('perspective')
   const [fullscreen, setFullscreen] = useState(false)
   const dragStart = useRef<{ x: number; y: number } | null>(null)
+
+  const handleRetry = () => {
+    setState({
+      loading: true,
+      stage: 'connecting',
+      slowLoading: false,
+      loaded: 0,
+      total: 0,
+      error: '',
+      emptyGeometry: false,
+    })
+    setWire(false)
+    setFocused(false)
+    setCameraView('perspective')
+    setAttempt(n => n + 1)
+  }
 
   useEffect(() => {
     const sync = () => setFullscreen(document.fullscreenElement === host.current?.parentElement)
@@ -88,19 +122,47 @@ export function ModelCanvasCore({
     const controller = new AbortController()
     let alive = true
     let engine: ModelScene | null = null
-    const timeout = setTimeout(() => controller.abort(), 180000)
+    let timedOut = false
+    const timeout = window.setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, MODEL_LOAD_TIMEOUT_MS)
+    const slowTimer = window.setTimeout(() => {
+      if (alive) setState(s => (s.loading ? { ...s, slowLoading: true } : s))
+    }, SLOW_CONNECT_HINT_MS)
     const onProgress = (loaded: number, total: number | null) => {
-      if (alive) setState({ loading: true, loaded, total: total ?? 0, error: '', emptyGeometry: false })
+      if (alive) {
+        setState(s => ({
+          ...s,
+          loading: true,
+          stage: 'downloading',
+          loaded,
+          total: total ?? 0,
+          error: '',
+          emptyGeometry: false,
+        }))
+      }
     }
     void Promise.resolve()
       .then(() => {
+        if (alive) {
+          setState({
+            loading: true,
+            stage: 'connecting',
+            slowLoading: false,
+            loaded: 0,
+            total: 0,
+            error: '',
+            emptyGeometry: false,
+          })
+        }
         controller.signal.throwIfAborted()
         if (!host.current) throw new Error('Khung xem 3D chưa sẵn sàng.')
         engine = createModelScene(
           host.current,
           name => pick.current(name),
           () => {
-            if (alive) setState(s => ({ ...s, loading: false, error: 'Ngữ cảnh 3D đã bị ngắt. Tải lại mô hình để tiếp tục.' }))
+            if (alive) setState(s => ({ ...s, loading: false, slowLoading: false, error: 'Ngữ cảnh 3D đã bị ngắt. Tải lại mô hình để tiếp tục.' }))
           },
           (point, node) => placement.current?.(point, node),
           id => markerPick.current?.(id),
@@ -109,27 +171,49 @@ export function ModelCanvasCore({
         return loaderRef.current(controller.signal, onProgress)
       })
       .then(async bytes => {
-        const loaded = alive ? await engine?.load(bytes) : undefined
-        if (alive) setState(s => ({ ...s, loading: false, emptyGeometry: (loaded?.meshCount ?? 0) === 0 }))
-      })
-      .catch(error => {
+        if (!alive) return
+        setState(s => ({ ...s, stage: 'parsing' }))
+        if (!engine) throw new Error('Khung xem 3D chưa sẵn sàng để dựng mô hình.')
+        const loaded = await raceTimeout(
+          engine.load(bytes),
+          MODEL_PARSE_TIMEOUT_MS,
+          'Trình duyệt xử lý mô hình 3D quá thời gian cho phép. Vui lòng thử tải lại.',
+        )
         if (alive) {
           setState(s => ({
             ...s,
             loading: false,
-            error: error instanceof Error && error.name !== 'AbortError'
+            slowLoading: false,
+            emptyGeometry: (loaded?.meshCount ?? 0) === 0,
+          }))
+        }
+      })
+      .catch(error => {
+        if (alive) {
+          const message = timedOut
+            ? 'Hết thời gian kết nối tải mô hình 3D. Vui lòng thử tải lại.'
+            : error instanceof Error && error.name !== 'AbortError' && error.message
               ? error.message
-              : 'Tải mô hình bị gián đoạn hoặc quá thời gian. Thử lại.',
+              : 'Tải mô hình bị gián đoạn hoặc quá thời gian. Vui lòng thử tải lại.'
+          setState(s => ({
+            ...s,
+            loading: false,
+            slowLoading: false,
+            error: message,
             emptyGeometry: false,
           }))
         }
       })
-      .finally(() => clearTimeout(timeout))
+      .finally(() => {
+        window.clearTimeout(timeout)
+        window.clearTimeout(slowTimer)
+      })
 
     return () => {
       alive = false
       controller.abort()
-      clearTimeout(timeout)
+      window.clearTimeout(timeout)
+      window.clearTimeout(slowTimer)
       engine?.dispose()
       scene.current = null
     }
@@ -179,7 +263,7 @@ export function ModelCanvasCore({
   const freeState = <span role="status" aria-live="polite">{cameraView === null ? 'Góc tự do' : ''}</span>
 
   return (
-    <section className={`${styles.canvasPanel} ${workspace ? styles.typeCanvas : ''}`} aria-label="Khung xem model 3D">
+    <section className={`${styles.canvasPanel} ${workspace ? styles.typeCanvas : ''}`} aria-label="Khung xem mô hình 3D">
       <div className={styles.canvasToolbar}>
         <div role="group" aria-label="Góc nhìn mô hình">
           {([['perspective', 'Phối cảnh'], ['top', 'Từ trên'], ['side', 'Mạn tàu'], ['front', 'Mũi tàu']] as const).map(([value, label]) => (
@@ -223,39 +307,40 @@ export function ModelCanvasCore({
       {state.loading && (
         <div className={styles.canvasOverlay} role="status">
           <span className={styles.loader} />
-          <strong>Đang tải mô hình</strong>
+          <strong>{state.stage === 'parsing' ? 'Đang dựng mô hình 3D…' : 'Đang tải mô hình'}</strong>
           <span>
-            {state.loaded
-              ? `${(state.loaded / 1048576).toFixed(1)} MB${state.total ? ` / ${(state.total / 1048576).toFixed(1)} MB` : ''}`
-              : (workspace ? 'Đang kết nối…' : 'Đang kết nối tới asset…')}
+            {state.stage === 'parsing'
+              ? 'Đang xử lý hình khối 3D…'
+              : state.loaded
+                ? `${(state.loaded / 1048576).toFixed(1)} MB${state.total ? ` / ${(state.total / 1048576).toFixed(1)} MB` : ''}`
+                : 'Đang kết nối…'}
           </span>
-          {state.total > 0 && <progress value={state.loaded} max={state.total} aria-label="Tiến độ tải model" />}
+          {state.stage === 'downloading' && state.total > 0 && <progress value={state.loaded} max={state.total} aria-label="Tiến độ tải mô hình" />}
+          {state.slowLoading && (
+            <Button type="button" tone="secondary" size="compact" autoWidth onClick={handleRetry}>
+              Thử tải lại ngay
+            </Button>
+          )}
         </div>
       )}
       {state.error && (
         <div className={styles.canvasOverlay} role="alert">
           <strong>Chưa hiển thị được mô hình</strong>
           <p>{errorText}</p>
-          <Button onClick={() => {
-            setState({ loading: true, loaded: 0, total: 0, error: '', emptyGeometry: false })
-            setWire(false)
-            setFocused(false)
-            setCameraView('perspective')
-            setAttempt(n => n + 1)
-          }}>
-            {workspace ? 'Tải lại mô hình' : 'Tải lại model'}
+          <Button type="button" tone="secondary" size="compact" autoWidth onClick={handleRetry}>
+            Tải lại mô hình
           </Button>
           {errorText !== state.error && <TechnicalDetails label="Chi tiết lỗi" entries={[['Thông tin chẩn đoán', state.error]]} />}
         </div>
       )}
       {!state.loading && !state.error && state.emptyGeometry && (
         <div className={styles.canvasOverlay} role="status">
-          <strong>Tệp GLB hiện tại chưa có hình khối 3D</strong>
-          <p>Tệp <code>{file}</code> chưa chứa dữ liệu hình học (0 mesh). Hãy nhập gói mô hình GLB đầy đủ từ quy trình Nhập model để hiển thị tàu và định vị vị trí trực quan.</p>
+          <strong>Tệp mô hình hiện tại chưa có hình khối 3D</strong>
+          <p>Tệp <code>{file}</code> chưa chứa dữ liệu hình học (0 khối). Hãy nhập gói mô hình GLB đầy đủ từ quy trình Nhập mô hình để hiển thị tàu và định vị vị trí trực quan.</p>
         </div>
       )}
       {!workspace && <div className={styles.canvasBottom}>{tools}{freeState}</div>}
-      {selected && !focused && <span className={styles.srOnly}>Đối tượng được tô viền vàng nếu có trong asset đang hiển thị.</span>}
+      {selected && !focused && <span className={styles.srOnly}>Vị trí đang chọn được tô nổi bật trên mô hình 3D nếu có trong sơ đồ đang hiển thị.</span>}
     </section>
   )
 }

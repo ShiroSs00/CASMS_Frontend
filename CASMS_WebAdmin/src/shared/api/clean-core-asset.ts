@@ -38,6 +38,8 @@ export type FetchModelVersionAssetOptions = {
   modelId: string
   versionId: string
   signal?: AbortSignal
+  timeoutMs?: number
+  stallTimeoutMs?: number
   onProgress?: (loaded: number, total: number | null) => void
   fetchImpl?: typeof fetch
 }
@@ -99,6 +101,23 @@ export async function fetchModelVersionAsset(options: FetchModelVersionAssetOpti
   options.signal?.addEventListener('abort', onExternalAbort, { once: true })
   if (options.signal?.aborted) controller.abort()
 
+  let timedOut = false
+  const timeoutMs = options.timeoutMs ?? 90_000
+  const stallTimeoutMs = options.stallTimeoutMs ?? 25_000
+  const totalTimer = setTimeout(() => {
+    timedOut = true
+    controller.abort()
+  }, timeoutMs)
+  let stallTimer: ReturnType<typeof setTimeout> | undefined
+  const resetStallTimer = () => {
+    if (stallTimer !== undefined) clearTimeout(stallTimer)
+    stallTimer = setTimeout(() => {
+      timedOut = true
+      controller.abort()
+    }, stallTimeoutMs)
+  }
+  resetStallTimer()
+
   const doFetch = options.fetchImpl ?? fetch
 
   try {
@@ -113,6 +132,7 @@ export async function fetchModelVersionAsset(options: FetchModelVersionAssetOpti
       // Prevent cross-account browser HTTP cache reuse when switching roles/users on same workstation.
       cache: 'no-store',
     })
+    resetStallTimer()
 
     if (generation !== getCleanCoreSessionGeneration()) {
       throw new CleanCoreApiError({
@@ -150,23 +170,28 @@ export async function fetchModelVersionAsset(options: FetchModelVersionAssetOpti
       const reader = response.body.getReader()
       const chunks: Uint8Array[] = []
       let loaded = 0
-      while (true) {
-        const { done, value } = await reader.read()
-        if (done) break
-        if (generation !== getCleanCoreSessionGeneration()) {
-          await reader.cancel().catch(() => {})
-          throw new CleanCoreApiError({
-            message: 'Phiên đăng nhập đã thay đổi trong lúc tải mô hình 3D.',
-            status: 0,
-            kind: 'abort',
-            code: 'SESSION_CHANGED',
-          })
+      try {
+        while (true) {
+          const { done, value } = await reader.read()
+          if (done) break
+          resetStallTimer()
+          if (generation !== getCleanCoreSessionGeneration()) {
+            await reader.cancel().catch(() => {})
+            throw new CleanCoreApiError({
+              message: 'Phiên đăng nhập đã thay đổi trong lúc tải mô hình 3D.',
+              status: 0,
+              kind: 'abort',
+              code: 'SESSION_CHANGED',
+            })
+          }
+          if (value) {
+            chunks.push(value)
+            loaded += value.byteLength
+            options.onProgress?.(loaded, total)
+          }
         }
-        if (value) {
-          chunks.push(value)
-          loaded += value.byteLength
-          options.onProgress?.(loaded, total)
-        }
+      } finally {
+        reader.releaseLock()
       }
       const merged = new Uint8Array(loaded)
       let offset = 0
@@ -199,9 +224,18 @@ export async function fetchModelVersionAsset(options: FetchModelVersionAssetOpti
     }
   } catch (err) {
     if (err instanceof CleanCoreApiError) throw err
+    if (timedOut) {
+      throw new CleanCoreApiError({
+        message: 'Hết thời gian kết nối tải mô hình 3D. Vui lòng thử tải lại.',
+        status: 0,
+        kind: 'timeout',
+        code: 'ASSET_TIMEOUT',
+        retryableRead: true,
+      })
+    }
     if (controller.signal.aborted) {
       throw new CleanCoreApiError({
-        message: 'Quá trình tải mô hình 3D đã bị hủy.',
+        message: 'Quá trình tải mô hình 3D bị gián đoạn. Vui lòng thử tải lại.',
         status: 0,
         kind: 'abort',
         code: 'ASSET_ABORTED',
@@ -215,6 +249,8 @@ export async function fetchModelVersionAsset(options: FetchModelVersionAssetOpti
       retryableRead: true,
     })
   } finally {
+    clearTimeout(totalTimer)
+    if (stallTimer !== undefined) clearTimeout(stallTimer)
     untrack()
     options.signal?.removeEventListener('abort', onExternalAbort)
   }

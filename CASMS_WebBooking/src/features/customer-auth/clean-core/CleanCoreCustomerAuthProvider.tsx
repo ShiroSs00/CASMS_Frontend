@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import {
   clearCleanCoreSession,
   getCleanCoreServerNowMs,
+  hasRestorableCleanCoreSessionToken,
   subscribeCleanCoreUnauthorized,
 } from '@/shared/api/clean-core-session'
 import {
@@ -11,16 +12,21 @@ import {
 } from './clean-core-customer-context'
 import {
   loginCleanCorePassenger,
+  restoreCleanCoreCustomerSession,
   type CleanCoreCustomerSession,
 } from './clean-core-customer-iam'
 
 /**
- * Clean Core in-memory customer auth provider (CC-FE-01E).
- * - Never reads or writes sessionStorage/localStorage.
- * - Reload starts anonymous; no /auth/refresh or /auth/logout calls.
+ * Clean Core customer auth provider (CC-FE-01E + FE-WB-02).
+ * - Mirrors the access token strictly in tab-scoped `sessionStorage` (NEVER `localStorage`).
+ * - On hard reload / direct URL load in the same tab, rehydrates via GET /api/auth/me
+ *   before protected routes redirect to /login.
+ * - No /auth/refresh or /auth/logout calls.
  */
 export function CleanCoreCustomerAuthProvider({ children }: { children: ReactNode }) {
-  const [status, setStatus] = useState<CleanCoreCustomerAuthStatus>('anonymous')
+  const [status, setStatus] = useState<CleanCoreCustomerAuthStatus>(() =>
+    hasRestorableCleanCoreSessionToken() ? 'restoring' : 'anonymous',
+  )
   const [session, setSession] = useState<CleanCoreCustomerSession | null>(null)
 
   useEffect(() => {
@@ -28,6 +34,28 @@ export function CleanCoreCustomerAuthProvider({ children }: { children: ReactNod
       setSession(null)
       setStatus('expired')
     })
+  }, [])
+
+  useEffect(() => {
+    if (!hasRestorableCleanCoreSessionToken()) return
+    const controller = new AbortController()
+    restoreCleanCoreCustomerSession({ signal: controller.signal })
+      .then(restored => {
+        if (controller.signal.aborted) return
+        if (restored) {
+          setSession(restored)
+          setStatus('authenticated')
+        } else {
+          setSession(null)
+          setStatus(prev => (prev === 'restoring' ? 'anonymous' : prev))
+        }
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return
+        setSession(null)
+        setStatus(prev => (prev === 'restoring' ? 'anonymous' : prev))
+      })
+    return () => controller.abort()
   }, [])
 
   useEffect(() => {

@@ -72,7 +72,20 @@ import {
   resolveShoreConfirmationOfferingName,
 } from './planning-integrity'
 import { toIctDateTimeLocal, toIctOffsetTimestamp } from './draft-leg-preview-helpers'
+import { sanitizeWeatherTextVi } from './weather-monitoring-api'
 import styles from './PlanningWorkspace.module.css'
+
+function formatWeatherWarningVi(raw: string | null | undefined): string | null {
+  if (!raw?.trim()) return null
+  const withVnDates = raw.replace(
+    /\b\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?\b/g,
+    match => {
+      const formatted = formatVnDateTime(match)
+      return formatted && formatted !== '—' ? formatted : match
+    },
+  )
+  return sanitizeWeatherTextVi(withVnDates) || withVnDates
+}
 
 export type PlanningCandidatePickerRenderer = (props: {
   selectedId: string | null
@@ -2433,30 +2446,31 @@ export function StudioResourcesTab({
             {weatherRefs.map(wx => {
               const avail = formatWeatherAvailabilityLabel(wx.availabilityStatus)
               const stopMatch = wx.cruisePortId ? stops.find(s => s.id === wx.cruisePortId) : null
+              const cleanWarning = formatWeatherWarningVi(wx.sourceWarning)
               return (
                 <tr key={wx.id}>
-                  <td>
+                  <td style={{ minWidth: 190 }}>
                     <strong>{wx.locationLabel || 'Chưa xác định khu vực'}</strong>
                     {stopMatch && (
                       <div className={styles.metaText}>Điểm dừng #{stopMatch.seq} · {formatStopPortName(stopMatch)}</div>
                     )}
                   </td>
-                  <td>{formatWeatherProviderSourceVi(wx.providerSource)}</td>
-                  <td className={styles.nowrap}>
+                  <td style={{ minWidth: 150 }}>{formatWeatherProviderSourceVi(wx.providerSource)}</td>
+                  <td className={styles.nowrap} style={{ minWidth: 185 }}>
                     <div>Dự báo: {formatVnDateTime(wx.forecastValidAt)}</div>
                     {wx.fetchedAt && <div className={styles.metaText}>Cập nhật: {formatVnDateTime(wx.fetchedAt)}</div>}
                   </td>
-                  <td className={styles.nowrap}>
+                  <td className={styles.nowrap} style={{ minWidth: 140 }}>
                     <Badge label={avail.label} tone={avail.tone} />
                   </td>
-                  <td>
+                  <td style={{ minWidth: 230 }}>
                     {(() => {
                       const metrics = formatWeatherValuesVi(wx.values, wx.units)
                       return (
                         <>
                           {metrics && <div>{metrics}</div>}
-                          {wx.sourceWarning ? (
-                            <div className={styles.metaText}>{wx.sourceWarning}</div>
+                          {cleanWarning ? (
+                            <div className={styles.metaText}>{cleanWarning}</div>
                           ) : !metrics ? '—' : null}
                         </>
                       )

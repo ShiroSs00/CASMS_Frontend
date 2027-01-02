@@ -110,7 +110,11 @@ export function CleanCoreBookingLayout() {
               {session.identity.username}
             </span>
           )}
-          {isAuthenticated ? (
+          {status === 'restoring' ? (
+            <span className={styles.headerUser} role="status" aria-live="polite">
+              Đang kiểm tra phiên…
+            </span>
+          ) : isAuthenticated ? (
             <Button
               tone="secondary"
               size="compact"

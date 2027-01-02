@@ -222,6 +222,7 @@ export function WeatherMonitoringPage({
   const [modalError, setModalError] = useState<string | null>(null)
   const [detailBulletin, setDetailBulletin] = useState<WeatherBulletinView | null>(null)
   const [detailAlert, setDetailAlert] = useState<WeatherAlertView | null>(null)
+  const [detailAlertTab, setDetailAlertTab] = useState<'info' | 'history'>('info')
   const [ackTarget, setAckTarget] = useState<WeatherAlertView | null>(null)
   const [ackNote, setAckNote] = useState('')
   const [reviewTarget, setReviewTarget] = useState<WeatherAlertView | null>(null)
@@ -234,15 +235,16 @@ export function WeatherMonitoringPage({
     items: readonly WeatherAlertHistoryItem[]
     error: string | null
   }>({ key: '', items: [], error: null })
-  const historyReqKey = historyTarget ? `${historyTarget.id}|${historyReloadTick}` : ''
+  const historyAlert = historyTarget ?? (detailAlert && detailAlertTab === 'history' ? detailAlert : null)
+  const historyReqKey = historyAlert ? `${historyAlert.id}|${historyReloadTick}` : ''
   const historyLoading = Boolean(historyReqKey) && historyState.key !== historyReqKey
   const historyItems = historyState.key === historyReqKey ? historyState.items : []
   const historyError = historyState.key === historyReqKey ? historyState.error : null
 
   useEffect(() => {
-    if (!historyTarget || !historyReqKey) return
+    if (!historyAlert || !historyReqKey) return
     const controller = new AbortController()
-    listWeatherAlertHistory({ alertId: historyTarget.id, signal: controller.signal })
+    listWeatherAlertHistory({ alertId: historyAlert.id, signal: controller.signal })
       .then(items => {
         if (!controller.signal.aborted) {
           setHistoryState({ key: historyReqKey, items, error: null })
@@ -257,7 +259,7 @@ export function WeatherMonitoringPage({
         })
       })
     return () => controller.abort()
-  }, [historyTarget, historyReqKey])
+  }, [historyAlert, historyReqKey])
   const [rescheduleTarget, setRescheduleTarget] = useState<WeatherAlertView | null>(null)
   const [rescheduleDepLocal, setRescheduleDepLocal] = useState('')
   const [rescheduleReason, setRescheduleReason] = useState('')
@@ -734,7 +736,7 @@ export function WeatherMonitoringPage({
                     {
                       id: 'detail',
                       label: 'Xem chi tiết cảnh báo',
-                      onSelect: () => setDetailAlert(al),
+                      onSelect: () => { setDetailAlertTab('info'); setDetailAlert(al) },
                     },
                   ]
                   if (al.alertStatus === 'OPEN' || al.alertStatus === 'REVIEW_REQUIRED') {
@@ -764,19 +766,32 @@ export function WeatherMonitoringPage({
                   const cleanReason = sanitizeWeatherTextVi(al.reason)
                   return (
                   <tr key={al.id}>
-                    <td>
+                    <td style={{ minWidth: 110, maxWidth: 148 }}>
                       <Button
                         type="button"
                         tone="text"
                         size="compact"
                         autoWidth
+                        style={{ padding: 0, minHeight: 'auto', justifyContent: 'flex-start' }}
                         onClick={() => navigate(`/ops/cruises/${al.cruiseId}`)}
                       >
                         <strong>{al.cruiseCode}</strong>
                       </Button>
-                      <div className={styles.metaText}>{al.cruiseTitle}</div>
+                      <div
+                        className={styles.metaText}
+                        title={al.cruiseTitle}
+                        style={{
+                          marginTop: 2,
+                          display: '-webkit-box',
+                          WebkitLineClamp: 2,
+                          WebkitBoxOrient: 'vertical',
+                          overflow: 'hidden',
+                        }}
+                      >
+                        {al.cruiseTitle}
+                      </div>
                     </td>
-                    <td>
+                    <td style={{ minWidth: 195, maxWidth: 270 }}>
                       <div className={styles.actionRow} style={{ gap: 6, marginBottom: 4 }}>
                         <strong>{formatWeatherHazardTypeVi(al.hazardType)}</strong>
                         <Badge label={srcMeta.label} tone={srcMeta.tone} />
@@ -786,6 +801,7 @@ export function WeatherMonitoringPage({
                       </div>
                       <div
                         className={styles.metaText}
+                        title={cleanReason}
                         style={{
                           display: '-webkit-box',
                           WebkitLineClamp: 2,
@@ -797,15 +813,18 @@ export function WeatherMonitoringPage({
                       </div>
                       {al.reviewDecision && <div className={styles.metaText}>Quyết định: {reviewDecisionLabel(al.reviewDecision)}</div>}
                     </td>
-                    <td><Badge label={formatWeatherPriorityVi(al.reviewPriority)} tone={priorityTone(al.reviewPriority)} /></td>
-                    <td className={styles.nowrap}>
-                      {formatVnDateTime(al.affectedStartsAt)} → {formatVnDateTime(al.affectedEndsAt)}
+                    <td className={styles.nowrap} style={{ minWidth: 78 }}>
+                      <Badge label={formatWeatherPriorityVi(al.reviewPriority)} tone={priorityTone(al.reviewPriority)} />
                     </td>
-                    <td><Badge label={formatWeatherAlertStatusVi(al.alertStatus)} tone={alertStatusTone(al.alertStatus)} /></td>
+                    <td className={styles.nowrap} style={{ fontSize: '0.78rem', lineHeight: 1.45 }}>
+                      <div><strong>{formatVnDateTime(al.affectedStartsAt)}</strong></div>
+                      <div className={styles.metaText}>→ {formatVnDateTime(al.affectedEndsAt)}</div>
+                    </td>
+                    <td className={styles.nowrap}><Badge label={formatWeatherAlertStatusVi(al.alertStatus)} tone={alertStatusTone(al.alertStatus)} /></td>
                     <td className={styles.nowrap}>
-                      <div className={styles.actionRow}>
-                        <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setDetailAlert(al)}>
-                          Xem chi tiết
+                      <div className={styles.actionRow} style={{ flexWrap: 'nowrap', gap: 6 }}>
+                        <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => { setDetailAlertTab('info'); setDetailAlert(al) }}>
+                          Chi tiết
                         </Button>
                         {actionable && (
                           <Button type="button" tone="primary" size="compact" autoWidth onClick={() => { setReviewTarget(al); setReviewDecision('MONITOR'); setReviewRationale(''); setModalError(null) }}>
@@ -1020,16 +1039,19 @@ export function WeatherMonitoringPage({
       {detailAlert && (() => {
         const srcMeta = sourceClassificationLabel(detailAlert.sourceClassification)
         const actionable = isWeatherAlertActionable(detailAlert.alertStatus)
+        const canAcknowledge = detailAlert.alertStatus === 'OPEN' || detailAlert.alertStatus === 'REVIEW_REQUIRED'
         return (
           <Modal
             title={`Chi tiết cảnh báo thời tiết — ${detailAlert.cruiseCode}`}
             description={detailAlert.cruiseTitle}
             wide
             protectChanges={false}
-            onClose={() => setDetailAlert(null)}
+            onClose={() => { setDetailAlert(null); setDetailAlertTab('info') }}
             footer={
               <div className={styles.modalFooter}>
-                <Button type="button" tone="secondary" autoWidth onClick={() => setDetailAlert(null)}>Đóng</Button>
+                <Button type="button" tone="secondary" autoWidth data-overlay-dismiss onClick={() => { setDetailAlert(null); setDetailAlertTab('info') }}>
+                  Đóng
+                </Button>
                 <Button
                   type="button"
                   tone="secondary"
@@ -1037,11 +1059,29 @@ export function WeatherMonitoringPage({
                   onClick={() => {
                     const target = detailAlert
                     setDetailAlert(null)
+                    setDetailAlertTab('info')
                     navigate(`/ops/cruises/${target.cruiseId}`)
                   }}
                 >
                   Mở hồ sơ chuyến
                 </Button>
+                {canAcknowledge && (
+                  <Button
+                    type="button"
+                    tone="secondary"
+                    autoWidth
+                    onClick={() => {
+                      const target = detailAlert
+                      setDetailAlert(null)
+                      setDetailAlertTab('info')
+                      setAckTarget(target)
+                      setAckNote('')
+                      setModalError(null)
+                    }}
+                  >
+                    Xác nhận đã xem
+                  </Button>
+                )}
                 {actionable && (
                   <Button
                     type="button"
@@ -1050,6 +1090,7 @@ export function WeatherMonitoringPage({
                     onClick={() => {
                       const target = detailAlert
                       setDetailAlert(null)
+                      setDetailAlertTab('info')
                       setReviewTarget(target)
                       setReviewDecision('MONITOR')
                       setReviewRationale('')
@@ -1063,50 +1104,95 @@ export function WeatherMonitoringPage({
             }
           >
             <div className={styles.stack} style={{ gap: 12 }}>
-              <div className={styles.actionRow} style={{ gap: 8 }}>
-                <Badge label={formatWeatherPriorityVi(detailAlert.reviewPriority)} tone={priorityTone(detailAlert.reviewPriority)} />
-                <Badge label={formatWeatherAlertStatusVi(detailAlert.alertStatus)} tone={alertStatusTone(detailAlert.alertStatus)} />
-                <Badge label={srcMeta.label} tone={srcMeta.tone} />
-                {detailAlert.alertRevision > 1 && <Badge label={`Phiên bản v${detailAlert.alertRevision}`} tone="neutral" />}
-              </div>
-              <div className={styles.kpiGrid}>
-                <div className={styles.kpiCard}>
-                  <span className={styles.kpiLabel}>Loại nguy cơ</span>
-                  <span className={styles.metaText} style={{ color: 'var(--fg, #0b2a4a)', fontWeight: 600 }}>
-                    {formatWeatherHazardTypeVi(detailAlert.hazardType)}
-                  </span>
-                </div>
-                <div className={styles.kpiCard}>
-                  <span className={styles.kpiLabel}>Khung thời gian ảnh hưởng</span>
-                  <span className={styles.metaText} style={{ color: 'var(--fg, #0b2a4a)', fontWeight: 600 }}>
-                    {formatVnDateTime(detailAlert.affectedStartsAt)} → {formatVnDateTime(detailAlert.affectedEndsAt)}
-                  </span>
-                </div>
-              </div>
-              <div className={styles.readinessCard}>
-                <strong>Diễn giải & nguyên nhân cảnh báo</strong>
-                <p style={{ margin: '4px 0 0', whiteSpace: 'pre-wrap' }}>
-                  {sanitizeWeatherTextVi(detailAlert.reason) || 'Không có ghi chú bổ sung.'}
-                </p>
-              </div>
-              {detailAlert.acknowledgementNote && (
-                <div className={styles.readinessCard}>
-                  <strong>Ghi chú tiếp nhận</strong>
-                  <div className={styles.metaText} style={{ marginTop: 4 }}>
-                    {detailAlert.acknowledgedAt ? `${formatVnDateTime(detailAlert.acknowledgedAt)} · ` : ''}
-                    {detailAlert.acknowledgementNote}
+              <Tabs<'info' | 'history'>
+                id="wx-detail-alert-tabs"
+                label="Chế độ xem chi tiết cảnh báo"
+                value={detailAlertTab}
+                onChange={nextTab => {
+                  setDetailAlertTab(nextTab)
+                  if (nextTab === 'history') {
+                    setHistoryReloadTick(t => t + 1)
+                  }
+                }}
+                items={[
+                  { key: 'info', label: 'Thông tin cảnh báo' },
+                  { key: 'history', label: 'Lịch sử cảnh báo' },
+                ]}
+              />
+
+              {detailAlertTab === 'info' ? (
+                <>
+                  <div className={styles.actionRow} style={{ gap: 8 }}>
+                    <Badge label={formatWeatherPriorityVi(detailAlert.reviewPriority)} tone={priorityTone(detailAlert.reviewPriority)} />
+                    <Badge label={formatWeatherAlertStatusVi(detailAlert.alertStatus)} tone={alertStatusTone(detailAlert.alertStatus)} />
+                    <Badge label={srcMeta.label} tone={srcMeta.tone} />
+                    {detailAlert.alertRevision > 1 && <Badge label={`Phiên bản v${detailAlert.alertRevision}`} tone="neutral" />}
                   </div>
-                </div>
-              )}
-              {detailAlert.reviewDecision && (
-                <div className={styles.readinessCard}>
-                  <strong>Quyết định rà soát hiện tại</strong>
-                  <div className={styles.metaText} style={{ marginTop: 4 }}>
-                    <strong>{reviewDecisionLabel(detailAlert.reviewDecision)}</strong>
-                    {detailAlert.reviewedAt ? ` (${formatVnDateTime(detailAlert.reviewedAt)})` : ''}
-                    {detailAlert.reviewRationale ? ` — ${detailAlert.reviewRationale}` : ''}
+                  <div className={styles.kpiGrid}>
+                    <div className={styles.kpiCard}>
+                      <span className={styles.kpiLabel}>Loại nguy cơ</span>
+                      <span className={styles.metaText} style={{ color: 'var(--fg, #0b2a4a)', fontWeight: 600 }}>
+                        {formatWeatherHazardTypeVi(detailAlert.hazardType)}
+                      </span>
+                    </div>
+                    <div className={styles.kpiCard}>
+                      <span className={styles.kpiLabel}>Khung thời gian ảnh hưởng</span>
+                      <span className={styles.metaText} style={{ color: 'var(--fg, #0b2a4a)', fontWeight: 600 }}>
+                        {formatVnDateTime(detailAlert.affectedStartsAt)} → {formatVnDateTime(detailAlert.affectedEndsAt)}
+                      </span>
+                    </div>
                   </div>
-                </div>
+                  <div className={styles.readinessCard}>
+                    <strong>Diễn giải & nguyên nhân cảnh báo</strong>
+                    <p style={{ margin: '4px 0 0', whiteSpace: 'pre-wrap' }}>
+                      {sanitizeWeatherTextVi(detailAlert.reason) || 'Không có ghi chú bổ sung.'}
+                    </p>
+                  </div>
+                  {detailAlert.acknowledgementNote && (
+                    <div className={styles.readinessCard}>
+                      <strong>Ghi chú tiếp nhận</strong>
+                      <div className={styles.metaText} style={{ marginTop: 4 }}>
+                        {detailAlert.acknowledgedAt ? `${formatVnDateTime(detailAlert.acknowledgedAt)} · ` : ''}
+                        {detailAlert.acknowledgementNote}
+                      </div>
+                    </div>
+                  )}
+                  {detailAlert.reviewDecision && (
+                    <div className={styles.readinessCard}>
+                      <strong>Quyết định rà soát hiện tại</strong>
+                      <div className={styles.metaText} style={{ marginTop: 4 }}>
+                        <strong>{reviewDecisionLabel(detailAlert.reviewDecision)}</strong>
+                        {detailAlert.reviewedAt ? ` (${formatVnDateTime(detailAlert.reviewedAt)})` : ''}
+                        {detailAlert.reviewRationale ? ` — ${detailAlert.reviewRationale}` : ''}
+                      </div>
+                    </div>
+                  )}
+                </>
+              ) : historyLoading ? (
+                <Loading label="Đang tải lịch sử cảnh báo…" />
+              ) : historyError ? (
+                <Notice tone="error" title="Không thể tải lịch sử cảnh báo">
+                  <div>{historyError}</div>
+                  <div style={{ marginTop: 8 }}>
+                    <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setHistoryReloadTick(t => t + 1)}>
+                      Thử lại
+                    </Button>
+                  </div>
+                </Notice>
+              ) : historyItems.length === 0 ? (
+                <Empty title="Chưa có lịch sử cập nhật cho cảnh báo này" />
+              ) : (
+                <DataTable label="Lịch sử cảnh báo thời tiết" headers={['Thời điểm', 'Phiên bản', 'Sự kiện', 'Trạng thái', 'Ghi chú']} compact>
+                  {historyItems.map(it => (
+                    <tr key={it.id}>
+                      <td className={styles.nowrap}>{formatVnDateTime(it.recordedAt)}</td>
+                      <td>v{it.alertRevision}</td>
+                      <td><strong>{historyEventLabel(it.eventType)}</strong></td>
+                      <td>{formatWeatherAlertStatusVi(it.alertStatus)}</td>
+                      <td>{it.note ? sanitizeWeatherTextVi(it.note) : '—'}</td>
+                    </tr>
+                  ))}
+                </DataTable>
               )}
             </div>
           </Modal>

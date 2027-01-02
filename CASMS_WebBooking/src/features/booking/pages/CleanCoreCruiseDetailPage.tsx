@@ -851,10 +851,10 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
                 </Notice>
               ) : (
                 <div style={{ display: 'grid', gap: 16 }}>
-                  <div className={styles.filterPrimaryRow}>
+                  <div className={`${styles.cabinControlBar} ${(deckOptions.length > 1 || Boolean(filterDeckCode)) ? styles.cabinControlBarWithDeck : ''}`.trim()}>
                     <Field
                       htmlFor="cc-detail-pax"
-                      label="Tổng số hành khách của nhóm *"
+                      label="Tổng số hành khách *"
                       error={
                         paxDraft !== null && paxDraft !== '' && Number(paxDraft) === 0
                           ? 'Số hành khách tối thiểu là 1.'
@@ -865,7 +865,7 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
                       hint={
                         paxDraft !== null && Number(paxDraft) > Math.max(1, remainingCapacity)
                           ? `Sức chứa còn lại tối đa của chuyến là ${remainingCapacity} khách — hệ thống đang áp dụng ${remainingCapacity} khách.`
-                          : `Tối đa ${remainingCapacity} khách còn trống trên chuyến.`
+                          : `Tối đa ${remainingCapacity} khách còn trống.`
                       }
                     >
                       <input
@@ -922,7 +922,7 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
 
                     <Field
                       htmlFor="cc-room-occ-filter"
-                      label="Số khách trong 1 phòng (tùy chọn)"
+                      label="Số khách / phòng"
                       error={roomOccupancyError}
                     >
                       <input
@@ -931,15 +931,18 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
                         min={1}
                         max={20}
                         step={1}
-                        placeholder="Ví dụ: 2"
+                        placeholder="Tùy chọn, VD: 2"
                         value={filterRoomOccupancy}
                         onChange={e => setFilterRoomOccupancy(e.target.value)}
                       />
                     </Field>
 
-                    <Button type="button" tone="secondary" autoWidth onClick={() => handleBuildSuggestion()}>
-                      Đề xuất chia phòng
-                    </Button>
+                    <div className={styles.cabinControlActionCell}>
+                      <span className={styles.controlLabelSpacer} aria-hidden="true">&nbsp;</span>
+                      <Button type="button" tone="secondary" autoWidth onClick={() => handleBuildSuggestion()}>
+                        Đề xuất chia phòng
+                      </Button>
+                    </div>
                   </div>
 
                   {suggestionError && (
@@ -1016,7 +1019,9 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
                     }
                   >
                     {validation.valid
-                      ? 'Bạn có thể bấm "Xem báo giá" để nhận báo giá theo lựa chọn hiện tại.'
+                      ? (isQuoteFresh && quote
+                          ? 'Báo giá tham khảo đã hiển thị ở cột tóm tắt bên phải. Bạn có thể tiếp tục đặt chỗ hoặc điều chỉnh phòng.'
+                          : 'Bạn có thể bấm "Xem báo giá" để nhận báo giá theo lựa chọn hiện tại.')
                       : 'Chọn thêm phòng hoặc điều chỉnh số khách từng phòng cho khớp tổng số khách của nhóm.'}
                   </Notice>
 
@@ -1240,7 +1245,7 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
                 <strong className={styles.tabular}>{state.totalPassengers} khách</strong>
               </li>
               <li className={styles.summaryRow}>
-                <span>Gói dịch vụ chung</span>
+                <span className={styles.summaryLabelNoWrap}>Gói dịch vụ</span>
                 <strong>{selectedPackage ? selectedPackage.name : 'Chưa chọn'}</strong>
               </li>
               <li className={styles.summaryRow}>
@@ -1281,6 +1286,7 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
                 <Button
                   type="button"
                   tone={isQuoteFresh ? 'secondary' : 'primary'}
+                  className={isQuoteFresh ? styles.quoteRefreshBtn : undefined}
                   busy={quoting}
                   disabled={!validation.valid || quoting}
                   onClick={() => void handleRequestQuoteClick()}
@@ -1296,31 +1302,40 @@ export function CleanCoreCruiseDetailPage({ isAuthenticated = false }: { isAuthe
 
                 {quote && isQuoteFresh && (
                   <div style={{ display: 'grid', gap: 10 }}>
-                    <Notice tone="success" title="Báo giá tham khảo">
-                      <p style={{ margin: '0 0 8px', fontWeight: 600 }}>Báo giá chưa giữ phòng.</p>
+                    <div className={styles.quoteResultCard} role="status" aria-live="polite">
+                      <div className={styles.quoteResultHeader}>
+                        <span className={styles.quoteResultTitle}>
+                          <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                            <circle cx="10" cy="10" r="8.5" stroke="currentColor" strokeWidth="1.6" />
+                            <path d="M6.5 10.3 8.8 12.6 13.7 7.6" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                          </svg>
+                          Báo giá tham khảo
+                        </span>
+                        <span className={styles.quoteResultHint}>Chưa giữ phòng</span>
+                      </div>
                       <ul className={styles.summaryList}>
                         {quote.rooms.map(r => (
-                          <li key={r.cruiseCabinId} className={styles.summaryRow}>
-                            <span>Phòng {r.cabinCode} ({r.cabinTypeName}, {r.passengerCount} khách)</span>
+                          <li key={r.cruiseCabinId} className={styles.summaryRow} style={{ fontSize: '0.84rem' }}>
+                            <span>Phòng {r.cabinCode} · {r.cabinTypeName} ({r.passengerCount} khách)</span>
                             <span className={styles.priceValue}>{formatVnd(r.roomPriceVnd)}</span>
                           </li>
                         ))}
                         {quote.rooms.length > 1 && (
-                          <li className={styles.summaryRow}>
+                          <li className={styles.summaryRow} style={{ fontSize: '0.84rem' }}>
                             <span>Tổng tiền phòng ({quote.rooms.length} phòng)</span>
                             <span className={styles.priceValue}>{formatVnd(quote.roomTotalVnd)}</span>
                           </li>
                         )}
-                        <li className={styles.summaryRow}>
+                        <li className={styles.summaryRow} style={{ fontSize: '0.84rem' }}>
                           <span>Gói ({formatVnd(quote.packageUnitPriceVnd)} × {quote.passengerCount} khách)</span>
                           <span className={styles.priceValue}>{formatVnd(quote.packageTotalVnd)}</span>
                         </li>
                         <li className={`${styles.summaryRow} ${styles.summaryTotal}`}>
-                          <span>Tổng cộng ({quote.currency})</span>
+                          <span className={styles.summaryLabelNoWrap}>Tổng cộng</span>
                           <span className={styles.priceHighlight}>{formatVnd(quote.totalAmountVnd)}</span>
                         </li>
                       </ul>
-                    </Notice>
+                    </div>
 
                     {quoteFlagMismatch ? (
                       <Notice tone="warning" title="Trạng thái mở bán cần kiểm tra lại">

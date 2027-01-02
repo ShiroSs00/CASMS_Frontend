@@ -16,7 +16,7 @@ import {
   Tabs,
 } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
-import { formatDeckCodeOrFallback } from '@/shared/lib/clean-core-labels'
+import { formatDeckCodeOrFallback, formatModelCabinCodeVi } from '@/shared/lib/clean-core-labels'
 import {
   FLEET_AREA_TYPE_LABELS,
   FLEET_STANDARD_ELIGIBILITY_LABELS,
@@ -948,7 +948,13 @@ export function ShipModelsPage({
                             onClick={() => openModelDetail(model)}
                           >
                             <span className={styles.modelNameText}>{model.name}</span>
-                            <span className={styles.modelCodeText}>{formatShipModelCodeVi(model.code)}</span>
+                            {(() => {
+                              const formattedModelCode = formatShipModelCodeVi(model.code)
+                              const isDup =
+                                formattedModelCode.trim().toLocaleLowerCase('vi-VN')
+                                === model.name.trim().toLocaleLowerCase('vi-VN')
+                              return !isDup ? <span className={styles.modelCodeText}>{formattedModelCode}</span> : null
+                            })()}
                             <span className={styles.modelMobileOpenCue} aria-hidden="true">Chi tiết →</span>
                           </button>
                         </td>
@@ -1361,7 +1367,7 @@ export function ShipModelsPage({
                     )}
                   </div>
 
-                  <div className={styles.stack}>
+                  <div className={`${styles.stack} ${styles.structureTabsWrap}`}>
                     <Tabs<'areas' | 'decks' | 'cabins'>
                       id="ship-model-structure"
                       label="Thành phần cấu trúc phiên bản"
@@ -1464,7 +1470,7 @@ export function ShipModelsPage({
                                   }}
                                 >
                                   <span className={styles.inspectorPrimary}>
-                                    <strong>{cabin.name}</strong>
+                                    <strong>{formatModelCabinCodeVi(cabin.name)}</strong>
                                   </span>
                                   <span className={styles.deckCodeBadge}>{formatDeckCodeOrFallback(cabin.deckCode)}</span>
                                 </button>
@@ -1749,7 +1755,7 @@ export function ShipModelsPage({
                     return (
                       <tr key={p.id}>
                         <td className={styles.nowrap}>
-                          <strong>{p.modelCabinCode}</strong> · {formatDeckCodeOrFallback(p.deckCode)}
+                          <strong>{formatModelCabinCodeVi(p.modelCabinCode)}</strong> · {formatDeckCodeOrFallback(p.deckCode)}
                         </td>
                         <td>
                           <input

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { useLocation, useNavigate } from 'react-router'
+import { useLocation } from 'react-router'
 import {
   Badge,
   Button,
@@ -16,6 +16,7 @@ import {
 import { createIdempotencyAttempt } from '@/shared/api/clean-core-client'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import { isIncompleteOrInvalidDateSentinel } from '@/shared/lib/clean-core-date-input'
+import { formatOfflineReviewReasonLabel } from '@/shared/lib/clean-core-labels'
 import {
   CRUISE_STATUS_LABELS,
   formatVnDateTime,
@@ -29,15 +30,19 @@ import {
   getOperationalTimeline,
   isDefinitiveNonCreatedError,
   listActualStopEvents,
+  listCruiseOfflineReviewsForStudio,
   normalizeActualEventType,
   patchTimingIncident,
   previewOperationalEstimate,
   recordActualStopEvent,
   reportTimingIncident,
+  resolveCruiseOfflineReview,
   sanitizeOpsNarrativeVi,
   TIMING_INCIDENT_CATEGORY_LABELS,
   type ActualStopEventType,
   type ActualStopEventView,
+  type CruiseOfflineReviewItem,
+  type OfflineReviewResolutionAction,
   type OperationalEstimatePayloadInput,
   type OperationalEstimatePreviewResponse,
   type OperationalTimelineView,
@@ -47,13 +52,27 @@ import {
 import { formatStrictMinutes, toIctDateTimeLocal, toIctOffsetTimestamp } from './draft-leg-preview-helpers'
 import styles from './PlanningWorkspace.module.css'
 
+function formatPortOfflineEventTypeVi(eventType: string): string {
+  switch (eventType.trim().toUpperCase()) {
+    case 'CHECKIN':
+    case 'BOARDING_CHECKIN':
+      return 'Thủ tục đầu chuyến'
+    case 'ACTIVITY_ATTENDANCE':
+    case 'ATTENDANCE':
+      return 'Điểm danh hoạt động'
+    case 'SERVICE_USAGE':
+      return 'Lượt dùng dịch vụ'
+    default:
+      return 'Sự kiện ngoại tuyến'
+  }
+}
+
 export function PortOperationsWorkspacePage({
   actorRole,
 }: {
   actorRole: 'STAFF_MANAGER' | 'ACTIVITY_SERVICE_MANAGER' | 'OPERATIONS_MANAGER'
 }) {
   const location = useLocation()
-  const navigate = useNavigate()
   const requestedCruiseId = (() => {
     const st = location.state as { selectedCruiseId?: unknown } | null
     if (st && typeof st.selectedCruiseId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(st.selectedCruiseId)) {
@@ -77,6 +96,86 @@ export function PortOperationsWorkspacePage({
   const [modal, setModal] = useState<'incident' | 'edit-incident' | 'estimate' | 'actual' | null>(null)
   const [busy, setBusy] = useState(false)
   const [modalError, setModalError] = useState<string | null>(null)
+
+  // Inline Offline Reviews modal on /staff (FE-ADM-05 #2)
+  const [offlineReviewsOpen, setOfflineReviewsOpen] = useState(false)
+  const [offlineReviewsReloadTick, setOfflineReviewsReloadTick] = useState(0)
+  const [offlineReviewsSnap, setOfflineReviewsSnap] = useState<{
+    key: string
+    items: readonly CruiseOfflineReviewItem[] | null
+    error: string | null
+  } | null>(null)
+  const [offlineResolveTarget, setOfflineResolveTarget] = useState<CruiseOfflineReviewItem | null>(null)
+  const [offlineResolveAction, setOfflineResolveAction] = useState<OfflineReviewResolutionAction>('APPROVE_REPROCESS')
+  const [offlineResolveNote, setOfflineResolveNote] = useState('')
+  const [offlineResolveBusy, setOfflineResolveBusy] = useState(false)
+  const [offlineResolveError, setOfflineResolveError] = useState<string | null>(null)
+  const [offlineResolveSuccess, setOfflineResolveSuccess] = useState<string | null>(null)
+
+  const offlineReviewsKey =
+    offlineReviewsOpen && selectedCruiseId ? `${selectedCruiseId}|${offlineReviewsReloadTick}` : ''
+  const offlineReviewsLoading = Boolean(offlineReviewsKey) && offlineReviewsSnap?.key !== offlineReviewsKey
+  const offlineReviews = offlineReviewsKey && offlineReviewsSnap?.key === offlineReviewsKey ? offlineReviewsSnap.items : null
+  const offlineReviewsError = offlineReviewsKey && offlineReviewsSnap?.key === offlineReviewsKey ? offlineReviewsSnap.error : null
+
+  useEffect(() => {
+    if (!offlineReviewsKey || !selectedCruiseId) return
+    const controller = new AbortController()
+    listCruiseOfflineReviewsForStudio({
+      cruiseId: selectedCruiseId,
+      status: 'NEEDS_REVIEW',
+      signal: controller.signal,
+    })
+      .then(items => {
+        if (!controller.signal.aborted) {
+          setOfflineReviewsSnap({ key: offlineReviewsKey, items, error: null })
+        }
+      })
+      .catch(err => {
+        if (controller.signal.aborted || (err instanceof CleanCoreApiError && err.kind === 'abort')) return
+        setOfflineReviewsSnap({
+          key: offlineReviewsKey,
+          items: null,
+          error: err instanceof CleanCoreApiError ? err.message : 'Không thể tải danh sách bản ghi ngoại tuyến cần rà soát.',
+        })
+      })
+    return () => controller.abort()
+  }, [offlineReviewsKey, selectedCruiseId])
+
+  async function handleResolveOfflineReviewOnStaff(e: FormEvent) {
+    e.preventDefault()
+    if (!selectedCruiseId || !offlineResolveTarget || offlineResolveBusy) return
+    if (!offlineResolveNote.trim()) {
+      setOfflineResolveError('Vui lòng nhập ghi chú lý do xử lý bản ghi ngoại tuyến.')
+      return
+    }
+    setOfflineResolveBusy(true)
+    setOfflineResolveError(null)
+    try {
+      const effectiveAction: OfflineReviewResolutionAction = offlineResolveTarget.legacyV34
+        ? 'REJECT_CLOSE'
+        : offlineResolveAction
+      await resolveCruiseOfflineReview({
+        cruiseId: selectedCruiseId,
+        reviewId: offlineResolveTarget.reviewId,
+        action: effectiveAction,
+        note: offlineResolveNote,
+      })
+      setOfflineResolveSuccess(
+        effectiveAction === 'APPROVE_REPROCESS'
+          ? 'Đã chấp nhận xử lý lại bản ghi ngoại tuyến.'
+          : 'Đã từ chối và đóng bản ghi ngoại tuyến.',
+      )
+      setOfflineResolveTarget(null)
+      setOfflineResolveNote('')
+      setOfflineReviewsReloadTick(t => t + 1)
+      setReloadTick(t => t + 1)
+    } catch (err) {
+      setOfflineResolveError(err instanceof CleanCoreApiError ? err.message : 'Không thể xử lý bản ghi ngoại tuyến.')
+    } finally {
+      setOfflineResolveBusy(false)
+    }
+  }
 
   // Incident form (R1.1-02: exact TimingIncidentCreateRequest contract)
   const [incPortId, setIncPortId] = useState('')
@@ -535,7 +634,18 @@ export function PortOperationsWorkspacePage({
         }
         actions={
           actorRole === 'STAFF_MANAGER' ? (
-            <Button type="button" tone="secondary" autoWidth onClick={() => navigate('/overview')}>
+            <Button
+              type="button"
+              tone="secondary"
+              autoWidth
+              disabled={!selectedCruiseId}
+              onClick={() => {
+                setOfflineResolveTarget(null)
+                setOfflineResolveError(null)
+                setOfflineResolveSuccess(null)
+                setOfflineReviewsOpen(true)
+              }}
+            >
               Rà soát bản ghi ngoại tuyến
             </Button>
           ) : undefined
@@ -552,13 +662,14 @@ export function PortOperationsWorkspacePage({
           <Empty title="Chưa có chuyến du thuyền nào trong phạm vi phân công" />
         ) : (
           <div className={styles.actionRow} style={{ alignItems: 'flex-end', gap: 12 }}>
-            <div style={{ flex: '1 1 440px', minWidth: 'min(320px, 100%)' }}>
+            <div style={{ flex: '1 1 540px', minWidth: 'min(340px, 100%)' }}>
               <Field htmlFor="ops-cruise-select" label="Chuyến du thuyền">
                 <select
                   id="ops-cruise-select"
                   value={selectedCruiseId}
                   onChange={e => {
                     setSelectedCruiseId(e.target.value)
+                    setOfflineReviewsOpen(false)
                     setFeedback(null)
                     setError(null)
                   }}
@@ -572,14 +683,14 @@ export function PortOperationsWorkspacePage({
                           <optgroup label={`Đang vận hành — cho phép ghi nhận (${inProgress.length})`}>
                             {inProgress.map(c => (
                               <option key={c.id} value={c.id}>
-                                {c.code} — {c.title} ({CRUISE_STATUS_LABELS[c.status] ?? 'Đang vận hành'})
+                                {c.code} · {CRUISE_STATUS_LABELS[c.status] ?? 'Đang vận hành'} — {c.title}
                               </option>
                             ))}
                           </optgroup>
                           <optgroup label={`Các chuyến khác — chỉ xem (${others.length})`}>
                             {others.map(c => (
                               <option key={c.id} value={c.id}>
-                                {c.code} — {c.title} ({CRUISE_STATUS_LABELS[c.status] ?? 'Đang cập nhật'})
+                                {c.code} · {CRUISE_STATUS_LABELS[c.status] ?? 'Đang cập nhật'} — {c.title}
                               </option>
                             ))}
                           </optgroup>
@@ -588,7 +699,7 @@ export function PortOperationsWorkspacePage({
                     }
                     return cruises.map(c => (
                       <option key={c.id} value={c.id}>
-                        {c.code} — {c.title} ({CRUISE_STATUS_LABELS[c.status] ?? 'Đang cập nhật'})
+                        {c.code} · {CRUISE_STATUS_LABELS[c.status] ?? 'Đang cập nhật'} — {c.title}
                       </option>
                     ))
                   })()}
@@ -707,7 +818,7 @@ export function PortOperationsWorkspacePage({
                         : 'Ghi thực tế'
                 return (
                 <tr key={s.stopId}>
-                  <td style={{ minWidth: 150, maxWidth: 210 }}>
+                  <td style={{ minWidth: 110, maxWidth: 148 }}>
                     <strong>#{s.seq} {s.portName ?? s.portCode}</strong>
                     <div className={styles.metaText}>{s.portCode}</div>
                     {s.overdueNeedsReport && (
@@ -720,15 +831,15 @@ export function PortOperationsWorkspacePage({
                       <div className={styles.metaText}>{sanitizeOpsNarrativeVi(s.arrivalDiscrepancyNote)}</div>
                     )}
                   </td>
-                  <td style={{ fontSize: '0.8125rem' }}>
+                  <td style={{ fontSize: '0.75rem', lineHeight: 1.45, paddingInline: 8 }}>
                     <div className={styles.nowrap}>Đến: {formatVnDateTime(s.plannedArrivalAt)}</div>
                     <div className={styles.nowrap}>Rời: {formatVnDateTime(s.plannedDepartureAt)}</div>
                   </td>
-                  <td style={{ fontSize: '0.8125rem' }}>
+                  <td style={{ fontSize: '0.75rem', lineHeight: 1.45, paddingInline: 8 }}>
                     <div className={styles.nowrap}>Đến: <strong>{formatVnDateTime(s.estimatedArrivalAt)}</strong></div>
                     <div className={styles.nowrap}>Rời: <strong>{formatVnDateTime(s.estimatedDepartureAt)}</strong></div>
                   </td>
-                  <td style={{ fontSize: '0.8125rem' }}>
+                  <td style={{ fontSize: '0.75rem', lineHeight: 1.45, paddingInline: 8 }}>
                     <div className={styles.nowrap}>Đến: <strong>{formatVnDateTime(s.actualArrivalAt)}</strong></div>
                     {s.actualDisembarkAt && (
                       <div className={styles.nowrap}>Xuống bờ: <strong>{formatVnDateTime(s.actualDisembarkAt)}</strong></div>
@@ -738,27 +849,27 @@ export function PortOperationsWorkspacePage({
                     )}
                     <div className={styles.nowrap}>Rời: <strong>{formatVnDateTime(s.actualDepartureAt)}</strong></div>
                   </td>
-                  <td style={{ minWidth: 140 }}>
+                  <td style={{ minWidth: 102, fontSize: '0.75rem', lineHeight: 1.45, paddingInline: 8 }}>
                     {s.actualArrivalAt ? (
                       <>
-                        <div>
-                          Trễ thực tế: <strong>{formatStrictMinutes(s.actualDelayMinutes)}</strong>
+                        <div className={styles.nowrap}>
+                          Thực tế: <strong>{formatStrictMinutes(s.actualDelayMinutes)}</strong>
                         </div>
                         {s.estimatedDelayMinutes !== null && (
-                          <div className={styles.metaText}>
-                            Dự kiến trước đó: {formatStrictMinutes(s.estimatedDelayMinutes)}
+                          <div className={`${styles.metaText} ${styles.nowrap}`}>
+                            Dự kiến: {formatStrictMinutes(s.estimatedDelayMinutes)}
                           </div>
                         )}
                       </>
                     ) : (
-                      <div>
-                        Trễ dự kiến: <strong>{formatStrictMinutes(s.estimatedDelayMinutes)}</strong>
+                      <div className={styles.nowrap}>
+                        Dự kiến: <strong>{formatStrictMinutes(s.estimatedDelayMinutes)}</strong>
                       </div>
                     )}
                   </td>
                   {canWrite && (
-                    <td className={styles.nowrap}>
-                      <div className={styles.actionRow}>
+                    <td className={styles.nowrap} style={{ minWidth: 136, paddingInline: 8 }}>
+                      <div className={styles.actionRow} style={{ flexWrap: 'nowrap', gap: 6 }}>
                         {nextRecommendedEvent && (
                           <Button
                             type="button"
@@ -1368,6 +1479,156 @@ export function PortOperationsWorkspacePage({
         </Modal>
         )
       })()}
+
+      {offlineReviewsOpen && selectedCruise && (
+        <Modal
+          wide
+          busy={offlineResolveBusy}
+          protectChanges={Boolean(offlineResolveTarget && offlineResolveNote.trim())}
+          title={`Bản ghi ngoại tuyến cần rà soát · ${selectedCruise.code}`}
+          description="Đối chiếu và xử lý trực tiếp các bản ghi ngoại tuyến phát sinh trên chuyến đang chọn."
+          onClose={() => {
+            if (!offlineResolveBusy) {
+              setOfflineReviewsOpen(false)
+              setOfflineResolveTarget(null)
+              setOfflineResolveSuccess(null)
+            }
+          }}
+          footer={
+            <Button
+              type="button"
+              tone="secondary"
+              autoWidth
+              data-overlay-dismiss
+              disabled={offlineResolveBusy}
+              onClick={() => {
+                setOfflineReviewsOpen(false)
+                setOfflineResolveTarget(null)
+                setOfflineResolveSuccess(null)
+              }}
+            >
+              Đóng
+            </Button>
+          }
+        >
+          <div className={styles.stack} style={{ gap: 12 }}>
+            {offlineResolveSuccess && <Notice tone="success" title="Đã xử lý">{offlineResolveSuccess}</Notice>}
+            {offlineReviewsLoading && <Loading label="Đang tải bản ghi ngoại tuyến cần rà soát…" />}
+            {offlineReviewsError && (
+              <Notice tone="error" title="Chưa thể tải danh sách bản ghi ngoại tuyến">
+                <p style={{ margin: '0 0 8px' }}>{offlineReviewsError}</p>
+                <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setOfflineReviewsReloadTick(t => t + 1)}>
+                  Thử lại
+                </Button>
+              </Notice>
+            )}
+            {offlineResolveTarget && (
+              <form
+                onSubmit={handleResolveOfflineReviewOnStaff}
+                noValidate
+                className={styles.formStack}
+                style={{
+                  padding: 14,
+                  borderRadius: 10,
+                  border: '1px solid var(--border-soft, #d5e0e4)',
+                  background: 'var(--surface-warm, #f3ebdd)',
+                }}
+              >
+                <strong>
+                  Xử lý bản ghi: {formatPortOfflineEventTypeVi(offlineResolveTarget.eventType)} ({formatVnDateTime(offlineResolveTarget.occurredAt)})
+                </strong>
+                {offlineResolveError && <Notice tone="error" title="Chưa thể lưu xử lý">{offlineResolveError}</Notice>}
+                {offlineResolveTarget.legacyV34 && (
+                  <Notice tone="warning" title="Bản ghi cũ không đủ dữ liệu xử lý lại">
+                    Bản ghi này thiếu dữ liệu đối chiếu phiên bản mới nên chỉ cho phép từ chối và đóng.
+                  </Notice>
+                )}
+                <Field htmlFor="port-resolve-offline-action" label="Quyết định xử lý *">
+                  <select
+                    id="port-resolve-offline-action"
+                    value={offlineResolveTarget.legacyV34 ? 'REJECT_CLOSE' : offlineResolveAction}
+                    onChange={e => setOfflineResolveAction(e.target.value as OfflineReviewResolutionAction)}
+                    disabled={offlineResolveBusy || offlineResolveTarget.legacyV34}
+                  >
+                    {!offlineResolveTarget.legacyV34 && <option value="APPROVE_REPROCESS">Chấp nhận và xử lý lại</option>}
+                    <option value="REJECT_CLOSE">Từ chối và đóng bản ghi</option>
+                  </select>
+                </Field>
+                <Field htmlFor="port-resolve-offline-note" label="Ghi chú lý do xử lý (bắt buộc) *" hint={`${offlineResolveNote.length} / 500 ký tự`}>
+                  <textarea
+                    id="port-resolve-offline-note"
+                    rows={3}
+                    maxLength={500}
+                    value={offlineResolveNote}
+                    onChange={e => { setOfflineResolveNote(e.target.value); if (offlineResolveError) setOfflineResolveError(null) }}
+                    placeholder="Ghi rõ căn cứ đối chiếu tại quầy / trên tàu…"
+                    disabled={offlineResolveBusy}
+                  />
+                </Field>
+                <div className={styles.actionRow}>
+                  <Button type="submit" tone="primary" size="compact" autoWidth busy={offlineResolveBusy}>
+                    Lưu quyết định
+                  </Button>
+                  <Button type="button" tone="secondary" size="compact" autoWidth disabled={offlineResolveBusy} onClick={() => { setOfflineResolveTarget(null); setOfflineResolveError(null) }}>
+                    Hủy
+                  </Button>
+                </div>
+              </form>
+            )}
+            {!offlineReviewsLoading && offlineReviews && (
+              offlineReviews.length === 0 ? (
+                <Empty title="Không còn bản ghi ngoại tuyến cần rà soát">
+                  Tất cả bản ghi ngoại tuyến của chuyến {selectedCruise.code} đã được xử lý hoặc chưa phát sinh ngoại lệ.
+                </Empty>
+              ) : (
+                <DataTable
+                  label="Danh sách bản ghi ngoại tuyến chờ rà soát"
+                  compact
+                  headers={['Loại sự kiện', 'Thời điểm (VN)', 'Lý do & ghi chú đối chiếu', 'Thao tác']}
+                >
+                  {offlineReviews.map(item => (
+                    <tr key={item.reviewId}>
+                      <td style={{ minWidth: 124 }}><strong>{formatPortOfflineEventTypeVi(item.eventType)}</strong></td>
+                      <td className={styles.nowrap} style={{ minWidth: 146 }}>
+                        <div>{formatVnDateTime(item.occurredAt)}</div>
+                        {item.receivedAt && <div className={styles.metaText}>Đồng bộ: {formatVnDateTime(item.receivedAt)}</div>}
+                      </td>
+                      <td style={{ minWidth: 210 }}>
+                        <div>{formatOfflineReviewReasonLabel(item.reasonCode)}</div>
+                        <div className={styles.metaText} style={{ marginTop: 2 }}>
+                          {item.note || 'Không có ghi chú thêm'}
+                        </div>
+                      </td>
+                      <td style={{ minWidth: 108 }}>
+                        {item.eventType === 'SERVICE_USAGE' ? (
+                          <span className={styles.metaText}>Do Quản lý vận hành / dịch vụ xử lý</span>
+                        ) : (
+                          <Button
+                            type="button"
+                            tone="secondary"
+                            size="compact"
+                            autoWidth
+                            disabled={offlineResolveBusy}
+                            onClick={() => {
+                              setOfflineResolveTarget(item)
+                              setOfflineResolveAction(item.legacyV34 ? 'REJECT_CLOSE' : 'APPROVE_REPROCESS')
+                              setOfflineResolveNote('')
+                              setOfflineResolveError(null)
+                              setOfflineResolveSuccess(null)
+                            }}
+                          >
+                            Xử lý
+                          </Button>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </DataTable>
+              )
+            )}
+          </div>
+        </Modal>
+      )}
     </div>
   )
 }

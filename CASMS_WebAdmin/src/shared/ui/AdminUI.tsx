@@ -409,6 +409,10 @@ export function EntityIdentity({
   const hasName = typeof normalizedName === 'string' ? normalizedName.length > 0 : normalizedName !== null && normalizedName !== undefined && normalizedName !== false
   const normalizedCode = code?.trim() || null
   const normalizedMeta = meta?.trim() || null
+  const isDuplicateCode =
+    typeof normalizedName === 'string'
+    && Boolean(normalizedCode)
+    && normalizedName.toLocaleLowerCase('vi-VN') === normalizedCode!.toLocaleLowerCase('vi-VN')
   if (!hasName && !normalizedCode) {
     return <span className={styles.entityIdentity}><span className={styles.entityCode}>{emptyLabel}</span></span>
   }
@@ -419,7 +423,7 @@ export function EntityIdentity({
       ) : (
         <span className={styles.entityName} data-entity-code="">{normalizedCode}</span>
       )}
-      {hasName && normalizedCode && (
+      {hasName && normalizedCode && !isDuplicateCode && (
         <span className={styles.entityCode} data-entity-code="">{normalizedCode}</span>
       )}
       {normalizedMeta && (

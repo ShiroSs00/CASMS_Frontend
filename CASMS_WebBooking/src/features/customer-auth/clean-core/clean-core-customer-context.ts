@@ -1,7 +1,7 @@
 import { createContext, useContext } from 'react'
 import type { CleanCoreCustomerSession } from './clean-core-customer-iam'
 
-export type CleanCoreCustomerAuthStatus = 'anonymous' | 'authenticated' | 'expired'
+export type CleanCoreCustomerAuthStatus = 'restoring' | 'anonymous' | 'authenticated' | 'expired'
 
 export type CleanCoreCustomerAuthValue = {
   status: CleanCoreCustomerAuthStatus

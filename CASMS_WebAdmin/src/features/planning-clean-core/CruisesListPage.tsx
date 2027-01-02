@@ -361,7 +361,7 @@ export function CruisesListPage({
                           {saleOverdue && <Badge label="Quá giờ mở bán" tone="warning" />}
                         </div>
                       </td>
-                      <td title={noteText !== '—' ? noteText : undefined} style={{ maxWidth: 190 }}>
+                      <td title={noteText !== '—' ? noteText : undefined} style={{ minWidth: 145, maxWidth: 220 }}>
                         {noteText.length > 64 ? `${noteText.slice(0, 64)}…` : noteText}
                       </td>
                       <td className={styles.nowrap}>

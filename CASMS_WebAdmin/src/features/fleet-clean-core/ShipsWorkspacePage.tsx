@@ -25,7 +25,7 @@ import {
 import { CleanCoreApiError, type CleanCoreOperationalBlocker } from '@/shared/api/clean-core-errors'
 import { getCleanCoreServerNowMs } from '@/shared/api/clean-core-session'
 import { isCleanCoreUuid } from '@/shared/lib/clean-core-date-input'
-import { formatDeckCodeOrFallback } from '@/shared/lib/clean-core-labels'
+import { formatDeckCodeOrFallback, formatModelCabinCodeVi } from '@/shared/lib/clean-core-labels'
 import { copyTextToClipboard } from '@/shared/lib/copy-to-clipboard'
 import { DateTime24Field } from '@/shared/components/DateTime24Field'
 import { SHIP_TIME_ZONE, wallTimeToInstant } from '@/shared/lib/journey-time'
@@ -2626,7 +2626,6 @@ export function ShipsWorkspacePage({
       <div className={styles.stack}>
         <PageHeader
           title="Mã tàu không hợp lệ"
-          breadcrumbItems={[{ label: isShipManager ? 'Đội tàu quản lý' : 'Đội tàu vận hành', to: basePath }]}
         />
         <Panel>
           <Empty title="Đường dẫn hồ sơ tàu không hợp lệ">
@@ -2885,7 +2884,6 @@ export function ShipsWorkspacePage({
             variant="detail"
             title={`${activeShip.name} (${activeShip.code})`}
             description={`Số đăng ký: ${registrationLabel(activeShip.registrationNumber)} (${activeShip.registrationCountry === 'VN' ? 'Việt Nam' : activeShip.registrationCountry}) · Sức chứa khai thác tàu: ${activeShip.operatingCapacity} khách${modelBinding && modelBinding.shipId === activeShip.id ? ` · Mô hình ${formatShipModelCodeVi(modelBinding.modelCode)} (Phiên bản ${modelBinding.version})` : ''}`}
-            breadcrumbItems={[{ label: isShipManager ? 'Tàu của tôi' : 'Danh sách tàu', to: returnTo }]}
             meta={
               <Badge label={FLEET_SHIP_STATUS_LABELS[activeShip.status] ?? 'Đang cập nhật'} tone={shipStatusTone(activeShip.status)} />
             }
@@ -3041,7 +3039,7 @@ export function ShipsWorkspacePage({
               onChange={handleRequestTabSwitch}
               items={[
                 { key: 'overview', label: 'Tổng quan' },
-                { key: 'cabins', label: `Cabin (${cabins.length})` },
+                { key: 'cabins', label: `Phòng (${cabins.length})` },
                 {
                   key: 'areas',
                   label:
@@ -3069,7 +3067,7 @@ export function ShipsWorkspacePage({
                         ? 'Bảo trì (!)'
                         : 'Bảo trì (…)',
                 },
-                ...(inspectionPort ? [{ key: 'inspections' as const, label: 'Kiểm tra T-3' }] : []),
+                ...(inspectionPort ? [{ key: 'inspections' as const, label: 'Kiểm tra T\u20113' }] : []),
               ]}
             />
 
@@ -3521,12 +3519,12 @@ export function ShipsWorkspacePage({
                         <td className={styles.nowrap}>{formatDeckCodeOrFallback(c.deckCode)}</td>
                         <td className={styles.wrapCodeCell}>
                           {matchedType ? (
-                            <EntityIdentity name={matchedType.name} code={matchedType.code} />
+                            <EntityIdentity name={matchedType.name} />
                           ) : (
-                            <span>Chưa tải được tên hạng phòng <small>({c.cabinTypeCode})</small></span>
+                            <span>Chưa tải được tên hạng phòng</span>
                           )}
                         </td>
-                        <td className={styles.wrapCodeCell}>{c.modelCabinCode ?? '—'}</td>
+                        <td className={styles.wrapCodeCell}>{formatModelCabinCodeVi(c.modelCabinCode)}</td>
                         <td className={styles.nowrap}>{c.minOccupancy}–{c.maxOccupancy} khách</td>
                         <td className={styles.nowrap}>
                           <Badge
@@ -3693,7 +3691,7 @@ export function ShipsWorkspacePage({
                       {visibleAreas.map(area => (
                         <tr key={area.id}>
                           <td className={styles.wrapCodeCell}>
-                            <EntityIdentity name={area.name} code={area.code} />
+                            <EntityIdentity name={area.name} />
                           </td>
                           <td className={styles.nowrap}>{formatDeckCodeOrFallback(area.deckCode)}</td>
                           <td>{FLEET_AREA_TYPE_LABELS[area.areaType] ?? 'Khu vực khác'}</td>
@@ -4415,7 +4413,7 @@ export function ShipsWorkspacePage({
                                         <Badge label={item.passed ? 'Đạt' : 'Chưa đạt'} tone={item.passed ? 'success' : 'warning'} />
                                       )}
                                     </td>
-                                    <td>
+                                    <td style={{ minWidth: 215 }}>
                                       {canEditInspection ? (
                                         <input
                                           type="text"
@@ -4423,7 +4421,7 @@ export function ShipsWorkspacePage({
                                           aria-label={`Ghi chú minh chứng cho ${item.label}`}
                                           value={draft.evidenceNote}
                                           disabled={inspSavingCode !== null}
-                                          placeholder="Biên bản kiểm tra, chỉ số đo…"
+                                          placeholder="Biên bản, chỉ số đo…"
                                           onChange={e => {
                                             const nextNote = e.target.value
                                             setInspDrafts(prev => ({

@@ -49,6 +49,7 @@ export function CleanCorePersonalTripPage({
     modelVersionId: string | null
     selectedNode: string
     onPickNode: (node: string) => boolean | void
+    onClose3D: () => void
   }) => ReactNode
 }) {
   const { bookingId } = useParams<{ bookingId: string }>()
@@ -554,6 +555,17 @@ export function CleanCorePersonalTripPage({
                                 ? { label: 'Đã thu hồi', tone: 'error' as const }
                                 : { label: 'Hết hiệu lực', tone: 'warning' as const }
                               : null
+                  const locationText = ent.locationSummary
+                    ? (localizeVenueSummary(ent.locationSummary) ?? ent.locationSummary)
+                    : null
+                  const deckText = ent.deckCode
+                    ? (formatDeckLabelVi(null, ent.deckCode) ?? `Boong ${ent.deckCode}`)
+                    : null
+                  const showDeckSuffix = Boolean(
+                    deckText
+                      && (!locationText
+                        || !locationText.toLocaleLowerCase('vi-VN').includes(deckText.toLocaleLowerCase('vi-VN'))),
+                  )
                   return (
                     <li key={ent.entitlementId}>
                       <div className={styles.actionRow} style={{ gap: 6 }}>
@@ -563,8 +575,8 @@ export function CleanCorePersonalTripPage({
                       <span className={styles.mutedText}>
                         {BENEFIT_CATEGORY_LABELS[ent.benefitCategory] ?? 'Quyền lợi khác'}
                         {formatEntitlementSourceLabel(ent.entitlementSource) ? ` · ${formatEntitlementSourceLabel(ent.entitlementSource)}` : ''}
-                        {ent.locationSummary ? ` · ${localizeVenueSummary(ent.locationSummary) ?? ent.locationSummary}` : ''}
-                        {ent.deckCode ? ` · ${formatDeckLabelVi(null, ent.deckCode) ?? `Boong ${ent.deckCode}`}` : ''}
+                        {locationText ? ` · ${locationText}` : ''}
+                        {showDeckSuffix && deckText ? ` · ${deckText}` : ''}
                       </span>
                       {cleanDesc && <div className={styles.mutedText}>{cleanDesc}</div>}
                       {cleanCond && <div className={styles.mutedText}>Điều kiện: {cleanCond}</div>}
@@ -592,9 +604,17 @@ export function CleanCorePersonalTripPage({
               <div style={{ display: 'grid', gap: 12 }}>
                 {trip.menus.map(menu => {
                   const enabledItems = menu.items.filter(i => i.enabled)
+                  const normMenu = menu.menuName.trim().toLocaleLowerCase('vi-VN')
+                  const normOffering = menu.offeringName.trim().toLocaleLowerCase('vi-VN')
+                  const menuHeading =
+                    !normOffering || normMenu.includes(normOffering)
+                      ? menu.menuName
+                      : normOffering.includes(normMenu)
+                        ? menu.offeringName
+                        : `${menu.menuName} — ${menu.offeringName}`
                   return (
                     <div key={menu.menuId} className={styles.passengerCard}>
-                      <strong>{menu.menuName} — {menu.offeringName}</strong>
+                      <strong>{menuHeading}</strong>
                       {menu.locationSummary && <div className={styles.mutedText}>Địa điểm: {localizeVenueSummary(menu.locationSummary) ?? menu.locationSummary}</div>}
                       {enabledItems.length === 0 ? (
                         <p className={styles.mutedText}>Thực đơn đang được cập nhật món.</p>
@@ -699,6 +719,7 @@ export function CleanCorePersonalTripPage({
                       bookingId: trip.bookingId,
                       modelVersionId: shipMap.modelVersionId,
                       selectedNode: selectedAreaCode,
+                      onClose3D: () => setShow3DForBooking(null),
                       onPickNode: nodeName => {
                         const norm = nodeName.trim().toUpperCase()
                         if (!norm) return false

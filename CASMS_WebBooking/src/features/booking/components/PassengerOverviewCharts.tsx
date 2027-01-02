@@ -257,7 +257,15 @@ export function PassengerEntitlementProgress({
           const badge = stateBadgeFor(ent)
           const catLabel = CATEGORY_LABELS[(ent.benefitCategory || 'OTHER').toUpperCase()] ?? 'Dịch vụ khác'
           const sourceLabel = formatEntitlementSourceLabel(ent.entitlementSource)
+          const locationText = ent.locationSummary
+            ? (localizeVenueSummary(ent.locationSummary) ?? ent.locationSummary)
+            : null
           const deckLabel = formatDeckLabelVi(null, ent.deckCode)
+          const showDeckSuffix = Boolean(
+            deckLabel
+              && (!locationText
+                || !locationText.toLocaleLowerCase('vi-VN').includes(deckLabel.toLocaleLowerCase('vi-VN'))),
+          )
           return (
             <div key={ent.entitlementId} className={overviewStyles.entitlementCheckItem}>
               <div style={{ minWidth: 0 }}>
@@ -265,8 +273,8 @@ export function PassengerEntitlementProgress({
                 <span style={{ fontSize: 12, color: 'var(--muted, #506777)' }}>
                   {catLabel}
                   {sourceLabel ? ` · ${sourceLabel}` : ''}
-                  {ent.locationSummary ? ` · ${localizeVenueSummary(ent.locationSummary) ?? ent.locationSummary}` : ''}
-                  {deckLabel ? ` · ${deckLabel}` : ''}
+                  {locationText ? ` · ${locationText}` : ''}
+                  {showDeckSuffix && deckLabel ? ` · ${deckLabel}` : ''}
                 </span>
               </div>
               <Badge label={badge.label} tone={badge.tone} />

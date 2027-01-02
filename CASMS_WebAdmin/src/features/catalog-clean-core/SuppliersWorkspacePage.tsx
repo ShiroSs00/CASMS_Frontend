@@ -1430,7 +1430,6 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
       <div className={styles.stack}>
         <PageHeader
           title="Mã đối tác không hợp lệ"
-          breadcrumbItems={[{ label: isAsm ? 'Đối tác cung ứng' : 'Hợp đồng và đơn giá', to: basePath }]}
         />
         <Panel>
           <Empty title="Đường dẫn hồ sơ đối tác không hợp lệ">
@@ -1711,7 +1710,6 @@ export function SuppliersWorkspacePage({ mode }: { mode: 'asm' | 'finance' }) {
             variant="detail"
             title={`${activeDetail.name} (${activeDetail.code})`}
             description={SUPPLIER_KIND_LABELS[activeDetail.kind]}
-            breadcrumbItems={[{ label: isAsm ? 'Đối tác cung ứng' : 'Hợp đồng và đơn giá', to: navState?.listSearch ? `${basePath}?${navState.listSearch}` : basePath }]}
             meta={<Badge label={formatCatalogStatusLabel(activeDetail.status)} tone={statusTone(activeDetail.status)} />}
             actions={
               <div className={styles.actionRow}>

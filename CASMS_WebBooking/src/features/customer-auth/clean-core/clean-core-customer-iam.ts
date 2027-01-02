@@ -9,9 +9,12 @@ import { canonicalRevision, cleanCoreRequest } from '../../../shared/api/clean-c
 import { CleanCoreApiError } from '../../../shared/api/clean-core-errors.ts'
 import {
   beginCleanCoreAuthAttempt,
+  beginCleanCoreSessionRestore,
   clearCleanCoreSession,
   decodeJwtExpMs,
+  getCleanCoreAccessToken,
   getCleanCoreSessionGeneration,
+  readPersistedCleanCoreAccessToken,
   setCleanCoreAccessToken,
 } from '../../../shared/api/clean-core-session.ts'
 
@@ -268,6 +271,54 @@ export async function loginCleanCorePassenger(params: {
   return {
     identity: { id: identity.id, username: identity.username, role: 'PASSENGER', supplierId: null },
     expiresAtMs: decodeJwtExpMs(accessToken),
+    generation,
+  }
+}
+
+export async function restoreCleanCoreCustomerSession(params: {
+  signal?: AbortSignal
+  fetchImpl?: typeof fetch
+} = {}): Promise<CleanCoreCustomerSession | null> {
+  const storedToken = getCleanCoreAccessToken() ?? readPersistedCleanCoreAccessToken()
+  if (!storedToken) return null
+
+  const generation = beginCleanCoreSessionRestore()
+  let identity: ReturnType<typeof decodeCleanCoreCustomerIdentity>
+  try {
+    identity = await cleanCoreRequest({
+      method: 'GET',
+      path: '/auth/me',
+      auth: 'required',
+      context: 'me',
+      bearerOverride: storedToken,
+      signal: params.signal,
+      expectedGeneration: generation,
+      decode: raw => decodeCleanCoreCustomerIdentity(raw),
+      fetchImpl: params.fetchImpl,
+    })
+  } catch (err) {
+    if (params.signal?.aborted) {
+      throw err
+    }
+    if (generation === getCleanCoreSessionGeneration()) {
+      clearCleanCoreSession()
+    }
+    return null
+  }
+
+  if (generation !== getCleanCoreSessionGeneration()) {
+    return null
+  }
+
+  if (identity.role !== 'PASSENGER') {
+    clearCleanCoreSession()
+    return null
+  }
+
+  setCleanCoreAccessToken(storedToken, generation)
+  return {
+    identity: { id: identity.id, username: identity.username, role: 'PASSENGER', supplierId: null },
+    expiresAtMs: decodeJwtExpMs(storedToken),
     generation,
   }
 }

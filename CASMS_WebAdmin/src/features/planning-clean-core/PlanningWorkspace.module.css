@@ -618,17 +618,16 @@
   line-height: 1;
 }
 
-/* OPS Sequential Plan Review Stepper & Footer (Item 9) */
+/* OPS Sequential Plan Review Stepper & Footer (Item 9 + FE-ADM-04) */
 .reviewStepperBar {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 4px;
-  overflow-x: auto;
   padding: 6px 8px;
   border-radius: 10px;
   border: 1px solid var(--border-soft, #d5e0e4);
   background: var(--surface, #ffffff);
-  scrollbar-width: thin;
 }
 
 .reviewStepBtn {
