@@ -3,7 +3,11 @@ import { useNavigate } from 'react-router'
 import { Badge, Button, DataTable, Empty, Icon, Loading, Modal, Notice } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import { getCleanCoreServerNowMs } from '@/shared/api/clean-core-session'
-import type { DashboardMaintenanceBlockPort, DashboardPorts } from './dashboard-ports'
+import type {
+  DashboardMaintenanceBlockPort,
+  DashboardPorts,
+  DashboardShipUpcomingCruisePort,
+} from './dashboard-ports'
 import {
   getShipManagerDashboard,
   type ShipManagerDashboardView,
@@ -16,6 +20,7 @@ import {
   formatShipResourceBlocker,
   formatShipStatusLabel,
   formatVnDateTime,
+  formatVnShortDateTime,
 } from './dashboard-format'
 import {
   buildShipFleetResourceTotals,
@@ -23,14 +28,13 @@ import {
   prioritizeShipManagerShips,
 } from './dashboard-logic'
 import {
-  DashboardFreshnessBar,
+  DashboardHeader,
   FactList,
   KpiTileStrip,
   PaginationControls,
-  ProgressRow,
+  PriorityAlertStrip,
   type KpiTileEntry,
 } from './DashboardPrimitives'
-import { DonutChart } from './DashboardCharts'
 import styles from './Dashboard.module.css'
 
 type ShipDashSnap = {
@@ -46,16 +50,21 @@ type MaintSnap = {
   error: string | null
 }
 
+function shipNeedsAttention(s: ShipManagerShipItem): boolean {
+  return s.pendingInspections > 0 || s.scheduledMaintenanceCount > 0 || s.resourceBlockers.length > 0
+}
+
 export function ShipManagerOverviewView({ actorId, ports }: { actorId: string; ports: DashboardPorts }) {
   const navigate = useNavigate()
   const [reloadTick, setReloadTick] = useState(0)
   const [dashSnap, setDashSnap] = useState<ShipDashSnap | null>(null)
+  const [upcomingCruises, setUpcomingCruises] = useState<readonly DashboardShipUpcomingCruisePort[]>([])
 
   const [selectedShip, setSelectedShip] = useState<ShipManagerShipItem | null>(null)
   const [shipSearch, setShipSearch] = useState('')
   const [shipFilter, setShipFilter] = useState<'ALL' | 'ATTENTION' | 'READY'>('ALL')
   const [shipPage, setShipPage] = useState(0)
-  const SHIP_PAGE_SIZE = 6
+  const SHIP_PAGE_SIZE = 10
   const [maintReloadTick, setMaintReloadTick] = useState(0)
   const [maintSnap, setMaintSnap] = useState<MaintSnap | null>(null)
   const [nowMs, setNowMs] = useState(() => getCleanCoreServerNowMs())
@@ -91,6 +100,21 @@ export function ShipManagerOverviewView({ actorId, ports }: { actorId: string; p
     return () => controller.abort()
   }, [reqKey])
 
+  const hasPendingInspections = (data?.pendingInspectionsCount ?? 0) > 0
+  useEffect(() => {
+    const loadCruises = ports.loadShipUpcomingCruises
+    if (!loadCruises || !hasPendingInspections) return
+    const controller = new AbortController()
+    loadCruises(controller.signal)
+      .then(list => {
+        if (!controller.signal.aborted) setUpcomingCruises(list)
+      })
+      .catch(() => {
+        // Non-blocking fail-safe: main ship dashboard stays usable
+      })
+    return () => controller.abort()
+  }, [actorId, hasPendingInspections, ports, reloadTick])
+
   const maintKey = selectedShip ? `${selectedShip.shipId}|${maintReloadTick}` : ''
   const maintLoading = Boolean(maintKey) && maintSnap?.key !== maintKey
   const maintBlocks = maintKey && maintSnap?.key === maintKey ? maintSnap.items : null
@@ -122,87 +146,102 @@ export function ShipManagerOverviewView({ actorId, ports }: { actorId: string; p
 
   const shipsList = useMemo(() => data?.ships ?? [], [data])
   const sortedShips = useMemo(() => prioritizeShipManagerShips(shipsList), [shipsList])
+  const fleetTotals = useMemo(() => buildShipFleetResourceTotals(sortedShips), [sortedShips])
+  const attentionShipsCount = useMemo(() => sortedShips.filter(shipNeedsAttention).length, [sortedShips])
+
   const filteredShips = useMemo(() => {
     const kw = shipSearch.trim().toLowerCase()
     return sortedShips.filter(s => {
-      const needsAttention = s.pendingInspections > 0 || s.scheduledMaintenanceCount > 0 || s.resourceBlockers.length > 0
-      if (shipFilter === 'ATTENTION' && !needsAttention) return false
-      if (shipFilter === 'READY' && needsAttention) return false
+      const needs = shipNeedsAttention(s)
+      if (shipFilter === 'ATTENTION' && !needs) return false
+      if (shipFilter === 'READY' && needs) return false
       if (kw && !s.name.toLowerCase().includes(kw) && !s.code.toLowerCase().includes(kw)) return false
       return true
     })
   }, [shipFilter, shipSearch, sortedShips])
 
+  const firstPendingShip = useMemo(
+    () => sortedShips.find(s => s.pendingInspections > 0) ?? null,
+    [sortedShips],
+  )
+
+  const nearestPendingCruise = useMemo(() => {
+    if (!firstPendingShip || upcomingCruises.length === 0) return null
+    const shipCruises = upcomingCruises
+      .filter(c => c.shipId === firstPendingShip.shipId && c.status === 'APPROVED')
+      .sort((a, b) => Date.parse(a.departureAt) - Date.parse(b.departureAt))
+    return shipCruises.find(c => Date.parse(c.departureAt) >= nowMs - 86_400_000) ?? shipCruises[0] ?? null
+  }, [firstPendingShip, nowMs, upcomingCruises])
+
+  // KPI strip directly embeds cabin & operating POS readiness ratios — eliminates 2 redundant full-size DonutCharts!
   const kpiEntries: readonly KpiTileEntry[] = useMemo(() => {
     if (!data) return []
+    const cabinPct = fleetTotals.totalCabins > 0 ? (fleetTotals.activeCabins / fleetTotals.totalCabins) * 100 : null
+    const posPct = fleetTotals.operatingPosDenominator > 0
+      ? (fleetTotals.activePos / fleetTotals.operatingPosDenominator) * 100
+      : null
     return [
       {
         id: 'ships',
         icon: 'ship',
         label: 'Tàu phụ trách',
         value: String(data.managedShipCount),
-        caption: 'Trong phạm vi quản lý trực tiếp',
+        caption: attentionShipsCount > 0 ? `${attentionShipsCount} tàu cần kiểm tra / bảo trì` : 'Tất cả tàu sẵn sàng khai thác',
         tone: 'info',
+        onClick: () => setShipFilter('ALL'),
       },
       {
         id: 'inspections',
         icon: 'clipboardCheck',
-        label: 'Kiểm tra tàu đang chờ',
+        label: 'Kiểm tra tàu T-3 chờ',
         value: String(data.pendingInspectionsCount),
-        caption: data.pendingInspectionsCount > 0 ? 'Bấm để mở ngay phiếu kiểm tra T\u20113' : 'Chưa có phiếu kiểm tra chờ',
+        caption: data.pendingInspectionsCount > 0 ? 'Bấm để mở ngay phiếu kiểm tra T-3' : 'Không còn phiếu kiểm tra chờ',
         tone: data.pendingInspectionsCount > 0 ? 'warning' : 'success',
         onClick: data.pendingInspectionsCount > 0
-          ? () => {
-              const firstPendingShip = sortedShips.find(s => s.pendingInspections > 0)
-              if (firstPendingShip) {
-                navigate(`/ship/fleet/${firstPendingShip.shipId}?tab=inspections`)
-              } else {
-                navigate('/ship/fleet')
-              }
-            }
+          ? () => navigate(firstPendingShip ? `/ship/fleet/${firstPendingShip.shipId}?tab=inspections` : '/ship/fleet')
           : undefined,
       },
       {
         id: 'cabins',
         icon: 'bedDouble',
-        label: 'Phòng đang hoạt động',
-        value: String(data.totalActiveCabins),
-        caption: 'Tổng phòng đang hoạt động',
-        tone: 'info',
+        label: 'Phòng sẵn sàng',
+        value: fleetTotals.totalCabins > 0 ? `${fleetTotals.activeCabins} / ${fleetTotals.totalCabins}` : String(data.totalActiveCabins),
+        caption: cabinPct !== null
+          ? `${formatPercent(cabinPct)} hoạt động${fleetTotals.inactiveCabins > 0 ? ` · ${fleetTotals.inactiveCabins} tạm ngừng` : ''}`
+          : 'Tổng phòng trên các tàu phụ trách',
+        tone: fleetTotals.inactiveCabins > 0 ? 'warning' : 'info',
       },
       {
         id: 'pos',
         icon: 'scanLine',
-        label: 'Máy POS đang dùng',
-        value: String(data.totalPosDevices),
-        caption: 'Chỉ tính thiết bị ở trạng thái hoạt động',
-        tone: 'neutral',
+        label: 'Máy POS khai thác',
+        value: fleetTotals.operatingPosDenominator > 0
+          ? `${fleetTotals.activePos} / ${fleetTotals.operatingPosDenominator}`
+          : String(data.totalPosDevices),
+        caption: posPct !== null
+          ? `${formatPercent(posPct)} hoạt động${fleetTotals.retiredPos > 0 ? ` · ${fleetTotals.retiredPos} đã loại` : ''}`
+          : 'Chỉ tính thiết bị còn khai thác',
+        hint: `Chỉ tính máy đang khai thác (${fleetTotals.activePos} hoạt động + ${fleetTotals.inactivePos} tạm ngừng); ${fleetTotals.retiredPos} máy đã loại bỏ được tách riêng khỏi mẫu số.`,
+        tone: fleetTotals.inactivePos > 0 ? 'warning' : 'neutral',
       },
     ]
-  }, [data, navigate, sortedShips])
+  }, [attentionShipsCount, data, firstPendingShip, fleetTotals, navigate])
 
   return (
     <div className={styles.dashboardRoot}>
-      <div className={styles.pageTop}>
-        <div className={styles.pageTitleBlock}>
-          <h1 className={styles.pageTitle}>Tình trạng tàu của tôi</h1>
-          <p className={styles.pageSubtitle}>
-            Ưu tiên kiểm tra tàu đang chờ, lịch bảo trì và vướng mắc tài nguyên theo từng tàu phụ trách
-          </p>
-        </div>
-        <div className={styles.headerControls}>
-          <Button type="button" tone="primary" autoWidth onClick={() => navigate('/ship/fleet')}>
-            <span>Quản lý đội tàu</span>
-            <Icon name="chevronRight" size={16} />
-          </Button>
-        </div>
-      </div>
-
-      <DashboardFreshnessBar
+      <DashboardHeader
+        title="Tình trạng tàu của tôi"
+        subtitle="Theo dõi kiểm tra T-3, lịch bảo trì và mức sẵn sàng tài nguyên theo tàu phụ trách"
         meta={data?.meta ?? null}
         staleNotice={staleNotice}
         loading={loading}
         onReload={() => setReloadTick(t => t + 1)}
+        primaryAction={
+          <Button type="button" tone="primary" autoWidth onClick={() => navigate('/ship/fleet')}>
+            <span>Quản lý đội tàu</span>
+            <Icon name="chevronRight" size={16} />
+          </Button>
+        }
       />
 
       {error && !data && (
@@ -218,102 +257,42 @@ export function ShipManagerOverviewView({ actorId, ports }: { actorId: string; p
         <Loading label="Đang tải tình trạng các tàu phụ trách…" />
       ) : data && (
         <>
+          {firstPendingShip && data.pendingInspectionsCount > 0 && (
+            <PriorityAlertStrip
+              tone="warning"
+              title={`Có ${data.pendingInspectionsCount} phiếu kiểm tra tàu T-3 cần hoàn tất`}
+              description={
+                nearestPendingCruise
+                  ? `Ưu tiên chuyến ${nearestPendingCruise.code} (khởi hành ${formatVnShortDateTime(nearestPendingCruise.departureAt)}) trên tàu ${firstPendingShip.name} (${firstPendingShip.code}).`
+                  : `Ưu tiên tàu ${firstPendingShip.name} (${firstPendingShip.code}) với ${firstPendingShip.pendingInspections} phiếu đang chờ trước giờ khởi hành.`
+              }
+              primaryLabel="Mở kiểm tra T-3"
+              onPrimary={() => navigate(`/ship/fleet/${firstPendingShip.shipId}?tab=inspections`)}
+            />
+          )}
+
           <KpiTileStrip entries={kpiEntries} layout="row4" ariaLabel="Chỉ số tổng hợp tàu phụ trách" />
-
-          {sortedShips.length > 0 && (() => {
-            const totals = buildShipFleetResourceTotals(sortedShips)
-            const cabinReadyPct = totals.totalCabins > 0 ? (totals.activeCabins / totals.totalCabins) * 100 : 0
-            const posReadyPct = totals.operatingPosDenominator > 0
-              ? (totals.activePos / totals.operatingPosDenominator) * 100
-              : 0
-            return (
-              <div className={styles.pairGrid}>
-                <section className={styles.card} aria-label="Biểu đồ tình trạng phòng đội tàu phụ trách">
-                  <div className={styles.cardBody}>
-                    <DonutChart
-                      title="Tình trạng phòng trên các tàu phụ trách"
-                      subtitle={`Tổng hợp toàn bộ ${sortedShips.length} tàu thuộc phạm vi quản lý trực tiếp`}
-                      unit="Đơn vị: phòng"
-                      centerValue={totals.totalCabins > 0 ? formatPercent(cabinReadyPct) : '—'}
-                      centerLabel={`${totals.activeCabins}/${totals.totalCabins} phòng`}
-                      ariaLabel="Biểu đồ tròn tỷ lệ phòng hoạt động và phòng ngừng khai thác"
-                      summaryInsight={
-                        totals.totalCabins > 0
-                          ? `${formatPercent(cabinReadyPct)} phòng đang hoạt động (${totals.activeCabins}/${totals.totalCabins} phòng)${totals.inactiveCabins > 0 ? ` · ${totals.inactiveCabins} phòng đang tạm ngừng.` : '.'}`
-                          : 'Chưa ghi nhận phòng trên các tàu phụ trách.'
-                      }
-                      slices={[
-                        {
-                          id: 'cabins-active',
-                          label: 'Phòng hoạt động',
-                          value: totals.activeCabins,
-                          formattedValue: `${totals.activeCabins} phòng`,
-                          tone: 'teal',
-                        },
-                        {
-                          id: 'cabins-inactive',
-                          label: 'Phòng tạm ngừng',
-                          value: totals.inactiveCabins,
-                          formattedValue: `${totals.inactiveCabins} phòng`,
-                          tone: 'warn',
-                        },
-                      ]}
-                    />
-                  </div>
-                </section>
-
-                <section className={styles.card} aria-label="Biểu đồ tình trạng máy POS đội tàu phụ trách">
-                  <div className={styles.cardBody}>
-                    <DonutChart
-                      title="Tình trạng máy POS đang khai thác"
-                      subtitle="Biểu đồ chỉ tính thiết bị còn khai thác; máy đã thanh lý/loại được tách riêng bên dưới"
-                      unit="Đơn vị: thiết bị"
-                      centerValue={totals.operatingPosDenominator > 0 ? formatPercent(posReadyPct) : '—'}
-                      centerLabel={`${totals.activePos}/${totals.operatingPosDenominator} máy`}
-                      ariaLabel="Biểu đồ tròn tình trạng thiết bị POS đang khai thác"
-                      summaryInsight={
-                        totals.operatingPosDenominator > 0
-                          ? `${formatPercent(posReadyPct)} máy POS khai thác đang hoạt động tốt (${totals.activePos}/${totals.operatingPosDenominator} máy)${totals.inactivePos > 0 ? ` · ${totals.inactivePos} máy tạm ngừng.` : '.'}`
-                          : 'Chưa có thiết bị POS đang khai thác.'
-                      }
-                      slices={[
-                        {
-                          id: 'pos-active',
-                          label: 'POS đang hoạt động',
-                          value: totals.activePos,
-                          formattedValue: `${totals.activePos} máy`,
-                          tone: 'success',
-                        },
-                        {
-                          id: 'pos-inactive',
-                          label: 'POS tạm ngừng',
-                          value: totals.inactivePos,
-                          formattedValue: `${totals.inactivePos} máy`,
-                          tone: 'warn',
-                        },
-                      ]}
-                      footerNote={`Tách riêng ngoài biểu đồ: ${totals.retiredPos} máy POS đã loại bỏ (không tính vào mẫu số ${totals.operatingPosDenominator} máy đang khai thác).`}
-                    />
-                  </div>
-                </section>
-              </div>
-            )
-          })()}
 
           {sortedShips.length === 0 ? (
             <Empty title="Bạn chưa được phân công quản lý tàu nào">
               Liên hệ Quản lý vận hành để kiểm tra phạm vi phân công tàu.
             </Empty>
           ) : (
-            <>
-              <section className={styles.filterBar} aria-label="Tìm kiếm và lọc tàu phụ trách">
-                <div className={styles.filterToolbarHeader}>
+            <section className={styles.card} aria-label="Tình trạng chi tiết từng tàu phụ trách">
+              <div className={styles.cardHeader}>
+                <div className={styles.cardTitleGroup}>
+                  <h2 className={styles.cardTitle}>Sức khỏe tàu phụ trách</h2>
+                  <p className={styles.cardSubtitle}>
+                    Sắp xếp ưu tiên theo tàu có phiếu kiểm tra T-3, lịch bảo trì và vướng mắc tài nguyên
+                  </p>
+                </div>
+
+                {sortedShips.length > 1 && (
                   <div className={styles.presetRow} role="group" aria-label="Lọc nhanh tình trạng tàu">
-                    <span className={styles.presetLabel}>Tình trạng:</span>
                     {([
                       { id: 'ALL', label: `Tất cả (${sortedShips.length})` },
-                      { id: 'ATTENTION', label: 'Cần kiểm tra / bảo trì' },
-                      { id: 'READY', label: 'Sẵn sàng khai thác' },
+                      { id: 'ATTENTION', label: `Cần xử lý (${attentionShipsCount})` },
+                      { id: 'READY', label: `Sẵn sàng (${sortedShips.length - attentionShipsCount})` },
                     ] as const).map(opt => (
                       <button
                         key={opt.id}
@@ -326,7 +305,13 @@ export function ShipManagerOverviewView({ actorId, ports }: { actorId: string; p
                       </button>
                     ))}
                   </div>
-                  <div className={styles.filterFieldCompact} style={{ minWidth: 220, flex: '0 1 280px' }}>
+                )}
+              </div>
+
+              {/* Per OceVie DESIGN.md §7: only render search box when list is large enough (> 4 ships) */}
+              {sortedShips.length > 4 && (
+                <div className={styles.filterInlineBar}>
+                  <div className={styles.filterField} style={{ maxWidth: 320 }}>
                     <label htmlFor="ship-ov-q" className={styles.filterLabel}>Tìm theo tên hoặc mã tàu</label>
                     <input
                       id="ship-ov-q"
@@ -338,132 +323,234 @@ export function ShipManagerOverviewView({ actorId, ports }: { actorId: string; p
                     />
                   </div>
                 </div>
-              </section>
+              )}
 
               {filteredShips.length === 0 ? (
-                <Empty title="Không có tàu phù hợp bộ lọc hiện tại">
-                  <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => { setShipSearch(''); setShipFilter('ALL'); setShipPage(0) }}>
-                    Xem tất cả tàu
-                  </Button>
-                </Empty>
+                <div className={styles.cardBody}>
+                  <Empty title="Không có tàu phù hợp bộ lọc hiện tại">
+                    <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => { setShipSearch(''); setShipFilter('ALL'); setShipPage(0) }}>
+                      Xem tất cả tàu
+                    </Button>
+                  </Empty>
+                </div>
+              ) : sortedShips.length <= 2 ? (
+                /* Compact full-width horizontal balanced cards for Ship Managers overseeing 1–2 ships */
+                <div className={styles.cardBody} style={{ gap: 16 }}>
+                  {filteredShips.map(ship => {
+                    const totalCabins = ship.activeCabins + ship.inactiveCabins
+                    const totalAreas = ship.activeAreas + ship.inactiveAreas
+                    const posStats = computeShipOperatingPosStats(ship)
+                    return (
+                      <article
+                        key={ship.shipId}
+                        style={{
+                          padding: 16,
+                          borderRadius: 10,
+                          border: '1px solid var(--border-soft)',
+                          background: 'var(--surface)',
+                          display: 'grid',
+                          gap: 14,
+                        }}
+                        aria-label={`Tàu ${ship.name}`}
+                      >
+                        <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                          <div className={styles.cardTitleGroup}>
+                            <h3 className={styles.cardTitle}>{ship.name} ({ship.code})</h3>
+                            <p className={styles.cardSubtitle}>
+                              {formatShipStatusLabel(ship.status)} · Sức chứa {ship.operatingCapacity} khách · {ship.upcomingCruises} chuyến sắp tới/đang chạy
+                            </p>
+                          </div>
+                          <Badge
+                            label={ship.pendingInspections > 0 ? `${ship.pendingInspections} kiểm tra T-3 chờ` : 'Đủ kiểm tra'}
+                            tone={ship.pendingInspections > 0 ? 'warning' : 'success'}
+                          />
+                        </div>
+
+                        <div className={styles.shipCardWideGrid}>
+                          <div className={styles.shipMetricRow}>
+                            <div className={styles.shipMetricBox}>
+                              <span className={styles.shipMetricLabel}>Phòng hoạt động</span>
+                              <strong className={styles.shipMetricVal}>{ship.activeCabins} / {totalCabins}</strong>
+                              <span className={styles.shipMetricSub}>{ship.inactiveCabins > 0 ? `${ship.inactiveCabins} tạm ngừng` : 'Đủ 100%'}</span>
+                            </div>
+                            <div className={styles.shipMetricBox}>
+                              <span className={styles.shipMetricLabel}>Khu vực hoạt động</span>
+                              <strong className={styles.shipMetricVal}>{ship.activeAreas} / {totalAreas}</strong>
+                              <span className={styles.shipMetricSub}>{ship.inactiveAreas > 0 ? `${ship.inactiveAreas} tạm ngừng` : 'Đủ 100%'}</span>
+                            </div>
+                            <div className={styles.shipMetricBox}>
+                              <span className={styles.shipMetricLabel}>POS khai thác</span>
+                              <strong className={styles.shipMetricVal}>{posStats.activePos} / {posStats.operatingDenominator}</strong>
+                              <span className={styles.shipMetricSub}>
+                                {posStats.inactivePos} ngừng{posStats.retiredPos > 0 ? ` · ${posStats.retiredPos} đã loại` : ''}
+                              </span>
+                            </div>
+                          </div>
+
+                          <div style={{ display: 'grid', gap: 10 }}>
+                            {ship.resourceBlockers.length > 0 ? (
+                              <Notice tone="warning" title="Vướng mắc tài nguyên cần rà soát">
+                                <ul style={{ margin: 0, paddingLeft: 18 }}>
+                                  {ship.resourceBlockers.map((b, i) => (
+                                    <li key={i}>{formatShipResourceBlocker(b)}</li>
+                                  ))}
+                                </ul>
+                              </Notice>
+                            ) : (
+                              <div className={styles.metricPill}>
+                                <Icon name="circleCheck" size={14} />
+                                <span>Không ghi nhận vướng mắc tài nguyên</span>
+                              </div>
+                            )}
+
+                            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+                              <Button
+                                type="button"
+                                tone={ship.pendingInspections > 0 ? 'primary' : 'secondary'}
+                                size="compact"
+                                autoWidth
+                                onClick={() => navigate(`/ship/fleet/${ship.shipId}?tab=inspections`)}
+                              >
+                                <Icon name="clipboardCheck" size={14} />
+                                <span>Kiểm tra T-3 ({ship.pendingInspections})</span>
+                              </Button>
+                              <Button
+                                type="button"
+                                tone="secondary"
+                                size="compact"
+                                autoWidth
+                                onClick={() => setSelectedShip(ship)}
+                              >
+                                <Icon name="calendarDays" size={14} />
+                                <span>Bảo trì ({ship.scheduledMaintenanceCount})</span>
+                              </Button>
+                              <Button
+                                type="button"
+                                tone="secondary"
+                                size="compact"
+                                autoWidth
+                                onClick={() => navigate(`/ship/fleet/${ship.shipId}`)}
+                              >
+                                <span>Hồ sơ tàu</span>
+                              </Button>
+                            </div>
+                          </div>
+                        </div>
+                      </article>
+                    )
+                  })}
+                </div>
               ) : (() => {
+                /* Scannable Fleet Health Matrix Table for Ship Managers with >= 3 ships */
                 const totalShipPages = Math.max(1, Math.ceil(filteredShips.length / SHIP_PAGE_SIZE))
                 const safeShipPage = Math.min(shipPage, totalShipPages - 1)
                 const pagedShips = filteredShips.slice(safeShipPage * SHIP_PAGE_SIZE, (safeShipPage + 1) * SHIP_PAGE_SIZE)
                 return (
-                <>
-                <div className={styles.pairGrid}>
-                  {pagedShips.map(ship => {
-                const totalCabins = ship.activeCabins + ship.inactiveCabins
-                const totalAreas = ship.activeAreas + ship.inactiveAreas
-                const posStats = computeShipOperatingPosStats(ship)
-                return (
-                  <section key={ship.shipId} className={styles.card} aria-label={`Tàu ${ship.name}`}>
-                    <div className={styles.cardHeader}>
-                      <div className={styles.cardTitleGroup}>
-                        <h2 className={styles.cardTitle}>{ship.name}</h2>
-                        <p className={styles.cardSubtitle}>
-                          Mã tàu {ship.code} · {formatShipStatusLabel(ship.status)} · {ship.upcomingCruises} chuyến sắp tới/đang chạy
-                        </p>
-                      </div>
-                      <Badge
-                        label={ship.pendingInspections > 0 ? `${ship.pendingInspections} kiểm tra chờ` : 'Đủ kiểm tra'}
-                        tone={ship.pendingInspections > 0 ? 'warning' : 'success'}
+                  <>
+                    <DataTable
+                      label="Bảng tình trạng đội tàu phụ trách"
+                      numericColumns={[1]}
+                      compact
+                      stickyLastColumn
+                      headers={['Tàu & trạng thái', 'Sức chứa', 'Phòng', 'Khu vực', 'POS khai thác', 'Vướng mắc & T-3', 'Thao tác']}
+                    >
+                      {pagedShips.map(ship => {
+                        const totalCabins = ship.activeCabins + ship.inactiveCabins
+                        const totalAreas = ship.activeAreas + ship.inactiveAreas
+                        const posStats = computeShipOperatingPosStats(ship)
+                        return (
+                          <tr key={ship.shipId}>
+                            <td>
+                              <div className={styles.tableCellStack}>
+                                <button type="button" className={styles.inlineLinkBtn} onClick={() => navigate(`/ship/fleet/${ship.shipId}`)}>
+                                  <span>{ship.name}</span>
+                                  <Icon name="chevronRight" size={14} />
+                                </button>
+                                <span className={styles.tableCellSub}>
+                                  {ship.code} · {formatShipStatusLabel(ship.status)} · {ship.upcomingCruises} chuyến tới
+                                </span>
+                              </div>
+                            </td>
+                            <td className={styles.numericCell}><strong>{ship.operatingCapacity}</strong> khách</td>
+                            <td>
+                              <div className={styles.tableCellStack}>
+                                <strong>{ship.activeCabins} / {totalCabins}</strong>
+                                {ship.inactiveCabins > 0 && <span className={styles.tableCellSub}>{ship.inactiveCabins} ngừng</span>}
+                              </div>
+                            </td>
+                            <td>
+                              <div className={styles.tableCellStack}>
+                                <strong>{ship.activeAreas} / {totalAreas}</strong>
+                                {ship.inactiveAreas > 0 && <span className={styles.tableCellSub}>{ship.inactiveAreas} ngừng</span>}
+                              </div>
+                            </td>
+                            <td>
+                              <div className={styles.tableCellStack}>
+                                <strong>{posStats.activePos} / {posStats.operatingDenominator}</strong>
+                                {(posStats.inactivePos > 0 || posStats.retiredPos > 0) && (
+                                  <span className={styles.tableCellSub}>
+                                    {posStats.inactivePos} ngừng{posStats.retiredPos > 0 ? ` · ${posStats.retiredPos} loại` : ''}
+                                  </span>
+                                )}
+                              </div>
+                            </td>
+                            <td>
+                              <div style={{ display: 'flex', flexWrap: 'wrap', gap: 5, alignItems: 'center' }}>
+                                <Badge
+                                  label={ship.pendingInspections > 0 ? `${ship.pendingInspections} T-3 chờ` : 'Đủ T-3'}
+                                  tone={ship.pendingInspections > 0 ? 'warning' : 'success'}
+                                />
+                                {ship.resourceBlockers.slice(0, 2).map((b, i) => (
+                                  <Badge key={i} label={formatShipResourceBlocker(b)} tone="warning" />
+                                ))}
+                                {ship.resourceBlockers.length > 2 && (
+                                  <Badge label={`+${ship.resourceBlockers.length - 2}`} tone="neutral" />
+                                )}
+                              </div>
+                            </td>
+                            <td>
+                              <div style={{ display: 'inline-flex', gap: 6, flexWrap: 'nowrap' }}>
+                                <Button
+                                  type="button"
+                                  tone={ship.pendingInspections > 0 ? 'primary' : 'secondary'}
+                                  size="compact"
+                                  autoWidth
+                                  onClick={() => navigate(
+                                    ship.pendingInspections > 0
+                                      ? `/ship/fleet/${ship.shipId}?tab=inspections`
+                                      : `/ship/fleet/${ship.shipId}`,
+                                  )}
+                                >
+                                  {ship.pendingInspections > 0 ? 'Kiểm tra T-3' : 'Hồ sơ'}
+                                </Button>
+                                <Button
+                                  type="button"
+                                  tone="secondary"
+                                  size="compact"
+                                  autoWidth
+                                  onClick={() => setSelectedShip(ship)}
+                                >
+                                  Bảo trì ({ship.scheduledMaintenanceCount})
+                                </Button>
+                              </div>
+                            </td>
+                          </tr>
+                        )
+                      })}
+                    </DataTable>
+                    {filteredShips.length > SHIP_PAGE_SIZE && (
+                      <PaginationControls
+                        page={safeShipPage}
+                        size={SHIP_PAGE_SIZE}
+                        totalElements={filteredShips.length}
+                        loading={false}
+                        onPageChange={setShipPage}
                       />
-                    </div>
-
-                    <div className={styles.cardBody}>
-                      <div className={styles.heroMetricValue}>
-                        <span>{ship.operatingCapacity}</span>
-                        <span className={styles.heroMetricUnit}>khách sức chứa vận hành</span>
-                      </div>
-
-                      <ProgressRow
-                        label="Phòng hoạt động / tổng phòng hiện hành"
-                        valueText={`${ship.activeCabins} hoạt động · ${ship.inactiveCabins} ngừng`}
-                        current={ship.activeCabins}
-                        total={Math.max(totalCabins, 1)}
-                        warn={ship.inactiveCabins > 0}
-                      />
-
-                      <ProgressRow
-                        label="Khu vực hoạt động"
-                        valueText={`${ship.activeAreas} hoạt động · ${ship.inactiveAreas} ngừng`}
-                        current={ship.activeAreas}
-                        total={Math.max(totalAreas, 1)}
-                        warn={ship.inactiveAreas > 0}
-                      />
-
-                      <ProgressRow
-                        label="Máy POS đang khai thác (không tính máy đã loại)"
-                        valueText={`${posStats.activePos} đang dùng / ${posStats.operatingDenominator} khai thác (${posStats.inactivePos} ngừng · ${posStats.retiredPos} đã loại)`}
-                        current={posStats.activePos}
-                        total={Math.max(posStats.operatingDenominator, 1)}
-                        warn={posStats.inactivePos > 0}
-                      />
-
-                      {ship.resourceBlockers.length > 0 && (
-                        <Notice tone="warning" title="Vướng mắc tài nguyên cần rà soát">
-                          <ul style={{ margin: 0, paddingLeft: 18 }}>
-                            {ship.resourceBlockers.map((b, i) => (
-                              <li key={i}>{formatShipResourceBlocker(b)}</li>
-                            ))}
-                          </ul>
-                        </Notice>
-                      )}
-
-                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                        <Button
-                          type="button"
-                          tone="secondary"
-                          size="compact"
-                          autoWidth
-                          onClick={() => navigate(`/ship/fleet/${ship.shipId}`)}
-                        >
-                          <Icon name="ship" size={14} />
-                          <span>Hồ sơ tàu</span>
-                        </Button>
-                        <Button
-                          type="button"
-                          tone={ship.pendingInspections > 0 ? 'primary' : 'secondary'}
-                          size="compact"
-                          autoWidth
-                          onClick={() => navigate(`/ship/fleet/${ship.shipId}?tab=inspections`)}
-                        >
-                          <Icon name="clipboardCheck" size={14} />
-                          <span>Kiểm tra T-3 ({ship.pendingInspections})</span>
-                        </Button>
-                        <Button
-                          type="button"
-                          tone="secondary"
-                          size="compact"
-                          autoWidth
-                          onClick={() => setSelectedShip(ship)}
-                        >
-                          <Icon name="calendarDays" size={14} />
-                          <span>Lịch bảo trì ({ship.scheduledMaintenanceCount})</span>
-                        </Button>
-                      </div>
-                    </div>
-                  </section>
-                )
-              })}
-                </div>
-                {filteredShips.length > SHIP_PAGE_SIZE && (
-                  <section className={styles.card} aria-label="Phân trang danh sách tàu phụ trách">
-                    <PaginationControls
-                      page={safeShipPage}
-                      size={SHIP_PAGE_SIZE}
-                      totalElements={filteredShips.length}
-                      loading={false}
-                      onPageChange={setShipPage}
-                    />
-                  </section>
-                )}
-                </>
+                    )}
+                  </>
                 )
               })()}
-            </>
+            </section>
           )}
         </>
       )}
@@ -531,28 +618,28 @@ export function ShipManagerOverviewView({ actorId, ports }: { actorId: string; p
                     headers={['Phạm vi', 'Trạng thái', 'Thời gian (giờ VN)', 'Lý do']}
                   >
                     {activeScheduledBlocks.map(block => (
-                    <tr key={block.id}>
-                      <td>
-                        <Badge
-                          label={formatMaintenanceScopeLabel(block.scopeType)}
-                          tone={block.scopeType === 'SHIP' ? 'warning' : 'info'}
-                        />
-                      </td>
-                      <td>
-                        <Badge
-                          label={formatMaintenanceStatusLabel(block.status)}
-                          tone={block.status === 'SCHEDULED' ? 'warning' : 'neutral'}
-                        />
-                      </td>
-                      <td>
-                        <div className={styles.tableCellStack}>
-                          <span>Từ: {formatVnDateTime(block.startsAt)}</span>
-                          <span className={styles.tableCellSub}>Đến: {formatVnDateTime(block.endsAt)}</span>
-                        </div>
-                      </td>
-                      <td>{block.reason || 'Không có ghi chú'}</td>
-                    </tr>
-                  ))}
+                      <tr key={block.id}>
+                        <td>
+                          <Badge
+                            label={formatMaintenanceScopeLabel(block.scopeType)}
+                            tone={block.scopeType === 'SHIP' ? 'warning' : 'info'}
+                          />
+                        </td>
+                        <td>
+                          <Badge
+                            label={formatMaintenanceStatusLabel(block.status)}
+                            tone={block.status === 'SCHEDULED' ? 'warning' : 'neutral'}
+                          />
+                        </td>
+                        <td>
+                          <div className={styles.tableCellStack}>
+                            <span>Từ: {formatVnDateTime(block.startsAt)}</span>
+                            <span className={styles.tableCellSub}>Đến: {formatVnDateTime(block.endsAt)}</span>
+                          </div>
+                        </td>
+                        <td>{block.reason || 'Không có ghi chú'}</td>
+                      </tr>
+                    ))}
                   </DataTable>
                 </>
               )

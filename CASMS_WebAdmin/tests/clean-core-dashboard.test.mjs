@@ -1,5 +1,8 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { validateCleanCoreRelativePath } from '../src/shared/api/clean-core-client.ts'
 import {
   CLEAN_CORE_ROLE_ALLOWED_PATHS,
@@ -799,3 +802,76 @@ test('DASH-R4-AUDIT: filter CLEARED/RESOLVED activity impact warnings & keep PAY
   assert.deepEqual(active.map(w => w.offeringName), ['Kayak', 'Legacy'])
   assert.equal(formatFinanceDateBasisLabel('PAYMENT_RECEIVED'), 'Theo ngày xác minh giao dịch')
 })
+
+test('DASH-REDESIGN-20270102: All 8 WebAdmin role dashboards follow Pass 2 domain-driven OceVie architecture', () => {
+  const dashDir = resolve(dirname(fileURLToPath(import.meta.url)), '../src/features/dashboard-clean-core')
+  const readDash = name => readFileSync(resolve(dashDir, name), 'utf8')
+
+  // 1. ASM: master-detail split, real status totals, partner pillar on KPI #4, phase-aware detail (hides usage table for pre-departure)
+  const asmSrc = readDash('ActivityServiceOverviewView.tsx')
+  assert.doesNotMatch(asmSrc, /trên trang này/)
+  assert.match(asmSrc, /styles\.masterDetailGrid/)
+  assert.match(asmSrc, /ViewToggle<AsmUsageViewMode>/)
+  assert.match(asmSrc, /loadAsmSupplierSummary/)
+  assert.match(asmSrc, /const isLiveOrDone =/)
+
+  // 2. Operations: unified compact filter bar, view toggle (Gantt | Table), weather alerts integrated into priority strip, KPI & queue tab
+  const opsSrc = readDash('OperationsOverviewView.tsx')
+  assert.match(opsSrc, /styles\.compactFilterBar/)
+  assert.match(opsSrc, /styles\.commandSplitGrid/)
+  assert.match(opsSrc, /ViewToggle<OpsMainViewMode>/)
+  assert.match(opsSrc, /PriorityAlertStrip/)
+  assert.match(opsSrc, /loadOpsWeatherAlertsSummary/)
+  assert.match(opsSrc, /id: 'WEATHER'/)
+
+  // 3. Cruise Manager: single tabbed workbench, no redundant occupancy bar chart, shows estimated revenue vs cost on Drafts
+  const cmSrc = readDash('CruiseManagerOverviewView.tsx')
+  assert.match(cmSrc, /DashboardTabs<CmWorkTab>/)
+  assert.match(cmSrc, /styles\.readinessActionChipMissing/)
+  assert.doesNotMatch(cmSrc, /ReadinessStepsChart/)
+  assert.doesNotMatch(cmSrc, /<HorizontalBarChart/)
+  assert.match(cmSrc, /estimatedRoomRevenueVnd/)
+
+  // 4. Finance: persistent KPI strip above tabs, Action-First 4-workstream inbox, collapsible scope helper, full-width Cruises view toggle
+  const finSrc = readDash('FinanceOverviewView.tsx')
+  assert.match(finSrc, /styles\.compactFilterBar/)
+  assert.match(finSrc, /ViewToggle<FinanceCruiseViewMode>/)
+  assert.match(finSrc, /loadFinanceActionSummary/)
+  assert.match(finSrc, /Bàn việc tài chính cần xử lý/)
+  assert.match(finSrc, /styles\.scopeHelpBox/)
+  assert.ok(finSrc.indexOf('<KpiTileStrip') < finSrc.indexOf('<DashboardTabs<FinanceTab>'))
+
+  // 5. Supplier: compact 3-tier ObligationTierBar, urgent priority strip (shore confirmations / overdue / expiring), hides toolbar for small lists
+  const supSrc = readDash('SupplierOverviewView.tsx')
+  assert.match(supSrc, /ObligationTierBar/)
+  assert.doesNotMatch(supSrc, /supplierMiniStats/)
+  assert.match(supSrc, /!isCrewSupplier/)
+  assert.match(supSrc, /loadSupplierShoreConfirmationSummary/)
+  assert.match(supSrc, /PriorityAlertStrip/)
+  assert.match(supSrc, /totalListCount > 5/)
+
+  // 6. Ship Manager: KPI embeds ratios (no DonutCharts), T-3 strip names nearest upcoming cruise, hides filter pills for single ship
+  const shipSrc = readDash('ShipManagerOverviewView.tsx')
+  assert.doesNotMatch(shipSrc, /<DonutChart/)
+  assert.match(shipSrc, /styles\.shipCardWideGrid/)
+  assert.match(shipSrc, /sortedShips\.length > 4/)
+  assert.match(shipSrc, /loadShipUpcomingCruises/)
+  assert.match(shipSrc, /sortedShips\.length > 1/)
+
+  // 7. Staff Manager: visible cruise chip switcher, priority strip, phase-aware KPIs (hides 0 usage/attendance pre-departure), current/next stop highlight
+  const staffSrc = readDash('StaffManagerOverviewView.tsx')
+  assert.match(staffSrc, /styles\.cruiseChipStrip/)
+  assert.match(staffSrc, /styles\.staffCommandGrid/)
+  assert.match(staffSrc, /layout="row3"/)
+  assert.match(staffSrc, /PriorityAlertStrip/)
+  assert.match(staffSrc, /phaseGroup === 'PRE_DEPARTURE'/)
+  assert.match(staffSrc, /styles\.timelineStopCurrent/)
+
+  // 8. Admin: eliminates redundant status DonutChart, puts attention accounts above the fold (62/38), integrates 3D models & cabin types health
+  const adminSrc = readDash('AdminOverviewView.tsx')
+  assert.doesNotMatch(adminSrc, /<DonutChart/)
+  assert.match(adminSrc, /styles\.adminWorkSplitGrid/)
+  assert.match(adminSrc, /ViewToggle<RoleChartScope>/)
+  assert.match(adminSrc, /loadAdminCatalogHealth/)
+})
+

@@ -176,14 +176,22 @@ export function PassengerJourneyTimeline({
 export function PassengerEntitlementProgress({
   detail,
   nowMs,
+  initialLimit = 5,
 }: {
   detail: PersonalTripDetailView
   nowMs: number
+  initialLimit?: number
 }) {
   const summary = buildPassengerEntitlementSummary(detail, nowMs)
   const [focusedKey, setFocusedKey] = useState<string | null>(null)
+  const [expanded, setExpanded] = useState(false)
 
   if (summary.totalCount === 0) return null
+
+  const canCollapse = initialLimit > 0 && detail.entitlements.length > initialLimit
+  const visibleEntitlements = canCollapse && !expanded
+    ? detail.entitlements.slice(0, initialLimit)
+    : detail.entitlements
 
   const segments = [
     { key: 'used', label: 'Đã sử dụng', count: summary.usedCount, color: 'var(--success, #167347)' },
@@ -253,7 +261,7 @@ export function PassengerEntitlementProgress({
       </div>
 
       <div className={overviewStyles.entitlementChecklist}>
-        {detail.entitlements.map(ent => {
+        {visibleEntitlements.map(ent => {
           const badge = stateBadgeFor(ent)
           const catLabel = CATEGORY_LABELS[(ent.benefitCategory || 'OTHER').toUpperCase()] ?? 'Dịch vụ khác'
           const sourceLabel = formatEntitlementSourceLabel(ent.entitlementSource)
@@ -282,6 +290,21 @@ export function PassengerEntitlementProgress({
           )
         })}
       </div>
+
+      {canCollapse && (
+        <div className={overviewStyles.entitlementExpandBar}>
+          <span className={overviewStyles.vizSubtitle} style={{ margin: 0 }}>
+            Đang hiện {visibleEntitlements.length} / {detail.entitlements.length} quyền lợi
+          </span>
+          <button
+            type="button"
+            className={overviewStyles.entitlementExpandBtn}
+            onClick={() => setExpanded(v => !v)}
+          >
+            {expanded ? 'Thu gọn' : `Xem thêm ${detail.entitlements.length - visibleEntitlements.length} quyền lợi`}
+          </button>
+        </div>
+      )}
 
       {focused && (
         <div className={overviewStyles.journeyDetailBox} role="status" aria-live="polite">

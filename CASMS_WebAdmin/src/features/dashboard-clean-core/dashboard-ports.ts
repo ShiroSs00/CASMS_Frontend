@@ -89,12 +89,77 @@ export type DashboardSessionPort = {
   role: WebAdminCleanCoreRole
   actorId: string
   generation: number
+  supplierCapabilities?: readonly string[]
 }
 
 export type DashboardAuthorizedShipPort = {
   id: string
   code: string
   name: string
+}
+
+export type DashboardWeatherAlertPort = {
+  id: string
+  cruiseId: string
+  cruiseCode: string
+  cruiseTitle: string
+  hazardLabel: string
+  priority: string
+  priorityLabel: string
+  status: string
+  statusLabel: string
+  reason: string
+}
+
+export type DashboardWeatherAlertsSummaryPort = {
+  openCount: number
+  reviewRequiredCount: number
+  criticalOrHighCount: number
+  items: readonly DashboardWeatherAlertPort[]
+}
+
+export type DashboardFinanceActionSummaryPort = {
+  pendingCostCount: number | null
+  pendingContractCount: number | null
+  pendingRateCount: number | null
+  firstPendingSupplierId: string | null
+  firstPendingSupplierName: string | null
+  overdueFinalizedVnd: number | null
+  finalizedOutstandingVnd: number | null
+  pendingSettlementVnd: number | null
+}
+
+export type DashboardAsmSupplierSummaryPort = {
+  totalSuppliers: number
+  activeSuppliers: number
+  draftSuppliers: number
+  pendingContractCount: number
+  firstAttentionSupplierId: string | null
+  firstAttentionSupplierName: string | null
+}
+
+export type DashboardSupplierShoreSummaryPort = {
+  pendingConfirmationCruiseCount: number
+  totalEligibleCruises: number
+  firstPendingCruiseCode: string | null
+  firstPendingCruiseTitle: string | null
+}
+
+export type DashboardAdminCatalogHealthPort = {
+  totalModels: number | null
+  approvedModels: number | null
+  missingAssetModels: number | null
+  activeCabinTypes: number | null
+  totalCabinTypes: number | null
+}
+
+export type DashboardShipUpcomingCruisePort = {
+  id: string
+  code: string
+  title: string
+  shipId: string
+  status: string
+  departureAt: string
 }
 
 export type DashboardPorts = {
@@ -112,4 +177,11 @@ export type DashboardPorts = {
     size: number
     signal?: AbortSignal
   }) => Promise<DashboardAdminUsersPagePort>
+  // Pass 2 optional cross-module operational inbox signals (fail-safe independent loaders)
+  loadOpsWeatherAlertsSummary?: (signal?: AbortSignal) => Promise<DashboardWeatherAlertsSummaryPort>
+  loadFinanceActionSummary?: (signal?: AbortSignal) => Promise<DashboardFinanceActionSummaryPort>
+  loadAsmSupplierSummary?: (signal?: AbortSignal) => Promise<DashboardAsmSupplierSummaryPort>
+  loadSupplierShoreConfirmationSummary?: (signal?: AbortSignal) => Promise<DashboardSupplierShoreSummaryPort>
+  loadAdminCatalogHealth?: (signal?: AbortSignal) => Promise<DashboardAdminCatalogHealthPort>
+  loadShipUpcomingCruises?: (signal?: AbortSignal) => Promise<readonly DashboardShipUpcomingCruisePort[]>
 }
