@@ -4,7 +4,7 @@
 - **Date:** 2027-01-03 ICT
 - **Frontend Repo / Branch:** `ShiroSs00/CASMS_Frontend`, branch `fix/web-clean-01.2` (`d:\capstone\CASMS_Frontend_V31`)
 - **Merged `main` Base SHA:** `1c49d3539fc75839f192d797c706c8e6c59ce58d` (includes `93837a35` dashboard redesign + `7d7ddf0e` `fix/web-clean-01`)
-- **Active Post-Merge Baseline SHA:** `PENDING_LOCAL_COMMIT_SHA` *(stamped immediately upon local checkpoint commit on `fix/web-clean-01.2`)*
+- **Active Post-Merge Baseline Code SHA:** `e7ea8c9f1c049f90645fbe3f4f50fcf7a05012db` (branch `fix/web-clean-01.2`, F08/F09/F10 verified green `302/302`)
 - **Backend Repo SHA:** `ShiroSs00/CASMS_Backend` @ `75224c7eec3dd10d4af5170ce825474578cde056` (Flyway V52, read-only)
 
 ## Normalized V0 Coverage Scope (F10 Updated Post-Merge `93837a35`)
