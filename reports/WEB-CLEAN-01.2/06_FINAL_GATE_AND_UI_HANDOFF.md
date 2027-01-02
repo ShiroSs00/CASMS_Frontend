@@ -1,29 +1,23 @@
-# 06 — Final Gate Verdict & WEB-UI-02 Handoff (`WEB-CLEAN-01.2`)
+# 06 — Final Gate Verdict & WEB-UI-02 GATE V0 Handoff (`PASS — READY FOR UI REDESIGN`)
 
-## 1. Gate Status Summary
+## 1. Final Gate Status Summary
 
 | Gate / Workstream | Status | Exact Evidence |
 |---|---|---|
-| **F08 (P1) Dashboard Summary Loaders & Views** | **PASS (Static + Pure Behavior Tests)** | All 5 summary loaders in `CleanCoreRoutes.tsx` converted to bounded pagination (`collectBoundedDashboardPages`) + pure aggregators (`dashboard-summary-logic.ts`); all 7 affected role overview views hardened against `?? 0`, silent failure, and cross-actor stale leaks; `228/228` WebAdmin tests PASS. |
-| **F09 (P1/P2) Fleet POS Pagination & Stale Placement** | **PASS (Static + Pure Behavior Tests)** | Single `DEVICES_TABLE_PAGE_SIZE = 20` (`const devicesPageSize = 20`) enforced across initial, custom page/search, and `refreshDevicesOnly`; bounded concurrency (`6`) visible placement lookup + `reconcileDevicePlacementAreas` invalidation; canonical overcount rejection (`merged.length > expectedTotal`). |
-| **F10 Metadata, Post-Merge Re-Verification & V0 Inventory** | **PASS** | `03_CORRECTED_DELETE_REGISTER.csv` exact `1,079` rows (`pux02-time-precision.test.mjs` corrected to `REFACTOR`); 6 fresh logs (`build=0`, `lint=0`, **302/302 PASS**); `reports/WEB-UI-02/` normalized to **281 atomic rows** with exact post-merge SHA stamped on commit. |
-| **HF03 QA Dataset Provenance (`R02` Prerequisite 1)** | **VERIFIED PRESENT** | `d:\CAPSTONE\qa-fixtures\CASMS_DATA03_V47_NATIVE_SQL_HF03.zip` (`57,247,633` bytes, SHA-256 `C03F6EDC6FEE5C8E893D7D12AB236298B8928E96663923B506DC924B5456EC0C` exact match; 196,105 expected rows, 2 GLB archives, `AGENT_IMPORT_ONLY.md` verified). |
-| **Local Playwright Chromium Cache** | **VERIFIED PRESENT** | `%LOCALAPPDATA%\ms-playwright\chromium-1255` present on host. |
-| **Local PG17 Restore + Live BE `be01a` + 9-Role Playwright E2E** | **BLOCKED_PG17_ENGINE** | Host runs PG16 (`5432`, strictly untouched) and has no PG17 or Docker Desktop. BE `IsolatedFlywayConfiguration.java:183` hard-enforces PG17. |
-| **Master Prompt 2 (`WEB-UI-02`) — GATE V0 BEFORE Visual Capture** | **BLOCKED_PG17_ENGINE** | `0 / 281` PNGs captured/viewed (`before_viewed=false`). **ZERO** UI libraries installed, **ZERO** Tailwind CSS added, **ZERO** UI redesign started before GATE V0 completes. |
+| **F08 (P1) Dashboard Summary Loaders & Views** | **PASS (Unit + Live E2E + Vision)** | Bounded pagination (`dashboard-summary-logic.ts`), nullable/partial states across all 5 loaders & 7 role views; live `E2E-01`..`E2E-04`, `E2E-07`, `E2E-09` PASS; visually verified in `ADM-OV-ADMIN`, `OPS-OV`, `FIN-OV`, `ASM-OV` BEFORE PNGs. |
+| **F09 (P1/P2) Fleet POS Pagination & Stale Placement** | **PASS (Unit + Live E2E + Vision)** | Consistent `DEVICES_TABLE_PAGE_SIZE = 20`, bounded placement fetch (`concurrency=6`), `reconcileDevicePlacementAreas` invalidation, overcount guard; live `E2E-06` verified 55 devices paginated `20/20/15` with `0` duplicates + `503` placement warning. |
+| **F10 Metadata, Build/Lint/Test & Port Ops Audit** | **PASS** | `03_CORRECTED_DELETE_REGISTER.csv` exact `1,079` rows; `6` raw logs exit `0` (**302/302 PASS**); `04_PLAYWRIGHT_E2E.csv` **14/14 PASS** with fixed 8-column `E2E-14` formatting and explicit `OPERATIONS_MANAGER` (`/ops/port-operations`) + `STAFF_MANAGER` (`/staff`) Port Operations coverage. |
+| **Local PG17.12 + HF03 + Flyway V52 + BE01A** | **PASS** | Official PG17.12 side-by-side on `127.0.0.1:55432` (host PG16 `5432` untouched); `196,105` HF03 rows imported; Flyway `B40..V52` (`13/13`); `54/54` logins; `234/234` readiness; `10/10` Finance V52 VND metrics `0` delta. |
+| **GATE V0 BEFORE Capture & Direct Vision Review** | **COMPLETE (`281/281`)** | All **281/281** atomic PNGs captured against production previews (`5174`/`5173`) + local `be01a` (`8080`) and **100% directly opened, seen, and visually analyzed** by the agent in `../WEB-UI-02/SCREENSHOT_MANIFEST.csv` & `../WEB-UI-02/02_BEFORE_VISUAL_AUDIT_AND_REDESIGN_PLAN.md`. |
+| **Pre-Redesign Discipline** | **ENFORCED** | **ZERO** UI libraries installed, **ZERO** Tailwind CSS added, **ZERO** UI redesign started prior to GATE V0 completion; **ZERO** Mobile/Backend/production DB edits; branch pushed to GitHub (`origin/fix/web-clean-01.2`), `main` NOT merged. |
 
-## 2. Pre-Existing Design Hook Notice (Triaged — Left Standing Until Post-V0)
-- `CASMS_WebAdmin/src/features/dashboard-clean-core/Dashboard.module.css` (lines 100, 515, 1544, 2000, 2811, etc.) and `CASMS_WebAdmin/src/features/fleet-clean-core/FleetWorkspace.module.css` (line 29) have pre-existing `[side-tab]` border styles from `93837a35` / prior commits (`[attribution unknown]`).
-- Neither CSS file was modified in `WEB-CLEAN-01.2`. Per hard prompt constraints ("Giữ UI mới hiện hành", no UI redesign prior to GATE V0), these pre-existing styles are intentionally left untouched and queued for Master Prompt 2 (`WEB-UI-02`) after GATE V0 BEFORE screenshots are captured and visually inspected.
+## 2. Top Visual UI/UX Defects Found During Direct V0 Inspection (Input for Master Prompt 2)
+1. **Stray trailing `—` on Dashboard KPI tiles (Systemic across all 8 WebAdmin role dashboards):** Every `KpiTile` renders an unintended trailing `—` beside its primary figure (`2806 / 3180 —`, `5,1 tỷ ₫ —`, `174,6 tr ₫ —`, and double `— —` when a metric is unavailable), causing awkward line wraps at `1280x800`.
+2. **Sticky right action column overlap at `1280x800` (Systemic across 4 DataTable screens):** On `FIN-OPS` (`tab_costs` & `tab_settlements`), `OPS-PORTS`, `SUP-MENUS`, and `SHIP-FLEET-DETAIL` (`tab_devices`), sticky right action columns clip or obscure adjacent status/badge/location columns at `1280x800`.
+3. **Master-rail tab clipping at `1280x800` (`ASM-OV`):** The 4th rail tab `"Tất cả"` is cut off (`"Tấ"`) at the right edge of the left master rail card.
+4. **Fixed-width pill label truncation (`CM-ASSIGN` & `CM-STUDIO` `tab_resources`):** `"Vai trò cần tìm"` truncates `"Quản lý hoạt động và dịch vụ"` to `"Quản lý hoạt động và dịch"`.
+5. **Pre-existing `[side-tab]` left accent borders (`Dashboard.module.css` & `FleetWorkspace.module.css`):** Visually observed on `STAFF-OV` active stop card; queued for clean full-border/tinted-card upgrade in Prompt 2.
+6. **Table & microcopy polish items:** Unlabelled trailing action `<th>` headers across multiple tables; `OPS-FLEET-DETAIL` read-only T-3 header says `"Thao tác"` for timestamp; `CM/OPS-TEMPLATES-DETAIL` exposes raw uppercase regulation codes (`ONBOARD-SAFETY`, `SHORE-TIME`, `CHECKIN`); `SUP-SHORE-CONF` header `(40)` vs `"Tất cả"` pill `(20)`; `OPS-OV` weather tab empty text when `isPartial=true` with `0` loaded OPEN alerts; `SUP-OV-SHORE` 4th KPI tile indicator when shore summary returns `503`; desktop `1920x1080` auth screens have ~65% empty warm canvas around centered 420px card.
 
-## 3. Single Minimal Owner Action Required to Unblock Everything
-Only **one** host prerequisite remains before executing local HF03 restore → Flyway V48..V52 → local `be01a` → real 9-role Playwright E2E → GATE V0 BEFORE screenshot capture & vision review → Master Prompt 2 (`WEB-UI-02`):
-
-- **Option A (Recommended):** Owner authorizes installing official **PostgreSQL 17 side-by-side on port `55432`** (strictly leaving existing PostgreSQL 16 on port `5432` completely untouched).
-- **Option B:** Owner starts/provides a working **Docker Desktop** or external local **PostgreSQL 17** instance reachable on loopback (`127.0.0.1`).
-
-Once authorized, execution proceeds immediately without any further legacy cleanup or extra prompts:
-1. Provision disposable `casms_be01a_data03_qa` on PG17 (`casms_be01a_ddl` + `casms_be01a_runtime`, loopback only, local secrets outside Git).
-2. Import verified `CASMS_DATA03_V47_NATIVE_SQL_HF03.zip` (`196,105` rows) → run real Flyway `V48..V52` → boot local `be01a` (`SePay=false`, notifications `FAIL_CLOSED`, external weather isolated).
-3. Run live 9-role + guest Playwright E2E (including F08 fault injections & F09 55-device POS pagination) on clean-core local preview (`5173`/`5174`).
-4. Capture & directly inspect every GATE V0 BEFORE PNG (`281` atomic rows, confirmed at runtime) before beginning Master Prompt 2 (`WEB-UI-02`).
+## 3. Next Phase Ready
+**GATE V0 is 100% COMPLETE.** Ready to proceed directly into **Master Prompt 2 (`CASMS WEB-UI-02`)** implementation (approved real UI libraries — no Tailwind, preserving merged dashboards' information architecture while resolving all visual defects above, followed by matched AFTER raw PNG capture & direct side-by-side vision verification) upon owner go-ahead.
