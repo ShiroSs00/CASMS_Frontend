@@ -68,6 +68,9 @@ export type SemanticColors = {
   heroGradient: readonly [string, string, string];
   heroSurfaceInset: string;
   heroBorder: string;
+  /** Disabled control surface & text */
+  disabled: string;
+  disabledText: string;
   /** Semantic status palette */
   status: {
     success: StatusToken;
@@ -114,6 +117,8 @@ export const lightColors: SemanticColors = {
   heroGradient: ['#061A2B', '#0B2A4A', '#0E4860'] as const,
   heroSurfaceInset: 'rgba(6, 26, 43, 0.44)',
   heroBorder: 'rgba(212, 175, 55, 0.28)',
+  disabled: '#E4EAEB',
+  disabledText: '#5C707F',
   status: {
     success: { fg: '#146C43', bg: '#EAF6EF', border: '#BEE5CE', dot: '#146C43' },
     warning: { fg: '#8F4F00', bg: '#FFF4DD', border: '#F0D59B', dot: '#B86A00' },
@@ -160,6 +165,8 @@ export const darkColors: SemanticColors = {
   heroGradient: ['#07192A', '#0C2842', '#104057'] as const,
   heroSurfaceInset: 'rgba(6, 21, 35, 0.56)',
   heroBorder: 'rgba(226, 190, 76, 0.30)',
+  disabled: '#163046',
+  disabledText: '#8FA8BA',
   status: {
     success: { fg: '#6EE0A8', bg: 'rgba(34, 165, 102, 0.16)', border: 'rgba(110, 224, 168, 0.30)', dot: '#6EE0A8' },
     warning: { fg: '#F7C66A', bg: 'rgba(224, 152, 24, 0.16)', border: 'rgba(247, 198, 106, 0.30)', dot: '#F7C66A' },

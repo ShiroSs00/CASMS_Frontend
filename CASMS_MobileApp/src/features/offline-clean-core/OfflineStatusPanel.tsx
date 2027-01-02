@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 
+import { LottieFeedback } from '@/components/motion/LottieFeedback';
 import { SPRING_LAYOUT_TRANSITION } from '@/components/motion/MotionPrimitives';
 import { StatusBanner } from '@/components/passenger/StatusBanner';
 import { useMotionPreference } from '@/components/passenger/useMotionPreference';
@@ -75,6 +76,7 @@ export type OfflineStatusPanelProps = {
   uncertainCount: number;
   confirmedCount: number;
   reviewRequiredCount: number;
+  journalUnavailable?: boolean;
   lastSyncLabel?: string | null;
   safeErrorMessage?: string | null;
   syncing?: boolean;
@@ -95,6 +97,7 @@ export function OfflineStatusPanel({
   uncertainCount,
   confirmedCount,
   reviewRequiredCount,
+  journalUnavailable = false,
   lastSyncLabel,
   safeErrorMessage,
   syncing = false,
@@ -109,6 +112,8 @@ export function OfflineStatusPanel({
   const [expanded, setExpanded] = useState<boolean>(defaultExpanded ?? hasAttention);
   const badge = statusBadgeTone(connectionState);
 
+  const countDisplay = (n: number) => (journalUnavailable ? '—' : String(n));
+
   return (
     <BentoCard variant="glass" density="compact" animateLayout style={styles.card}>
       <Pressable
@@ -121,9 +126,14 @@ export function OfflineStatusPanel({
         accessibilityLabel={`${offlineStatusLabel(connectionState)}. ${expanded ? 'Thu gọn chi tiết đồng bộ' : 'Xem chi tiết đồng bộ'}`}
         style={styles.headerTouchRow}>
         <View style={styles.headerLeft}>
+          {connectionState === 'SYNCED' ? (
+            <LottieFeedback kind="sync" size={28} loop={false} />
+          ) : null}
           <StatusBadge label={offlineStatusLabel(connectionState)} tone={badge.tone} live={badge.live} size="sm" />
-          <Text style={[typography.caption, { color: colors.textSecondary }]}>
-            Chờ: {pendingCount} · Chưa rõ: {uncertainCount} · Đối soát: {reviewRequiredCount}
+          <Text style={[typography.caption, { color: colors.textSecondary, fontVariant: ['tabular-nums'] }]}>
+            {journalUnavailable
+              ? 'Không đọc được bộ nhớ nhật ký cục bộ'
+              : `Chờ: ${pendingCount} · Chưa rõ: ${uncertainCount} · Đối soát: ${reviewRequiredCount}`}
           </Text>
         </View>
         <Text style={[typography.caption, { color: colors.accent, fontWeight: '700' }]}>
@@ -141,13 +151,13 @@ export function OfflineStatusPanel({
           <BentoRow gap={8}>
             <BentoCell>
               <View style={[styles.metricBox, { backgroundColor: colors.surfaceMuted }]}>
-                <Text style={[typography.metric, { color: colors.textPrimary }]}>{pendingCount}</Text>
+                <Text style={[typography.metric, { color: colors.textPrimary }]}>{countDisplay(pendingCount)}</Text>
                 <Text style={[typography.micro, { color: colors.textSecondary }]}>Lưu trên máy</Text>
               </View>
             </BentoCell>
             <BentoCell>
               <View style={[styles.metricBox, { backgroundColor: colors.surfaceMuted }]}>
-                <Text style={[typography.metric, { color: colors.textPrimary }]}>{uncertainCount}</Text>
+                <Text style={[typography.metric, { color: colors.textPrimary }]}>{countDisplay(uncertainCount)}</Text>
                 <Text style={[typography.micro, { color: colors.textSecondary }]}>Chưa xác nhận</Text>
               </View>
             </BentoCell>
@@ -155,13 +165,13 @@ export function OfflineStatusPanel({
           <BentoRow gap={8}>
             <BentoCell>
               <View style={[styles.metricBox, { backgroundColor: colors.surfaceMuted }]}>
-                <Text style={[typography.metric, { color: colors.textPrimary }]}>{confirmedCount}</Text>
+                <Text style={[typography.metric, { color: colors.textPrimary }]}>{countDisplay(confirmedCount)}</Text>
                 <Text style={[typography.micro, { color: colors.textSecondary }]}>Đã đồng bộ</Text>
               </View>
             </BentoCell>
             <BentoCell>
               <View style={[styles.metricBox, { backgroundColor: colors.surfaceMuted }]}>
-                <Text style={[typography.metric, { color: colors.textPrimary }]}>{reviewRequiredCount}</Text>
+                <Text style={[typography.metric, { color: colors.textPrimary }]}>{countDisplay(reviewRequiredCount)}</Text>
                 <Text style={[typography.micro, { color: colors.textSecondary }]}>Cần đối soát</Text>
               </View>
             </BentoCell>

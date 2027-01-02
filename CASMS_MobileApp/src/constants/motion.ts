@@ -8,35 +8,41 @@
  * - Every primitive respects system Reduce Motion.
  */
 export const motion = {
-  /** Micro-interaction press feedback (120ms ceiling for high-frequency taps). */
+  /** Micro-interaction press feedback (M03: 90–150ms ceiling for high-frequency taps). */
   pressIn: 95,
-  pressOut: 120,
-  pressScale: 0.97,
+  pressOut: 130,
+  pressScale: 0.98,
   cardPressScale: 0.985,
-  tilePressScale: 0.965,
+  tilePressScale: 0.97,
 
-  /** Spatial transitions & choreography. */
-  tab: 220,
-  segmented: 240,
-  content: 200,
-  entrance: 260,
-  heroEntrance: 340,
-  staggerStep: 45,
-  staggerCap: 180,
-  screen: 260,
-  sheetIn: 300,
-  sheetOut: 220,
-  status: 180,
-  progress: 280,
+  /** Spatial transitions & Horizon Flow choreography (M01–M09). */
+  horizonReveal: 280,
+  tab: 210,
+  segmented: 220,
+  content: 190,
+  entrance: 250,
+  heroEntrance: 310,
+  itineraryReveal: 220,
+  filterTransition: 160,
+  staggerStep: 40,
+  staggerCap: 160,
+  screen: 240,
+  sheetIn: 280,
+  sheetOut: 210,
+  status: 160,
+  progress: 260,
   confirmed: 340,
-  splashLogo: 560,
+  confirmedLottie: 480,
+  qrScanFeedback: 150,
+  imageFade: 180,
+  splashLogo: 520,
   shimmerCycle: 1250,
   pulseCycle: 1850,
 
-  /** Scale & offset floors. */
-  entranceOffsetY: 12,
-  heroOffsetY: 16,
-  splashScaleFrom: 0.94,
+  /** Scale & offset floors (M01: 6–12dp subtle travel). */
+  entranceOffsetY: 10,
+  heroOffsetY: 12,
+  splashScaleFrom: 0.95,
 
   /** Cubic-bezier curves [x1, y1, x2, y2]. */
   easeOut: [0.23, 1, 0.32, 1] as const,

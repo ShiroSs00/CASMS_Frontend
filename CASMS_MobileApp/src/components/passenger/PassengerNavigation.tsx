@@ -141,8 +141,14 @@ export function PassengerNavigation({
       return;
     }
     const cfg = { duration: motion.tab, easing: Easing.bezier(...motion.easeInOut) };
+    cancelAnimation(pillX);
+    cancelAnimation(pillW);
     pillX.set(withTiming(nextX, cfg));
     pillW.set(withTiming(nextW, cfg));
+    return () => {
+      cancelAnimation(pillX);
+      cancelAnimation(pillW);
+    };
   }, [activeLayout, pillW, pillX, ready, reduced]);
 
   const slidingPillStyle = useAnimatedStyle(() => ({

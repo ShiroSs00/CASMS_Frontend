@@ -21,6 +21,7 @@ export function StatusBanner({
   icon,
   action,
   animatedSuccess = false,
+  animatedSync = false,
 }: {
   tone?: StatusBannerTone;
   title?: string;
@@ -28,6 +29,7 @@ export function StatusBanner({
   icon?: MaterialIconName;
   action?: ReactNode;
   animatedSuccess?: boolean;
+  animatedSync?: boolean;
 }) {
   const { colors, radii, space } = useThemeTokens();
   const reduced = useMotionPreference();
@@ -60,8 +62,8 @@ export function StatusBanner({
       ]}
       accessibilityRole={isAlert ? 'alert' : undefined}
       accessibilityLiveRegion={isAlert ? 'polite' : undefined}>
-      {tone === 'success' && animatedSuccess ? (
-        <LottieFeedback kind="success" size={30} loop={false} />
+      {tone === 'success' && (animatedSuccess || animatedSync) ? (
+        <LottieFeedback kind={animatedSync ? 'sync' : 'success'} size={34} loop={false} />
       ) : (
         <View style={[styles.iconWrap, { backgroundColor: colors.glassHighlight }]}>
           <MaterialIcon name={icon ?? defaultIcon} color={token.fg} size={17} />
