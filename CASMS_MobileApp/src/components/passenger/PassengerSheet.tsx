@@ -134,6 +134,7 @@ export function PassengerSheet({
         .enabled(dismissible && visible)
         .activeOffsetY([-10, 10])
         .onStart(() => {
+          cancelAnimation(translateY);
           dragStartY.set(translateY.get());
         })
         .onUpdate(e => {

@@ -8,21 +8,28 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  TextInput,
   useWindowDimensions,
   View,
 } from 'react-native';
+import Animated from 'react-native-reanimated';
 
+import {
+  SPRING_LAYOUT_TRANSITION,
+  TactilePressable,
+} from '@/components/motion/MotionPrimitives';
 import { MaterialIcon } from '@/components/passenger/MaterialIcon';
 import { OutlinedField } from '@/components/passenger/OutlinedField';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { PassengerScaffold } from '@/components/passenger/PassengerScaffold';
 import { StatusBanner } from '@/components/passenger/StatusBanner';
 import { PassengerSheet, SectionHeading, ui } from '@/components/passenger/PassengerUI';
+import { useMotionPreference } from '@/components/passenger/useMotionPreference';
 import { brand } from '@/constants/ocevie';
 import { type DesignTokens, StatusBadge, useThemeTokens } from '@/design-system';
 import { ApiError, getApiUrl } from '@/lib/api';
 import { checkinStatusLabel } from '@/lib/display-labels';
-import { hapticSelection, hapticSuccess } from '@/lib/haptics';
+import { hapticError, hapticRecognition, hapticSelection, hapticSuccess, hapticWarning } from '@/lib/haptics';
 import { formatVietnamDateTime } from '@/features/passenger-clean-core/passenger-services-model';
 import { OfflineStatusPanel } from '@/features/offline-clean-core/OfflineStatusPanel';
 import {
@@ -70,7 +77,31 @@ import {
 } from './pos-device-api';
 
 import { PosReversalSheet } from './PosReversalSheet';
+import {
+  buildPosCredentialScopeKey,
+  describePosQuantityError,
+  evaluateFinalPosSubmitGuard,
+  PosOperationGate,
+  stepPosQuantity,
+  type FrozenNewCaptureContext,
+  type PosGateBusyFlags,
+} from './pos-operation-gate';
 import { getPosSelectionBlockReason } from './pos-selection-guard';
+
+type PosNotice = {
+  kind: 'server_success' | 'saved_local' | 'info' | 'error';
+  text: string;
+};
+
+const INITIAL_GATE_BUSY: PosGateBusyFlags = {
+  preparing: false,
+  submitting: false,
+  reversing: false,
+  acknowledging: false,
+  unpairing: false,
+  pairing: false,
+  anyBusy: false,
+};
 
 function shortId(uuid: string): string {
   return uuid.length > 8 ? `${uuid.slice(0, 8).toUpperCase()}` : uuid;
@@ -84,12 +115,14 @@ export function PosDeviceWorkspace() {
   const router = useRouter();
   const { width: windowWidth } = useWindowDimensions();
   const isWide = windowWidth >= 680;
+  const reduced = useMotionPreference();
   const tokens = useThemeTokens();
   const styles = useMemo(() => createPosStyles(tokens), [tokens]);
   const deviceStatus = usePosDeviceStore(s => s.status);
   const credential = usePosDeviceStore(s => s.credential);
   const lastError = usePosDeviceStore(s => s.lastError);
   const persistenceNotice = usePosDeviceStore(s => s.persistenceNotice);
+  const journalHealthy = useTransactionJournalHealth(s => s.storageHealthy);
 
   const lastUsageIntent = usePosIntentStore(s => s.lastUsageIntent);
   const lastDeviceReversal = usePosIntentStore(s => s.lastDeviceReversal);
@@ -100,8 +133,7 @@ export function PosDeviceWorkspace() {
   const [screenFocused, setScreenFocused] = useState(true);
 
   const [bootstrapJson, setBootstrapJson] = useState('');
-  const [pairNotice, setPairNotice] = useState<{ tone: 'info' | 'error'; text: string } | null>(null);
-  const [pairing, setPairing] = useState(false);
+  const [pairNotice, setPairNotice] = useState<PosNotice | null>(null);
 
   const [scopedSelection, setScopedSelection] = useState<{
     scopeKey: string;
@@ -109,46 +141,76 @@ export function PosDeviceWorkspace() {
     productId: string;
     quantity: string;
   }>({ scopeKey: '', offeringId: '', productId: '', quantity: '1' });
-  const [catalogError, setCatalogError] = useState<string | null>(null);
-  const [scannerOpen, setScannerOpen] = useState(false);
-  const [scannedQr, setScannedQr] = useState<string | null>(null);
-  const [pendingIntent, setPendingIntent] = useState<FrozenUsageIntent | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-
+  const [scopedUi, setScopedUi] = useState<{
+    scopeKey: string;
+    catalogError: string | null;
+    scannerOpen: boolean;
+    scannedQr: string | null;
+    pendingCapture: FrozenNewCaptureContext | null;
+    confirmUnpairOpen: boolean;
+    reverseTarget: ServiceUsageView | null;
+    reverseReason: string;
+  }>({
+    scopeKey: '',
+    catalogError: null,
+    scannerOpen: false,
+    scannedQr: null,
+    pendingCapture: null,
+    confirmUnpairOpen: false,
+    reverseTarget: null,
+    reverseReason: '',
+  });
   const [settingsOpen, setSettingsOpen] = useState(false);
-  const [confirmUnpairOpen, setConfirmUnpairOpen] = useState(false);
-
-  const [reverseTarget, setReverseTarget] = useState<ServiceUsageView | null>(null);
-  const [reverseReason, setReverseReason] = useState('');
-  const [reversing, setReversing] = useState(false);
 
   const isOnline = useOfflineLifecycleStore(s => s.isOnline);
   const syncing = useOfflineLifecycleStore(s => s.syncing);
   const lastSyncAtMs = useOfflineLifecycleStore(s => s.lastSyncAtMs);
   const lastSyncError = useOfflineLifecycleStore(s => s.lastSyncError);
   const [offlineBundle, setOfflineBundle] = useState<PersistedOfflineSessionBundle | null>(null);
-  const [preparingOffline, setPreparingOffline] = useState(false);
   const [journalCounts, setJournalCounts] = useState({ pending: 0, uncertain: 0, confirmed: 0, review: 0 });
 
-  // FIX-R10 + FIX-07 + V5.1 R03/R04: Synchronous scan/unpair/op locks, focus/active refs, monotonic opGen, and bounded clock tick.
+  // V5.2 R06/R08: Unified synchronous per-scope mutual-exclusion gate + mirrored lock refs.
   const scanLockedRef = useRef(false);
   const screenFocusedRef = useRef(true);
   const appActiveRef = useRef(true);
-  const opGenRef = useRef(0);
+  const opGateRef = useRef<PosOperationGate>(new PosOperationGate(''));
   const unpairLockRef = useRef(false);
   const opBusyRef = useRef({ preparing: false, submitting: false, reversing: false, acknowledging: false });
+  const [gateBusy, setGateBusy] = useState<PosGateBusyFlags>(INITIAL_GATE_BUSY);
   const [nowMs, setNowMs] = useState(() => Date.now());
+
+  useEffect(() => {
+    const gate = opGateRef.current;
+    return gate.subscribe(() => {
+      const flags = gate.getBusyFlags();
+      unpairLockRef.current = flags.unpairing;
+      opBusyRef.current = {
+        preparing: flags.preparing,
+        submitting: flags.submitting,
+        reversing: flags.reversing,
+        acknowledging: flags.acknowledging,
+      };
+      setGateBusy(flags);
+    });
+  }, []);
+
+  const preparingOffline = gateBusy.preparing;
+  const submitting = gateBusy.submitting;
+  const reversing = gateBusy.reversing;
+  const acknowledgingSource = gateBusy.acknowledging;
+  const unpairing = gateBusy.unpairing;
+  const pairing = gateBusy.pairing;
 
   useFocusEffect(
     useCallback(() => {
       screenFocusedRef.current = true;
       setScreenFocused(true);
+      // V5.2 R08: Immediately re-evaluate clock on focus instead of waiting up to 15s.
+      setNowMs(Date.now());
       return () => {
         screenFocusedRef.current = false;
         setScreenFocused(false);
-        setScannerOpen(false);
-        setScannedQr(null);
-        setPendingIntent(null);
+        setScopedUi(prev => ({ ...prev, scannerOpen: false, scannedQr: null, pendingCapture: null }));
         scanLockedRef.current = false;
       };
     }, []),
@@ -161,7 +223,7 @@ export function PosDeviceWorkspace() {
       appActiveRef.current = isActive;
       setAppActive(isActive);
       if (!isActive) {
-        setScannerOpen(false);
+        setScopedUi(prev => ({ ...prev, scannerOpen: false }));
         scanLockedRef.current = false;
       } else {
         setNowMs(Date.now());
@@ -186,50 +248,89 @@ export function PosDeviceWorkspace() {
 
   const [unresolvedRecords, setUnresolvedRecords] = useState<JournalRecord[]>([]);
   const [journalError, setJournalError] = useState<string | null>(null);
-  const [acknowledgingSource, setAcknowledgingSource] = useState(false);
   const [scopedZeroEventsConfirm, setScopedZeroEventsConfirm] = useState<{
     scopeKey: string;
     confirmed: boolean;
   }>({ scopeKey: '', confirmed: false });
   const ackReqGenRef = useRef(0);
 
-  // V5.1 R03: Scope key binds apiUrl, device, ship, credentialId, generation, and cruise.
-  const credentialScopeKey = credential
-    ? `${getApiUrl()}:${credential.deviceId}:${credential.shipId}:${credential.credentialId}:${credential.generation}:${credential.cruiseId ?? ''}`
-    : '';
+  // V5.2 R06/R08: Canonical scope key binding apiUrl, device, ship, credentialId, generation, and cruise.
+  const credentialScopeKey = buildPosCredentialScopeKey(getApiUrl(), credential);
+  const readLiveScopeKey = useCallback(
+    () => buildPosCredentialScopeKey(getApiUrl(), usePosDeviceStore.getState().credential),
+    [],
+  );
   const offeringIdInput = scopedSelection.scopeKey === credentialScopeKey ? scopedSelection.offeringId : '';
   const productIdInput = scopedSelection.scopeKey === credentialScopeKey ? scopedSelection.productId : '';
   const quantityInput = scopedSelection.scopeKey === credentialScopeKey ? scopedSelection.quantity : '1';
 
-  const setOfferingIdInput = useCallback((value: string) => {
+  const uiMatchesScope = scopedUi.scopeKey === credentialScopeKey;
+  const catalogError = uiMatchesScope ? scopedUi.catalogError : null;
+  const scannerOpen = uiMatchesScope ? scopedUi.scannerOpen : false;
+  const scannedQr = uiMatchesScope ? scopedUi.scannedQr : null;
+  const pendingCapture = uiMatchesScope ? scopedUi.pendingCapture : null;
+  const confirmUnpairOpen = uiMatchesScope ? scopedUi.confirmUnpairOpen : false;
+  const reverseTarget = uiMatchesScope ? scopedUi.reverseTarget : null;
+  const reverseReason = uiMatchesScope ? scopedUi.reverseReason : '';
+
+  function updateScopedUi(patch: Partial<Omit<typeof scopedUi, 'scopeKey'>>) {
+    setScopedUi(prev => {
+      const base =
+        prev.scopeKey === credentialScopeKey
+          ? prev
+          : {
+              scopeKey: credentialScopeKey,
+              catalogError: null,
+              scannerOpen: false,
+              scannedQr: null,
+              pendingCapture: null,
+              confirmUnpairOpen: false,
+              reverseTarget: null,
+              reverseReason: '',
+            };
+      return { ...base, ...patch, scopeKey: credentialScopeKey };
+    });
+  }
+
+  const setCatalogError = (v: string | null) => updateScopedUi({ catalogError: v });
+  const setScannerOpen = (v: boolean) => updateScopedUi({ scannerOpen: v });
+  const setScannedQr = (v: string | null) => updateScopedUi({ scannedQr: v });
+  const setPendingCapture = (v: FrozenNewCaptureContext | null) => updateScopedUi({ pendingCapture: v });
+  const setConfirmUnpairOpen = (v: boolean) => updateScopedUi({ confirmUnpairOpen: v });
+  const setReverseTarget = (v: ServiceUsageView | null) => updateScopedUi({ reverseTarget: v });
+  const setReverseReason = (v: string) => updateScopedUi({ reverseReason: v });
+
+  function setOfferingIdInput(value: string) {
     setScopedSelection(prev => ({
       scopeKey: credentialScopeKey,
       offeringId: value,
       productId: prev.scopeKey === credentialScopeKey ? prev.productId : '',
       quantity: prev.scopeKey === credentialScopeKey ? prev.quantity : '1',
     }));
-  }, [credentialScopeKey]);
+  }
 
-  const setProductIdInput = useCallback((value: string) => {
+  function setProductIdInput(value: string) {
     setScopedSelection(prev => ({
       scopeKey: credentialScopeKey,
       offeringId: prev.scopeKey === credentialScopeKey ? prev.offeringId : '',
       productId: value,
       quantity: prev.scopeKey === credentialScopeKey ? prev.quantity : '1',
     }));
-  }, [credentialScopeKey]);
+  }
 
-  const setQuantityInput = useCallback((value: string) => {
+  function setQuantityInput(value: string) {
     setScopedSelection(prev => ({
       scopeKey: credentialScopeKey,
       offeringId: prev.scopeKey === credentialScopeKey ? prev.offeringId : '',
       productId: prev.scopeKey === credentialScopeKey ? prev.productId : '',
       quantity: value,
     }));
-  }, [credentialScopeKey]);
+  }
 
+  // V5.2 R08: On scope change, invalidate gate generation & clear scoped busy flags immediately
+  // without dropping already persisted uncertain journal records.
   useEffect(() => {
-    opGenRef.current += 1;
+    opGateRef.current.invalidateScope(credentialScopeKey);
     scanLockedRef.current = false;
   }, [credentialScopeKey]);
 
@@ -245,16 +346,6 @@ export function PosDeviceWorkspace() {
     : '';
   const zeroEventsConfirmed =
     scopedZeroEventsConfirm.scopeKey === currentReconcileScopeKey && scopedZeroEventsConfirm.confirmed;
-
-  const isSameLiveDeviceScope = useCallback((expectedDeviceId: string, expectedGeneration: number) => {
-    const live = usePosDeviceStore.getState();
-    return (
-      live.status === 'paired'
-      && Boolean(live.credential)
-      && live.credential!.deviceId.toLowerCase() === expectedDeviceId.toLowerCase()
-      && live.credential!.generation === expectedGeneration
-    );
-  }, []);
 
   const loadJournalAndBundle = useCallback(async () => {
     if (deviceStatus !== 'paired' || !credential) {
@@ -295,29 +386,25 @@ export function PosDeviceWorkspace() {
     }
   }, [activeCruiseId, credential, deviceStatus]);
 
-  const refreshJournalAndBundle = useCallback(async () => {
-    const myGen = opGenRef.current;
-    const expectedDeviceId = credential?.deviceId ?? null;
-    const expectedGeneration = credential?.generation ?? null;
+  async function refreshJournalAndBundle() {
+    const myGen = opGateRef.current.getGeneration();
+    const expectedScope = credentialScopeKey;
     const result = await loadJournalAndBundle();
-    if (myGen !== opGenRef.current) return;
-    if (expectedDeviceId && expectedGeneration !== null && !isSameLiveDeviceScope(expectedDeviceId, expectedGeneration)) {
+    if (myGen !== opGateRef.current.getGeneration() || readLiveScopeKey() !== expectedScope) {
       return;
     }
     setJournalCounts(result.counts);
     setUnresolvedRecords(result.unresolved);
     setOfflineBundle(result.bundle);
     setJournalError(result.error);
-  }, [credential, isSameLiveDeviceScope, loadJournalAndBundle]);
+  }
 
   useEffect(() => {
     let cancelled = false;
-    const myGen = opGenRef.current;
-    const expectedDeviceId = credential?.deviceId ?? null;
-    const expectedGeneration = credential?.generation ?? null;
+    const myGen = opGateRef.current.getGeneration();
+    const expectedScope = credentialScopeKey;
     void loadJournalAndBundle().then(result => {
-      if (cancelled || myGen !== opGenRef.current) return;
-      if (expectedDeviceId && expectedGeneration !== null && !isSameLiveDeviceScope(expectedDeviceId, expectedGeneration)) {
+      if (cancelled || myGen !== opGateRef.current.getGeneration() || readLiveScopeKey() !== expectedScope) {
         return;
       }
       setJournalCounts(result.counts);
@@ -328,10 +415,11 @@ export function PosDeviceWorkspace() {
     return () => {
       cancelled = true;
     };
-  }, [credential, isSameLiveDeviceScope, loadJournalAndBundle, lastSyncAtMs]);
+  }, [credentialScopeKey, loadJournalAndBundle, lastSyncAtMs, readLiveScopeKey]);
 
   async function handleAcknowledgeDeviceSource() {
-    if (!offlineBundle || !credential || acknowledgingSource) return;
+    if (!offlineBundle || !credential) return;
+    const liveScope = readLiveScopeKey();
     const expectedApiUrl = getApiUrl();
     const expectedDeviceId = credential.deviceId.toLowerCase();
     const expectedCredId = credential.credentialId;
@@ -347,16 +435,24 @@ export function PosDeviceWorkspace() {
       || offlineBundle.apiUrl !== expectedApiUrl
       || offlineBundle.session.cruiseId.toLowerCase() !== activeCruiseId.toLowerCase()
     ) {
-      setPairNotice({ tone: 'error', text: 'Khóa thiết bị hoặc chuyến đi đã thay đổi. Không thể xác nhận hoàn tất nguồn.' });
+      hapticWarning();
+      setPairNotice({ kind: 'error', text: 'Khóa thiết bị hoặc chuyến đi đã thay đổi. Không thể xác nhận hoàn tất nguồn.' });
       return;
     }
     const health = useTransactionJournalHealth.getState();
     if (!health.storageHealthy || journalError || journalCounts.pending > 0 || journalCounts.uncertain > 0 || journalCounts.review > 0) {
-      setPairNotice({ tone: 'error', text: 'Còn giao dịch thiết bị chưa hoàn tất hoặc lỗi lưu trữ; không thể gửi ACK.' });
+      hapticWarning();
+      setPairNotice({ kind: 'error', text: 'Còn giao dịch thiết bị chưa hoàn tất hoặc lỗi lưu trữ; không thể gửi ACK.' });
       return;
     }
+    const acq = opGateRef.current.acquire('ACK', liveScope);
+    if (!acq.ok) {
+      hapticWarning();
+      setPairNotice({ kind: 'error', text: acq.reason });
+      return;
+    }
+    const { token } = acq;
     const ackGen = ++ackReqGenRef.current;
-    setAcknowledgingSource(true);
     setPairNotice(null);
     try {
       const view = await acknowledgeSourceCompletion({
@@ -366,62 +462,64 @@ export function PosDeviceWorkspace() {
         expectedCredentialId: expectedCredId,
         expectedCredentialGeneration: expectedGen,
       });
-      if (ackGen !== ackReqGenRef.current) return;
+      if (ackGen !== ackReqGenRef.current || !opGateRef.current.isCurrent(token, readLiveScopeKey())) return;
+      hapticSuccess();
       setPairNotice({
-        tone: 'info',
+        kind: 'server_success',
         text: `Đã xác nhận hoàn tất nguồn thiết bị POS (${view.reconciledEventCount} sự kiện · ${view.cruiseSyncStatus}).`,
       });
     } catch (error) {
-      if (ackGen !== ackReqGenRef.current) return;
+      if (!opGateRef.current.isCurrent(token, readLiveScopeKey())) return;
+      hapticError();
       setPairNotice({
-        tone: 'error',
+        kind: 'error',
         text: error instanceof ApiError ? error.message : 'Không thể xác nhận hoàn tất nguồn thiết bị POS.',
       });
     } finally {
-      if (ackGen === ackReqGenRef.current) setAcknowledgingSource(false);
+      opGateRef.current.release(token);
     }
   }
 
   async function handlePrepareOfflineSession() {
-    if (preparingOffline || opBusyRef.current.preparing || !activeCruiseId || !credential) return;
-    const myGen = opGenRef.current;
-    const expectedDeviceId = credential.deviceId;
-    const expectedGeneration = credential.generation;
-    opBusyRef.current.preparing = true;
-    setPreparingOffline(true);
+    if (!activeCruiseId || !credential) return;
+    const liveScope = readLiveScopeKey();
+    const acq = opGateRef.current.acquire('PREPARE', liveScope);
+    if (!acq.ok) {
+      hapticWarning();
+      setPairNotice({ kind: 'error', text: acq.reason });
+      return;
+    }
+    const { token } = acq;
     setPairNotice(null);
     setCatalogError(null);
     try {
       const bundle = await prepareVerifiedOfflineSession({ mode: 'DEVICE', cruiseId: activeCruiseId });
-      if (myGen !== opGenRef.current || !isSameLiveDeviceScope(expectedDeviceId, expectedGeneration)) {
-        return;
-      }
+      if (!opGateRef.current.isCurrent(token, readLiveScopeKey())) return;
       setOfflineBundle(bundle);
-      setNowMs(Date.now());
+      setPendingCapture(null);
+      setNowMs(currentTimeMs());
       setCatalogError(null);
+      hapticSelection();
       setPairNotice({
-        tone: 'info',
+        kind: 'info',
         text: `Đã tải danh mục & snapshot ngoại tuyến v${bundle.session.snapshotVersion} (hạn ghi nhận: ${formatVietnamDateTime(bundle.session.captureValidUntil)}).`,
       });
     } catch (error) {
-      if (myGen !== opGenRef.current || !isSameLiveDeviceScope(expectedDeviceId, expectedGeneration)) {
-        return;
-      }
+      if (!opGateRef.current.isCurrent(token, readLiveScopeKey())) return;
       const message = error instanceof ApiError
         ? (error.status ? `Lỗi tải danh mục (HTTP ${error.status}): ${error.message}` : error.message)
         : 'Không thể tải danh mục và phiên ngoại tuyến.';
+      hapticError();
       setCatalogError(message);
-      setPairNotice({ tone: 'error', text: message });
+      setPairNotice({ kind: 'error', text: message });
     } finally {
-      opBusyRef.current.preparing = false;
-      if (myGen === opGenRef.current && isSameLiveDeviceScope(expectedDeviceId, expectedGeneration)) {
-        setPreparingOffline(false);
-      }
+      opGateRef.current.release(token);
     }
   }
 
   async function handleOfflineUsageCapture() {
-    if (!offlineBundle || !scannedQr || submitting || opBusyRef.current.submitting || !credential) return;
+    if (!offlineBundle || !scannedQr || !credential) return;
+    const liveScope = readLiveScopeKey();
     const freshNowMs = currentTimeMs();
     setNowMs(freshNowMs);
     const freshCatalog = evaluatePosCatalogReadiness({
@@ -438,14 +536,17 @@ export function PosDeviceWorkspace() {
       quantityInput,
     });
     if (blockReason) {
-      setPairNotice({ tone: 'error', text: blockReason });
+      hapticWarning();
+      setPairNotice({ kind: 'error', text: blockReason });
       return;
     }
-    const myGen = opGenRef.current;
-    const expectedDeviceId = credential.deviceId;
-    const expectedGeneration = credential.generation;
-    opBusyRef.current.submitting = true;
-    setSubmitting(true);
+    const acq = opGateRef.current.acquire('OFFLINE_CAPTURE', liveScope);
+    if (!acq.ok) {
+      hapticWarning();
+      setPairNotice({ kind: 'error', text: acq.reason });
+      return;
+    }
+    const { token } = acq;
     setPairNotice(null);
     try {
       const items = productIdInput.trim()
@@ -457,86 +558,84 @@ export function PosDeviceWorkspace() {
         qrToken: scannedQr,
         items,
       });
-      if (myGen !== opGenRef.current || !isSameLiveDeviceScope(expectedDeviceId, expectedGeneration)) {
-        return;
-      }
+      if (!opGateRef.current.isCurrent(token, readLiveScopeKey())) return;
       setScannedQr(null);
-      setPendingIntent(null);
+      setPendingCapture(null);
       scanLockedRef.current = false;
       await refreshJournalAndBundle();
-      hapticSuccess();
-      setPairNotice({ tone: 'info', text: 'Đã lưu trên thiết bị (mã hóa cục bộ, chờ đồng bộ khi có mạng).' });
-    } catch (error) {
-      if (myGen !== opGenRef.current || !isSameLiveDeviceScope(expectedDeviceId, expectedGeneration)) {
-        return;
-      }
+      if (!opGateRef.current.isCurrent(token, readLiveScopeKey())) return;
+      // M08: Local-only save uses distinct light haptic & local-save notice (never server-success Lottie).
+      hapticRecognition();
       setPairNotice({
-        tone: 'error',
+        kind: 'saved_local',
+        text: 'Đã lưu cục bộ trên thiết bị (chờ đồng bộ máy chủ khi có mạng).',
+      });
+    } catch (error) {
+      if (!opGateRef.current.isCurrent(token, readLiveScopeKey())) return;
+      hapticError();
+      setPairNotice({
+        kind: 'error',
         text: error instanceof ApiError ? error.message : 'Không thể ghi nhận dịch vụ ngoại tuyến.',
       });
     } finally {
-      opBusyRef.current.submitting = false;
-      if (myGen === opGenRef.current && isSameLiveDeviceScope(expectedDeviceId, expectedGeneration)) {
-        setSubmitting(false);
-      }
+      opGateRef.current.release(token);
     }
   }
 
   function updateFormField(setter: (v: string) => void, value: string) {
     setter(value);
-    if (pendingIntent) setPendingIntent(null);
+    if (pendingCapture) setPendingCapture(null);
   }
 
   async function handlePairFromPayload() {
-    if (pairing) return;
-    setPairing(true);
+    const liveScope = readLiveScopeKey();
+    const acq = opGateRef.current.acquire('PAIR', liveScope);
+    if (!acq.ok) {
+      hapticWarning();
+      setPairNotice({ kind: 'error', text: acq.reason });
+      return;
+    }
+    const { token } = acq;
     setPairNotice(null);
     try {
       const parsed = parseDeviceBootstrapPayload(bootstrapJson.trim());
       await posDeviceActions.pair(parsed);
       setBootstrapJson('');
       setScannedQr(null);
-      setPendingIntent(null);
+      setPendingCapture(null);
       setCatalogError(null);
       hapticSuccess();
-      setPairNotice({ tone: 'info', text: 'Đã kích hoạt thiết bị POS thành công.' });
+      setPairNotice({ kind: 'server_success', text: 'Đã kích hoạt thiết bị POS thành công.' });
     } catch (error) {
+      hapticError();
       setPairNotice({
-        tone: 'error',
+        kind: 'error',
         text: error instanceof ApiError ? error.message : 'Không thể kích hoạt thiết bị POS.',
       });
     } finally {
-      setPairing(false);
+      opGateRef.current.release(token);
     }
   }
 
   async function handleConfirmUnpair() {
-    if (unpairLockRef.current) return;
-    if (
-      preparingOffline
-      || submitting
-      || reversing
-      || acknowledgingSource
-      || opBusyRef.current.preparing
-      || opBusyRef.current.submitting
-      || opBusyRef.current.reversing
-      || opBusyRef.current.acknowledging
-    ) {
+    const liveScope = readLiveScopeKey();
+    // V5.2 R06: Acquire exclusive UNPAIR gate synchronously BEFORE any async journal read.
+    const acq = opGateRef.current.acquire('UNPAIR', liveScope);
+    if (!acq.ok) {
       setConfirmUnpairOpen(false);
-      setPairNotice({
-        tone: 'error',
-        text: 'Đang có thao tác POS đang xử lý (tải danh mục, ghi nhận hoặc hoàn tác). Vui lòng chờ hoàn tất trước khi hủy ghép nối.',
-      });
+      hapticWarning();
+      setPairNotice({ kind: 'error', text: acq.reason });
       return;
     }
-    unpairLockRef.current = true;
+    const { token } = acq;
     try {
       const liveCred = usePosDeviceStore.getState().credential;
       const health = useTransactionJournalHealth.getState();
       if (!health.storageHealthy || journalError) {
         setConfirmUnpairOpen(false);
+        hapticError();
         setPairNotice({
-          tone: 'error',
+          kind: 'error',
           text: 'Bộ nhớ nhật ký giao dịch cục bộ đang lỗi hoặc chưa đọc được. Không thể hủy ghép nối an toàn lúc này.',
         });
         return;
@@ -546,13 +645,16 @@ export function PosDeviceWorkspace() {
         const expectedCredId = liveCred.credentialId;
         const expectedGen = liveCred.generation;
         try {
-          // V5.1 R03: Re-read full device-scoped journal across ALL cruises before allowing local unpair.
+          // V5.1 R03 + V5.2 R06: Re-read full device-scoped journal across ALL cruises while UNPAIR gate is held.
           const allDeviceRecords = await listScopedJournalRecords({
             apiUrl: getApiUrl(),
             principalType: 'DEVICE',
             principalId: expectedDeviceId,
           });
-          // Re-verify live credential scope after async read so a stale dialog never unpairs a new device.
+          if (!opGateRef.current.isCurrent(token, readLiveScopeKey())) {
+            setConfirmUnpairOpen(false);
+            return;
+          }
           const postReadCred = usePosDeviceStore.getState().credential;
           if (
             !postReadCred
@@ -568,38 +670,34 @@ export function PosDeviceWorkspace() {
           ).length;
           if (blockingCount > 0) {
             setConfirmUnpairOpen(false);
+            hapticWarning();
             setPairNotice({
-              tone: 'error',
+              kind: 'error',
               text: `Đang có ${blockingCount} giao dịch chưa đồng bộ, chưa xác nhận hoặc cần đối soát. Hãy xử lý xong trước khi hủy ghép nối.`,
             });
             return;
           }
         } catch {
           setConfirmUnpairOpen(false);
+          hapticError();
           setPairNotice({
-            tone: 'error',
+            kind: 'error',
             text: 'Không thể kiểm tra nhật ký giao dịch cục bộ. Không thể hủy ghép nối an toàn lúc này.',
           });
           return;
         }
       }
-      // V5.1 R03: Advance generation, reset busy flags, honor DeviceUnpairResult, and clear all transient POS state.
-      opGenRef.current += 1;
-      opBusyRef.current = { preparing: false, submitting: false, reversing: false, acknowledging: false };
-      setPreparingOffline(false);
-      setSubmitting(false);
-      setReversing(false);
-      setAcknowledgingSource(false);
       setConfirmUnpairOpen(false);
       setSettingsOpen(false);
       setPairNotice(null);
       setCatalogError(null);
       const unpairResult = await posDeviceActions.unpairLocal();
+      opGateRef.current.invalidateScope('');
       setOfferingIdInput('');
       setProductIdInput('');
       setQuantityInput('1');
       setScannedQr(null);
-      setPendingIntent(null);
+      setPendingCapture(null);
       setOfflineBundle(null);
       setJournalCounts({ pending: 0, uncertain: 0, confirmed: 0, review: 0 });
       setUnresolvedRecords([]);
@@ -609,13 +707,14 @@ export function PosDeviceWorkspace() {
       setReverseReason('');
       scanLockedRef.current = false;
       if (!unpairResult.localCleared) {
+        hapticError();
         setPairNotice({
-          tone: 'error',
+          kind: 'error',
           text: 'Đã ngắt quyền POS trong bộ nhớ nhưng xóa khóa cục bộ chưa hoàn tất. Hãy dùng nút Thử xóa khóa cục bộ lại.',
         });
       }
     } finally {
-      unpairLockRef.current = false;
+      opGateRef.current.release(token);
     }
   }
 
@@ -626,18 +725,21 @@ export function PosDeviceWorkspace() {
       scanLockedRef.current = true;
       setScannerOpen(false);
       setScannedQr(validatedQr);
-      setPendingIntent(null);
+      setPendingCapture(null);
       setPairNotice(null);
-      hapticSuccess();
+      // M09: Scan recognition feedback is distinct from authoritative server confirmation.
+      hapticRecognition();
     } catch {
-      setPairNotice({ tone: 'error', text: 'Mã QR không hợp lệ hoặc không phải mã hành khách OceVie.' });
+      hapticWarning();
+      setPairNotice({ kind: 'error', text: 'Mã QR không hợp lệ hoặc không phải mã hành khách OceVie.' });
     }
   }
 
   function handlePrepareUsageIntent() {
     setPairNotice(null);
     if (!scannedQr) {
-      setPairNotice({ tone: 'error', text: 'Vui lòng quét mã QR hành khách trước khi xác nhận.' });
+      hapticWarning();
+      setPairNotice({ kind: 'error', text: 'Vui lòng quét mã QR hành khách trước khi xác nhận.' });
       return;
     }
     const freshNowMs = currentTimeMs();
@@ -655,8 +757,12 @@ export function PosDeviceWorkspace() {
       catalogReady: freshCatalog.usableForNewCapture,
       quantityInput,
     });
-    if (blockReason) {
-      setPairNotice({ tone: 'error', text: blockReason });
+    if (blockReason || !offlineBundle || !credential) {
+      hapticWarning();
+      setPairNotice({
+        kind: 'error',
+        text: blockReason ?? 'Danh mục dịch vụ chưa sẵn sàng. Hãy cập nhật danh mục trước.',
+      });
       return;
     }
     try {
@@ -669,57 +775,165 @@ export function PosDeviceWorkspace() {
         qrToken: scannedQr,
         items,
       });
-      setPendingIntent(intent);
+      hapticSelection();
+      setPendingCapture({
+        intent,
+        scopeKey: readLiveScopeKey(),
+        snapshotVersion: offlineBundle.session.snapshotVersion,
+        cruiseId: activeCruiseId,
+        offeringId: offeringIdInput.trim(),
+        productId: productIdInput.trim(),
+        quantityInput,
+      });
     } catch (error) {
+      hapticWarning();
       setPairNotice({
-        tone: 'error',
+        kind: 'error',
         text: error instanceof ApiError ? error.message : 'Thông tin ghi nhận dịch vụ chưa hợp lệ.',
       });
     }
   }
 
-  async function handleSubmitIntent(intentToSend: FrozenUsageIntent) {
-    if (submitting) return;
-    setSubmitting(true);
+  async function handleSubmitNewIntent(frozen: FrozenNewCaptureContext) {
+    const freshNowMs = currentTimeMs();
+    setNowMs(freshNowMs);
+    const liveCred = usePosDeviceStore.getState().credential;
+    const liveApiUrl = getApiUrl();
+    // V5.2 R07: Re-verify catalog freshness (exact nowMs >= captureValidUntil), scope, and selection at final commit.
+    const guard = evaluateFinalPosSubmitGuard({
+      mode: 'NEW_CAPTURE',
+      frozen,
+      liveCredential: liveCred,
+      liveBundle: offlineBundle,
+      liveApiUrl,
+      nowMs: freshNowMs,
+    });
+    if (!guard.allowed) {
+      if (guard.invalidateIntent) {
+        setPendingCapture(null);
+      }
+      hapticWarning();
+      setPairNotice({ kind: 'error', text: guard.reason });
+      return;
+    }
+
+    const liveScope = readLiveScopeKey();
+    const acq = opGateRef.current.acquire('SUBMIT_NEW', liveScope);
+    if (!acq.ok) {
+      hapticWarning();
+      setPairNotice({ kind: 'error', text: acq.reason });
+      return;
+    }
+    const { token } = acq;
     setPairNotice(null);
     try {
-      const view = await submitServiceUsageIntent(intentToSend);
+      const view = await submitServiceUsageIntent(frozen.intent);
+      if (!opGateRef.current.isCurrent(token, readLiveScopeKey())) return;
       setScannedQr(null);
-      setPendingIntent(null);
+      setPendingCapture(null);
       scanLockedRef.current = false;
       await refreshJournalAndBundle();
+      if (!opGateRef.current.isCurrent(token, readLiveScopeKey())) return;
+      // M07: Authoritative server confirmation -> one-shot OceVie Lottie + success haptic.
       hapticSuccess();
       setPairNotice({
-        tone: 'info',
+        kind: 'server_success',
         text: `Đã ghi nhận sử dụng dịch vụ thành công (mã #${shortId(view.id)}).`,
       });
     } catch (error) {
+      if (!opGateRef.current.isCurrent(token, readLiveScopeKey())) return;
+      hapticError();
       setPairNotice({
-        tone: 'error',
+        kind: 'error',
         text: error instanceof ApiError ? error.message : 'Không thể ghi nhận sử dụng dịch vụ.',
       });
     } finally {
-      setSubmitting(false);
+      opGateRef.current.release(token);
+    }
+  }
+
+  async function handleRetryPriorUncertainIntent(intentToRetry: FrozenUsageIntent) {
+    const freshNowMs = currentTimeMs();
+    setNowMs(freshNowMs);
+    const liveCred = usePosDeviceStore.getState().credential;
+    const liveApiUrl = getApiUrl();
+    const liveScope = readLiveScopeKey();
+    // V5.2 R07: Lawful retry of prior durable UNCERTAIN event uses exact same clientEventId & frozen payload.
+    const guard = evaluateFinalPosSubmitGuard({
+      mode: 'RETRY_PRIOR_DURABLE',
+      expectedScopeKey: credentialScopeKey,
+      expectedCruiseId: intentToRetry.request.cruiseId,
+      liveCredential: liveCred,
+      liveApiUrl,
+      nowMs: freshNowMs,
+    });
+    if (!guard.allowed) {
+      hapticWarning();
+      setPairNotice({ kind: 'error', text: guard.reason });
+      return;
+    }
+
+    const acq = opGateRef.current.acquire('RETRY_UNCERTAIN', liveScope);
+    if (!acq.ok) {
+      hapticWarning();
+      setPairNotice({ kind: 'error', text: acq.reason });
+      return;
+    }
+    const { token } = acq;
+    setPairNotice(null);
+    try {
+      const view = await submitServiceUsageIntent(intentToRetry);
+      if (!opGateRef.current.isCurrent(token, readLiveScopeKey())) return;
+      await refreshJournalAndBundle();
+      if (!opGateRef.current.isCurrent(token, readLiveScopeKey())) return;
+      hapticSuccess();
+      setPairNotice({
+        kind: 'server_success',
+        text: `Đã xác nhận lại giao dịch trước thành công (mã #${shortId(view.id)}).`,
+      });
+    } catch (error) {
+      if (!opGateRef.current.isCurrent(token, readLiveScopeKey())) return;
+      hapticError();
+      setPairNotice({
+        kind: 'error',
+        text: error instanceof ApiError ? error.message : 'Gửi lại giao dịch trước chưa thành công.',
+      });
+    } finally {
+      opGateRef.current.release(token);
     }
   }
 
   async function handleConfirmReverse() {
-    if (!reverseTarget || reversing) return;
-    setReversing(true);
+    if (!reverseTarget) return;
+    const liveScope = readLiveScopeKey();
+    const acq = opGateRef.current.acquire('REVERSE', liveScope);
+    if (!acq.ok) {
+      hapticWarning();
+      setPairNotice({ kind: 'error', text: acq.reason });
+      return;
+    }
+    const { token } = acq;
+    const targetId = reverseTarget.id;
+    const reasonText = reverseReason;
     setPairNotice(null);
     try {
-      const intent = createReversalIntent(reverseTarget.id, reverseReason, 'device');
+      const intent = createReversalIntent(targetId, reasonText, 'device');
       await submitReversalIntent(intent);
+      if (!opGateRef.current.isCurrent(token, readLiveScopeKey())) return;
       setReverseTarget(null);
       setReverseReason('');
-      setPairNotice({ tone: 'info', text: 'Đã hoàn tác sự kiện sử dụng dịch vụ trên máy chủ.' });
+      // M07: Authoritative server reversal confirmed -> one-shot OceVie Lottie + success haptic.
+      hapticSuccess();
+      setPairNotice({ kind: 'server_success', text: 'Đã hoàn tác sự kiện sử dụng dịch vụ trên máy chủ.' });
     } catch (error) {
+      if (!opGateRef.current.isCurrent(token, readLiveScopeKey())) return;
+      hapticError();
       setPairNotice({
-        tone: 'error',
+        kind: 'error',
         text: error instanceof ApiError ? error.message : 'Không thể hoàn tác sự kiện sử dụng dịch vụ.',
       });
     } finally {
-      setReversing(false);
+      opGateRef.current.release(token);
     }
   }
 
@@ -840,8 +1054,9 @@ export function PosDeviceWorkspace() {
             />
             {pairNotice && (
               <StatusBanner
-                tone={pairNotice.tone === 'error' ? 'error' : 'success'}
-                animatedSuccess={pairNotice.tone === 'info'}
+                tone={pairNotice.kind === 'error' ? 'error' : pairNotice.kind === 'server_success' ? 'success' : 'info'}
+                icon={pairNotice.kind === 'saved_local' ? 'assignment_ind' : undefined}
+                animatedSuccess={pairNotice.kind === 'server_success'}
                 message={pairNotice.text}
               />
             )}
@@ -892,33 +1107,37 @@ export function PosDeviceWorkspace() {
 
               {pairNotice && (
                 <StatusBanner
-                  tone={pairNotice.tone === 'error' ? 'error' : 'success'}
-                  animatedSuccess={pairNotice.tone === 'info'}
+                  tone={pairNotice.kind === 'error' ? 'error' : pairNotice.kind === 'server_success' ? 'success' : 'info'}
+                  icon={pairNotice.kind === 'saved_local' ? 'assignment_ind' : undefined}
+                  animatedSuccess={pairNotice.kind === 'server_success'}
                   message={pairNotice.text}
                 />
               )}
 
-              {/* Service / Product selector from verified snapshot or explicit load button */}
-              {offerings.length > 0 ? (
-                <View style={styles.selectorGroup}>
+              {/* Service / Product selector from verified snapshot or explicit load/refresh block */}
+              {catalogReadiness.usableForNewCapture && offerings.length > 0 ? (
+                <Animated.View layout={reduced ? undefined : SPRING_LAYOUT_TRANSITION} style={styles.selectorGroup}>
                   <Text style={styles.fieldLabel}>1. Chọn dịch vụ tại quầy</Text>
                   <View style={styles.chipRow}>
                     {offerings.map(off => {
                       const active = offeringIdInput.toLowerCase() === off.cruiseOfferingId.toLowerCase();
                       return (
-                        <Pressable
+                        <TactilePressable
                           hitSlop={4}
                           key={off.cruiseOfferingId}
                           accessibilityRole="button"
-                          accessibilityState={{ selected: active }}
+                          accessibilityLabel={off.offeringName}
+                          accessibilityState={{ selected: active, disabled: submitting || unpairing }}
+                          disabled={submitting || unpairing}
+                          haptic="selection"
+                          scaleTo={0.97}
                           onPress={() => {
-                            hapticSelection();
                             updateFormField(setOfferingIdInput, off.cruiseOfferingId);
                             setProductIdInput('');
                           }}
                           style={[styles.chip, active && styles.chipActive]}>
                           <Text style={[styles.chipText, active && styles.chipTextActive]}>{off.offeringName}</Text>
-                        </Pressable>
+                        </TactilePressable>
                       );
                     })}
                   </View>
@@ -929,49 +1148,54 @@ export function PosDeviceWorkspace() {
                   )}
                   {selectedOffering && selectedOffering.menuItems.filter(m => m.enabled).length > 0 && (
                     <View style={styles.selectorGroup}>
-                      <Text style={styles.fieldLabel}>Chọn món / sản phẩm</Text>
+                      <Text style={styles.fieldLabel}>2. Chọn món / sản phẩm</Text>
                       <View style={styles.chipRow}>
                         {selectedOffering.menuItems.filter(m => m.enabled).map(mi => {
                           const active = productIdInput.toLowerCase() === mi.productId.toLowerCase();
                           return (
-                            <Pressable
+                            <TactilePressable
                               hitSlop={4}
                               key={mi.productId}
                               accessibilityRole="button"
-                              accessibilityState={{ selected: active }}
+                              accessibilityLabel={mi.displayName}
+                              accessibilityState={{ selected: active, disabled: submitting || unpairing }}
+                              disabled={submitting || unpairing}
+                              haptic="selection"
+                              scaleTo={0.97}
                               onPress={() => {
-                                hapticSelection();
                                 updateFormField(setProductIdInput, mi.productId);
                               }}
                               style={[styles.chip, active && styles.chipActive]}>
                               <Text style={[styles.chipText, active && styles.chipTextActive]}>{mi.displayName}</Text>
-                            </Pressable>
+                            </TactilePressable>
                           );
                         })}
                       </View>
                     </View>
                   )}
-                </View>
+                </Animated.View>
               ) : (
                 <View style={styles.noticeBox}>
-                  <Text style={styles.rowTitle}>Cần tải danh mục dịch vụ đã xác minh</Text>
+                  <Text style={styles.rowTitle}>{catalogReadiness.label}</Text>
                   <Text style={styles.captionText}>
-                    {activeCruiseId
-                      ? 'Tải danh mục đã ký xác minh từ máy chủ để chọn dịch vụ và món theo tên (hỗ trợ cả khi ngoại tuyến).'
-                      : 'Thiết bị chưa được gắn chuyến đi đang hoạt động. Liên hệ quản lý vận hành để gán chuyến cho thiết bị POS.'}
+                    {!activeCruiseId
+                      ? 'Thiết bị chưa được gắn chuyến đi đang hoạt động. Liên hệ quản lý vận hành để gán chuyến cho thiết bị POS.'
+                      : !isOnline
+                        ? 'Thiết bị đang ngoại tuyến nên chưa thể tải mới danh mục từ máy chủ. Khi có mạng trở lại, hãy bấm cập nhật danh mục.'
+                        : catalogReadiness.detail ?? 'Tải danh mục đã ký xác minh từ máy chủ để chọn dịch vụ và món theo tên (hỗ trợ cả khi ngoại tuyến).'}
                   </Text>
                   {catalogError && <Text style={styles.errorText}>{catalogError}</Text>}
                   <PassengerButton
                     label={
                       preparingOffline
                         ? 'Đang tải danh mục…'
-                        : catalogError
-                          ? 'Thử tải lại danh mục dịch vụ'
+                        : catalogError || catalogReadiness.status === 'EXPIRED'
+                          ? 'Cập nhật lại danh mục dịch vụ'
                           : 'Tải danh mục dịch vụ'
                     }
                     variant="secondary"
                     loading={preparingOffline}
-                    disabled={preparingOffline || !activeCruiseId || !isOnline}
+                    disabled={preparingOffline || unpairing || !activeCruiseId || !isOnline}
                     onPress={() => {
                       void handlePrepareOfflineSession();
                     }}
@@ -979,17 +1203,52 @@ export function PosDeviceWorkspace() {
                 </View>
               )}
 
-              {productIdInput.trim().length > 0 && (
-                <OutlinedField
-                  label="Số lượng (1–100)"
-                  icon="assignment_ind"
-                  keyboardType="number-pad"
-                  value={quantityInput}
-                  onChangeText={v => updateFormField(setQuantityInput, v)}
-                  onBlur={() => {}}
-                  onSubmitEditing={() => {}}
-                />
-              )}
+              {catalogReadiness.usableForNewCapture && productIdInput.trim().length > 0 && (() => {
+                const qtyError = describePosQuantityError(quantityInput);
+                const parsedQty = /^\d+$/.test(quantityInput.trim()) ? Number.parseInt(quantityInput.trim(), 10) : null;
+                const minusDisabled = submitting || unpairing || (parsedQty !== null && parsedQty <= 1);
+                const plusDisabled = submitting || unpairing || (parsedQty !== null && parsedQty >= 100);
+                return (
+                  <View style={styles.selectorGroup}>
+                    <Text style={styles.fieldLabel}>3. Số lượng (1–100)</Text>
+                    <View style={styles.stepperRow}>
+                      <TactilePressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Giảm số lượng"
+                        accessibilityState={{ disabled: minusDisabled }}
+                        disabled={minusDisabled}
+                        haptic="selection"
+                        scaleTo={0.95}
+                        onPress={() => updateFormField(setQuantityInput, stepPosQuantity(quantityInput, -1))}
+                        style={[styles.stepperBtn, minusDisabled && styles.stepperBtnDisabled]}>
+                        <Text style={[styles.stepperBtnText, minusDisabled && styles.stepperBtnTextDisabled]}>−</Text>
+                      </TactilePressable>
+                      <TextInput
+                        accessibilityLabel="Số lượng món từ 1 đến 100"
+                        keyboardType="number-pad"
+                        value={quantityInput}
+                        editable={!submitting && !unpairing}
+                        onChangeText={v => updateFormField(setQuantityInput, v)}
+                        style={[styles.stepperInput, qtyError && styles.stepperInputError]}
+                        maxLength={4}
+                        selectTextOnFocus
+                      />
+                      <TactilePressable
+                        accessibilityRole="button"
+                        accessibilityLabel="Tăng số lượng"
+                        accessibilityState={{ disabled: plusDisabled }}
+                        disabled={plusDisabled}
+                        haptic="selection"
+                        scaleTo={0.95}
+                        onPress={() => updateFormField(setQuantityInput, stepPosQuantity(quantityInput, 1))}
+                        style={[styles.stepperBtn, plusDisabled && styles.stepperBtnDisabled]}>
+                        <Text style={[styles.stepperBtnText, plusDisabled && styles.stepperBtnTextDisabled]}>+</Text>
+                      </TactilePressable>
+                    </View>
+                    {qtyError ? <Text style={styles.errorText}>{qtyError}</Text> : null}
+                  </View>
+                );
+              })()}
 
               {/* Step 2: QR Scanner with viewfinder overlay */}
               {scannerOpen && appActive && screenFocused ? (
@@ -1085,28 +1344,28 @@ export function PosDeviceWorkspace() {
                     <PassengerButton
                       label={submitting ? 'Đang lưu mã hóa…' : 'Lưu sử dụng dịch vụ ngoại tuyến'}
                       loading={submitting}
-                      disabled={submitting || Boolean(selectionBlockReason)}
+                      disabled={submitting || unpairing || Boolean(selectionBlockReason)}
                       onPress={() => {
                         void handleOfflineUsageCapture();
                       }}
                     />
-                  ) : !pendingIntent ? (
+                  ) : !pendingCapture ? (
                     <PassengerButton
                       label="Kiểm tra & khóa yêu cầu"
-                      disabled={Boolean(selectionBlockReason)}
+                      disabled={submitting || unpairing || Boolean(selectionBlockReason)}
                       onPress={handlePrepareUsageIntent}
                     />
                   ) : (
                     <>
                       <Text style={styles.captionText}>
-                        Mã giao dịch: #{shortId(pendingIntent.request.clientEventId)} · Số mục: {pendingIntent.request.items.length}
+                        Mã giao dịch mới: #{shortId(pendingCapture.intent.request.clientEventId)} · Snapshot v{pendingCapture.snapshotVersion} · Số mục: {pendingCapture.intent.request.items.length}
                       </Text>
                       <PassengerButton
                         label={submitting ? 'Đang gửi lên máy chủ…' : 'Xác nhận ghi nhận dịch vụ'}
                         loading={submitting}
-                        disabled={submitting}
+                        disabled={submitting || unpairing}
                         onPress={() => {
-                          void handleSubmitIntent(pendingIntent);
+                          void handleSubmitNewIntent(pendingCapture);
                         }}
                       />
                     </>
@@ -1117,14 +1376,15 @@ export function PosDeviceWorkspace() {
               {lastUsageIntent?.state === 'uncertain' && (
                 <View style={styles.noticeBox}>
                   <Text style={styles.errorText}>
-                    Yêu cầu trước chưa rõ kết quả (lỗi mạng hoặc máy chủ). Gửi lại đúng mã giao dịch gốc để tránh ghi trùng.
+                    Giao dịch trước chưa rõ kết quả (#{shortId(lastUsageIntent.intent.request.clientEventId)}). Gửi lại đúng mã giao dịch gốc để tránh ghi trùng.
                   </Text>
                   <PassengerButton
-                    label="Gửi lại đúng yêu cầu trước"
+                    label={submitting ? 'Đang gửi lại giao dịch trước…' : 'Gửi lại đúng giao dịch trước'}
                     variant="secondary"
-                    disabled={submitting}
+                    loading={submitting}
+                    disabled={submitting || unpairing}
                     onPress={() => {
-                      void handleSubmitIntent(lastUsageIntent.intent);
+                      void handleRetryPriorUncertainIntent(lastUsageIntent.intent);
                     }}
                   />
                 </View>
@@ -1194,12 +1454,15 @@ export function PosDeviceWorkspace() {
                         ? 'UNCERTAIN'
                         : journalCounts.pending > 0
                           ? 'SAVED_ON_DEVICE'
-                          : 'ONLINE'
+                          : lastSyncAtMs && journalCounts.confirmed > 0
+                            ? 'SYNCED'
+                            : 'ONLINE'
               }
               pendingCount={journalCounts.pending}
               uncertainCount={journalCounts.uncertain}
               confirmedCount={journalCounts.confirmed}
               reviewRequiredCount={journalCounts.review}
+              journalUnavailable={Boolean(journalError) || !journalHealthy}
               sessionExpiryLabel={offlineBundle ? formatVietnamDateTime(offlineBundle.session.captureValidUntil) : null}
               lastUpdatedLabel={offlineBundle ? new Date(offlineBundle.snapshot.verifiedAtMs).toLocaleTimeString('vi-VN') : null}
               lastSyncLabel={lastSyncAtMs ? new Date(lastSyncAtMs).toLocaleTimeString('vi-VN') : null}
@@ -1218,7 +1481,7 @@ export function PosDeviceWorkspace() {
                           .then(() => refreshJournalAndBundle())
                           .catch(err => {
                             setPairNotice({
-                              tone: 'error',
+                              kind: 'error',
                               text: err instanceof ApiError ? err.message : 'Gửi lại giao dịch chưa thành công.',
                             });
                             void refreshJournalAndBundle();
@@ -1293,22 +1556,26 @@ export function PosDeviceWorkspace() {
             <PassengerButton
               label="Hủy ghép nối cục bộ…"
               variant="secondary"
+              disabled={gateBusy.anyBusy}
               onPress={() => setConfirmUnpairOpen(true)}
             />
           </View>
         )}
       </PassengerSheet>
 
-      {/* P1-3: Explicit Destructive Confirmation Sheet for Local Unpair */}
+      {/* P1-3 + V5.2 R06: Explicit Destructive Confirmation Sheet for Local Unpair */}
       <PassengerSheet
         visible={confirmUnpairOpen}
         title="Xác nhận hủy ghép nối thiết bị POS"
+        dismissible={!unpairing}
         onClose={() => setConfirmUnpairOpen(false)}>
         <Text style={styles.bodyText}>
           Thao tác này sẽ xóa khóa thiết bị POS khỏi máy này và dừng chế độ quầy dịch vụ. Lưu ý: khóa trên máy chủ sẽ không bị thu hồi; nếu cần thu hồi hẳn, quản lý phải thu hồi từ mục Thiết bị POS.
         </Text>
         <PassengerButton
-          label="Xác nhận hủy ghép nối cục bộ"
+          label={unpairing ? 'Đang kiểm tra & hủy ghép nối…' : 'Xác nhận hủy ghép nối cục bộ'}
+          loading={unpairing}
+          disabled={unpairing}
           onPress={() => {
             void handleConfirmUnpair();
           }}
@@ -1316,6 +1583,7 @@ export function PosDeviceWorkspace() {
         <PassengerButton
           label="Giữ nguyên kết nối"
           variant="text"
+          disabled={unpairing}
           onPress={() => setConfirmUnpairOpen(false)}
         />
       </PassengerSheet>
@@ -1461,6 +1729,51 @@ function createPosStyles(tokens: DesignTokens) {
     chipActive: { backgroundColor: colors.primaryAction, borderColor: colors.primaryAction },
     chipText: { ...typography.caption, color: colors.textPrimary, fontWeight: '600' },
     chipTextActive: { color: colors.primaryActionText, fontWeight: '700' },
+    stepperRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: space.sm,
+    },
+    stepperBtn: {
+      width: 48,
+      height: 48,
+      borderRadius: radii.md,
+      borderWidth: 1,
+      borderColor: colors.borderStrong,
+      backgroundColor: colors.surfaceMuted,
+      alignItems: 'center',
+      justifyContent: 'center',
+    },
+    stepperBtnDisabled: {
+      backgroundColor: colors.disabled,
+      borderColor: colors.divider,
+    },
+    stepperBtnText: {
+      fontSize: 22,
+      lineHeight: 26,
+      fontWeight: '700',
+      color: colors.textPrimary,
+    },
+    stepperBtnTextDisabled: {
+      color: colors.disabledText,
+    },
+    stepperInput: {
+      minWidth: 84,
+      height: 48,
+      borderRadius: radii.md,
+      borderWidth: 1.5,
+      borderColor: colors.borderStrong,
+      backgroundColor: colors.surface,
+      color: colors.textPrimary,
+      textAlign: 'center',
+      fontSize: 18,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+      paddingHorizontal: space.sm,
+    },
+    stepperInputError: {
+      borderColor: colors.status.error.fg,
+    },
     errorText: { ...typography.caption, color: colors.status.error.fg },
     infoText: { ...typography.caption, color: colors.status.success.fg },
   });

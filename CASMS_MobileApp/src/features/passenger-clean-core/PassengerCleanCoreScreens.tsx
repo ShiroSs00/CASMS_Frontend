@@ -25,6 +25,8 @@ import {
   VoyageLoadingSkeleton,
   staggerDelay,
 } from '@/components/motion/MotionPrimitives';
+import { HorizonLineReveal, JourneyPathConnector } from '@/components/motion/OceVieMotifs';
+import { motion } from '@/constants/motion';
 import { MaterialIcon, type MaterialIconName } from '@/components/passenger/MaterialIcon';
 import { PassengerScaffold } from '@/components/passenger/PassengerScaffold';
 import { StatusBanner } from '@/components/passenger/StatusBanner';
@@ -204,7 +206,7 @@ export function CleanCoreHomeScreen() {
   const myDeckLabel = deckDisplayLabel(trip?.myDeckCode);
 
   return (
-    <PassengerScaffold title="Trang chủ">
+    <PassengerScaffold title="Chuyến đi">
       <View style={styles.scrollHost}>
         {showStickyBar && (
           <Animated.View
@@ -370,6 +372,7 @@ export function CleanCoreHomeScreen() {
                         borderColor: isDark ? colors.glassBorder : colors.border,
                       },
                     ]}>
+                    <HorizonLineReveal tone="gold" width={148} />
                     <View style={styles.voyagePassStatsRow}>
                       <View style={styles.floatingStatCell}>
                         <Text style={[typography.micro, styles.statTextCenter, { color: colors.textSecondary }]}>Cabin</Text>
@@ -476,7 +479,7 @@ export function CleanCoreHomeScreen() {
                         placeholder={{ blurhash: nextStopMedia.blurhash }}
                         contentFit="cover"
                         cachePolicy="memory-disk"
-                        transition={300}
+                        transition={motion.imageFade}
                         style={styles.spotlightThumb}
                         accessible={false}
                       />
@@ -816,7 +819,7 @@ export function CleanCoreItineraryScreen() {
             <EmptyState
               icon="sailing"
               title="Chưa chọn chuyến đi"
-              description="Chọn một chuyến đi ở Trang chủ để xem lịch trình."
+              description="Chọn một chuyến đi ở tab Chuyến đi để xem lịch trình."
             />
           ) : detail.isLoading && !detail.data ? (
             <VoyageLoadingSkeleton label="Đang tải lịch trình…" />
@@ -901,11 +904,10 @@ export function CleanCoreItineraryScreen() {
                             </Text>
                           </View>
                           {!isLast && (
-                            <View
-                              style={[
-                                styles.timelineLine,
-                                { backgroundColor: isDeparted ? colors.accent : colors.divider },
-                              ]}
+                            <JourneyPathConnector
+                              departed={isDeparted}
+                              active={isNext}
+                              height={56}
                             />
                           )}
                         </View>
@@ -921,7 +923,7 @@ export function CleanCoreItineraryScreen() {
                               placeholder={{ blurhash: stopMedia.blurhash }}
                               contentFit="cover"
                               cachePolicy="memory-disk"
-                              transition={300}
+                              transition={motion.imageFade}
                               style={styles.stopThumb}
                               accessible={false}
                             />

@@ -8,7 +8,7 @@ import {
   Text,
   View,
 } from 'react-native';
-import Animated from 'react-native-reanimated';
+import Animated, { FadeIn } from 'react-native-reanimated';
 
 import {
   SPRING_LAYOUT_TRANSITION,
@@ -21,6 +21,7 @@ import { StatusBanner } from '@/components/passenger/StatusBanner';
 import { EmptyState, PassengerSheet, SectionHeading, ui } from '@/components/passenger/PassengerUI';
 import { useMotionPreference } from '@/components/passenger/useMotionPreference';
 import { VoyageEntrance } from '@/components/passenger/VoyageEntrance';
+import { motion } from '@/constants/motion';
 import { spacing } from '@/constants/ocevie';
 import {
   BentoCard,
@@ -182,7 +183,7 @@ export function CleanCoreServicesWorkspace({
           <EmptyState
             icon="room_service"
             title="Chưa chọn chuyến đi"
-            description="Chọn một chuyến đi ở Trang chủ để xem dịch vụ và quyền lợi."
+            description="Chọn một chuyến đi ở tab Chuyến đi để xem dịch vụ và quyền lợi."
           />
         ) : detail.isLoading && !detail.data ? (
           <VoyageLoadingSkeleton label="Đang tải dịch vụ & quyền lợi…" />
@@ -270,7 +271,11 @@ export function CleanCoreServicesWorkspace({
                 description="Không có dịch vụ hoặc hoạt động nào khớp bộ lọc hiện tại."
               />
             ) : (
-              <Animated.View layout={reduced ? undefined : SPRING_LAYOUT_TRANSITION} style={styles.section}>
+              <Animated.View
+                key={filter}
+                entering={reduced ? undefined : FadeIn.duration(motion.filterTransition)}
+                layout={reduced ? undefined : SPRING_LAYOUT_TRANSITION}
+                style={styles.section}>
                 {grouped.map(([groupKey, items]) => (
                   <Animated.View key={groupKey} layout={reduced ? undefined : SPRING_LAYOUT_TRANSITION} style={styles.groupBlock}>
                     <SectionHeading title={ENTITLEMENT_GROUP_LABELS[groupKey]} />

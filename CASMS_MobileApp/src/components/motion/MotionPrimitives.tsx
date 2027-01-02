@@ -18,6 +18,7 @@ import Animated, {
   withDelay,
   withRepeat,
   withSequence,
+  withSpring,
   withTiming,
 } from 'react-native-reanimated';
 
@@ -76,13 +77,15 @@ export function TactilePressable({
         }}
         onPressIn={e => {
           if (!reduced && !disabled) {
+            cancelAnimation(scale);
             scale.set(withTiming(scaleTo, { duration: motion.pressIn, easing: Easing.bezier(...motion.easeOut) }));
           }
           onPressIn?.(e);
         }}
         onPressOut={e => {
           if (!reduced && !disabled) {
-            scale.set(withTiming(1, { duration: motion.pressOut, easing: Easing.bezier(...motion.easeOut) }));
+            cancelAnimation(scale);
+            scale.set(withSpring(1, { ...motion.springTactile, overshootClamping: true }));
           }
           onPressOut?.(e);
         }}
@@ -270,8 +273,14 @@ export function SlidingSegmentedControl<T extends string>({
       return;
     }
     const cfg = { duration: motion.segmented, easing: Easing.bezier(...motion.easeInOut) };
+    cancelAnimation(pillX);
+    cancelAnimation(pillW);
     pillX.set(withTiming(activeLayout.x, cfg));
     pillW.set(withTiming(activeLayout.width, cfg));
+    return () => {
+      cancelAnimation(pillX);
+      cancelAnimation(pillW);
+    };
   }, [activeLayout, initialized, pillW, pillX, reduced]);
 
   const indicatorStyle = useAnimatedStyle(() => ({

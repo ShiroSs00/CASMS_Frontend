@@ -16,6 +16,7 @@ import {
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { MEDIA } from '../../assets/media';
+import { HorizonLineReveal } from '@/components/motion/OceVieMotifs';
 import { OceVieBrand } from '@/components/passenger/OceVieBrand';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { StatusBanner } from '@/components/passenger/StatusBanner';
@@ -203,7 +204,7 @@ export function PassengerLoginScreen({
                 style={styles.brandTrigger}>
                 <OceVieBrand variant="horizontal" dark scale={1.08} />
               </Pressable>
-              <View style={styles.hairline} accessible={false} />
+              <HorizonLineReveal tone="hero" width={168} />
             </View>
           </LuxuryImageHero>
 

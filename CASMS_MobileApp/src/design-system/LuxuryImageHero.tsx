@@ -5,6 +5,7 @@ import { type StyleProp, StyleSheet, View, type ViewStyle } from 'react-native';
 
 import { type MediaAsset } from '../assets/media';
 import { resolveImageSource } from '../assets/media-source';
+import { motion } from '@/constants/motion';
 
 /**
  * Full-bleed edge-to-edge luxury photography hero with:
@@ -47,7 +48,7 @@ export function LuxuryImageHero({
         placeholder={{ blurhash: media.blurhash }}
         contentFit="cover"
         cachePolicy="memory-disk"
-        transition={300}
+        transition={motion.imageFade}
         style={StyleSheet.absoluteFill}
         accessible={false}
       />
