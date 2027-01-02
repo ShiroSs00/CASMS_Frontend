@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 
@@ -6,6 +6,7 @@ import { LottieFeedback } from '@/components/motion/LottieFeedback';
 import { SPRING_LAYOUT_TRANSITION } from '@/components/motion/MotionPrimitives';
 import { StatusBanner } from '@/components/passenger/StatusBanner';
 import { useMotionPreference } from '@/components/passenger/useMotionPreference';
+import { posMotionEventTracker } from '@/features/pos-clean-core/pos-operation-gate';
 import {
   BentoCard,
   BentoCell,
@@ -77,6 +78,8 @@ export type OfflineStatusPanelProps = {
   confirmedCount: number;
   reviewRequiredCount: number;
   journalUnavailable?: boolean;
+  /** V5.3 R12: Monotonic fresh sync-success event key; Lottie plays once per fresh key and never replays on reopen. */
+  syncSuccessEventKey?: string | null;
   lastSyncLabel?: string | null;
   safeErrorMessage?: string | null;
   syncing?: boolean;
@@ -98,6 +101,7 @@ export function OfflineStatusPanel({
   confirmedCount,
   reviewRequiredCount,
   journalUnavailable = false,
+  syncSuccessEventKey = null,
   lastSyncLabel,
   safeErrorMessage,
   syncing = false,
@@ -110,7 +114,24 @@ export function OfflineStatusPanel({
   const hasAttention =
     pendingCount > 0 || uncertainCount > 0 || reviewRequiredCount > 0 || Boolean(safeErrorMessage);
   const [expanded, setExpanded] = useState<boolean>(defaultExpanded ?? hasAttention);
+  const [eligibleSyncKey] = useState<string | null>(() =>
+    connectionState === 'SYNCED' && syncSuccessEventKey && !reduced
+      ? (posMotionEventTracker.hasConsumed(syncSuccessEventKey) ? null : syncSuccessEventKey)
+      : null,
+  );
   const badge = statusBadgeTone(connectionState);
+
+  useEffect(() => {
+    if (eligibleSyncKey) {
+      posMotionEventTracker.tryConsume(eligibleSyncKey, reduced);
+    }
+  }, [eligibleSyncKey, reduced]);
+
+  const showSyncLottie =
+    connectionState === 'SYNCED'
+    && Boolean(syncSuccessEventKey)
+    && eligibleSyncKey === syncSuccessEventKey
+    && !reduced;
 
   const countDisplay = (n: number) => (journalUnavailable ? '—' : String(n));
 
@@ -126,7 +147,7 @@ export function OfflineStatusPanel({
         accessibilityLabel={`${offlineStatusLabel(connectionState)}. ${expanded ? 'Thu gọn chi tiết đồng bộ' : 'Xem chi tiết đồng bộ'}`}
         style={styles.headerTouchRow}>
         <View style={styles.headerLeft}>
-          {connectionState === 'SYNCED' ? (
+          {showSyncLottie ? (
             <LottieFeedback kind="sync" size={28} loop={false} />
           ) : null}
           <StatusBadge label={offlineStatusLabel(connectionState)} tone={badge.tone} live={badge.live} size="sm" />
