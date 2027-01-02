@@ -1,5 +1,5 @@
 import LottieView, { type AnimationObject } from 'lottie-react-native';
-import { useEffect, useRef } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import { Platform, StyleSheet, View } from 'react-native';
 
 import emptyCompassSource from '../../assets/lottie/empty-compass.json';
@@ -8,6 +8,7 @@ import offlineWaveSource from '../../assets/lottie/offline-wave.json';
 import { MaterialIcon, type MaterialIconName } from '@/components/passenger/MaterialIcon';
 import { useMotionPreference } from '@/components/passenger/useMotionPreference';
 import { useThemeTokens } from '@/design-system';
+import { posMotionEventTracker } from '@/features/pos-clean-core/pos-lifecycle-coordinator';
 
 export type LottieFeedbackKind = 'success' | 'sync' | 'empty' | 'offline';
 
@@ -80,6 +81,39 @@ export function LottieFeedback({
       />
     </View>
   );
+}
+
+/**
+ * V5.3.1 F10/F11/F12 (R12/R16): Keyed one-shot authoritative Lottie wrapper.
+ * Mount with `key={eventKey}` whenever a non-null authoritative `eventKey` is present.
+ * - Plays once when `eventKey` transitions `null -> E1` or `E1 -> E2` on an already-mounted parent.
+ * - Never replays on sheet reopen/remount for an already-consumed `eventKey`.
+ * - Under Reduce Motion, consumes the event as handled so turning motion on later never replays stale celebrations.
+ */
+export function OneShotLottieFeedback({
+  eventKey,
+  kind,
+  size = 34,
+  fallback = null,
+}: {
+  eventKey: string;
+  kind: 'success' | 'sync';
+  size?: number;
+  fallback?: ReactNode;
+}) {
+  const reduced = useMotionPreference();
+  const [eligible] = useState<boolean>(
+    () => !reduced && !posMotionEventTracker.hasConsumed(eventKey),
+  );
+
+  useEffect(() => {
+    posMotionEventTracker.tryConsume(eventKey, reduced);
+  }, [eventKey, reduced]);
+
+  if (!eligible || reduced) {
+    return <>{fallback}</>;
+  }
+  return <LottieFeedback kind={kind} size={size} loop={false} />;
 }
 
 const styles = StyleSheet.create({

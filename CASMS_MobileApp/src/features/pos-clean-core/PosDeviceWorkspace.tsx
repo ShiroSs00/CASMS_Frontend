@@ -81,6 +81,7 @@ import {
   buildPosCredentialScopeKey,
   describePosQuantityError,
   evaluateFinalPosSubmitGuard,
+  nextAuthoritativeMotionEventId,
   posLifecycleCoordinator,
   stepPosQuantity,
   type FrozenNewCaptureContext,
@@ -100,6 +101,7 @@ const INITIAL_GATE_BUSY: PosGateBusyFlags = {
   reversing: false,
   acknowledging: false,
   syncingManual: false,
+  syncingAutoDevice: false,
   unpairing: false,
   pairing: false,
   retryingUnpairPersistence: false,
@@ -174,8 +176,9 @@ export function PosDeviceWorkspace() {
   const syncing = useOfflineLifecycleStore(s => s.syncing);
   const lastSyncAtMs = useOfflineLifecycleStore(s => s.lastSyncAtMs);
   const lastSyncError = useOfflineLifecycleStore(s => s.lastSyncError);
+  const deviceSyncSummary = useOfflineLifecycleStore(s => s.deviceSyncSummary);
 
-  // V5.3 R11: Scope-keyed journal/bundle display state + out-of-order request ordinal.
+  // V5.3.1 R11/R16: Scope-keyed journal/bundle display state + out-of-order request ordinal.
   const [scopedJournal, setScopedJournal] = useState<{
     scopeKey: string;
     loaded: boolean;
@@ -183,7 +186,6 @@ export function PosDeviceWorkspace() {
     counts: { pending: number; uncertain: number; confirmed: number; review: number };
     unresolved: JournalRecord[];
     error: string | null;
-    syncSuccessEventKey: string | null;
   }>({
     scopeKey: '',
     loaded: false,
@@ -191,10 +193,8 @@ export function PosDeviceWorkspace() {
     counts: { pending: 0, uncertain: 0, confirmed: 0, review: 0 },
     unresolved: [],
     error: null,
-    syncSuccessEventKey: null,
   });
   const journalLoadSeqRef = useRef(0);
-  const noticeSeqRef = useRef(0);
 
   // V5.3 R09/R10: Shared module-level lifecycle coordinator + mirrored lock refs.
   const scanLockedRef = useRef(false);
@@ -227,7 +227,7 @@ export function PosDeviceWorkspace() {
   const acknowledgingSource = gateBusy.acknowledging;
   const unpairing = gateBusy.unpairing;
   const pairing = gateBusy.pairing;
-  const syncingManual = gateBusy.syncingManual;
+  const syncingManual = gateBusy.syncingManual || gateBusy.syncingAutoDevice;
   const retryingUnpairPersistence = gateBusy.retryingUnpairPersistence;
 
   useFocusEffect(
@@ -305,8 +305,10 @@ export function PosDeviceWorkspace() {
   function setPairNotice(next: PosNotice | null, explicitScopeKey?: string) {
     const targetScope = explicitScopeKey ?? credentialScopeKey;
     if (next && next.kind === 'server_success' && !next.eventKey) {
-      const seq = ++noticeSeqRef.current;
-      setScopedNotice({ scopeKey: targetScope, notice: { ...next, eventKey: `pos-notice:${targetScope}:${seq}` } });
+      setScopedNotice({
+        scopeKey: targetScope,
+        notice: { ...next, eventKey: nextAuthoritativeMotionEventId('pos-notice', targetScope) },
+      });
       return;
     }
     setScopedNotice({ scopeKey: targetScope, notice: next });
@@ -320,7 +322,10 @@ export function PosDeviceWorkspace() {
     : { pending: 0, uncertain: 0, confirmed: 0, review: 0 };
   const unresolvedRecords = journalMatchesScope ? scopedJournal.unresolved : [];
   const journalError = journalMatchesScope ? scopedJournal.error : null;
-  const syncSuccessEventKey = journalMatchesScope ? scopedJournal.syncSuccessEventKey : null;
+  const scopedDeviceSyncSummary =
+    deviceSyncSummary && deviceSyncSummary.scopeKey === credentialScopeKey ? deviceSyncSummary : null;
+  const syncSuccessEventKey =
+    scopedDeviceSyncSummary?.status === 'CONFIRMED' ? scopedDeviceSyncSummary.eventId : null;
 
   function setOfflineBundleForScope(bundle: PersistedOfflineSessionBundle | null, targetScope = credentialScopeKey) {
     setScopedJournal(prev => {
@@ -332,7 +337,6 @@ export function PosDeviceWorkspace() {
         counts: same ? prev.counts : { pending: 0, uncertain: 0, confirmed: 0, review: 0 },
         unresolved: same ? prev.unresolved : [],
         error: same ? prev.error : null,
-        syncSuccessEventKey: same ? prev.syncSuccessEventKey : null,
       };
     });
   }
@@ -452,7 +456,7 @@ export function PosDeviceWorkspace() {
     }
   }, [activeCruiseId, credential, deviceStatus]);
 
-  async function refreshJournalAndBundle(opts?: { markFreshSyncIfConfirmedGrew?: number }) {
+  async function refreshJournalAndBundle() {
     const reqSeq = ++journalLoadSeqRef.current;
     const myGen = posLifecycleCoordinator.getGeneration();
     const expectedScope = credentialScopeKey;
@@ -464,24 +468,13 @@ export function PosDeviceWorkspace() {
     ) {
       return result;
     }
-    setScopedJournal(prev => {
-      const same = prev.scopeKey === expectedScope;
-      const grew =
-        typeof opts?.markFreshSyncIfConfirmedGrew === 'number'
-        && !result.error
-        && result.counts.confirmed > opts.markFreshSyncIfConfirmedGrew;
-      const nextSyncEventKey = grew
-        ? `pos-sync:${expectedScope}:${reqSeq}:${result.counts.confirmed}`
-        : (same ? prev.syncSuccessEventKey : null);
-      return {
-        scopeKey: expectedScope,
-        loaded: true,
-        bundle: result.bundle,
-        counts: result.counts,
-        unresolved: result.unresolved,
-        error: result.error,
-        syncSuccessEventKey: nextSyncEventKey,
-      };
+    setScopedJournal({
+      scopeKey: expectedScope,
+      loaded: true,
+      bundle: result.bundle,
+      counts: result.counts,
+      unresolved: result.unresolved,
+      error: result.error,
     });
     return result;
   }
@@ -500,17 +493,13 @@ export function PosDeviceWorkspace() {
       ) {
         return;
       }
-      setScopedJournal(prev => {
-        const same = prev.scopeKey === expectedScope;
-        return {
-          scopeKey: expectedScope,
-          loaded: true,
-          bundle: result.bundle,
-          counts: result.counts,
-          unresolved: result.unresolved,
-          error: result.error,
-          syncSuccessEventKey: same ? prev.syncSuccessEventKey : null,
-        };
+      setScopedJournal({
+        scopeKey: expectedScope,
+        loaded: true,
+        bundle: result.bundle,
+        counts: result.counts,
+        unresolved: result.unresolved,
+        error: result.error,
       });
     });
     return () => {
@@ -1101,7 +1090,7 @@ export function PosDeviceWorkspace() {
     }
   }
 
-  // V5.3 R10: Guarded durable journal retry through unified coordinator.
+  // V5.3.1 R10/R16: Guarded durable journal retry through unified coordinator.
   async function handleRetryJournalRecord(localTxId: string) {
     const liveScope = readLiveScopeKey();
     const acq = posLifecycleCoordinator.acquire('RETRY_JOURNAL', liveScope);
@@ -1111,11 +1100,13 @@ export function PosDeviceWorkspace() {
       return;
     }
     const { token } = acq;
-    const prevConfirmed = journalCounts.confirmed;
     try {
       await retryUnresolvedServiceUsageFromJournal(localTxId);
       if (!posLifecycleCoordinator.isCurrent(token, readLiveScopeKey())) return;
-      await refreshJournalAndBundle({ markFreshSyncIfConfirmedGrew: prevConfirmed });
+      await refreshJournalAndBundle();
+      if (!posLifecycleCoordinator.isCurrent(token, readLiveScopeKey())) return;
+      hapticSuccess();
+      setPairNotice({ kind: 'server_success', text: 'Đã gửi lại và xác nhận giao dịch trên máy chủ.' });
     } catch (err) {
       if (!posLifecycleCoordinator.isCurrent(token, readLiveScopeKey())) return;
       hapticError();
@@ -1129,30 +1120,34 @@ export function PosDeviceWorkspace() {
     }
   }
 
-  // V5.3 R10/R12: Single-flight manual sync through coordinator; fires syncSuccessEventKey only when new events confirm.
+  // V5.3.1 F05/F09 (R10/R16): Domain-owned manual sync (offline-lifecycle acquires MANUAL_SYNC once — zero nested deadlock).
   async function handleManualSync() {
-    const liveScope = readLiveScopeKey();
-    const acq = posLifecycleCoordinator.acquire('MANUAL_SYNC', liveScope);
-    if (!acq.ok) {
-      hapticWarning();
-      setPairNotice({ kind: 'error', text: acq.reason });
-      return;
-    }
-    const { token } = acq;
-    const prevConfirmed = journalCounts.confirmed;
+    const expectedScope = readLiveScopeKey();
+    const myGen = posLifecycleCoordinator.getGeneration();
     try {
       await triggerForegroundOfflineSync({ manual: true });
-      if (!posLifecycleCoordinator.isCurrent(token, readLiveScopeKey())) return;
-      await refreshJournalAndBundle({ markFreshSyncIfConfirmedGrew: prevConfirmed });
+      if (myGen !== posLifecycleCoordinator.getGeneration() || readLiveScopeKey() !== expectedScope) return;
+      const summary = useOfflineLifecycleStore.getState().deviceSyncSummary;
+      await refreshJournalAndBundle();
+      if (myGen !== posLifecycleCoordinator.getGeneration() || readLiveScopeKey() !== expectedScope) return;
+      if (summary && summary.scopeKey === expectedScope) {
+        if (summary.status === 'CONFLICT') {
+          hapticWarning();
+          setPairNotice({ kind: 'error', text: summary.error ?? 'Đang có thao tác POS khác đang xử lý.' });
+        } else if (summary.status === 'AUTH_HALTED' || summary.status === 'FAILED') {
+          hapticError();
+          setPairNotice({ kind: 'error', text: summary.error ?? 'Đồng bộ thiết bị chưa thành công.' });
+        } else if (summary.status === 'CONFIRMED') {
+          hapticSuccess();
+        }
+      }
     } catch (err) {
-      if (!posLifecycleCoordinator.isCurrent(token, readLiveScopeKey())) return;
+      if (myGen !== posLifecycleCoordinator.getGeneration() || readLiveScopeKey() !== expectedScope) return;
       hapticError();
       setPairNotice({
         kind: 'error',
         text: err instanceof ApiError ? err.message : 'Đồng bộ thủ công chưa thành công.',
       });
-    } finally {
-      posLifecycleCoordinator.release(token);
     }
   }
 

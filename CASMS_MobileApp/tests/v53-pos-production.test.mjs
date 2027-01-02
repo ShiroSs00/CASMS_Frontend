@@ -185,9 +185,10 @@ test('V5.3 R12: OneShotMotionTracker fires strictly once per fresh eventId and n
   assert.equal(tracker.tryConsume(undefined, false), false);
   assert.equal(tracker.tryConsume('', false), false);
 
-  // Reduce Motion never triggers
+  // Reduce Motion suppresses Lottie AND marks the event handled so toggling motion on later never replays (V5.3.1 R12/R16)
   assert.equal(tracker.tryConsume('sync-reduced', true), false);
-  assert.equal(tracker.hasConsumed('sync-reduced'), false);
+  assert.equal(tracker.hasConsumed('sync-reduced'), true);
+  assert.equal(tracker.tryConsume('sync-reduced', false), false);
 
   // Fresh event triggers ONCE
   assert.equal(tracker.tryConsume('sync:scopeA:1:5', false), true);

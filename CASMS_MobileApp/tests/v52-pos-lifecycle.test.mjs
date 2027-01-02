@@ -187,21 +187,23 @@ test('V5.2 R08: scope change resets busy state immediately and deferred old comp
 
   // Switch scope while oldPromise is still in-flight:
   gate.invalidateScope(scopeB);
-  // New scope is immediately NOT stuck loading!
+  // New scope's own submitting spinner is immediately reset, while physical ownership (`anyBusy`)
+  // remains true until oldPromise settles so authority transitions cannot race it (V5.3.1 F01/R09):
   assert.equal(gate.getBusyFlags().submitting, false);
-  assert.equal(gate.getBusyFlags().anyBusy, false);
-
-  // Start a new operation in scopeB:
-  const newOp = gate.acquire('SUBMIT_NEW', scopeB);
-  assert.equal(newOp.ok, true);
-  assert.equal(gate.getBusyFlags().submitting, true);
+  assert.equal(gate.getBusyFlags().anyBusy, true);
+  assert.equal(gate.acquire('DIRECT_PAIR', scopeB).ok, false);
 
   // Now resolve the old deferred promise from scopeA:
   oldDeferred.resolve();
   await oldPromise;
 
-  // Stale completion must NOT mutate state and must NOT release scopeB's active lock:
+  // Stale completion must NOT mutate state and releases physical ownership cleanly:
   assert.equal(oldMutatedNewState, false);
+  assert.equal(gate.getBusyFlags().anyBusy, false);
+
+  // Now scopeB can start a fresh operation cleanly:
+  const newOp = gate.acquire('SUBMIT_NEW', scopeB);
+  assert.equal(newOp.ok, true);
   assert.equal(gate.getBusyFlags().submitting, true);
 
   gate.release(newOp.token);

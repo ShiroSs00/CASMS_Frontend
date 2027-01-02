@@ -53,7 +53,7 @@ import {
   type JournalRecord,
 } from '@/features/offline-clean-core/transaction-journal';
 
-import { posDeviceActions } from './device-credential-store';
+import { posDeviceActions, usePosDeviceStore } from './device-credential-store';
 import { buildPosCredentialScopeKey, posLifecycleCoordinator } from './pos-operation-gate';
 import {
   checkInCruisePassenger,
@@ -183,6 +183,7 @@ function OperationsWorkspaceContent() {
     credential: DeviceCredentialResponse;
     frozenCruiseId: string;
     frozenCruiseCode: string;
+    actorUserId: string;
   } | null>(null);
   const [showTransferJson, setShowTransferJson] = useState(false);
 
@@ -809,6 +810,7 @@ function OperationsWorkspaceContent() {
         credential: res,
         frozenCruiseId: immutable.cruiseId,
         frozenCruiseCode: immutable.cruiseCode,
+        actorUserId: immutable.actorUserId,
       });
       hapticSuccess();
       setNotice({
@@ -843,7 +845,40 @@ function OperationsWorkspaceContent() {
     const { token: pairToken } = directPairAcq;
     let completed = false;
     try {
-      await posDeviceActions.pair({
+      // V5.3.1 F02/F03 (R14): Guard outgoing paired device against silent replacement when durable unresolved/review/unreadable journal exists.
+      const outgoingCred = usePosDeviceStore.getState().credential;
+      if (outgoingCred) {
+        const health = useTransactionJournalHealth.getState();
+        if (!health.storageHealthy) {
+          setNotice({
+            tone: 'error',
+            text: 'Bộ nhớ nhật ký thiết bị POS hiện tại đang lỗi; không thể thay thế khóa trực tiếp cho tới khi khôi phục lưu trữ.',
+          });
+          return;
+        }
+        const outgoingRecords = await listScopedJournalRecords({
+          apiUrl: getApiUrl(),
+          principalType: 'DEVICE',
+          principalId: outgoingCred.deviceId,
+        });
+        const blockingCount = outgoingRecords.filter(
+          r => isUnresolvedTxState(r.state) || r.state === 'NEEDS_REVIEW',
+        ).length;
+        if (blockingCount > 0) {
+          setNotice({
+            tone: 'error',
+            text: `Thiết bị POS đang ghép nối còn ${blockingCount} giao dịch chưa đồng bộ hoặc cần đối soát. Hãy đồng bộ/xử lý trước khi thay thế khóa mới.`,
+          });
+          return;
+        }
+      }
+      // Verify live human session hasn't changed while awaiting journal preflight
+      const liveActorAfterCheck = useAuth.getState().session;
+      if (!liveActorAfterCheck || liveActorAfterCheck.user.id !== issuedCredential.actorUserId) {
+        setNotice({ tone: 'error', text: 'Phiên quản lý đã thay đổi; hủy ghép nối khóa tạm.' });
+        return;
+      }
+      const pairedCred = await posDeviceActions.pair({
         credentialId: issuedCredential.credential.credentialId,
         deviceId: issuedCredential.credential.deviceId,
         shipId: issuedCredential.credential.shipId,
@@ -852,13 +887,8 @@ function OperationsWorkspaceContent() {
         status: 'ACTIVE',
         cruiseId: issuedCredential.frozenCruiseId,
       });
-      const nextScope = buildPosCredentialScopeKey(getApiUrl(), {
-        deviceId: issuedCredential.credential.deviceId,
-        shipId: issuedCredential.credential.shipId,
-        credentialId: issuedCredential.credential.credentialId,
-        generation: 1,
-        cruiseId: issuedCredential.frozenCruiseId,
-      });
+      // V5.3.1 R14: Use actual committed PosDeviceCredential (real generation > 0), never literal generation: 1.
+      const nextScope = buildPosCredentialScopeKey(getApiUrl(), pairedCred);
       posLifecycleCoordinator.completeTransition(pairToken, nextScope);
       completed = true;
       setIssuedCredential(null);
@@ -1580,6 +1610,7 @@ function OperationsWorkspaceContent() {
 
       <ProvisionDeviceConfirmSheet
         target={confirmProvisionTarget}
+        submitting={provisioning}
         onConfirm={target => {
           void handleConfirmProvisionDevice(target);
         }}
@@ -1588,6 +1619,7 @@ function OperationsWorkspaceContent() {
 
       <RevokeDeviceConfirmSheet
         target={confirmRevokeDeviceTarget}
+        submitting={provisioning}
         onConfirm={target => {
           void handleConfirmRevokeDevice(target);
         }}

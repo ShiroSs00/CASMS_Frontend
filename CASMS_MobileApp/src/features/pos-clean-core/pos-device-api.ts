@@ -39,11 +39,11 @@ export function validateIsoTimestamp(ts: string, label = 'thời gian'): string 
   return clean;
 }
 
-/** FIX-R06: Parse strict positive integer quantity 1..100 without truncating decimals or defaulting to 1. */
+/** FIX-R06 + V5.3.1 R13: Parse strict positive integer quantity 1..100 (rejects leading zeros like "01", decimals, or silent defaults). */
 export function parseStrictQuantity(raw: string): number {
   const clean = raw.trim();
-  if (!/^\d+$/.test(clean)) {
-    throw new ApiError('Số lượng sản phẩm phải là số nguyên dương từ 1 đến 100.', 400, 'INVALID_QUANTITY');
+  if (!/^[1-9]\d*$/.test(clean)) {
+    throw new ApiError('Số lượng sản phẩm phải là số nguyên dương từ 1 đến 100 (không có số 0 đầu).', 400, 'INVALID_QUANTITY');
   }
   const n = Number(clean);
   if (!Number.isInteger(n) || n < 1 || n > 100) {
@@ -1053,8 +1053,10 @@ export async function retryUnresolvedServiceUsageFromJournal(
 }
 
 /**
- * MOB062-F01: Hydrates unresolved durable ONLINE_SERVICE_USAGE & ONLINE_USAGE_REVERSAL records
+ * MOB062-F01 + V5.3.1 F04 (R11/R15): Hydrates unresolved durable ONLINE_SERVICE_USAGE records
  * for the active POS device into volatile workspace state on startup / device restore.
+ * Freezes `originScope` BEFORE any await and re-verifies `isLiveDeviceScope(originScope)` after
+ * each await and before store publication so credential A records NEVER bind to or publish into B.
  */
 export async function hydrateUnresolvedPosIntentsFromJournal(): Promise<JournalRecord[]> {
   const state = usePosDeviceStore.getState();
@@ -1062,21 +1064,30 @@ export async function hydrateUnresolvedPosIntentsFromJournal(): Promise<JournalR
   if (state.status !== 'paired' || !cred || cred.expiresAtMs <= Date.now()) {
     return [];
   }
+  const originScope = captureLiveDeviceScope();
   await recoverInterruptedTransactions();
+  if (!isLiveDeviceScope(originScope)) {
+    return [];
+  }
   const unresolved = await listUnresolvedJournalRecords({
-    apiUrl: cred.apiUrl,
+    apiUrl: originScope.apiUrl,
     principalType: 'DEVICE',
-    principalId: cred.deviceId,
+    principalId: originScope.deviceId,
   });
-  const scope = captureLiveDeviceScope();
+  if (!isLiveDeviceScope(originScope)) {
+    return [];
+  }
   const usageMap: Record<string, UsageIntentEntry> = {};
   let latestUsage: UsageIntentEntry | null = null;
   for (const rec of unresolved) {
     if (rec.operationKind !== 'ONLINE_SERVICE_USAGE') continue;
     const req = rec.payload?.request as ServiceUsageRequest | undefined;
     if (!req || !isUuid(req.clientEventId)) continue;
+    if (originScope.cruiseId && req.cruiseId && req.cruiseId.toLowerCase() !== originScope.cruiseId.toLowerCase()) {
+      continue;
+    }
     const entry: UsageIntentEntry = {
-      intent: Object.freeze({ request: Object.freeze({ ...req }), scope }),
+      intent: Object.freeze({ request: Object.freeze({ ...req }), scope: originScope }),
       state: 'uncertain',
       result: null,
       error: rec.lastError ?? 'Giao dịch từ phiên trước chưa rõ kết quả; vui lòng gửi lại đúng mã giao dịch.',
@@ -1084,11 +1095,14 @@ export async function hydrateUnresolvedPosIntentsFromJournal(): Promise<JournalR
     usageMap[req.clientEventId] = entry;
     latestUsage = entry;
   }
-  if (Object.keys(usageMap).length > 0) {
-    usePosIntentStore.setState(s => ({
-      usageIntentsByEventId: { ...usageMap, ...s.usageIntentsByEventId },
-      lastUsageIntent: s.lastUsageIntent ?? latestUsage,
-    }));
+  if (Object.keys(usageMap).length > 0 && isLiveDeviceScope(originScope)) {
+    usePosIntentStore.setState(s => {
+      if (!isLiveDeviceScope(originScope)) return s;
+      return {
+        usageIntentsByEventId: { ...usageMap, ...s.usageIntentsByEventId },
+        lastUsageIntent: s.lastUsageIntent ?? latestUsage,
+      };
+    });
   }
   return unresolved;
 }

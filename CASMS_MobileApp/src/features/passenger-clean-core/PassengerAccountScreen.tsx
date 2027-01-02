@@ -47,6 +47,7 @@ export function CleanCoreAccountScreen() {
 
   const profileLockRef = useRef(false);
   const passwordLockRef = useRef(false);
+  const logoutLockRef = useRef(false);
 
   function startEdit() {
     setFullNameDraft(profile.data?.fullName ?? '');
@@ -242,11 +243,14 @@ export function CleanCoreAccountScreen() {
             loading={loggingOut}
             disabled={loggingOut}
             onPress={() => {
+              if (logoutLockRef.current) return;
+              logoutLockRef.current = true;
               setCurrentPassword('');
               setNewPassword('');
               setConfirmPassword('');
               setLoggingOut(true);
               void authActions.logout().finally(() => {
+                logoutLockRef.current = false;
                 setLoggingOut(false);
                 setConfirmLogoutOpen(false);
               });

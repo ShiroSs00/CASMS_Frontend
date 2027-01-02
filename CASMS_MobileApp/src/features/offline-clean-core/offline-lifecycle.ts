@@ -3,6 +3,11 @@ import { create } from 'zustand';
 import { getApiUrl } from '@/lib/api';
 import { authActions, useAuth } from '@/features/auth/session-store';
 import { usePosDeviceStore } from '@/features/pos-clean-core/device-credential-store';
+import {
+  buildPosCredentialScopeKey,
+  nextAuthoritativeMotionEventId,
+  posLifecycleCoordinator,
+} from '@/features/pos-clean-core/pos-lifecycle-coordinator';
 
 import { listRetainedOfflineSessions } from './offline-session-api';
 import { syncOfflineJournalBatch, type SyncRunSummary } from './offline-sync-engine';
@@ -10,6 +15,28 @@ import { pruneExpiredPassengerOfflineCache } from './passenger-offline-cache';
 import { pruneSettledJournalHistory, recoverInterruptedTransactions } from './transaction-journal';
 
 export type ConnectivityStatus = 'ONLINE' | 'OFFLINE' | 'BACKEND_UNAVAILABLE' | 'AUTH_REQUIRED';
+
+export type DeviceSyncOutcomeStatus =
+  | 'IDLE'
+  | 'CONFIRMED'
+  | 'NO_OP'
+  | 'PARTIAL'
+  | 'FAILED'
+  | 'AUTH_HALTED'
+  | 'CONFLICT';
+
+export type DeviceSyncSummaryState = {
+  scopeKey: string;
+  status: DeviceSyncOutcomeStatus;
+  confirmed: number;
+  rejected: number;
+  uncertain: number;
+  needsReview: number;
+  /** Authoritative fresh event ID emitted ONLY when >=1 device event newly confirmed; never on no-op/partial/fail/human sync. */
+  eventId: string | null;
+  completedAtMs: number;
+  error: string | null;
+};
 
 export type ConnectivityState = {
   isOnline: boolean;
@@ -21,6 +48,7 @@ export type ConnectivityState = {
   lastSyncError: string | null;
   startupRecovered: boolean;
   authRetryHalted: boolean;
+  deviceSyncSummary: DeviceSyncSummaryState | null;
 };
 
 export const useOfflineLifecycleStore = create<ConnectivityState>(() => ({
@@ -33,6 +61,7 @@ export const useOfflineLifecycleStore = create<ConnectivityState>(() => ({
   lastSyncError: null,
   startupRecovered: false,
   authRetryHalted: false,
+  deviceSyncSummary: null,
 }));
 
 let startupInitPromise: Promise<number> | null = null;
@@ -59,6 +88,7 @@ export function __resetOfflineLifecycleForTest(): void {
     lastSyncError: null,
     startupRecovered: false,
     authRetryHalted: false,
+    deviceSyncSummary: null,
   });
 }
 
@@ -206,25 +236,103 @@ export function triggerForegroundOfflineSync(options?: {
       const MAX_DRAIN_PASSES = 10;
       const deviceState = usePosDeviceStore.getState();
       if (deviceState.status === 'paired' && deviceState.credential && deviceState.credential.expiresAtMs > Date.now()) {
-        let deviceAuthFailed = false;
-        const deviceSessions = await listRetainedOfflineSessions(apiUrl, 'DEVICE', deviceState.credential.deviceId);
-        for (const bundle of deviceSessions) {
-          for (let pass = 0; pass < MAX_DRAIN_PASSES; pass++) {
-            const res = await syncOfflineJournalBatch(bundle, { fetchImpl: options?.fetchImpl });
-            if (res.sent > 0) summaries.push(res);
-            if (res.authFailed) deviceAuthFailed = true;
-            if (res.authFailed || res.sent === 0 || (res.confirmed === 0 && res.rejected === 0 && res.needsReview === 0)) {
-              break;
-            }
-          }
-          if (deviceAuthFailed) break;
+        const frozenDeviceCred = deviceState.credential;
+        const frozenDeviceScope = buildPosCredentialScopeKey(apiUrl, frozenDeviceCred);
+        // If coordinator scope has not been seeded yet by mounted POS screen, align it safely when idle.
+        if (posLifecycleCoordinator.getScopeKey() === '' && !posLifecycleCoordinator.getActiveTransition() && posLifecycleCoordinator.getActiveOpsCount() === 0) {
+          posLifecycleCoordinator.invalidateScope(frozenDeviceScope);
         }
-        if (!deviceAuthFailed) {
-          await pruneSettledJournalHistory({
-            apiUrl,
-            principalType: 'DEVICE',
-            principalId: deviceState.credential.deviceId,
-          }).catch(() => 0);
+        const syncKind = options?.manual ? 'MANUAL_SYNC' : 'AUTO_DEVICE_SYNC';
+        const acq = posLifecycleCoordinator.acquire(syncKind, frozenDeviceScope);
+        if (!acq.ok) {
+          useOfflineLifecycleStore.setState({
+            deviceSyncSummary: {
+              scopeKey: frozenDeviceScope,
+              status: 'CONFLICT',
+              confirmed: 0,
+              rejected: 0,
+              uncertain: 0,
+              needsReview: 0,
+              eventId: null,
+              completedAtMs: Date.now(),
+              error: acq.reason,
+            },
+          });
+        } else {
+          const { token: deviceSyncToken } = acq;
+          let deviceAuthFailed = false;
+          let devSent = 0;
+          let devConfirmed = 0;
+          let devRejected = 0;
+          let devUncertain = 0;
+          let devNeedsReview = 0;
+          try {
+            const deviceSessions = await listRetainedOfflineSessions(apiUrl, 'DEVICE', frozenDeviceCred.deviceId);
+            for (const bundle of deviceSessions) {
+              const liveNowScope = buildPosCredentialScopeKey(getApiUrl(), usePosDeviceStore.getState().credential);
+              if (!posLifecycleCoordinator.isCurrent(deviceSyncToken, liveNowScope)) break;
+              for (let pass = 0; pass < MAX_DRAIN_PASSES; pass++) {
+                const res = await syncOfflineJournalBatch(bundle, { fetchImpl: options?.fetchImpl });
+                if (res.sent > 0) {
+                  summaries.push(res);
+                  devSent += res.sent;
+                  devConfirmed += res.confirmed;
+                  devRejected += res.rejected;
+                  devUncertain += res.uncertain;
+                  devNeedsReview += res.needsReview;
+                }
+                if (res.authFailed) deviceAuthFailed = true;
+                if (res.authFailed || res.sent === 0 || (res.confirmed === 0 && res.rejected === 0 && res.needsReview === 0)) {
+                  break;
+                }
+              }
+              if (deviceAuthFailed) break;
+            }
+            const postScope = buildPosCredentialScopeKey(getApiUrl(), usePosDeviceStore.getState().credential);
+            if (!deviceAuthFailed && posLifecycleCoordinator.isCurrent(deviceSyncToken, postScope)) {
+              await pruneSettledJournalHistory({
+                apiUrl,
+                principalType: 'DEVICE',
+                principalId: frozenDeviceCred.deviceId,
+              }).catch(() => 0);
+            }
+            // V5.3.1 R16: Publish scope-keyed device sync summary ONLY if device scope is still current.
+            const finalScope = buildPosCredentialScopeKey(getApiUrl(), usePosDeviceStore.getState().credential);
+            if (posLifecycleCoordinator.isCurrent(deviceSyncToken, finalScope)) {
+              const outcomeStatus: DeviceSyncOutcomeStatus = deviceAuthFailed
+                ? 'AUTH_HALTED'
+                : devSent === 0
+                  ? 'NO_OP'
+                  : devConfirmed > 0 && devRejected === 0 && devUncertain === 0 && devNeedsReview === 0
+                    ? 'CONFIRMED'
+                    : devConfirmed > 0
+                      ? 'PARTIAL'
+                      : 'FAILED';
+              const freshEventId =
+                outcomeStatus === 'CONFIRMED'
+                  ? nextAuthoritativeMotionEventId('dev-sync', frozenDeviceScope)
+                  : null;
+              useOfflineLifecycleStore.setState({
+                deviceSyncSummary: {
+                  scopeKey: frozenDeviceScope,
+                  status: outcomeStatus,
+                  confirmed: devConfirmed,
+                  rejected: devRejected,
+                  uncertain: devUncertain,
+                  needsReview: devNeedsReview,
+                  eventId: freshEventId,
+                  completedAtMs: Date.now(),
+                  error: deviceAuthFailed
+                    ? 'Máy chủ từ chối xác thực khóa thiết bị POS (401/403).'
+                    : outcomeStatus === 'FAILED'
+                      ? 'Đồng bộ giao dịch thiết bị chưa được xác nhận.'
+                      : null,
+                },
+              });
+            }
+          } finally {
+            posLifecycleCoordinator.release(deviceSyncToken);
+          }
         }
       }
 
