@@ -109,6 +109,7 @@ import {
   filterShipAreasForDisplay,
   formatMaintenanceBlockerStatusVi,
   formatRegistrationCountryLabel,
+  loadAllShipAreasCanonical,
   reconcilePosScopeSelection,
   sanitizeCutoverBlockerDetail,
 } from './fleet-stage2-helpers'
@@ -175,6 +176,8 @@ type ShipDetailSlice = {
   areasStatus: ResourceStatus
   areasError: string | null
   allUnfilteredAreas: readonly FleetArea[]
+  areasComplete: boolean
+  areasPartialError: string | null
   cabins: readonly FleetShipCabin[]
   cabinTypes: readonly FleetCabinType[]
   modelCabinCandidates: readonly FleetModelCabinCandidate[]
@@ -210,6 +213,8 @@ const EMPTY_DETAIL_SLICE: ShipDetailSlice = {
   areasStatus: 'idle',
   areasError: null,
   allUnfilteredAreas: [],
+  areasComplete: false,
+  areasPartialError: null,
   cabins: [],
   cabinTypes: [],
   modelCabinCandidates: [],
@@ -882,6 +887,13 @@ export function ShipsWorkspacePage({
   const areasStatus = isCurrentDetail ? detailSlice.areasStatus : 'idle'
   const areasError = isCurrentDetail ? detailSlice.areasError : null
   const allUnfilteredAreas = isCurrentDetail ? detailSlice.allUnfilteredAreas : []
+  const areasPartialError = isCurrentDetail ? detailSlice.areasPartialError : null
+  const refreshAreasAbortRef = useRef<AbortController | null>(null)
+  useEffect(() => {
+    return () => {
+      refreshAreasAbortRef.current?.abort()
+    }
+  }, [routeShipId])
   const cabins = isCurrentDetail ? detailSlice.cabins : []
   const cabinTypes = isCurrentDetail ? detailSlice.cabinTypes : []
   const modelCabinCandidates = isCurrentDetail ? detailSlice.modelCabinCandidates : []
@@ -977,7 +989,12 @@ export function ShipsWorkspacePage({
         areasTotal: totalAreaCount,
         areasStatus: areasRes.status === 'fulfilled' ? 'loaded' : aErr!.status,
         areasError: aErr?.message ?? null,
-        allUnfilteredAreas: firstPageAreas,
+        allUnfilteredAreas:
+          areasRes.status === 'fulfilled' && totalAreaCount !== null && totalAreaCount <= firstPageAreas.length
+            ? firstPageAreas
+            : [],
+        areasComplete: areasRes.status === 'fulfilled' && totalAreaCount !== null && totalAreaCount <= firstPageAreas.length,
+        areasPartialError: null,
         cabins: cabinsRes.status === 'fulfilled' ? cabinsRes.value : [],
         cabinTypes: ctRes.status === 'fulfilled' ? ctRes.value : [],
         modelCabinCandidates: candRes.status === 'fulfilled' ? candRes.value : [],
@@ -999,24 +1016,46 @@ export function ShipsWorkspacePage({
         bindingMismatch: isBindingMismatch,
       })
 
-      // If total areas > 50 (e.g. 51 areas), fetch remaining pages in background for POS/Maintenance pickers (unfiltered)
+      // F04 / ADM-05: Canonical pagination until all areas are loaded (no cap at 300, no silent catch -> []).
       if (areasRes.status === 'fulfilled' && totalAreaCount !== null && totalAreaCount > firstPageAreas.length) {
-        const extraPages = Math.min(Math.ceil(totalAreaCount / 50) - 1, 5)
-        Promise.all(
-          Array.from({ length: extraPages }, (_, idx) =>
-            listShipAreas({ shipId: targetShipId, page: idx + 1, size: 50, signal: controller.signal })
-              .then(p => p.items)
-              .catch(() => [] as readonly FleetArea[]),
-          ),
-        ).then(chunks => {
-          if (controller.signal.aborted) return
-          const merged = [...firstPageAreas, ...chunks.flat()]
-          setDetailSlice(prev =>
-            prev.shipId === targetShipId && prev.requestKey === reqKey
-              ? { ...prev, allUnfilteredAreas: merged }
-              : prev,
-          )
+        loadAllShipAreasCanonical({
+          shipId: targetShipId,
+          firstPage: { items: firstPageAreas, total: totalAreaCount },
+          pageSize: 50,
+          signal: controller.signal,
+          fetchPage: ({ shipId: sid, page, size, signal }) => listShipAreas({ shipId: sid, page, size, signal }),
         })
+          .then(result => {
+            if (controller.signal.aborted) return
+            if (result.status === 'complete') {
+              setDetailSlice(prev =>
+                prev.shipId === targetShipId && prev.requestKey === reqKey
+                  ? {
+                      ...prev,
+                      allUnfilteredAreas: result.allItems,
+                      areasTotal: result.total,
+                      areasComplete: true,
+                      areasPartialError: null,
+                    }
+                  : prev,
+              )
+            } else {
+              // Never expose a partial area list as complete for placement/viewer/filter selectors
+              setDetailSlice(prev =>
+                prev.shipId === targetShipId && prev.requestKey === reqKey
+                  ? {
+                      ...prev,
+                      allUnfilteredAreas: [],
+                      areasComplete: false,
+                      areasPartialError: result.reason,
+                    }
+                  : prev,
+              )
+            }
+          })
+          .catch(() => {
+            // AbortError on ship switch is expected; ignore cleanly
+          })
       }
 
       const placed = loadedDevices.filter(item => Boolean(item.currentPlacementId))
@@ -1246,35 +1285,42 @@ export function ShipsWorkspacePage({
   }
 
   async function refreshAreasOnly(shipId: string) {
-    const [firstPageRes, bindRes] = await Promise.allSettled([
-      listShipAreas({ shipId, page: 0, size: 50 }),
-      getShipModelBinding({ shipId }),
+    refreshAreasAbortRef.current?.abort()
+    const controller = new AbortController()
+    refreshAreasAbortRef.current = controller
+    const [canonicalRes, bindRes] = await Promise.allSettled([
+      loadAllShipAreasCanonical({
+        shipId,
+        pageSize: 50,
+        signal: controller.signal,
+        fetchPage: ({ shipId: sid, page, size, signal }) => listShipAreas({ shipId: sid, page, size, signal }),
+      }),
+      getShipModelBinding({ shipId, signal: controller.signal }),
     ])
-    if (firstPageRes.status === 'fulfilled') {
-      const firstItems = firstPageRes.value.items
-      const totalCount = firstPageRes.value.total
-      let merged = firstItems
-      if (totalCount > firstItems.length) {
-        const extraPages = Math.min(Math.ceil(totalCount / 50) - 1, 5)
-        const chunks = await Promise.all(
-          Array.from({ length: extraPages }, (_, idx) =>
-            listShipAreas({ shipId, page: idx + 1, size: 50 }).then(p => p.items).catch(() => [] as readonly FleetArea[]),
-          ),
-        )
-        merged = [...firstItems, ...chunks.flat()]
-      }
+    if (controller.signal.aborted) return
+    if (canonicalRes.status === 'fulfilled') {
+      const result = canonicalRes.value
       setDetailSlice(prev => {
         if (prev.shipId !== shipId) return prev
         return {
           ...prev,
-          areas: firstItems,
-          areasTotal: totalCount,
+          areas: result.firstPageItems,
+          areasTotal: result.total,
           areasStatus: 'loaded',
           areasError: null,
-          allUnfilteredAreas: merged,
+          allUnfilteredAreas: result.status === 'complete' ? result.allItems : [],
+          areasComplete: result.status === 'complete',
+          areasPartialError: result.status === 'partial' ? result.reason : null,
           modelBinding: bindRes.status === 'fulfilled' ? bindRes.value : prev.modelBinding,
         }
       })
+    } else if (!(canonicalRes.reason instanceof CleanCoreApiError && canonicalRes.reason.kind === 'abort')) {
+      const errMsg = canonicalRes.reason instanceof Error ? canonicalRes.reason.message : 'Không thể tải lại danh sách khu vực.'
+      setDetailSlice(prev =>
+        prev.shipId === shipId
+          ? { ...prev, areasPartialError: errMsg, areasComplete: false, allUnfilteredAreas: [] }
+          : prev,
+      )
     }
     if (areasTableNeedsCustomFetch) {
       setAreasTableState(prev => ({ ...prev, settledKey: '' }))
@@ -3584,6 +3630,16 @@ export function ShipsWorkspacePage({
               const tableErr = areasTableNeedsCustomFetch && areasTableState.shipId === routeShipId ? areasTableState.error : areasError
               return (
               <div className={styles.stack}>
+                {areasPartialError && (
+                  <Notice tone="warning" title="Chưa tải đầy đủ toàn bộ khu vực của tàu">
+                    <div className={styles.actionRow}>
+                      <span>{areasPartialError} Danh sách bộ chọn khu vực/3D tạm không dùng dữ liệu thiếu để tránh sai lệch.</span>
+                      <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => { void refreshAreasOnly(activeShip.id) }}>
+                        Tải lại đầy đủ khu vực
+                      </Button>
+                    </div>
+                  </Notice>
+                )}
                 <ListFilters
                   label="Tìm khu vực trên tàu"
                   onSubmit={e => {

@@ -27,6 +27,36 @@ function num(o: Record<string, unknown>, key: string, fallback = 0): number {
   return fallback
 }
 
+function strictSafeInt(
+  o: Record<string, unknown>,
+  key: string,
+  code: string,
+  label: string,
+  options: { nonNegative?: boolean } = {},
+): number {
+  const v = o[key]
+  if (typeof v !== 'number' || !Number.isFinite(v) || !Number.isSafeInteger(v)) {
+    malformed(code, `${label} không hợp lệ (yêu cầu số nguyên an toàn VND cho trường ${key}).`)
+  }
+  if (options.nonNegative && v < 0) {
+    malformed(code, `${label} không hợp lệ (giá trị âm không được phép cho trường ${key}).`)
+  }
+  return v
+}
+
+function strictRequiredStr(
+  o: Record<string, unknown>,
+  key: string,
+  code: string,
+  label: string,
+): string {
+  const v = o[key]
+  if (typeof v !== 'string' || !v.trim()) {
+    malformed(code, `${label} thiếu định danh hợp lệ cho trường ${key}.`)
+  }
+  return v.trim()
+}
+
 function optNum(o: Record<string, unknown>, key: string): number | null {
   const v = o[key]
   if (v === null || v === undefined || v === '') return null
@@ -654,58 +684,158 @@ export function listSupplierPayables(params: {
       if (!isRecord(raw) || !Array.isArray(raw.items)) {
         malformed('INVALID_SUPPLIER_PAYABLES', 'Dữ liệu công nợ đối tác không hợp lệ.')
       }
-      const hasCanonicalBreakdown =
-        typeof raw.totalFinalizedOutstandingVnd === 'number'
-        || typeof raw.totalFinalizedApprovedVnd === 'number'
-      const totalOutstandingVnd = num(raw, 'totalOutstandingVnd', 0)
+      const PAGE_CANONICAL_KEYS = [
+        'totalFinalizedApprovedVnd',
+        'totalFinalizedOutstandingVnd',
+        'totalPendingSettlementVnd',
+        'totalPlannedCommittedVnd',
+        'totalInProgressVnd',
+        'totalOpenObligationVnd',
+        'totalDiscrepancyVnd',
+        'totalOverdueFinalizedVnd',
+        'totalUnknownDueDateOutstandingVnd',
+      ] as const
+      const presentPageCanonical = PAGE_CANONICAL_KEYS.filter(k => raw[k] !== undefined)
+      if (presentPageCanonical.length > 0 && presentPageCanonical.length < PAGE_CANONICAL_KEYS.length) {
+        malformed(
+          'PARTIAL_CANONICAL_SUPPLIER_PAYABLES',
+          'Dữ liệu tổng hợp công nợ đối tác thiếu trường chuẩn V52 (không trộn dữ liệu thiếu với mặc định 0).',
+        )
+      }
+      const hasCanonicalBreakdown = presentPageCanonical.length === PAGE_CANONICAL_KEYS.length
+
+      const totalAccruedPayableVnd = strictSafeInt(raw, 'totalAccruedPayableVnd', 'INVALID_PAYABLES_ACCRUED', 'Tổng phát sinh phải trả', { nonNegative: true })
+      const totalPaidVnd = strictSafeInt(raw, 'totalPaidVnd', 'INVALID_PAYABLES_PAID', 'Tổng đã thanh toán', { nonNegative: true })
+      const totalOutstandingVnd = strictSafeInt(raw, 'totalOutstandingVnd', 'INVALID_PAYABLES_OUTSTANDING', 'Tổng còn phải trả', { nonNegative: true })
+      const totalSuppliers = strictSafeInt(raw, 'totalSuppliers', 'INVALID_PAYABLES_COUNT', 'Tổng số đối tác', { nonNegative: true })
+      const page = strictSafeInt(raw, 'page', 'INVALID_PAYABLES_PAGE', 'Chỉ số trang công nợ', { nonNegative: true })
+      const size = strictSafeInt(raw, 'size', 'INVALID_PAYABLES_SIZE', 'Kích thước trang công nợ', { nonNegative: true })
+
+      const totalFinalizedApprovedVnd = hasCanonicalBreakdown
+        ? strictSafeInt(raw, 'totalFinalizedApprovedVnd', 'INVALID_PAYABLES_FINALIZED_APPROVED', 'Tổng đã chốt duyệt', { nonNegative: true })
+        : 0
+      const totalFinalizedOutstandingVnd = hasCanonicalBreakdown
+        ? strictSafeInt(raw, 'totalFinalizedOutstandingVnd', 'INVALID_PAYABLES_FINALIZED_OUTSTANDING', 'Tổng đã chốt chờ trả', { nonNegative: true })
+        : totalOutstandingVnd
+      const totalPendingSettlementVnd = hasCanonicalBreakdown
+        ? strictSafeInt(raw, 'totalPendingSettlementVnd', 'INVALID_PAYABLES_PENDING_SETTLEMENT', 'Tổng chờ lập/chốt quyết toán', { nonNegative: true })
+        : 0
+      const totalPlannedCommittedVnd = hasCanonicalBreakdown
+        ? strictSafeInt(raw, 'totalPlannedCommittedVnd', 'INVALID_PAYABLES_PLANNED', 'Tổng dự kiến đã cam kết', { nonNegative: true })
+        : 0
+      const totalInProgressVnd = hasCanonicalBreakdown
+        ? strictSafeInt(raw, 'totalInProgressVnd', 'INVALID_PAYABLES_IN_PROGRESS', 'Tổng chuyến đang chạy', { nonNegative: true })
+        : 0
+      const totalOpenObligationVnd = hasCanonicalBreakdown
+        ? strictSafeInt(raw, 'totalOpenObligationVnd', 'INVALID_PAYABLES_OPEN_OBLIGATION', 'Tổng nghĩa vụ mở', { nonNegative: true })
+        : totalOutstandingVnd
+      const totalDiscrepancyVnd = hasCanonicalBreakdown
+        ? strictSafeInt(raw, 'totalDiscrepancyVnd', 'INVALID_PAYABLES_DISCREPANCY', 'Tổng chênh lệch quyết toán')
+        : 0
+      const totalOverdueFinalizedVnd = hasCanonicalBreakdown
+        ? strictSafeInt(raw, 'totalOverdueFinalizedVnd', 'INVALID_PAYABLES_OVERDUE', 'Tổng quá hạn thanh toán', { nonNegative: true })
+        : 0
+      const totalUnknownDueDateOutstandingVnd = hasCanonicalBreakdown
+        ? strictSafeInt(raw, 'totalUnknownDueDateOutstandingVnd', 'INVALID_PAYABLES_UNKNOWN_DUE', 'Tổng chưa rõ hạn thanh toán', { nonNegative: true })
+        : 0
+
+      const ROW_CANONICAL_KEYS = [
+        'plannedCommittedVnd',
+        'inProgressVnd',
+        'pendingSettlementVnd',
+        'outstandingFinalizedVnd',
+        'totalOpenObligationVnd',
+        'adjustmentVnd',
+        'overdueFinalizedVnd',
+        'unknownDueDateOutstandingVnd',
+      ] as const
+
+      const items = raw.items.map((entry, idx) => {
+        if (!isRecord(entry)) {
+          malformed('MALFORMED_SUPPLIER_PAYABLE_ROW', `Dòng công nợ đối tác #${idx + 1} không hợp lệ.`)
+        }
+        const supplierId = strictRequiredStr(entry, 'supplierId', 'INVALID_PAYABLE_ROW_SUPPLIER_ID', `Dòng công nợ #${idx + 1}`)
+        const supplierName = strictRequiredStr(entry, 'supplierName', 'INVALID_PAYABLE_ROW_SUPPLIER_NAME', `Dòng công nợ #${idx + 1}`)
+        const supplierKind = strictRequiredStr(entry, 'supplierKind', 'INVALID_PAYABLE_ROW_SUPPLIER_KIND', `Dòng công nợ #${idx + 1}`)
+
+        const accruedPayableVnd = strictSafeInt(entry, 'accruedPayableVnd', 'INVALID_PAYABLE_ROW_ACCRUED', `Phát sinh của ${supplierName}`, { nonNegative: true })
+        const approvedSettlementVnd = strictSafeInt(entry, 'approvedSettlementVnd', 'INVALID_PAYABLE_ROW_APPROVED', `Đã quyết toán của ${supplierName}`, { nonNegative: true })
+        const paidVnd = strictSafeInt(entry, 'paidVnd', 'INVALID_PAYABLE_ROW_PAID', `Đã thanh toán của ${supplierName}`, { nonNegative: true })
+        const outstandingVnd = strictSafeInt(entry, 'outstandingVnd', 'INVALID_PAYABLE_ROW_OUTSTANDING', `Còn phải trả của ${supplierName}`, { nonNegative: true })
+        const unsettledAccruedVnd = strictSafeInt(entry, 'unsettledAccruedVnd', 'INVALID_PAYABLE_ROW_UNSETTLED', `Chưa lập phiếu của ${supplierName}`, { nonNegative: true })
+        const discrepancyVnd = strictSafeInt(entry, 'discrepancyVnd', 'INVALID_PAYABLE_ROW_DISCREPANCY', `Chênh lệch của ${supplierName}`)
+
+        const presentRowCanonical = ROW_CANONICAL_KEYS.filter(k => entry[k] !== undefined)
+        if (presentRowCanonical.length > 0 && presentRowCanonical.length < ROW_CANONICAL_KEYS.length) {
+          malformed(
+            'PARTIAL_CANONICAL_SUPPLIER_PAYABLE_ROW',
+            `Dòng công nợ của ${supplierName} thiếu trường chuẩn V52 (không trộn dữ liệu thiếu với mặc định 0).`,
+          )
+        }
+        const rowCanonical = presentRowCanonical.length === ROW_CANONICAL_KEYS.length
+        if (hasCanonicalBreakdown && !rowCanonical) {
+          malformed(
+            'PARTIAL_CANONICAL_SUPPLIER_PAYABLE_ROW',
+            `Dòng công nợ của ${supplierName} thiếu cấu trúc chuẩn V52 so với phần tổng hợp.`,
+          )
+        }
+
+        return {
+          supplierId,
+          supplierName,
+          supplierKind,
+          accruedPayableVnd,
+          approvedSettlementVnd,
+          paidVnd,
+          outstandingVnd,
+          unsettledAccruedVnd,
+          discrepancyVnd,
+          plannedCommittedVnd: rowCanonical
+            ? strictSafeInt(entry, 'plannedCommittedVnd', 'INVALID_PAYABLE_ROW_PLANNED', `Dự kiến cam kết của ${supplierName}`, { nonNegative: true })
+            : 0,
+          inProgressVnd: rowCanonical
+            ? strictSafeInt(entry, 'inProgressVnd', 'INVALID_PAYABLE_ROW_IN_PROGRESS', `Đang chạy của ${supplierName}`, { nonNegative: true })
+            : 0,
+          pendingSettlementVnd: rowCanonical
+            ? strictSafeInt(entry, 'pendingSettlementVnd', 'INVALID_PAYABLE_ROW_PENDING', `Chờ quyết toán của ${supplierName}`, { nonNegative: true })
+            : unsettledAccruedVnd,
+          outstandingFinalizedVnd: rowCanonical
+            ? strictSafeInt(entry, 'outstandingFinalizedVnd', 'INVALID_PAYABLE_ROW_FINALIZED_OUTSTANDING', `Đã chốt chờ trả của ${supplierName}`, { nonNegative: true })
+            : outstandingVnd,
+          totalOpenObligationVnd: rowCanonical
+            ? strictSafeInt(entry, 'totalOpenObligationVnd', 'INVALID_PAYABLE_ROW_OPEN_OBLIGATION', `Tổng nghĩa vụ mở của ${supplierName}`, { nonNegative: true })
+            : outstandingVnd,
+          adjustmentVnd: rowCanonical
+            ? strictSafeInt(entry, 'adjustmentVnd', 'INVALID_PAYABLE_ROW_ADJUSTMENT', `Điều chỉnh của ${supplierName}`)
+            : 0,
+          overdueFinalizedVnd: rowCanonical
+            ? strictSafeInt(entry, 'overdueFinalizedVnd', 'INVALID_PAYABLE_ROW_OVERDUE', `Quá hạn thanh toán của ${supplierName}`, { nonNegative: true })
+            : 0,
+          unknownDueDateOutstandingVnd: rowCanonical
+            ? strictSafeInt(entry, 'unknownDueDateOutstandingVnd', 'INVALID_PAYABLE_ROW_UNKNOWN_DUE', `Chưa rõ hạn thanh toán của ${supplierName}`, { nonNegative: true })
+            : 0,
+          hasCanonicalBreakdown: rowCanonical,
+        }
+      })
+
       return {
-        totalAccruedPayableVnd: num(raw, 'totalAccruedPayableVnd', 0),
-        totalPaidVnd: num(raw, 'totalPaidVnd', 0),
+        totalAccruedPayableVnd,
+        totalPaidVnd,
         totalOutstandingVnd,
-        totalFinalizedApprovedVnd: num(raw, 'totalFinalizedApprovedVnd', 0),
-        totalFinalizedOutstandingVnd: hasCanonicalBreakdown ? num(raw, 'totalFinalizedOutstandingVnd', 0) : totalOutstandingVnd,
-        totalPendingSettlementVnd: num(raw, 'totalPendingSettlementVnd', 0),
-        totalPlannedCommittedVnd: num(raw, 'totalPlannedCommittedVnd', 0),
-        totalInProgressVnd: num(raw, 'totalInProgressVnd', 0),
-        totalOpenObligationVnd: hasCanonicalBreakdown ? num(raw, 'totalOpenObligationVnd', 0) : totalOutstandingVnd,
-        totalDiscrepancyVnd: num(raw, 'totalDiscrepancyVnd', 0),
-        totalOverdueFinalizedVnd: num(raw, 'totalOverdueFinalizedVnd', 0),
-        totalUnknownDueDateOutstandingVnd: num(raw, 'totalUnknownDueDateOutstandingVnd', 0),
+        totalFinalizedApprovedVnd,
+        totalFinalizedOutstandingVnd,
+        totalPendingSettlementVnd,
+        totalPlannedCommittedVnd,
+        totalInProgressVnd,
+        totalOpenObligationVnd,
+        totalDiscrepancyVnd,
+        totalOverdueFinalizedVnd,
+        totalUnknownDueDateOutstandingVnd,
         hasCanonicalBreakdown,
-        totalSuppliers: num(raw, 'totalSuppliers', 0),
-        page: num(raw, 'page', 0),
-        size: num(raw, 'size', 20),
-        items: raw.items.filter(isRecord).map(r => {
-          const rowCanonical =
-            typeof r.outstandingFinalizedVnd === 'number'
-            || typeof r.pendingSettlementVnd === 'number'
-          const approvedSettlementVnd = num(r, 'approvedSettlementVnd', 0)
-          const paidVnd = num(r, 'paidVnd', 0)
-          const outstandingVnd = num(r, 'outstandingVnd', 0)
-          const unsettledAccruedVnd = num(r, 'unsettledAccruedVnd', 0)
-          return {
-            supplierId: str(r, 'supplierId'),
-            supplierName: str(r, 'supplierName'),
-            supplierKind: str(r, 'supplierKind'),
-            accruedPayableVnd: num(r, 'accruedPayableVnd', 0),
-            approvedSettlementVnd,
-            paidVnd,
-            outstandingVnd,
-            unsettledAccruedVnd,
-            discrepancyVnd: num(r, 'discrepancyVnd', 0),
-            plannedCommittedVnd: num(r, 'plannedCommittedVnd', 0),
-            inProgressVnd: num(r, 'inProgressVnd', 0),
-            pendingSettlementVnd: rowCanonical ? num(r, 'pendingSettlementVnd', 0) : unsettledAccruedVnd,
-            outstandingFinalizedVnd: rowCanonical
-              ? num(r, 'outstandingFinalizedVnd', 0)
-              : Math.max(0, approvedSettlementVnd - paidVnd),
-            totalOpenObligationVnd: rowCanonical ? num(r, 'totalOpenObligationVnd', 0) : outstandingVnd,
-            adjustmentVnd: num(r, 'adjustmentVnd', 0),
-            overdueFinalizedVnd: num(r, 'overdueFinalizedVnd', 0),
-            unknownDueDateOutstandingVnd: num(r, 'unknownDueDateOutstandingVnd', 0),
-            hasCanonicalBreakdown: rowCanonical,
-          }
-        }),
+        totalSuppliers,
+        page,
+        size,
+        items,
       }
     },
     fetchImpl: params.fetchImpl,

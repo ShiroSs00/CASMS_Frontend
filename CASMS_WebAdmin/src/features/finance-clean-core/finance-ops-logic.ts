@@ -305,3 +305,152 @@ export function validateSettlementFinalizeDueDate(params: {
   }
   return { ok: true, dueDate: trimmed }
 }
+
+/**
+ * Keyed resource state for Finance Operations (F01 / ADM-02).
+ * Prevents rendering stale KPIs or rows under a different query/filter/page/account
+ * when a subsequent GET fails, and locks financial mutations while a refresh is stale.
+ */
+export type KeyedFinanceResource<T> = {
+  readonly scopeKey: string
+  readonly data: T | null
+  readonly dataKey: string | null
+  readonly dataSummary: string | null
+  readonly loadedAtIso: string | null
+  readonly settledLoadKey: string | null
+  readonly error: string | null
+  readonly errorLoadKey: string | null
+  readonly pendingRefreshAfterMutation: boolean
+  readonly lastMutationNote: string | null
+}
+
+export function createEmptyKeyedFinanceResource<T>(scopeKey = ''): KeyedFinanceResource<T> {
+  return {
+    scopeKey,
+    data: null,
+    dataKey: null,
+    dataSummary: null,
+    loadedAtIso: null,
+    settledLoadKey: null,
+    error: null,
+    errorLoadKey: null,
+    pendingRefreshAfterMutation: false,
+    lastMutationNote: null,
+  }
+}
+
+export function markKeyedFinanceSuccess<T>(
+  prev: KeyedFinanceResource<T>,
+  params: {
+    readonly scopeKey: string
+    readonly queryKey: string
+    readonly loadKey: string
+    readonly querySummary: string
+    readonly data: T
+    readonly loadedAtIso?: string
+  },
+): KeyedFinanceResource<T> {
+  return {
+    scopeKey: params.scopeKey,
+    data: params.data,
+    dataKey: params.queryKey,
+    dataSummary: params.querySummary,
+    loadedAtIso: params.loadedAtIso ?? new Date().toISOString(),
+    settledLoadKey: params.loadKey,
+    error: null,
+    errorLoadKey: null,
+    pendingRefreshAfterMutation: false,
+    lastMutationNote: prev.scopeKey === params.scopeKey ? null : null,
+  }
+}
+
+export function markKeyedFinanceError<T>(
+  prev: KeyedFinanceResource<T>,
+  params: {
+    readonly scopeKey: string
+    readonly queryKey: string
+    readonly loadKey: string
+    readonly message: string
+  },
+): KeyedFinanceResource<T> {
+  const sameScope = prev.scopeKey === params.scopeKey
+  const keepSnapshot = sameScope && prev.data !== null && prev.dataKey === params.queryKey
+  return {
+    scopeKey: params.scopeKey,
+    data: keepSnapshot ? prev.data : null,
+    dataKey: keepSnapshot ? prev.dataKey : null,
+    dataSummary: keepSnapshot ? prev.dataSummary : null,
+    loadedAtIso: keepSnapshot ? prev.loadedAtIso : null,
+    settledLoadKey: params.loadKey,
+    error: params.message,
+    errorLoadKey: params.loadKey,
+    pendingRefreshAfterMutation: sameScope ? prev.pendingRefreshAfterMutation : false,
+    lastMutationNote: sameScope ? prev.lastMutationNote : null,
+  }
+}
+
+export function markKeyedFinanceMutationPendingRefresh<T>(
+  prev: KeyedFinanceResource<T>,
+  note: string,
+): KeyedFinanceResource<T> {
+  return {
+    ...prev,
+    pendingRefreshAfterMutation: true,
+    lastMutationNote: note,
+  }
+}
+
+export type ResolvedKeyedFinanceView<T> = {
+  readonly loading: boolean
+  readonly data: T | null
+  readonly error: string | null
+  readonly isStaleSnapshot: boolean
+  readonly staleSummary: string | null
+  readonly staleLoadedAtIso: string | null
+  readonly mutationRefreshFailed: boolean
+  readonly lastMutationNote: string | null
+  readonly mutationsLocked: boolean
+}
+
+export function resolveKeyedFinanceView<T>(
+  resource: KeyedFinanceResource<T>,
+  params: {
+    readonly active: boolean
+    readonly blocked?: boolean
+    readonly scopeKey: string
+    readonly queryKey: string
+    readonly loadKey: string
+  },
+): ResolvedKeyedFinanceView<T> {
+  const sameScope = resource.scopeKey === params.scopeKey
+  const isErrorForLoad = sameScope && resource.errorLoadKey === params.loadKey && resource.error !== null
+  const isSettled = sameScope && resource.settledLoadKey === params.loadKey
+  const loading = params.active && !params.blocked && !isSettled
+  const matchesCurrentQuery = sameScope && resource.data !== null && resource.dataKey === params.queryKey
+
+  if (isErrorForLoad) {
+    return {
+      loading: false,
+      data: matchesCurrentQuery ? resource.data : null,
+      error: resource.error,
+      isStaleSnapshot: matchesCurrentQuery,
+      staleSummary: matchesCurrentQuery ? resource.dataSummary : null,
+      staleLoadedAtIso: matchesCurrentQuery ? resource.loadedAtIso : null,
+      mutationRefreshFailed: resource.pendingRefreshAfterMutation,
+      lastMutationNote: resource.pendingRefreshAfterMutation ? resource.lastMutationNote : null,
+      mutationsLocked: true,
+    }
+  }
+
+  return {
+    loading,
+    data: matchesCurrentQuery ? resource.data : null,
+    error: null,
+    isStaleSnapshot: false,
+    staleSummary: null,
+    staleLoadedAtIso: null,
+    mutationRefreshFailed: false,
+    lastMutationNote: null,
+    mutationsLocked: loading || !matchesCurrentQuery,
+  }
+}

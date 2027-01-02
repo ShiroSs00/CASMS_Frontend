@@ -1,9 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { Button, TechnicalDetails } from '@/shared/ui'
 import { viewerErrorText } from './model'
-import { createModelScene, type ModelScene, type CameraView } from './scene'
+import { createModelScene, type ModelScene, type CameraView, type Point, type SceneMarker } from './scene'
 import styles from './Viewer.module.css'
-import type { Point, SceneMarker } from './ble'
 
 const MODEL_LOAD_TIMEOUT_MS = 90_000
 const MODEL_PARSE_TIMEOUT_MS = 20_000

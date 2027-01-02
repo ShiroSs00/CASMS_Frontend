@@ -307,3 +307,139 @@ export function formatPlacementAvailabilitySummaryVi(placement: {
   }
   return { label: 'Chưa cấu hình khung giờ', configured: false }
 }
+
+/**
+ * F04 / ADM-05: Canonical ship-area pagination loader.
+ * Loops through all pages until total is reached (no silent cap at 300 items, no silent catch -> []).
+ * Returns an explicit discriminated result so callers never treat a partial list as complete
+ * for POS/maintenance/placement pickers or 3D viewer mapping.
+ */
+export type ShipAreasCanonicalLoadResult =
+  | {
+      readonly status: 'complete'
+      readonly firstPageItems: readonly FleetArea[]
+      readonly allItems: readonly FleetArea[]
+      readonly total: number
+    }
+  | {
+      readonly status: 'partial'
+      readonly firstPageItems: readonly FleetArea[]
+      readonly loadedItems: readonly FleetArea[]
+      readonly total: number
+      readonly failedPage: number
+      readonly reason: string
+    }
+
+export async function loadAllShipAreasCanonical(params: {
+  readonly shipId: string
+  readonly firstPage?: { readonly items: readonly FleetArea[]; readonly total: number }
+  readonly pageSize?: number
+  readonly maxPages?: number
+  readonly signal?: AbortSignal
+  readonly fetchPage: (args: {
+    shipId: string
+    page: number
+    size: number
+    signal?: AbortSignal
+  }) => Promise<{ readonly items: readonly FleetArea[]; readonly total: number }>
+}): Promise<ShipAreasCanonicalLoadResult> {
+  const pageSize = Math.max(1, params.pageSize ?? 50)
+  const maxPages = Math.max(1, params.maxPages ?? 100)
+
+  const checkAborted = () => {
+    if (params.signal?.aborted) {
+      throw new DOMException('Aborted', 'AbortError')
+    }
+  }
+  const isAbortErr = (err: unknown): boolean => {
+    if (params.signal?.aborted) return true
+    if (err instanceof DOMException && err.name === 'AbortError') return true
+    if (typeof err === 'object' && err !== null && 'kind' in err && (err as { kind?: unknown }).kind === 'abort') return true
+    return false
+  }
+
+  checkAborted()
+  const page0 = params.firstPage ?? await params.fetchPage({
+    shipId: params.shipId,
+    page: 0,
+    size: pageSize,
+    signal: params.signal,
+  })
+  checkAborted()
+
+  const firstPageItems = page0.items
+  const total = Math.max(page0.total, firstPageItems.length)
+  const merged: FleetArea[] = [...firstPageItems]
+  const seenIds = new Set<string>(firstPageItems.map(a => a.id))
+
+  if (merged.length >= total || firstPageItems.length === 0) {
+    return { status: 'complete', firstPageItems, allItems: merged, total }
+  }
+
+  let page = 1
+  while (merged.length < total) {
+    checkAborted()
+    if (page >= maxPages) {
+      return {
+        status: 'partial',
+        firstPageItems,
+        loadedItems: merged,
+        total,
+        failedPage: page,
+        reason: `Danh sách khu vực vượt giới hạn an toàn ${maxPages} trang (${merged.length}/${total} khu vực). Vui lòng dùng bộ lọc tìm kiếm hoặc tải lại.`,
+      }
+    }
+    let nextRes: { readonly items: readonly FleetArea[]; readonly total: number }
+    try {
+      nextRes = await params.fetchPage({
+        shipId: params.shipId,
+        page,
+        size: pageSize,
+        signal: params.signal,
+      })
+    } catch (err) {
+      if (isAbortErr(err)) throw err
+      const msg = err instanceof Error && err.message ? err.message : `Không thể tải trang ${page + 1} danh sách khu vực.`
+      return {
+        status: 'partial',
+        firstPageItems,
+        loadedItems: merged,
+        total,
+        failedPage: page,
+        reason: `Tải danh sách khu vực bị gián đoạn ở trang ${page + 1} (${merged.length}/${total} khu vực): ${msg}`,
+      }
+    }
+    checkAborted()
+    if (nextRes.items.length === 0) {
+      return {
+        status: 'partial',
+        firstPageItems,
+        loadedItems: merged,
+        total,
+        failedPage: page,
+        reason: `Danh sách khu vực trả về thiếu dữ liệu ở trang ${page + 1} (${merged.length}/${total} khu vực).`,
+      }
+    }
+    let added = 0
+    for (const item of nextRes.items) {
+      if (!seenIds.has(item.id)) {
+        seenIds.add(item.id)
+        merged.push(item)
+        added += 1
+      }
+    }
+    if (added === 0) {
+      return {
+        status: 'partial',
+        firstPageItems,
+        loadedItems: merged,
+        total,
+        failedPage: page,
+        reason: `Phát hiện lặp trang khi tải khu vực tại trang ${page + 1} (${merged.length}/${total} khu vực).`,
+      }
+    }
+    page += 1
+  }
+
+  return { status: 'complete', firstPageItems, allItems: merged, total }
+}

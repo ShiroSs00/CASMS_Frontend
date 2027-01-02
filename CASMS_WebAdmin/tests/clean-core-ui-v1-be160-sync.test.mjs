@@ -370,6 +370,8 @@ test('UI-V1 Item 6: Canonical obligation statuses, debt layer separation, zero-a
           outstandingFinalizedVnd: 45_000_000,
           totalOpenObligationVnd: 75_000_000,
           adjustmentVnd: 5_000_000,
+          overdueFinalizedVnd: 0,
+          unknownDueDateOutstandingVnd: 0,
         }],
         totalSuppliers: 1,
         page: 0,
@@ -384,6 +386,8 @@ test('UI-V1 Item 6: Canonical obligation statuses, debt layer separation, zero-a
         totalInProgressVnd: 5_000_000,
         totalOpenObligationVnd: 75_000_000,
         totalDiscrepancyVnd: 0,
+        totalOverdueFinalizedVnd: 0,
+        totalUnknownDueDateOutstandingVnd: 0,
       }),
     })
     assert.equal(payables.hasCanonicalBreakdown, true)
