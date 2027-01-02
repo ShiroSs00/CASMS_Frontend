@@ -95,7 +95,14 @@ export function SupplierOverviewView({
   const [customDatesOpen, setCustomDatesOpen] = useState(false)
   const [reloadTick, setReloadTick] = useState(0)
   const [snap, setSnap] = useState<SupplierSnap | null>(null)
-  const [shoreSummary, setShoreSummary] = useState<DashboardSupplierShoreSummaryPort | null>(null)
+  const [shoreSnap, setShoreSnap] = useState<{
+    key: string
+    data: DashboardSupplierShoreSummaryPort | null
+    error: string | null
+  }>({ key: '', data: null, error: null })
+  const shoreReqKey = `${actorId}|${reloadTick}`
+  const shoreSummary = shoreSnap.key === shoreReqKey ? shoreSnap.data : null
+  const shoreError = shoreSnap.key === shoreReqKey ? shoreSnap.error : null
   const [activeTab, setActiveTab] = useState<SupplierTab>('SETTLEMENT')
 
   // Settlement list filters & pagination
@@ -167,13 +174,17 @@ export function SupplierOverviewView({
     const controller = new AbortController()
     loadShore(controller.signal)
       .then(summary => {
-        if (!controller.signal.aborted) setShoreSummary(summary)
+        if (!controller.signal.aborted) {
+          setShoreSnap({ key: shoreReqKey, data: summary, error: null })
+        }
       })
-      .catch(() => {
-        // Non-blocking fail-safe: main supplier overview stays usable
+      .catch(err => {
+        if (controller.signal.aborted || (err instanceof CleanCoreApiError && err.kind === 'abort') || (err instanceof DOMException && err.name === 'AbortError')) return
+        const msg = err instanceof Error && err.message ? err.message : 'Không thể tải danh sách xác nhận tour bờ.'
+        setShoreSnap({ key: shoreReqKey, data: null, error: msg })
       })
     return () => controller.abort()
-  }, [actorId, hasShoreCapability, ports, reloadTick])
+  }, [actorId, hasShoreCapability, ports, reloadTick, shoreReqKey])
 
   const prioritized = useMemo(
     () => (data ? prioritizeSupplierCruises(data) : { servingSchedule: [], settlementItems: [] }),
@@ -357,20 +368,28 @@ export function SupplierOverviewView({
         icon: 'receiptText',
         label: hasShoreCapability ? 'Hợp đồng & Tour bờ' : 'Hợp đồng đang hiệu lực',
         value: String(data.activeContracts),
-        caption: shoreSummary && shoreSummary.pendingConfirmationCruiseCount > 0
-          ? `${shoreSummary.pendingConfirmationCruiseCount} chuyến chờ xác nhận tour bờ`
-          : data.expiringContracts > 0
-            ? `${data.expiringContracts} hợp đồng sắp hết hạn`
-            : 'Không có hợp đồng sắp hết hạn',
-        tone: (shoreSummary?.pendingConfirmationCruiseCount ?? 0) > 0 || data.expiringContracts > 0 ? 'warning' : 'success',
+        caption: hasShoreCapability && shoreError
+          ? 'Không tải được trạng thái xác nhận tour bờ · Bấm để kiểm tra'
+          : hasShoreCapability && shoreSummary?.isPartial
+            ? `${shoreSummary.loadedPendingCount}+ chuyến chờ xác nhận (dữ liệu thiếu một phần)`
+            : shoreSummary && shoreSummary.pendingConfirmationCruiseCount !== null && shoreSummary.pendingConfirmationCruiseCount > 0
+              ? `${shoreSummary.pendingConfirmationCruiseCount} chuyến chờ xác nhận tour bờ`
+              : data.expiringContracts > 0
+                ? `${data.expiringContracts} hợp đồng sắp hết hạn`
+                : 'Không có hợp đồng sắp hết hạn',
+        tone: (hasShoreCapability && (Boolean(shoreError) || Boolean(shoreSummary?.isPartial)))
+          || (shoreSummary?.pendingConfirmationCruiseCount ?? 0) > 0
+          || data.expiringContracts > 0
+          ? 'warning'
+          : 'success',
         onClick: () => navigate(
-          (shoreSummary?.pendingConfirmationCruiseCount ?? 0) > 0
+          hasShoreCapability && (Boolean(shoreError) || (shoreSummary?.pendingConfirmationCruiseCount ?? shoreSummary?.loadedPendingCount ?? 0) > 0)
             ? '/supplier/shore-confirmations'
             : '/supplier/contracts',
         ),
       },
     ]
-  }, [data, hasShoreCapability, isCrewSupplier, navigate, shoreSummary])
+  }, [data, hasShoreCapability, isCrewSupplier, navigate, shoreError, shoreSummary])
 
   const supplierPresets = useMemo(
     () => [
@@ -604,7 +623,7 @@ export function SupplierOverviewView({
       ) : data && (
         <>
           {/* Urgent Partner Action Strip: Pending Shore Confirmations > Overdue Finalized Receivables > Expiring Contracts */}
-          {shoreSummary && shoreSummary.pendingConfirmationCruiseCount > 0 ? (
+          {shoreSummary && (shoreSummary.pendingConfirmationCruiseCount ?? 0) > 0 ? (
             <PriorityAlertStrip
               tone="warning"
               title={`Có ${shoreSummary.pendingConfirmationCruiseCount} chuyến đang chờ bạn xác nhận tour bờ`}

@@ -1,17 +1,23 @@
-# 00 — WEB-UI-02 Baseline & Environment (`GATE V0 BLOCKED — Atomic Inventory Normalized`)
+# 00 — WEB-UI-02 Baseline & Environment (`GATE V0 BLOCKED — Post-Merge F08/F09/F10 Ready, PG17 Auth Pending`)
 
 - **Campaign:** `CASMS WEB-UI-02` (Master Prompt 2: UI/UX Redesign with Real Libraries + Mandatory Vision BEFORE/AFTER Review + Local Production-Like Playwright QA)
 - **Date:** 2027-01-03 ICT
-- **Frontend Repo / Branch:** `ShiroSs00/CASMS_Frontend`, branch `fix/web-clean-01` (`d:\capstone\CASMS_Frontend_V31`)
-- **Active Baseline Checkpoint:** `WEB-CLEAN-01.1` local commit on `fix/web-clean-01` (derived from `63d4779dc6196dbe2d38857ccb7b008c59fdcc6a`; `reports/WEB-CLEAN-01.1/10_FINAL_GATE_AND_V0_HANDOFF.md`)
-- **Backend Repo SHA:** `ShiroSs00/CASMS_Backend` @ `75224c7eec3dd10d4af5170ce825474578cde056` (read-only)
+- **Frontend Repo / Branch:** `ShiroSs00/CASMS_Frontend`, branch `fix/web-clean-01.2` (`d:\capstone\CASMS_Frontend_V31`)
+- **Merged `main` Base SHA:** `1c49d3539fc75839f192d797c706c8e6c59ce58d` (includes `93837a35` dashboard redesign + `7d7ddf0e` `fix/web-clean-01`)
+- **Active Post-Merge Baseline SHA:** `PENDING_LOCAL_COMMIT_SHA` *(stamped immediately upon local checkpoint commit on `fix/web-clean-01.2`)*
+- **Backend Repo SHA:** `ShiroSs00/CASMS_Backend` @ `75224c7eec3dd10d4af5170ce825474578cde056` (Flyway V52, read-only)
 
-## Normalized V0 Coverage Scope (R04 Corrected)
-- `01_SCREEN_INVENTORY.csv`: **252 atomic rows** (1 row per `screen_id × role × state × viewport`), splitting all grouped `list_and_detail` / `list_and_studio` entries, `SUPPLIER` commercial/crew/shore variants, separate `/assignments/candidates` roles, auth/404/denied/expired/redirect states, and exact `WB-HOME-01` mapping (`CleanCoreRouteWrappers.tsx#CleanCoreDiscoveryHomeRoute -> CleanCorePublicCruisesPage.tsx (isHome=true)`).
-- `SCREENSHOT_MANIFEST.csv`: **252 atomic rows** matching `01_SCREEN_INVENTORY.csv` 1-to-1, all honestly marked `before_viewed=false`, `after_viewed=false`, `visual_status=BLOCKED`.
+## Normalized V0 Coverage Scope (F10 Updated Post-Merge `93837a35`)
+- `01_SCREEN_INVENTORY.csv`: **281 atomic rows** (1 row per `screen_id × role × state × viewport`), including:
+  - All 8 merged post-redesign `CASMS_WebAdmin` role dashboards (`ADMIN`, `OPERATIONS_MANAGER`, `FINANCE_OFFICER`, `ACTIVITY_SERVICE_MANAGER`, `CRUISE_MANAGER`, `SHIP_MANAGER`, `STAFF_MANAGER`, `SUPPLIER` commercial/crew/shore) plus F08 partial/warning/error states.
+  - All `CASMS_WebAdmin` compatibility redirects (`/`, `/admin`, `/ops`, `/cruise-manager`, `/ship`, `/asm`, `/finance`, `/supplier`, `/supplier/workspace`).
+  - All `CASMS_WebBooking` compatibility redirects split into 4 individual rows (`/activate-passenger`, `/check-in`, `/lookup`, `/me`) plus merged post-redesign `/my-trips` states.
+- `SCREENSHOT_MANIFEST.csv`: **281 atomic rows** matching `01_SCREEN_INVENTORY.csv` 1-to-1, all honestly marked `before_viewed=false`, `after_viewed=false`, `visual_status=BLOCKED`.
+- *Note:* Final runtime denominator (`281`) will be re-confirmed against live rendered routes/tabs/modals during GATE V0 execution once PG17 is unblocked.
 
-## GATE V0 Environmental Blockers
-1. **PostgreSQL 17 Engine:** Host runs PG16 (`postgresql-x64-16`, untouched); `be01a/IsolatedFlywayConfiguration.java:183` enforces PG17; Docker Desktop is not installed/running on host.
-2. **HF03 / V52 QA Dataset:** `CASMS_DATA03_V47_NATIVE_SQL_HF03.zip` (or accepted V52 `.dump`) is not present in workspace.
+## GATE V0 Environmental Prerequisites Status
+1. **HF03 QA Dataset — RESOLVED & VERIFIED:** `d:\CAPSTONE\qa-fixtures\CASMS_DATA03_V47_NATIVE_SQL_HF03.zip` (`57,247,633` bytes, SHA-256 `C03F6EDC6FEE5C8E893D7D12AB236298B8928E96663923B506DC924B5456EC0C` — exact match).
+2. **Playwright Chromium Runtime — RESOLVED & VERIFIED:** `%LOCALAPPDATA%\ms-playwright\chromium-1255` already present on host.
+3. **PostgreSQL 17 Engine — SOLE REMAINING BLOCKER:** Host runs PG16 (`postgresql-x64-16` on port `5432`, strictly untouched); `be01a/IsolatedFlywayConfiguration.java:183` hard-enforces PG17; Docker Desktop is absent. Awaiting explicit owner authorization to install official PostgreSQL 17 side-by-side on port `55432` (or provide Docker/PG17).
 
-**ZERO UI source files or UI libraries have been added or redesigned prior to GATE V0 completion.**
+**ZERO UI libraries, ZERO Tailwind CSS, and ZERO UI redesign edits have been started prior to GATE V0 completion.**

@@ -101,7 +101,14 @@ export function FinanceOverviewView({ actorId, ports }: { actorId: string; ports
   const [reloadTick, setReloadTick] = useState(0)
 
   const [dashSnap, setDashSnap] = useState<FinanceDashSnap | null>(null)
-  const [actionSummary, setActionSummary] = useState<DashboardFinanceActionSummaryPort | null>(null)
+  const [actionSummarySnap, setActionSummarySnap] = useState<{
+    key: string
+    data: DashboardFinanceActionSummaryPort | null
+    error: string | null
+  }>({ key: '', data: null, error: null })
+  const actionSummaryReqKey = `${actorId}|${reloadTick}`
+  const actionSummary = actionSummarySnap.key === actionSummaryReqKey ? actionSummarySnap.data : null
+  const actionSummaryError = actionSummarySnap.key === actionSummaryReqKey ? actionSummarySnap.error : null
   const [knownCruises, setKnownCruises] = useState<ReadonlyArray<{ cruiseId: string; cruiseCode: string }>>([])
 
   // Reconciliation drilldown state
@@ -199,13 +206,17 @@ export function FinanceOverviewView({ actorId, ports }: { actorId: string; ports
     const controller = new AbortController()
     loadActionSummary(controller.signal)
       .then(summary => {
-        if (!controller.signal.aborted) setActionSummary(summary)
+        if (!controller.signal.aborted) {
+          setActionSummarySnap({ key: actionSummaryReqKey, data: summary, error: null })
+        }
       })
-      .catch(() => {
-        // Non-blocking fail-safe: main financial overview stays usable
+      .catch(err => {
+        if (controller.signal.aborted || (err instanceof CleanCoreApiError && err.kind === 'abort') || (err instanceof DOMException && err.name === 'AbortError')) return
+        const msg = err instanceof Error && err.message ? err.message : 'Không thể tải tóm tắt hàng đợi tài chính.'
+        setActionSummarySnap({ key: actionSummaryReqKey, data: null, error: msg })
       })
     return () => controller.abort()
-  }, [actorId, ports, reloadTick])
+  }, [actorId, ports, reloadTick, actionSummaryReqKey])
 
   const reconKey = reconMetric && !filterValidationError
     ? `${currentScopeKey}|${reconMetric}|${reconPageNum}|${reconSize}|${reconReloadTick}`
@@ -411,15 +422,21 @@ export function FinanceOverviewView({ actorId, ports }: { actorId: string; ports
   ].filter(Boolean).length
   const showAdvanced = advancedFiltersOpen || Boolean(filterValidationError)
 
-  const pendingContractsAndRates = (actionSummary?.pendingContractCount ?? 0) + (actionSummary?.pendingRateCount ?? 0)
-  const pendingCostCount = actionSummary?.pendingCostCount ?? 0
-  const overduePayableVnd = actionSummary?.overdueFinalizedVnd ?? 0
-  const finalizedOutstandingVnd = actionSummary?.finalizedOutstandingVnd ?? 0
+  const knownPendingContracts = actionSummary?.pendingContractCount ?? null
+  const knownPendingRates = actionSummary?.pendingRateCount ?? null
+  const pendingContractsAndRates =
+    knownPendingContracts !== null && knownPendingRates !== null
+      ? knownPendingContracts + knownPendingRates
+      : null
+  const knownPendingCostCount = actionSummary?.pendingCostCount ?? null
+  const knownOverduePayableVnd = actionSummary?.overdueFinalizedVnd ?? null
+  const knownFinalizedOutstandingVnd = actionSummary?.finalizedOutstandingVnd ?? null
+  const knownPendingSettlementVnd = actionSummary?.pendingSettlementVnd ?? null
   const totalActionItemsCount =
     (data && (data.unallocatedReceiptsVnd > 0 || data.overpaymentExcessVnd > 0 || data.underpaidAmountVnd > 0) ? 1 : 0)
-    + (pendingCostCount > 0 ? 1 : 0)
-    + (pendingContractsAndRates > 0 ? 1 : 0)
-    + (overduePayableVnd > 0 ? 1 : 0)
+    + (knownPendingCostCount !== null && knownPendingCostCount > 0 ? 1 : 0)
+    + (pendingContractsAndRates !== null && pendingContractsAndRates > 0 ? 1 : 0)
+    + (knownOverduePayableVnd !== null && knownOverduePayableVnd > 0 ? 1 : 0)
 
   const waterfallResult = useMemo(() => (data ? buildFinanceWaterfallSteps(data) : null), [data])
   const effectiveCruiseView: FinanceCruiseViewMode =
@@ -689,11 +706,11 @@ export function FinanceOverviewView({ actorId, ports }: { actorId: string; ports
       ) : data && (
         <>
           {/* Action-First Urgent Strip: Overdue Payables > Unallocated/Underpaid Receipts > Pending Cost/Contract Approvals */}
-          {overduePayableVnd > 0 ? (
+          {knownOverduePayableVnd !== null && knownOverduePayableVnd > 0 ? (
             <PriorityAlertStrip
               tone="error"
-              title={`Có ${formatVnd(overduePayableVnd)} công nợ đối tác đã chốt quá hạn thanh toán`}
-              description={`Tổng công nợ đã chốt còn chờ trả: ${formatVnd(finalizedOutstandingVnd)}. Mở mục Công nợ đối tác để ưu tiên chi trả.`}
+              title={`Có ${formatVnd(knownOverduePayableVnd)} công nợ đối tác đã chốt quá hạn thanh toán`}
+              description={`Tổng công nợ đã chốt còn chờ trả: ${knownFinalizedOutstandingVnd !== null ? formatVnd(knownFinalizedOutstandingVnd) : 'chưa tải được'}. Mở mục Công nợ đối tác để ưu tiên chi trả.`}
               primaryLabel="Xem công nợ quá hạn"
               onPrimary={() => navigate('/finance/operations?tab=payables')}
               secondaryAction={data.unallocatedReceiptsVnd > 0 ? (
@@ -714,18 +731,18 @@ export function FinanceOverviewView({ actorId, ports }: { actorId: string; ports
               primaryLabel="Đối soát ngay"
               onPrimary={() => openReconMetric(data.unallocatedReceiptsVnd > 0 ? 'unallocatedReceiptsVnd' : 'underpaidAmountVnd')}
             />
-          ) : pendingCostCount > 0 ? (
+          ) : knownPendingCostCount !== null && knownPendingCostCount > 0 ? (
             <PriorityAlertStrip
               tone="warning"
-              title={`Có ${pendingCostCount} khoản chi phí thực tế đang chờ xác minh`}
+              title={`Có ${knownPendingCostCount} khoản chi phí thực tế đang chờ xác minh`}
               description="Xác minh đủ chi phí thực tế giúp chốt chính xác lợi nhuận thực tế của các chuyến đã hoàn thành."
               primaryLabel="Xác minh chi phí"
               onPrimary={() => navigate('/finance/operations?tab=costs')}
             />
-          ) : pendingContractsAndRates > 0 ? (
+          ) : pendingContractsAndRates !== null && pendingContractsAndRates > 0 ? (
             <PriorityAlertStrip
               tone="info"
-              title={`Có ${actionSummary?.pendingContractCount ?? 0} hợp đồng và ${actionSummary?.pendingRateCount ?? 0} đơn giá chờ phê duyệt`}
+              title={`Có ${knownPendingContracts} hợp đồng và ${knownPendingRates} đơn giá chờ phê duyệt`}
               description={
                 actionSummary?.firstPendingSupplierName
                   ? `Ưu tiên kiểm tra hồ sơ của đối tác ${actionSummary.firstPendingSupplierName}.`
@@ -741,6 +758,11 @@ export function FinanceOverviewView({ actorId, ports }: { actorId: string; ports
               }
             />
           ) : null}
+          {(actionSummaryError || actionSummary?.partialReason) && (
+            <Notice tone="warning" title="Một số chỉ số hàng đợi tài chính toàn hệ thống chưa tải đủ">
+              {actionSummaryError ?? actionSummary?.partialReason}
+            </Notice>
+          )}
 
           <KpiTileStrip entries={kpiEntries} layout="row4" ariaLabel="Chỉ số tài chính chính" />
 
@@ -806,34 +828,62 @@ export function FinanceOverviewView({ actorId, ports }: { actorId: string; ports
                   )}
                   <ActionRow
                     compact
-                    eyebrow="2 · Xác minh chi phí thực tế"
-                    eyebrowTone={pendingCostCount > 0 ? 'warning' : 'info'}
+                    eyebrow="2 · Xác minh chi phí thực tế (toàn hệ thống)"
+                    eyebrowTone={knownPendingCostCount !== null && knownPendingCostCount > 0 ? 'warning' : 'info'}
                     title={
-                      actionSummary?.pendingCostCount !== null && actionSummary?.pendingCostCount !== undefined
-                        ? `${pendingCostCount} khoản chi phí chờ xác minh`
-                        : `${data.incompleteCruiseCount} chuyến chưa đủ chi phí xác minh`
+                      knownPendingCostCount !== null
+                        ? `${knownPendingCostCount} khoản chi phí chờ xác minh`
+                        : actionSummary?.costsStatus === 'error' || actionSummaryError
+                          ? 'Không tải được hàng đợi chi phí chờ xác minh'
+                          : `${data.incompleteCruiseCount} chuyến chưa đủ chi phí xác minh`
                     }
                     subtitle="Xác minh chứng từ chi phí sau chuyến để kết luận lợi nhuận thực tế."
-                    badgeLabel={pendingCostCount > 0 ? 'Xác minh' : 'Xem chi phí'}
-                    badgeTone={pendingCostCount > 0 ? 'warning' : 'neutral'}
+                    badgeLabel={
+                      knownPendingCostCount === null
+                        ? 'Chưa rõ'
+                        : knownPendingCostCount > 0
+                          ? 'Xác minh'
+                          : 'Xem chi phí'
+                    }
+                    badgeTone={
+                      knownPendingCostCount === null
+                        ? 'warning'
+                        : knownPendingCostCount > 0
+                          ? 'warning'
+                          : 'neutral'
+                    }
                     onClick={() => navigate('/finance/operations?tab=costs')}
                   />
                   <ActionRow
                     compact
-                    eyebrow="3 · Duyệt hợp đồng & đơn giá đối tác"
-                    eyebrowTone={pendingContractsAndRates > 0 ? 'warning' : 'info'}
+                    eyebrow="3 · Duyệt hợp đồng & đơn giá đối tác (toàn hệ thống)"
+                    eyebrowTone={
+                      pendingContractsAndRates === null || pendingContractsAndRates > 0 ? 'warning' : 'info'
+                    }
                     title={
-                      actionSummary?.pendingContractCount !== null && actionSummary?.pendingContractCount !== undefined
-                        ? `${actionSummary.pendingContractCount} hợp đồng · ${actionSummary.pendingRateCount ?? 0} đơn giá chờ duyệt`
-                        : 'Quản lý phê duyệt hợp đồng & đơn giá'
+                      knownPendingContracts !== null && knownPendingRates !== null
+                        ? `${knownPendingContracts} hợp đồng · ${knownPendingRates} đơn giá chờ duyệt`
+                        : 'Chưa xác minh được tổng hợp đồng & đơn giá chờ duyệt'
                     }
                     subtitle={
                       actionSummary?.firstPendingSupplierName
                         ? `Đối tác chờ xử lý: ${actionSummary.firstPendingSupplierName}`
                         : 'Rà soát hợp đồng dài hạn và đơn giá dịch vụ từ Quản lý dịch vụ.'
                     }
-                    badgeLabel={pendingContractsAndRates > 0 ? 'Phê duyệt' : 'Đã sạch'}
-                    badgeTone={pendingContractsAndRates > 0 ? 'warning' : 'success'}
+                    badgeLabel={
+                      pendingContractsAndRates === null
+                        ? 'Chưa rõ'
+                        : pendingContractsAndRates > 0
+                          ? 'Phê duyệt'
+                          : 'Đã sạch'
+                    }
+                    badgeTone={
+                      pendingContractsAndRates === null
+                        ? 'warning'
+                        : pendingContractsAndRates > 0
+                          ? 'warning'
+                          : 'success'
+                    }
                     onClick={() =>
                       navigate(
                         actionSummary?.firstPendingSupplierId
@@ -844,22 +894,44 @@ export function FinanceOverviewView({ actorId, ports }: { actorId: string; ports
                   />
                   <ActionRow
                     compact
-                    eyebrow="4 · Quyết toán & Công nợ đối tác"
-                    eyebrowTone={overduePayableVnd > 0 ? 'error' : finalizedOutstandingVnd > 0 ? 'warning' : 'info'}
+                    eyebrow="4 · Quyết toán & Công nợ đối tác (toàn hệ thống · VND)"
+                    eyebrowTone={
+                      knownOverduePayableVnd !== null && knownOverduePayableVnd > 0
+                        ? 'error'
+                        : knownFinalizedOutstandingVnd === null || knownFinalizedOutstandingVnd > 0
+                          ? 'warning'
+                          : 'info'
+                    }
                     title={
-                      actionSummary?.finalizedOutstandingVnd !== null && actionSummary?.finalizedOutstandingVnd !== undefined
-                        ? `${formatVnd(finalizedOutstandingVnd)} đã chốt chờ thanh toán`
-                        : 'Lập phiếu quyết toán & ghi nhận chi trả'
+                      knownFinalizedOutstandingVnd !== null
+                        ? `${formatVnd(knownFinalizedOutstandingVnd)} đã chốt chờ thanh toán`
+                        : 'Chưa tải được tổng công nợ đối tác'
                     }
                     subtitle={
-                      overduePayableVnd > 0
-                        ? `Trong đó ${formatVnd(overduePayableVnd)} đã quá hạn thanh toán · Chờ lập phiếu: ${formatCompactVnd(actionSummary?.pendingSettlementVnd ?? 0)}`
-                        : actionSummary?.pendingSettlementVnd && actionSummary.pendingSettlementVnd > 0
-                          ? `Chờ lập/chốt quyết toán: ${formatVnd(actionSummary.pendingSettlementVnd)}`
-                          : 'Theo dõi phiếu quyết toán đối tác dịch vụ và đội nhân sự.'
+                      knownOverduePayableVnd !== null && knownOverduePayableVnd > 0
+                        ? `Trong đó ${formatVnd(knownOverduePayableVnd)} đã quá hạn thanh toán · Chờ lập phiếu: ${knownPendingSettlementVnd !== null ? formatCompactVnd(knownPendingSettlementVnd) : 'Chưa rõ'}`
+                        : knownPendingSettlementVnd !== null && knownPendingSettlementVnd > 0
+                          ? `Chờ lập/chốt quyết toán: ${formatVnd(knownPendingSettlementVnd)}`
+                          : knownFinalizedOutstandingVnd === null
+                            ? 'Bấm để mở sổ công nợ đối tác và tải lại dữ liệu.'
+                            : 'Theo dõi phiếu quyết toán đối tác dịch vụ và đội nhân sự.'
                     }
-                    badgeLabel={overduePayableVnd > 0 ? 'Quá hạn' : finalizedOutstandingVnd > 0 ? 'Chờ trả' : 'Xem'}
-                    badgeTone={overduePayableVnd > 0 ? 'error' : finalizedOutstandingVnd > 0 ? 'warning' : 'neutral'}
+                    badgeLabel={
+                      knownOverduePayableVnd !== null && knownOverduePayableVnd > 0
+                        ? 'Quá hạn'
+                        : knownFinalizedOutstandingVnd === null
+                          ? 'Chưa rõ'
+                          : knownFinalizedOutstandingVnd > 0
+                            ? 'Chờ trả'
+                            : 'Xem'
+                    }
+                    badgeTone={
+                      knownOverduePayableVnd !== null && knownOverduePayableVnd > 0
+                        ? 'error'
+                        : knownFinalizedOutstandingVnd === null || knownFinalizedOutstandingVnd > 0
+                          ? 'warning'
+                          : 'neutral'
+                    }
                     onClick={() => navigate('/finance/operations?tab=payables')}
                   />
                 </div>

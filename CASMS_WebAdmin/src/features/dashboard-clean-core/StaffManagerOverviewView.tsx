@@ -78,8 +78,9 @@ export function StaffManagerOverviewView({ actorId, ports }: { actorId: string; 
   const reviewsSeqRef = useRef(0)
 
   const reqKey = `${actorId}|${reloadTick}`
+  const sameActorDash = dashSnap && dashSnap.reqKey.startsWith(`${actorId}|`) ? dashSnap : null
   const loading = dashSnap?.reqKey !== reqKey
-  const data = dashSnap?.data ?? null
+  const data = sameActorDash?.data ?? null
   const error = dashSnap?.reqKey === reqKey ? dashSnap.error : null
   const staleNotice = dashSnap?.reqKey === reqKey ? dashSnap.staleNotice : null
 

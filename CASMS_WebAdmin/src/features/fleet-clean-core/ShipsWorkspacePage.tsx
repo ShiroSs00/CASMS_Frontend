@@ -110,11 +110,44 @@ import {
   formatMaintenanceBlockerStatusVi,
   formatRegistrationCountryLabel,
   loadAllShipAreasCanonical,
-  loadAllShipDevicesCanonical,
+  reconcileDevicePlacementAreas,
   reconcilePosScopeSelection,
   sanitizeCutoverBlockerDetail,
 } from './fleet-stage2-helpers'
 import styles from './FleetWorkspace.module.css'
+
+const DEVICES_TABLE_PAGE_SIZE = 20
+const DEVICE_PLACEMENT_FETCH_CONCURRENCY = 6
+
+async function fetchVisibleDevicePlacementsBounded(
+  shipId: string,
+  devices: readonly FleetDevice[],
+  signal: AbortSignal,
+): Promise<Map<string, { readonly ok: true; readonly shipAreaId: string } | { readonly ok: false }>> {
+  const placed = devices.filter(item => Boolean(item.currentPlacementId))
+  const out = new Map<string, { readonly ok: true; readonly shipAreaId: string } | { readonly ok: false }>()
+  for (let i = 0; i < placed.length; i += DEVICE_PLACEMENT_FETCH_CONCURRENCY) {
+    if (signal.aborted) break
+    const batch = placed.slice(i, i + DEVICE_PLACEMENT_FETCH_CONCURRENCY)
+    const settled = await Promise.allSettled(
+      batch.map(item =>
+        getDevicePlacement({ shipId, placementId: item.currentPlacementId!, signal })
+          .then(pos => ({ id: item.id, shipAreaId: pos.shipAreaId })),
+      ),
+    )
+    if (signal.aborted) break
+    for (let j = 0; j < batch.length; j += 1) {
+      const dev = batch[j]
+      const res = settled[j]
+      if (res.status === 'fulfilled') {
+        out.set(dev.id, { ok: true, shipAreaId: res.value.shipAreaId })
+      } else if (!(res.reason instanceof CleanCoreApiError && res.reason.kind === 'abort')) {
+        out.set(dev.id, { ok: false })
+      }
+    }
+  }
+  return out
+}
 
 type ShipTab = 'overview' | 'cabins' | 'areas' | 'devices' | 'maintenance' | 'inspections'
 
@@ -942,7 +975,7 @@ export function ShipsWorkspacePage({
       listShipAreas({ shipId: targetShipId, page: 0, size: 50, signal: controller.signal }),
       listShipCabins({ shipId: targetShipId, signal: controller.signal }),
       listCabinTypes({ signal: controller.signal }),
-      listShipDevices({ shipId: targetShipId, page: 0, size: 20, signal: controller.signal }),
+      listShipDevices({ shipId: targetShipId, page: 0, size: DEVICES_TABLE_PAGE_SIZE, signal: controller.signal }),
       isOps ? listShipManagerHistory({ shipId: targetShipId, signal: controller.signal }) : Promise.resolve({ items: [], total: 0, page: 0, size: 20 }),
       listShipMaintenanceBlocks({ shipId: targetShipId, signal: controller.signal }),
       getShipModelBinding({ shipId: targetShipId, signal: controller.signal }),
@@ -1065,25 +1098,25 @@ export function ShipsWorkspacePage({
           })
       }
 
-      const placed = loadedDevices.filter(item => Boolean(item.currentPlacementId))
-      if (placed.length > 0) {
-        Promise.all(
-          placed.map(item =>
-            getDevicePlacement({ shipId: targetShipId, placementId: item.currentPlacementId!, signal: controller.signal })
-              .then(pos => [item.id, pos.shipAreaId] as const)
-              .catch(() => null),
-          ),
-        ).then(entries => {
+      if (loadedDevices.length > 0) {
+        fetchVisibleDevicePlacementsBounded(targetShipId, loadedDevices, controller.signal).then(fetched => {
           if (controller.signal.aborted) return
-          const map: Record<string, string> = {}
-          for (const entry of entries) {
-            if (entry) map[entry[0]] = entry[1]
-          }
-          setDetailSlice(prev =>
-            prev.shipId === targetShipId && prev.requestKey === reqKey
-              ? { ...prev, deviceAreaById: map }
-              : prev,
-          )
+          setDetailSlice(prev => {
+            if (prev.shipId !== targetShipId || prev.requestKey !== reqKey) return prev
+            const reconciled = reconcileDevicePlacementAreas({
+              prevAreaById: {},
+              visibleDevices: loadedDevices,
+              fetchedByDeviceId: fetched,
+            })
+            return {
+              ...prev,
+              deviceAreaById: reconciled.nextAreaById,
+              devicesPartialError:
+                reconciled.failedCount > 0
+                  ? `Không thể xác minh vị trí khu vực cho ${reconciled.failedCount} thiết bị POS trên trang này.`
+                  : null,
+            }
+          })
         })
       }
     })
@@ -1152,7 +1185,7 @@ export function ShipsWorkspacePage({
       shipId: targetShipId,
       q: devicesTableQuery || undefined,
       page: devicesTablePage,
-      size: 20,
+      size: DEVICES_TABLE_PAGE_SIZE,
       signal: controller.signal,
     })
       .then(res => {
@@ -1165,26 +1198,25 @@ export function ShipsWorkspacePage({
           settledKey: reqKey,
           error: null,
         }))
-        const placed = res.items.filter(item => Boolean(item.currentPlacementId))
-        if (placed.length > 0) {
-          Promise.all(
-            placed.map(item =>
-              getDevicePlacement({ shipId: targetShipId, placementId: item.currentPlacementId!, signal: controller.signal })
-                .then(pos => [item.id, pos.shipAreaId] as const)
-                .catch(() => null),
-            ),
-          ).then(entries => {
-            if (controller.signal.aborted) return
-            setDetailSlice(prev => {
-              if (prev.shipId !== targetShipId) return prev
-              const nextMap = { ...prev.deviceAreaById }
-              for (const entry of entries) {
-                if (entry) nextMap[entry[0]] = entry[1]
-              }
-              return { ...prev, deviceAreaById: nextMap }
+        fetchVisibleDevicePlacementsBounded(targetShipId, res.items, controller.signal).then(fetched => {
+          if (controller.signal.aborted) return
+          setDetailSlice(prev => {
+            if (prev.shipId !== targetShipId) return prev
+            const reconciled = reconcileDevicePlacementAreas({
+              prevAreaById: prev.deviceAreaById,
+              visibleDevices: res.items,
+              fetchedByDeviceId: fetched,
             })
+            return {
+              ...prev,
+              deviceAreaById: reconciled.nextAreaById,
+              devicesPartialError:
+                reconciled.failedCount > 0
+                  ? `Không thể xác minh vị trí khu vực cho ${reconciled.failedCount} thiết bị POS trên trang ${devicesTablePage + 1}.`
+                  : null,
+            }
           })
-        }
+        })
       })
       .catch(err => {
         if (controller.signal.aborted) return
@@ -1206,7 +1238,7 @@ export function ShipsWorkspacePage({
   const devicesTotalCount = devicesTableNeedsCustomFetch
     ? (devicesTableState.shipId === routeShipId && devicesTableState.total !== null ? devicesTableState.total : 0)
     : (devicesTotal ?? devices.length)
-  const devicesPageSize = 20
+  const devicesPageSize = 20 // aligned with DEVICES_TABLE_PAGE_SIZE (F09)
   const devicesTotalPages = Math.max(1, Math.ceil(devicesTotalCount / devicesPageSize))
   const devicesTabErr = devicesTableNeedsCustomFetch && devicesTableState.shipId === routeShipId ? devicesTableState.error : devicesError
   const resolvedHistoryTarget: FleetDevice | null =
@@ -1339,51 +1371,36 @@ export function ShipsWorkspacePage({
     const controller = new AbortController()
     refreshDevicesAbortRef.current = controller
     try {
-      const canonical = await loadAllShipDevicesCanonical({
+      const devRes = await listShipDevices({
         shipId,
-        pageSize: 50,
+        page: 0,
+        size: DEVICES_TABLE_PAGE_SIZE,
         signal: controller.signal,
-        fetchPage: ({ shipId: sid, page, size, signal }) => listShipDevices({ shipId: sid, page, size, signal }),
       })
       if (controller.signal.aborted) return
-      const loadedDevices = canonical.status === 'complete' ? canonical.allItems : canonical.firstPageItems
-      const placed = loadedDevices.filter(item => Boolean(item.currentPlacementId))
-      const placementResults = placed.length > 0
-        ? await Promise.allSettled(
-            placed.map(item =>
-              getDevicePlacement({ shipId, placementId: item.currentPlacementId!, signal: controller.signal })
-                .then(pos => [item.id, pos.shipAreaId] as const),
-            ),
-          )
-        : []
+      const page0Devices = devRes.items
+      const fetched = await fetchVisibleDevicePlacementsBounded(shipId, page0Devices, controller.signal)
       if (controller.signal.aborted) return
-      const map: Record<string, string> = {}
-      let failedPlacements = 0
-      for (const entry of placementResults) {
-        if (entry.status === 'fulfilled') {
-          map[entry.value[0]] = entry.value[1]
-        } else if (!(entry.reason instanceof CleanCoreApiError && entry.reason.kind === 'abort')) {
-          failedPlacements += 1
+      setDetailSlice(prev => {
+        if (prev.shipId !== shipId) return prev
+        const reconciled = reconcileDevicePlacementAreas({
+          prevAreaById: prev.deviceAreaById,
+          visibleDevices: page0Devices,
+          fetchedByDeviceId: fetched,
+        })
+        return {
+          ...prev,
+          devices: page0Devices,
+          devicesTotal: devRes.total,
+          devicesStatus: 'loaded',
+          devicesError: null,
+          devicesPartialError:
+            reconciled.failedCount > 0
+              ? `Không thể đồng bộ vị trí khu vực cho ${reconciled.failedCount} thiết bị POS trên trang 1.`
+              : null,
+          deviceAreaById: reconciled.nextAreaById,
         }
-      }
-      const partialParts: string[] = []
-      if (canonical.status === 'partial') partialParts.push(canonical.reason)
-      if (failedPlacements > 0) {
-        partialParts.push(`Không thể đồng bộ vị trí khu vực cho ${failedPlacements} thiết bị POS.`)
-      }
-      setDetailSlice(prev => (
-        prev.shipId === shipId
-          ? {
-              ...prev,
-              devices: canonical.firstPageItems,
-              devicesTotal: canonical.total,
-              devicesStatus: 'loaded',
-              devicesError: null,
-              devicesPartialError: partialParts.length > 0 ? partialParts.join(' ') : null,
-              deviceAreaById: { ...prev.deviceAreaById, ...map },
-            }
-          : prev
-      ))
+      })
     } catch (err) {
       if (controller.signal.aborted || (err instanceof CleanCoreApiError && err.kind === 'abort') || (err instanceof DOMException && err.name === 'AbortError')) {
         return

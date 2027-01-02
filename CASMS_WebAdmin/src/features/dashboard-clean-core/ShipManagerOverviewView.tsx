@@ -58,7 +58,7 @@ export function ShipManagerOverviewView({ actorId, ports }: { actorId: string; p
   const navigate = useNavigate()
   const [reloadTick, setReloadTick] = useState(0)
   const [dashSnap, setDashSnap] = useState<ShipDashSnap | null>(null)
-  const [upcomingCruises, setUpcomingCruises] = useState<readonly DashboardShipUpcomingCruisePort[]>([])
+  const [upcomingSnap, setUpcomingSnap] = useState<{ key: string; items: readonly DashboardShipUpcomingCruisePort[] } | null>(null)
 
   const [selectedShip, setSelectedShip] = useState<ShipManagerShipItem | null>(null)
   const [shipSearch, setShipSearch] = useState('')
@@ -73,10 +73,15 @@ export function ShipManagerOverviewView({ actorId, ports }: { actorId: string; p
   const maintSeqRef = useRef(0)
 
   const reqKey = `${actorId}|${reloadTick}`
+  const sameActorDash = dashSnap && dashSnap.reqKey.startsWith(`${actorId}|`) ? dashSnap : null
   const loading = dashSnap?.reqKey !== reqKey
-  const data = dashSnap?.data ?? null
+  const data = sameActorDash?.data ?? null
   const error = dashSnap?.reqKey === reqKey ? dashSnap.error : null
   const staleNotice = dashSnap?.reqKey === reqKey ? dashSnap.staleNotice : null
+  const upcomingCruises = useMemo(
+    () => (upcomingSnap && upcomingSnap.key === reqKey ? upcomingSnap.items : []),
+    [reqKey, upcomingSnap],
+  )
 
   useEffect(() => {
     const controller = new AbortController()
@@ -107,13 +112,13 @@ export function ShipManagerOverviewView({ actorId, ports }: { actorId: string; p
     const controller = new AbortController()
     loadCruises(controller.signal)
       .then(list => {
-        if (!controller.signal.aborted) setUpcomingCruises(list)
+        if (!controller.signal.aborted) setUpcomingSnap({ key: reqKey, items: list })
       })
       .catch(() => {
-        // Non-blocking fail-safe: main ship dashboard stays usable
+        if (!controller.signal.aborted) setUpcomingSnap({ key: reqKey, items: [] })
       })
     return () => controller.abort()
-  }, [actorId, hasPendingInspections, ports, reloadTick])
+  }, [actorId, hasPendingInspections, ports, reloadTick, reqKey])
 
   const maintKey = selectedShip ? `${selectedShip.shipId}|${maintReloadTick}` : ''
   const maintLoading = Boolean(maintKey) && maintSnap?.key !== maintKey

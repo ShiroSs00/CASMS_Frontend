@@ -13,6 +13,7 @@ import { listSupplierPayables } from '../src/features/finance-clean-core/finance
 import {
   loadAllShipAreasCanonical,
   loadAllShipDevicesCanonical,
+  reconcileDevicePlacementAreas,
 } from '../src/features/fleet-clean-core/fleet-stage2-helpers.ts'
 import { CleanCoreApiError } from '../src/shared/api/clean-core-errors.ts'
 import { setCleanCoreAccessToken, clearCleanCoreSession } from '../src/shared/api/clean-core-session.ts'
@@ -345,7 +346,67 @@ test('F04 ADM-05 (devices): loadAllShipDevicesCanonical paginates >20 devices, f
   assert.equal(partial.failedPage, 1)
 
   const shipsSrc = readFileSync(new URL('../src/features/fleet-clean-core/ShipsWorkspacePage.tsx', import.meta.url), 'utf8')
+  assert.match(shipsSrc, /const DEVICES_TABLE_PAGE_SIZE = 20/)
   assert.match(shipsSrc, /refreshDevicesAbortRef/)
-  assert.match(shipsSrc, /loadAllShipDevicesCanonical/)
+  assert.match(shipsSrc, /fetchVisibleDevicePlacementsBounded/)
+  assert.match(shipsSrc, /reconcileDevicePlacementAreas/)
   assert.match(shipsSrc, /devicesPartialError/)
+})
+
+test('F09 WEB-CLEAN-01.2: canonical paginator rejects overcount on page 0/last page (no Math.max override) and reconcileDevicePlacementAreas invalidates stale/failed placements', async () => {
+  const mkArea = idx => ({
+    id: `area-${idx}`,
+    code: `A-${idx}`,
+    name: `Khu vực ${idx}`,
+    areaType: 'PUBLIC',
+    deckCode: 'D1',
+    status: 'ACTIVE',
+  })
+
+  // Overcount on page 0: 3 items returned while total=2 -> MUST return partial, never override total to 3
+  const overPage0 = await loadAllShipAreasCanonical({
+    shipId: 'ship-over0',
+    pageSize: 10,
+    fetchPage: async () => ({ items: [mkArea(1), mkArea(2), mkArea(3)], total: 2 }),
+  })
+  assert.equal(overPage0.status, 'partial')
+  assert.equal(overPage0.total, 2)
+  assert.match(overPage0.reason, /vượt quá tổng số/i)
+
+  // Overcount on last page: page 0 returns 2, page 1 returns 2 while total=3 -> MUST return partial
+  const overLast = await loadAllShipAreasCanonical({
+    shipId: 'ship-overLast',
+    pageSize: 2,
+    fetchPage: async ({ page }) => ({
+      items: page === 0 ? [mkArea(1), mkArea(2)] : [mkArea(3), mkArea(4)],
+      total: 3,
+    }),
+  })
+  assert.equal(overLast.status, 'partial')
+  assert.equal(overLast.total, 3)
+  assert.match(overLast.reason, /vượt quá tổng số/i)
+
+  // Stale placement invalidation: detached device & 503-failed placement must drop old area mapping
+  const rec = reconcileDevicePlacementAreas({
+    prevAreaById: {
+      'dev-1': 'old-area-1',
+      'dev-2': 'old-area-2',
+      'dev-3': 'old-area-3',
+      'dev-offpage': 'keep-area-offpage',
+    },
+    visibleDevices: [
+      { id: 'dev-1', currentPlacementId: 'pl-1-new' }, // moved to new-area-1
+      { id: 'dev-2', currentPlacementId: null },        // detached -> must delete old-area-2
+      { id: 'dev-3', currentPlacementId: 'pl-3' },      // 503 failed -> must delete old-area-3 & count failed=1
+    ],
+    fetchedByDeviceId: new Map([
+      ['dev-1', { ok: true, shipAreaId: 'new-area-1' }],
+      ['dev-3', { ok: false }],
+    ]),
+  })
+  assert.equal(rec.nextAreaById['dev-1'], 'new-area-1')
+  assert.equal(rec.nextAreaById['dev-2'], undefined, 'Detached device must not retain stale area')
+  assert.equal(rec.nextAreaById['dev-3'], undefined, 'Failed placement lookup must not retain stale area')
+  assert.equal(rec.nextAreaById['dev-offpage'], 'keep-area-offpage')
+  assert.equal(rec.failedCount, 1)
 })

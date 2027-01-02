@@ -375,6 +375,16 @@ async function loadAllFleetCollectionCanonical<T extends { readonly id: string }
 
   const firstPageItems = page0.items
   const expectedTotal = page0.total
+  if (!Number.isSafeInteger(expectedTotal) || expectedTotal < 0) {
+    return {
+      status: 'partial',
+      firstPageItems,
+      loadedItems: [],
+      total: 0,
+      failedPage: 0,
+      reason: `Tổng số ${params.entityLabel} không hợp lệ từ máy chủ.`,
+    }
+  }
   const merged: T[] = []
   const seenIds = new Set<string>()
   for (const item of firstPageItems) {
@@ -392,6 +402,17 @@ async function loadAllFleetCollectionCanonical<T extends { readonly id: string }
     merged.push(item)
   }
 
+  if (merged.length > expectedTotal) {
+    return {
+      status: 'partial',
+      firstPageItems,
+      loadedItems: merged,
+      total: expectedTotal,
+      failedPage: 0,
+      reason: `Số bản ghi ${params.entityLabel} trang 1 (${merged.length}) vượt quá tổng số báo cáo (${expectedTotal}).`,
+    }
+  }
+
   if (expectedTotal > 0 && firstPageItems.length === 0) {
     return {
       status: 'partial',
@@ -403,8 +424,8 @@ async function loadAllFleetCollectionCanonical<T extends { readonly id: string }
     }
   }
 
-  if (merged.length >= expectedTotal) {
-    return { status: 'complete', firstPageItems, allItems: merged, total: Math.max(expectedTotal, merged.length) }
+  if (merged.length === expectedTotal) {
+    return { status: 'complete', firstPageItems, allItems: merged, total: expectedTotal }
   }
 
   let page = 1
@@ -475,10 +496,52 @@ async function loadAllFleetCollectionCanonical<T extends { readonly id: string }
       seenIds.add(item.id)
       merged.push(item)
     }
+    if (merged.length > expectedTotal) {
+      return {
+        status: 'partial',
+        firstPageItems,
+        loadedItems: merged,
+        total: expectedTotal,
+        failedPage: page,
+        reason: `Số bản ghi ${params.entityLabel} tích lũy (${merged.length}) vượt quá tổng số báo cáo (${expectedTotal}).`,
+      }
+    }
     page += 1
   }
 
-  return { status: 'complete', firstPageItems, allItems: merged, total: Math.max(expectedTotal, merged.length) }
+  return { status: 'complete', firstPageItems, allItems: merged, total: expectedTotal }
+}
+
+/**
+ * F09 / WEB-CLEAN-01.2: Reconciles visible POS device placement area mappings without retaining
+ * stale area IDs when a device is detached, moved, or fails placement verification (e.g. HTTP 503).
+ */
+export function reconcileDevicePlacementAreas(params: {
+  readonly prevAreaById: Readonly<Record<string, string>>
+  readonly visibleDevices: ReadonlyArray<Pick<FleetDevice, 'id' | 'currentPlacementId'>>
+  readonly fetchedByDeviceId: ReadonlyMap<string, { readonly ok: true; readonly shipAreaId: string } | { readonly ok: false }>
+}): {
+  readonly nextAreaById: Record<string, string>
+  readonly failedCount: number
+} {
+  const nextAreaById: Record<string, string> = { ...params.prevAreaById }
+  let failedCount = 0
+
+  for (const dev of params.visibleDevices) {
+    if (!dev.currentPlacementId) {
+      delete nextAreaById[dev.id]
+      continue
+    }
+    const fetched = params.fetchedByDeviceId.get(dev.id)
+    if (fetched?.ok) {
+      nextAreaById[dev.id] = fetched.shipAreaId
+    } else {
+      delete nextAreaById[dev.id]
+      if (fetched && !fetched.ok) failedCount += 1
+    }
+  }
+
+  return { nextAreaById, failedCount }
 }
 
 export function loadAllShipAreasCanonical(params: {

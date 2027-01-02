@@ -43,10 +43,11 @@ type AsmUsageViewMode = 'TABLE' | 'CHART'
 
 type AsmCountsSnap = {
   key: string
-  operating: number
-  draft: number
-  pending: number
-  approved: number
+  operating: number | null
+  draft: number | null
+  pending: number | null
+  approved: number | null
+  hasPartialError: boolean
   loadedAtIso: string
 }
 
@@ -78,7 +79,11 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
   const [usageViewMode, setUsageViewMode] = useState<AsmUsageViewMode>('TABLE')
 
   const [countsSnap, setCountsSnap] = useState<AsmCountsSnap | null>(null)
-  const [supplierSummary, setSupplierSummary] = useState<DashboardAsmSupplierSummaryPort | null>(null)
+  const [supplierSnap, setSupplierSnap] = useState<{
+    key: string
+    data: DashboardAsmSupplierSummaryPort | null
+    error: string | null
+  }>({ key: '', data: null, error: null })
   const [listSnap, setListSnap] = useState<AsmListSnap | null>(null)
   const [selectedCruiseId, setSelectedCruiseId] = useState<string | null>(null)
   const [detailReloadTick, setDetailReloadTick] = useState(0)
@@ -111,24 +116,38 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
     ]).then(([op, dr, pe, ap, sup]) => {
       if (controller.signal.aborted || seq !== countsSeqRef.current) return
       if (sup.status === 'fulfilled' && sup.value) {
-        setSupplierSummary(sup.value)
+        setSupplierSnap({ key: countsKey, data: sup.value, error: null })
+      } else if (sup.status === 'rejected') {
+        const msg = sup.reason instanceof Error && sup.reason.message ? sup.reason.message : 'Không thể tải tóm tắt đối tác cung ứng.'
+        setSupplierSnap({ key: countsKey, data: null, error: msg })
       }
       if (op.status !== 'fulfilled' && dr.status !== 'fulfilled' && pe.status !== 'fulfilled' && ap.status !== 'fulfilled') {
+        setCountsSnap({
+          key: countsKey,
+          operating: null,
+          draft: null,
+          pending: null,
+          approved: null,
+          hasPartialError: true,
+          loadedAtIso: new Date().toISOString(),
+        })
         return
       }
       const next: AsmCountsSnap = {
         key: countsKey,
-        operating: op.status === 'fulfilled' ? op.value.total : 0,
-        draft: dr.status === 'fulfilled' ? dr.value.total : 0,
-        pending: pe.status === 'fulfilled' ? pe.value.total : 0,
-        approved: ap.status === 'fulfilled' ? ap.value.total : 0,
+        operating: op.status === 'fulfilled' ? op.value.total : null,
+        draft: dr.status === 'fulfilled' ? dr.value.total : null,
+        pending: pe.status === 'fulfilled' ? pe.value.total : null,
+        approved: ap.status === 'fulfilled' ? ap.value.total : null,
+        hasPartialError:
+          op.status !== 'fulfilled' || dr.status !== 'fulfilled' || pe.status !== 'fulfilled' || ap.status !== 'fulfilled',
         loadedAtIso: new Date().toISOString(),
       }
       setCountsSnap(next)
-      // If there are no IN_PROGRESS cruises on initial load, switch automatically to the first populated bucket
+      // Only auto-switch away from IN_PROGRESS when IN_PROGRESS total is KNOWN to be 0 (never on failed/null count)
       if (!userPickedTabRef.current && next.operating === 0) {
-        if (next.pending > 0) setActiveTab('PENDING_APPROVAL')
-        else if (next.approved > 0) setActiveTab('APPROVED')
+        if (next.pending !== null && next.pending > 0) setActiveTab('PENDING_APPROVAL')
+        else if (next.approved !== null && next.approved > 0) setActiveTab('APPROVED')
         else setActiveTab('ALL')
       }
     })
@@ -267,12 +286,22 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
   }
 
   const activeCounts = countsSnap?.key === countsKey ? countsSnap : countsSnap
-  const actionableTotal = activeCounts
-    ? activeCounts.operating + activeCounts.draft + activeCounts.pending + activeCounts.approved
-    : null
-  const supplierAttentionCount = supplierSummary
-    ? supplierSummary.draftSuppliers + supplierSummary.pendingContractCount
-    : 0
+  const supplierSummary = supplierSnap.key === countsKey ? supplierSnap.data : null
+  const supplierSummaryError = supplierSnap.key === countsKey ? supplierSnap.error : null
+  const actionableTotal =
+    activeCounts
+    && activeCounts.operating !== null
+    && activeCounts.draft !== null
+    && activeCounts.pending !== null
+    && activeCounts.approved !== null
+      ? activeCounts.operating + activeCounts.draft + activeCounts.pending + activeCounts.approved
+      : null
+  const supplierAttentionCount =
+    supplierSummary
+    && supplierSummary.draftSuppliers !== null
+    && supplierSummary.pendingContractCount !== null
+      ? supplierSummary.draftSuppliers + supplierSummary.pendingContractCount
+      : null
 
   const kpiEntries: readonly KpiTileEntry[] = useMemo(() => {
     const operating = activeCounts?.operating ?? null
@@ -285,8 +314,12 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
         icon: 'ship',
         label: 'Đang vận hành',
         value: operating !== null ? String(operating) : '—',
-        caption: operating && operating > 0 ? 'Theo dõi xung đột & mức dùng dịch vụ' : 'Không có chuyến đang chạy',
-        tone: operating && operating > 0 ? 'info' : 'neutral',
+        caption: operating === null
+          ? 'Chưa tải được số chuyến đang chạy'
+          : operating > 0
+            ? 'Theo dõi xung đột & mức dùng dịch vụ'
+            : 'Không có chuyến đang chạy',
+        tone: operating === null ? 'warning' : operating > 0 ? 'info' : 'neutral',
         onClick: () => selectRailTab('IN_PROGRESS'),
       },
       {
@@ -294,30 +327,40 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
         icon: 'clock',
         label: 'Cần chuẩn bị & Chờ duyệt',
         value: pending !== null && draft !== null ? String(pending + draft) : '—',
-        caption: pending !== null && draft !== null ? `${pending} chờ duyệt · ${draft} bản nháp` : 'Hồ sơ đang chuẩn bị',
-        tone: pending && pending > 0 ? 'warning' : 'neutral',
-        onClick: () => selectRailTab(pending && pending > 0 ? 'PENDING_APPROVAL' : 'ALL'),
+        caption: pending !== null && draft !== null ? `${pending} chờ duyệt · ${draft} bản nháp` : 'Chưa tải đủ số hồ sơ chuẩn bị',
+        tone: pending === null || draft === null ? 'warning' : pending > 0 ? 'warning' : 'neutral',
+        onClick: () => selectRailTab(pending !== null && pending > 0 ? 'PENDING_APPROVAL' : 'ALL'),
       },
       {
         id: 'approved',
         icon: 'calendarCheck',
         label: 'Đã duyệt sắp khởi hành',
         value: approved !== null ? String(approved) : '—',
-        caption: 'Rà soát bố trí dịch vụ trước chuyến',
-        tone: approved && approved > 0 ? 'success' : 'neutral',
+        caption: approved === null ? 'Chưa tải được số chuyến đã duyệt' : 'Rà soát bố trí dịch vụ trước chuyến',
+        tone: approved === null ? 'warning' : approved > 0 ? 'success' : 'neutral',
         onClick: () => selectRailTab('APPROVED'),
       },
       {
         id: 'suppliers',
         icon: 'building2',
         label: 'Đối tác & Hợp đồng',
-        value: supplierSummary ? `${supplierSummary.activeSuppliers} hoạt động` : (actionableTotal !== null ? `${actionableTotal} chuyến` : '—'),
-        caption: supplierSummary
-          ? supplierAttentionCount > 0
-            ? `${supplierSummary.draftSuppliers} đối tác nháp · ${supplierSummary.pendingContractCount} hợp đồng chờ`
-            : `${supplierSummary.totalSuppliers} đối tác sẵn sàng cung ứng`
-          : 'Mở danh sách đối tác cung ứng',
-        tone: supplierAttentionCount > 0 ? 'warning' : 'success',
+        value: supplierSummary
+          ? (supplierSummary.activeSuppliers !== null
+            ? `${supplierSummary.activeSuppliers} hoạt động`
+            : `${supplierSummary.loadedSuppliersCount}/${supplierSummary.totalSuppliers ?? '?'} đã tải`)
+          : '—',
+        caption: supplierSummaryError
+          ? 'Không tải được tóm tắt đối tác cung ứng'
+          : supplierSummary
+            ? supplierSummary.isPartial
+              ? 'Dữ liệu đối tác chưa tải đủ · Bấm để kiểm tra'
+              : supplierAttentionCount !== null && supplierAttentionCount > 0
+                ? `${supplierSummary.draftSuppliers} đối tác nháp · ${supplierSummary.pendingContractCount} hợp đồng chờ`
+                : `${supplierSummary.totalSuppliers ?? 0} đối tác sẵn sàng cung ứng`
+            : 'Mở danh sách đối tác cung ứng',
+        tone: supplierSummaryError || !supplierSummary || supplierSummary.isPartial || (supplierAttentionCount ?? 0) > 0
+          ? 'warning'
+          : 'success',
         onClick: () =>
           navigate(
             supplierSummary?.firstAttentionSupplierId
@@ -326,7 +369,7 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
           ),
       },
     ]
-  }, [actionableTotal, activeCounts, navigate, supplierAttentionCount, supplierSummary])
+  }, [activeCounts, navigate, supplierAttentionCount, supplierSummary, supplierSummaryError])
 
   const totalPages = summaryPage ? Math.max(1, Math.ceil(summaryPage.total / Math.max(1, summaryPage.size))) : 1
   const currentPage = summaryPage ? summaryPage.page : pageNum
@@ -337,7 +380,7 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
         title="Chương trình và dịch vụ"
         subtitle={
           actionableTotal !== null
-            ? `${actionableTotal} chuyến đang chuẩn bị hoặc vận hành${supplierSummary ? ` · ${supplierSummary.activeSuppliers} đối tác đang hoạt động` : ''}`
+            ? `${actionableTotal} chuyến đang chuẩn bị hoặc vận hành${supplierSummary && supplierSummary.activeSuppliers !== null ? ` · ${supplierSummary.activeSuppliers} đối tác đang hoạt động` : ''}`
             : 'Điều phối dịch vụ, đối tác cung ứng và mức độ sử dụng theo chuyến'
         }
         meta={activeCounts ? {
@@ -347,7 +390,7 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
           timezone: 'Asia/Ho_Chi_Minh',
           currency: null,
           asOf: activeCounts.loadedAtIso,
-          dataCompleteness: 'COMPLETE',
+          dataCompleteness: activeCounts.hasPartialError || supplierSummary?.isPartial ? 'PARTIAL' : 'COMPLETE',
           metricSemantics: null,
         } : null}
         loading={loading}
@@ -363,7 +406,7 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
         }
       />
 
-      {supplierSummary && supplierAttentionCount > 0 && (
+      {supplierSummary && supplierAttentionCount !== null && supplierAttentionCount > 0 && (
         <PriorityAlertStrip
           tone="warning"
           title={`Hồ sơ đối tác cần xử lý: ${supplierSummary.draftSuppliers} đối tác bản nháp · ${supplierSummary.pendingContractCount} hợp đồng chờ`}
@@ -403,9 +446,9 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
             activeId={activeTab}
             onChange={selectRailTab}
             items={[
-              { id: 'IN_PROGRESS', label: 'Đang chạy', count: activeCounts?.operating },
-              { id: 'PENDING_APPROVAL', label: 'Chờ duyệt', count: activeCounts?.pending },
-              { id: 'APPROVED', label: 'Đã duyệt', count: activeCounts?.approved },
+              { id: 'IN_PROGRESS', label: 'Đang chạy', count: activeCounts?.operating ?? undefined },
+              { id: 'PENDING_APPROVAL', label: 'Chờ duyệt', count: activeCounts?.pending ?? undefined },
+              { id: 'APPROVED', label: 'Đã duyệt', count: activeCounts?.approved ?? undefined },
               { id: 'ALL', label: 'Tất cả', count: activeTab === 'ALL' ? summaryPage?.total : undefined },
             ]}
           />

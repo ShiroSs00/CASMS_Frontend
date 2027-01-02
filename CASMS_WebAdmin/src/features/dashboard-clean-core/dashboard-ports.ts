@@ -112,9 +112,14 @@ export type DashboardWeatherAlertPort = {
 }
 
 export type DashboardWeatherAlertsSummaryPort = {
-  openCount: number
-  reviewRequiredCount: number
-  criticalOrHighCount: number
+  openCount: number | null
+  reviewRequiredCount: number | null
+  totalDistinctCount: number | null
+  criticalOrHighCount: number | null
+  loadedCriticalOrHighCount: number
+  loadedDistinctCount: number
+  isPartial: boolean
+  partialReason: string | null
   items: readonly DashboardWeatherAlertPort[]
 }
 
@@ -127,20 +132,30 @@ export type DashboardFinanceActionSummaryPort = {
   overdueFinalizedVnd: number | null
   finalizedOutstandingVnd: number | null
   pendingSettlementVnd: number | null
+  costsStatus: 'ready' | 'error'
+  payablesStatus: 'ready' | 'error'
+  suppliersStatus: 'ready' | 'partial' | 'error'
+  partialReason: string | null
 }
 
 export type DashboardAsmSupplierSummaryPort = {
-  totalSuppliers: number
-  activeSuppliers: number
-  draftSuppliers: number
-  pendingContractCount: number
+  totalSuppliers: number | null
+  activeSuppliers: number | null
+  draftSuppliers: number | null
+  pendingContractCount: number | null
+  loadedSuppliersCount: number
+  isPartial: boolean
+  partialReason: string | null
   firstAttentionSupplierId: string | null
   firstAttentionSupplierName: string | null
 }
 
 export type DashboardSupplierShoreSummaryPort = {
-  pendingConfirmationCruiseCount: number
-  totalEligibleCruises: number
+  pendingConfirmationCruiseCount: number | null
+  loadedPendingCount: number
+  totalEligibleCruises: number | null
+  isPartial: boolean
+  partialReason: string | null
   firstPendingCruiseCode: string | null
   firstPendingCruiseTitle: string | null
 }
@@ -149,8 +164,13 @@ export type DashboardAdminCatalogHealthPort = {
   totalModels: number | null
   approvedModels: number | null
   missingAssetModels: number | null
+  unknownMetadataModels: number | null
   activeCabinTypes: number | null
   totalCabinTypes: number | null
+  modelsStatus: 'ready' | 'partial' | 'error'
+  cabinTypesStatus: 'ready' | 'error'
+  isPartial: boolean
+  partialReason: string | null
 }
 
 export type DashboardShipUpcomingCruisePort = {

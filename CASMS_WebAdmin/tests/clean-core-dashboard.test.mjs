@@ -17,6 +17,14 @@ import { safeCleanCoreStaffReturnTo } from '../src/features/auth/clean-core/clea
 import { clearCleanCoreSession, setCleanCoreAccessToken } from '../src/shared/api/clean-core-session.ts'
 import { CleanCoreApiError } from '../src/shared/api/clean-core-errors.ts'
 import {
+  aggregateAdminCatalogHealth,
+  aggregateAsmSupplierSummary,
+  aggregateFinanceActionSummary,
+  aggregateOpsWeatherAlertsSummary,
+  aggregateSupplierShoreSummary,
+  collectBoundedDashboardPages,
+} from '../src/features/dashboard-clean-core/dashboard-summary-logic.ts'
+import {
   decodeAdminDashboard,
   decodeCruiseManagerDashboard,
   decodeFinanceDashboard,
@@ -873,5 +881,203 @@ test('DASH-REDESIGN-20270102: All 8 WebAdmin role dashboards follow Pass 2 domai
   assert.match(adminSrc, /styles\.adminWorkSplitGrid/)
   assert.match(adminSrc, /ViewToggle<RoleChartScope>/)
   assert.match(adminSrc, /loadAdminCatalogHealth/)
+})
+
+test('F08 WEB-CLEAN-01.2 (Weather summary): paginates >10 per status, ranks CRITICAL beyond page 1, never turns 503 status into 0, and rejects duplicate/drift/overcount/abort', async () => {
+  const mkAlert = (id, priority, status) => ({
+    id,
+    cruiseId: `c-${id}`,
+    cruiseCode: `OV-${id}`,
+    cruiseTitle: `Chuyến ${id}`,
+    hazardLabel: 'Gió mạnh',
+    priority,
+    priorityLabel: priority,
+    status,
+    statusLabel: status,
+    reason: 'Cảnh báo',
+  })
+
+  // 1. 15 OPEN alerts where alert #14 is CRITICAL (beyond first 10!) + 12 REVIEW_REQUIRED where #11 is HIGH (server returns smaller page size=5)
+  const openAll = Array.from({ length: 15 }, (_, i) => mkAlert(`o-${i + 1}`, i === 13 ? 'CRITICAL' : 'LOW', 'OPEN'))
+  const revAll = Array.from({ length: 12 }, (_, i) => mkAlert(`r-${i + 1}`, i === 10 ? 'HIGH' : 'MEDIUM', 'REVIEW_REQUIRED'))
+  const openRes = await collectBoundedDashboardPages({
+    entityLabel: 'OPEN',
+    getId: a => a.id,
+    pageSize: 10,
+    fetchPage: async ({ page }) => ({ items: openAll.slice(page * 5, (page + 1) * 5), total: 15 }),
+  })
+  const revRes = await collectBoundedDashboardPages({
+    entityLabel: 'REVIEW_REQUIRED',
+    getId: a => a.id,
+    pageSize: 10,
+    fetchPage: async ({ page }) => ({ items: revAll.slice(page * 5, (page + 1) * 5), total: 12 }),
+  })
+  const full = aggregateOpsWeatherAlertsSummary({
+    open: { ok: true, result: openRes },
+    review: { ok: true, result: revRes },
+    previewLimit: 10,
+  })
+  assert.equal(full.isPartial, false)
+  assert.equal(full.openCount, 15)
+  assert.equal(full.reviewRequiredCount, 12)
+  assert.equal(full.totalDistinctCount, 27)
+  assert.equal(full.criticalOrHighCount, 2)
+  assert.equal(full.items.length, 10)
+  assert.equal(full.items[0].id, 'o-14', 'CRITICAL beyond page 1 must rank first')
+  assert.equal(full.items[1].id, 'r-11', 'HIGH beyond page 1 must rank second')
+
+  // 2. One status HTTP 503 -> MUST NOT coerce reviewRequiredCount or criticalOrHighCount to 0
+  const oneFail = aggregateOpsWeatherAlertsSummary({
+    open: { ok: true, result: openRes },
+    review: { ok: false, error: 'HTTP 503' },
+  })
+  assert.equal(oneFail.isPartial, true)
+  assert.equal(oneFail.openCount, 15)
+  assert.equal(oneFail.reviewRequiredCount, null)
+  assert.equal(oneFail.criticalOrHighCount, null)
+  assert.equal(oneFail.loadedCriticalOrHighCount, 1)
+  assert.match(oneFail.partialReason ?? '', /503/)
+
+  // 3. Duplicate ID / total drift / overcount / abort guards
+  const dup = await collectBoundedDashboardPages({
+    entityLabel: 'alerts',
+    getId: a => a.id,
+    pageSize: 2,
+    fetchPage: async ({ page }) => ({
+      items: page === 0 ? [mkAlert('1', 'LOW', 'OPEN'), mkAlert('2', 'LOW', 'OPEN')] : [mkAlert('2', 'LOW', 'OPEN'), mkAlert('3', 'LOW', 'OPEN')],
+      total: 4,
+    }),
+  })
+  assert.equal(dup.status, 'partial')
+
+  const drift = await collectBoundedDashboardPages({
+    entityLabel: 'alerts',
+    getId: a => a.id,
+    pageSize: 2,
+    fetchPage: async ({ page }) => ({
+      items: page === 0 ? [mkAlert('1', 'LOW', 'OPEN'), mkAlert('2', 'LOW', 'OPEN')] : [mkAlert('3', 'LOW', 'OPEN'), mkAlert('4', 'LOW', 'OPEN')],
+      total: page === 0 ? 4 : 6,
+    }),
+  })
+  assert.equal(drift.status, 'partial')
+
+  const over = await collectBoundedDashboardPages({
+    entityLabel: 'alerts',
+    getId: a => a.id,
+    pageSize: 10,
+    fetchPage: async () => ({ items: [mkAlert('1', 'LOW', 'OPEN'), mkAlert('2', 'LOW', 'OPEN')], total: 1 }),
+  })
+  assert.equal(over.status, 'partial')
+
+  const ac = new AbortController()
+  ac.abort()
+  await assert.rejects(
+    () => collectBoundedDashboardPages({
+      entityLabel: 'alerts',
+      getId: a => a.id,
+      pageSize: 10,
+      signal: ac.signal,
+      fetchPage: async () => ({ items: [], total: 0 }),
+    }),
+    err => err instanceof DOMException && err.name === 'AbortError',
+  )
+})
+
+test('F08 WEB-CLEAN-01.2 (Finance, ASM, Supplier Shore, Admin Catalog): paginates >100 suppliers / >30 cruises / >50 models and never coerces missing/failed/ACTIVE to 0 or approved', async () => {
+  // 1. 105 suppliers across 2 pages -> Finance & ASM collect all 105 (including pending items on page 2)
+  const sups105 = Array.from({ length: 105 }, (_, i) => ({
+    id: `sup-${i + 1}`,
+    name: `Đối tác ${i + 1}`,
+    status: i === 104 ? 'DRAFT' : 'ACTIVE',
+    pendingContractCount: i === 102 ? 2 : 0,
+    pendingRateCount: i === 103 ? 3 : 0,
+  }))
+  const supPages = await collectBoundedDashboardPages({
+    entityLabel: 'đối tác',
+    getId: s => s.id,
+    pageSize: 100,
+    fetchPage: async ({ page, size }) => ({ items: sups105.slice(page * size, (page + 1) * size), total: 105 }),
+  })
+  const finOk = aggregateFinanceActionSummary({
+    costs: { ok: true, count: 0 },
+    payables: { ok: true, totalOverdueFinalizedVnd: 0, totalFinalizedOutstandingVnd: 5_000_000, totalPendingSettlementVnd: 0 },
+    suppliers: { ok: true, result: supPages },
+  })
+  assert.equal(finOk.pendingCostCount, 0)
+  assert.equal(finOk.pendingContractCount, 2)
+  assert.equal(finOk.pendingRateCount, 3)
+  assert.equal(finOk.firstPendingSupplierId, 'sup-103')
+  assert.equal(finOk.suppliersStatus, 'ready')
+
+  // Missing/null pendingContractCount on one supplier + failed payables -> MUST stay null (never 0)
+  const finMissing = aggregateFinanceActionSummary({
+    costs: { ok: false, error: 'HTTP 503' },
+    payables: { ok: false, error: 'HTTP 503' },
+    suppliers: {
+      ok: true,
+      result: { status: 'complete', total: 1, items: [{ id: 's1', name: 'S1', pendingContractCount: null, pendingRateCount: 1 }] },
+    },
+  })
+  assert.equal(finMissing.pendingCostCount, null)
+  assert.equal(finMissing.overdueFinalizedVnd, null)
+  assert.equal(finMissing.pendingContractCount, null)
+  assert.equal(finMissing.pendingRateCount, 1)
+  assert.equal(finMissing.suppliersStatus, 'partial')
+
+  const asmOk = aggregateAsmSupplierSummary(supPages)
+  assert.equal(asmOk.isPartial, false)
+  assert.equal(asmOk.totalSuppliers, 105)
+  assert.equal(asmOk.activeSuppliers, 104)
+  assert.equal(asmOk.draftSuppliers, 1)
+  assert.equal(asmOk.pendingContractCount, 2)
+
+  // 2. 35 eligible shore cruises across 2 pages -> catches pending cruise #34
+  const cruises35 = Array.from({ length: 35 }, (_, i) => ({
+    cruiseId: `cr-${i + 1}`,
+    cruiseCode: `OV-${i + 1}`,
+    cruiseTitle: `Hải trình ${i + 1}`,
+    allowedActions: ['CAN_CONFIRM'],
+    existingConfirmations: i === 33 ? [] : [{ status: 'CONFIRMED' }],
+  }))
+  const shorePages = await collectBoundedDashboardPages({
+    entityLabel: 'tour bờ',
+    getId: c => c.cruiseId,
+    pageSize: 30,
+    fetchPage: async ({ page, size }) => ({ items: cruises35.slice(page * size, (page + 1) * size), total: 35 }),
+  })
+  const shoreOk = aggregateSupplierShoreSummary(shorePages)
+  assert.equal(shoreOk.isPartial, false)
+  assert.equal(shoreOk.totalEligibleCruises, 35)
+  assert.equal(shoreOk.pendingConfirmationCruiseCount, 1)
+  assert.equal(shoreOk.firstPendingCruiseCode, 'OV-34')
+
+  // 3. 55 ship models across 2 pages: ACTIVE without STANDARD_APPROVED is NOT counted approved; missing version tracked in unknownMetadataModels
+  const models55 = Array.from({ length: 55 }, (_, i) => ({
+    id: `m-${i + 1}`,
+    status: 'ACTIVE',
+    version: i === 54
+      ? null
+      : {
+          standardEligibility: i < 10 ? 'STANDARD_APPROVED' : 'LEGACY_ALLOWED',
+          binaryAssetAvailable: i !== 53,
+        },
+  }))
+  const modelPages = await collectBoundedDashboardPages({
+    entityLabel: 'mẫu tàu',
+    getId: m => m.id,
+    pageSize: 50,
+    fetchPage: async ({ page, size }) => ({ items: models55.slice(page * size, (page + 1) * size), total: 55 }),
+  })
+  const adminHealth = aggregateAdminCatalogHealth({
+    models: { ok: true, result: modelPages },
+    cabinTypes: { ok: true, items: [{ status: 'ACTIVE' }, { status: 'INACTIVE' }] },
+  })
+  assert.equal(adminHealth.totalModels, 55)
+  assert.equal(adminHealth.approvedModels, 10, 'Must NOT count LEGACY_ALLOWED ACTIVE models as STANDARD_APPROVED')
+  assert.equal(adminHealth.missingAssetModels, 1)
+  assert.equal(adminHealth.unknownMetadataModels, 1)
+  assert.equal(adminHealth.modelsStatus, 'partial')
+  assert.equal(adminHealth.activeCabinTypes, 1)
+  assert.equal(adminHealth.totalCabinTypes, 2)
 })
 

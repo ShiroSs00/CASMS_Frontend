@@ -49,7 +49,14 @@ export function AdminOverviewView({ actorId, ports }: { actorId: string; ports: 
   const navigate = useNavigate()
   const [reloadTick, setReloadTick] = useState(0)
   const [dashSnap, setDashSnap] = useState<AdminDashSnap | null>(null)
-  const [catalogHealth, setCatalogHealth] = useState<DashboardAdminCatalogHealthPort | null>(null)
+  const [catalogSnap, setCatalogSnap] = useState<{
+    key: string
+    data: DashboardAdminCatalogHealthPort | null
+    error: string | null
+  }>({ key: '', data: null, error: null })
+  const catalogReqKey = `${actorId}|${reloadTick}`
+  const catalogHealth = catalogSnap.key === catalogReqKey ? catalogSnap.data : null
+  const catalogHealthError = catalogSnap.key === catalogReqKey ? catalogSnap.error : null
 
   const [statusTab, setStatusTab] = useState<AttentionStatusTab>('PENDING')
   const [roleFilter, setRoleFilter] = useState<'' | CleanCoreHumanRole>('')
@@ -92,13 +99,17 @@ export function AdminOverviewView({ actorId, ports }: { actorId: string; ports: 
     const controller = new AbortController()
     loadCatalogHealth(controller.signal)
       .then(summary => {
-        if (!controller.signal.aborted) setCatalogHealth(summary)
+        if (!controller.signal.aborted) {
+          setCatalogSnap({ key: catalogReqKey, data: summary, error: null })
+        }
       })
-      .catch(() => {
-        // Non-blocking fail-safe: main IAM overview stays fully usable
+      .catch(err => {
+        if (controller.signal.aborted || (err instanceof CleanCoreApiError && err.kind === 'abort') || (err instanceof DOMException && err.name === 'AbortError')) return
+        const msg = err instanceof Error && err.message ? err.message : 'Không thể tải dữ liệu nền tàu & hạng phòng.'
+        setCatalogSnap({ key: catalogReqKey, data: null, error: msg })
       })
     return () => controller.abort()
-  }, [actorId, ports, reloadTick])
+  }, [actorId, ports, reloadTick, catalogReqKey])
 
   const usersReqKey = `${actorId}|${statusTab}|${roleFilter}|${usersReloadTick}`
   const usersLoading = usersSnap?.reqKey !== usersReqKey
@@ -142,7 +153,9 @@ export function AdminOverviewView({ actorId, ports }: { actorId: string; ports: 
     if (!data || !counts) return []
     const activePct = data.totalAccounts > 0 ? formatPercent((counts.activeCount / data.totalAccounts) * 100) : null
     const hasCatalog = catalogHealth && (catalogHealth.totalModels !== null || catalogHealth.totalCabinTypes !== null)
-    const missingAssets = catalogHealth?.missingAssetModels ?? 0
+    const missingAssets = catalogHealth?.missingAssetModels ?? null
+    const unknownModels = catalogHealth?.unknownMetadataModels ?? 0
+    const catalogPartialOrErr = Boolean(catalogHealthError) || Boolean(catalogHealth?.isPartial)
     return [
       {
         id: 'active',
@@ -180,23 +193,37 @@ export function AdminOverviewView({ actorId, ports }: { actorId: string; ports: 
             icon: 'layers',
             label: 'Dữ liệu nền tàu',
             value: `${catalogHealth.totalModels ?? '—'} mẫu · ${catalogHealth.activeCabinTypes ?? '—'} hạng`,
-            caption: missingAssets > 0
+            caption: missingAssets !== null && missingAssets > 0
               ? `${missingAssets} mẫu tàu chưa có tệp mô hình 3D`
-              : `${catalogHealth.approvedModels ?? 0} mẫu chuẩn · ${catalogHealth.totalCabinTypes ?? 0} hạng phòng`,
-            tone: missingAssets > 0 ? 'warning' : 'success',
+              : catalogPartialOrErr
+                ? unknownModels > 0
+                  ? `${unknownModels} mẫu chưa rõ metadata phiên bản/tệp 3D`
+                  : 'Dữ liệu thư viện tàu chưa tải đủ'
+                : `${catalogHealth.approvedModels ?? '—'} mẫu chuẩn · ${catalogHealth.totalCabinTypes ?? '—'} hạng phòng`,
+            tone: (missingAssets !== null && missingAssets > 0) || catalogPartialOrErr ? 'warning' : 'success',
             onClick: () => navigate('/admin/models'),
           }
-        : {
-            id: 'disabled',
-            icon: 'shieldCheck',
-            label: 'Đã vô hiệu hóa',
-            value: String(counts.disabledCount),
-            caption: 'Bấm để lọc tài khoản đang khóa',
-            tone: 'neutral',
-            onClick: () => setStatusTab('DISABLED'),
-          },
+        : catalogHealthError
+          ? {
+              id: 'catalog-health',
+              icon: 'layers',
+              label: 'Dữ liệu nền tàu',
+              value: 'Chưa rõ',
+              caption: 'Không tải được dữ liệu nền tàu & hạng phòng',
+              tone: 'warning',
+              onClick: () => navigate('/admin/models'),
+            }
+          : {
+              id: 'disabled',
+              icon: 'shieldCheck',
+              label: 'Đã vô hiệu hóa',
+              value: String(counts.disabledCount),
+              caption: 'Bấm để lọc tài khoản đang khóa',
+              tone: 'neutral',
+              onClick: () => setStatusTab('DISABLED'),
+            },
     ]
-  }, [catalogHealth, counts, data, navigate])
+  }, [catalogHealth, catalogHealthError, counts, data, navigate])
 
   const missingAssetsCount = catalogHealth?.missingAssetModels ?? 0
 
@@ -477,9 +504,13 @@ export function AdminOverviewView({ actorId, ports }: { actorId: string; ports: 
                         <span className={styles.catalogHealthLabel}>Mô hình tàu 3D</span>
                         <strong className={styles.catalogHealthVal}>{catalogHealth.totalModels ?? '—'} mẫu</strong>
                         <span className={styles.catalogHealthSub}>
-                          {missingAssetsCount > 0
-                            ? `${missingAssetsCount} mẫu thiếu tệp 3D`
-                            : `${catalogHealth.approvedModels ?? 0} mẫu chuẩn sẵn sàng`}
+                          {catalogHealth.missingAssetModels !== null && catalogHealth.missingAssetModels > 0
+                            ? `${catalogHealth.missingAssetModels} mẫu thiếu tệp 3D`
+                            : catalogHealth.modelsStatus !== 'ready'
+                              ? (catalogHealth.unknownMetadataModels && catalogHealth.unknownMetadataModels > 0
+                                ? `${catalogHealth.unknownMetadataModels} mẫu chưa rõ metadata 3D`
+                                : 'Chưa tải đủ danh sách mẫu tàu')
+                              : `${catalogHealth.approvedModels ?? '—'} mẫu chuẩn sẵn sàng`}
                         </span>
                       </button>
 

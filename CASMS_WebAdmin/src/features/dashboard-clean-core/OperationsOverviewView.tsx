@@ -147,7 +147,15 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
   const [reloadTick, setReloadTick] = useState(0)
 
   const [dashSnap, setDashSnap] = useState<OpsDashSnapshot | null>(null)
-  const [weatherSummary, setWeatherSummary] = useState<DashboardWeatherAlertsSummaryPort | null>(null)
+  const [weatherSnap, setWeatherSnap] = useState<{
+    key: string
+    data: DashboardWeatherAlertsSummaryPort | null
+    error: string | null
+  }>({ key: '', data: null, error: null })
+  const weatherReqKey = `${actorId}|${reloadTick}`
+  const weatherLoading = Boolean(ports.loadOpsWeatherAlertsSummary) && weatherSnap.key !== weatherReqKey
+  const weatherSummary = weatherSnap.key === weatherReqKey ? weatherSnap.data : null
+  const weatherError = weatherSnap.key === weatherReqKey ? weatherSnap.error : null
   const [knownShips, setKnownShips] = useState<ReadonlyArray<{ shipId: string; shipCode: string; shipName: string }>>(() =>
     initialFilter.shipId
       ? [{
@@ -193,13 +201,17 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
     const controller = new AbortController()
     loadWeather(controller.signal)
       .then(summary => {
-        if (!controller.signal.aborted) setWeatherSummary(summary)
+        if (!controller.signal.aborted) {
+          setWeatherSnap({ key: weatherReqKey, data: summary, error: null })
+        }
       })
-      .catch(() => {
-        // Non-blocking fail-safe: main operations dashboard stays fully usable
+      .catch(err => {
+        if (controller.signal.aborted || (err instanceof CleanCoreApiError && err.kind === 'abort') || (err instanceof DOMException && err.name === 'AbortError')) return
+        const msg = err instanceof Error && err.message ? err.message : 'Không thể tải trạng thái cảnh báo thời tiết.'
+        setWeatherSnap({ key: weatherReqKey, data: null, error: msg })
       })
     return () => controller.abort()
-  }, [actorId, ports, reloadTick])
+  }, [actorId, ports, reloadTick, weatherReqKey])
 
   useEffect(() => {
     try {
@@ -377,12 +389,20 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
     [navigate],
   )
 
-  const weatherOpenTotal = weatherSummary ? weatherSummary.openCount + weatherSummary.reviewRequiredCount : 0
+  const weatherOpenTotal = weatherSummary && !weatherSummary.isPartial && weatherSummary.totalDistinctCount !== null
+    ? weatherSummary.totalDistinctCount
+    : null
+  const weatherLoadedCount = weatherSummary ? weatherSummary.loadedDistinctCount : 0
   const kpiEntries: readonly KpiTileEntry[] = useMemo(() => {
     if (!data) return []
     const needsReview = data.cruises.filter(needsSaleReview).length
-    const hasWeatherIssue = weatherOpenTotal > 0
+    const hasWeatherIssue = (weatherOpenTotal ?? weatherLoadedCount) > 0
     const hasOfflineIssue = data.totalOpenOfflineReviews > 0
+    const weatherUnavailable = Boolean(ports.loadOpsWeatherAlertsSummary) && !weatherLoading && (Boolean(weatherError) || !weatherSummary)
+    const weatherPartial = Boolean(weatherSummary?.isPartial)
+    const criticalCount = weatherSummary
+      ? (weatherSummary.criticalOrHighCount ?? weatherSummary.loadedCriticalOrHighCount)
+      : 0
     return [
       {
         id: 'in-progress',
@@ -420,26 +440,32 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
         id: 'weather-offline',
         icon: hasWeatherIssue ? 'radar' : 'triangleAlert',
         label: 'Thời tiết & Ngoại tuyến',
-        value: weatherSummary
-          ? `${weatherOpenTotal} cảnh báo`
-          : `${data.totalOpenOfflineReviews} ngoại tuyến`,
-        caption: weatherSummary
-          ? `${weatherSummary.criticalOrHighCount > 0 ? `${weatherSummary.criticalOrHighCount} khẩn/cao · ` : ''}${data.totalOpenOfflineReviews} ngoại tuyến chờ rà soát`
-          : hasOfflineIssue
-            ? 'Bản ghi ngoại tuyến cần theo dõi'
-            : 'Chưa ghi nhận cảnh báo tồn',
-        tone: (weatherSummary?.criticalOrHighCount ?? 0) > 0
+        value: weatherLoading
+          ? 'Đang tải…'
+          : weatherUnavailable
+            ? `Chưa rõ · ${data.totalOpenOfflineReviews} ngoại tuyến`
+            : weatherPartial
+              ? `${weatherLoadedCount}+ cảnh báo (thiếu)`
+              : `${weatherOpenTotal ?? 0} cảnh báo`,
+        caption: weatherLoading
+          ? 'Đang kiểm tra cảnh báo thời tiết…'
+          : weatherUnavailable
+            ? 'Không tải được nguồn cảnh báo thời tiết · Bấm để mở trang thời tiết'
+            : weatherPartial
+              ? `${criticalCount > 0 ? `${criticalCount} khẩn/cao trong nhóm đã tải · ` : ''}Dữ liệu thời tiết chưa đủ · ${data.totalOpenOfflineReviews} ngoại tuyến`
+              : `${criticalCount > 0 ? `${criticalCount} khẩn/cao · ` : ''}${data.totalOpenOfflineReviews} ngoại tuyến chờ rà soát`,
+        tone: criticalCount > 0
           ? 'error'
-          : hasWeatherIssue || hasOfflineIssue
+          : weatherUnavailable || weatherPartial || hasWeatherIssue || hasOfflineIssue
             ? 'warning'
             : 'success',
         onClick: () => {
-          if (weatherSummary && weatherOpenTotal > 0) setQueueTab('WEATHER')
+          if (weatherSummary && (weatherOpenTotal ?? weatherLoadedCount) > 0) setQueueTab('WEATHER')
           else navigate('/ops/weather')
         },
       },
     ]
-  }, [data, navigate, weatherOpenTotal, weatherSummary])
+  }, [data, navigate, ports.loadOpsWeatherAlertsSummary, weatherError, weatherLoadedCount, weatherLoading, weatherOpenTotal, weatherSummary])
 
   const detailReadiness = detailData?.readiness ?? null
   const discrepancy = useMemo(() => {
@@ -492,7 +518,7 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
   }, [cruisesList, metricDrawer])
 
   const urgentLead = classified.actionable[0] ?? null
-  const topUrgentWeather = weatherSummary && weatherOpenTotal > 0 ? (weatherSummary.items[0] ?? null) : null
+  const topUrgentWeather = weatherSummary && weatherSummary.items.length > 0 ? (weatherSummary.items[0] ?? null) : null
   const weatherIsTopPriority = Boolean(topUrgentWeather && (topUrgentWeather.priority === 'CRITICAL' || topUrgentWeather.priority === 'HIGH'))
 
   return (
@@ -702,7 +728,7 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
             <PriorityAlertStrip
               tone="error"
               title={`Cảnh báo thời tiết mức ${topUrgentWeather.priorityLabel.toLowerCase()}: ${topUrgentWeather.hazardLabel} · ${topUrgentWeather.cruiseCode}`}
-              description={`${topUrgentWeather.reason || topUrgentWeather.cruiseTitle}${weatherOpenTotal > 1 ? ` · Tổng ${weatherOpenTotal} cảnh báo thời tiết đang mở` : ''}`}
+              description={`${topUrgentWeather.reason || topUrgentWeather.cruiseTitle}${weatherOpenTotal !== null && weatherOpenTotal > 1 ? ` · Tổng ${weatherOpenTotal} cảnh báo thời tiết đang mở` : ''}`}
               primaryLabel="Mở giám sát thời tiết"
               onPrimary={() => navigate('/ops/weather')}
               secondaryAction={urgentLead ? (
@@ -954,13 +980,29 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
                 onChange={next => { setQueueTab(next); setQueueExpanded(false) }}
                 items={[
                   { id: 'ACTIONABLE', label: 'Cần xử lý', count: classified.actionable.length },
-                  ...(weatherSummary ? [{ id: 'WEATHER' as const, label: 'Thời tiết', count: weatherOpenTotal }] : []),
+                  ...(ports.loadOpsWeatherAlertsSummary
+                    ? [{ id: 'WEATHER' as const, label: 'Thời tiết', count: weatherOpenTotal ?? undefined }]
+                    : []),
                   { id: 'COORDINATION', label: 'Phối hợp', count: classified.coordination.length },
                 ]}
               />
               {queueTab === 'WEATHER' ? (
-                weatherSummary && weatherSummary.items.length > 0 ? (
+                weatherError ? (
+                  <Notice tone="warning" title="Không thể tải cảnh báo thời tiết">
+                    <div className={styles.listExpandFooter}>
+                      <span>{weatherError}</span>
+                      <button type="button" className={styles.chartToggleBtn} onClick={() => setReloadTick(t => t + 1)}>
+                        Thử tải lại
+                      </button>
+                    </div>
+                  </Notice>
+                ) : weatherSummary && weatherSummary.items.length > 0 ? (
                   <>
+                    {weatherSummary.isPartial && weatherSummary.partialReason && (
+                      <Notice tone="warning" title="Dữ liệu cảnh báo thời tiết chưa đầy đủ">
+                        {weatherSummary.partialReason}
+                      </Notice>
+                    )}
                     <div className={`${styles.rowList} ${styles.queueScrollBody}`}>
                       {weatherSummary.items.slice(0, 7).map(alert => (
                         <ActionRow
@@ -979,7 +1021,9 @@ export function OperationsOverviewView({ actorId, ports }: { actorId: string; po
                     </div>
                     <div className={styles.listExpandFooter}>
                       <span className={styles.cardSubtitle}>
-                        {weatherOpenTotal} cảnh báo thời tiết đang mở
+                        {weatherSummary.isPartial
+                          ? `${weatherLoadedCount} cảnh báo trong nhóm đã tải (dữ liệu thiếu một phần)`
+                          : `${weatherOpenTotal ?? 0} cảnh báo thời tiết đang mở`}
                       </span>
                       <button
                         type="button"

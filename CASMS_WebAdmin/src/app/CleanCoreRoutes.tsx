@@ -2,7 +2,16 @@ import { useCallback, useMemo, useState } from 'react'
 import { useParams } from 'react-router'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import { CleanCoreShell, useCleanCoreAuth, WEBADMIN_CLEAN_CORE_ROLES, type CleanCoreContextualNav } from '@/features/auth/clean-core'
-import { CleanCoreDashboardPage, type DashboardPorts } from '@/features/dashboard-clean-core'
+import {
+  aggregateAdminCatalogHealth,
+  aggregateAsmSupplierSummary,
+  aggregateFinanceActionSummary,
+  aggregateOpsWeatherAlertsSummary,
+  aggregateSupplierShoreSummary,
+  CleanCoreDashboardPage,
+  collectBoundedDashboardPages,
+  type DashboardPorts,
+} from '@/features/dashboard-clean-core'
 import { AdminUsersPage, listAdminUsers } from '@/features/admin-users'
 import { AssignmentCandidatePicker, AssignmentCandidatesPage } from '@/features/assignments'
 import { CleanCoreModelCanvas } from '@/features/ship-model-viewer/clean-core'
@@ -99,170 +108,134 @@ const dashboardPorts: DashboardPorts = {
   loadAdminUsers: ({ status, role, page, size, signal }) =>
     listAdminUsers({ status, role, page, size, sort: 'username,asc', signal }),
   loadOpsWeatherAlertsSummary: async signal => {
-    const [openRes, reviewRes] = await Promise.allSettled([
-      listWeatherAlerts({ status: 'OPEN', page: 0, size: 10, signal }),
-      listWeatherAlerts({ status: 'REVIEW_REQUIRED', page: 0, size: 10, signal }),
+    const mapAlert = (raw: Awaited<ReturnType<typeof listWeatherAlerts>>['items'][number]) => ({
+      id: raw.id,
+      cruiseId: raw.cruiseId,
+      cruiseCode: raw.cruiseCode,
+      cruiseTitle: raw.cruiseTitle,
+      hazardLabel: formatWeatherHazardTypeVi(raw.hazardType),
+      priority: raw.reviewPriority,
+      priorityLabel: formatWeatherPriorityVi(raw.reviewPriority),
+      status: raw.alertStatus,
+      statusLabel: formatWeatherAlertStatusVi(raw.alertStatus),
+      reason: sanitizeWeatherTextVi(raw.reason),
+    })
+    const [openSettled, reviewSettled] = await Promise.allSettled([
+      collectBoundedDashboardPages({
+        entityLabel: 'cảnh báo thời tiết OPEN',
+        getId: a => a.id,
+        pageSize: 50,
+        maxPages: 20,
+        signal,
+        fetchPage: async ({ page, size, signal: sig }: { page: number; size: number; signal?: AbortSignal }) => {
+          const res = await listWeatherAlerts({ status: 'OPEN', page, size, signal: sig })
+          return { items: res.items.map(mapAlert), total: res.total }
+        },
+      }),
+      collectBoundedDashboardPages({
+        entityLabel: 'cảnh báo thời tiết REVIEW_REQUIRED',
+        getId: a => a.id,
+        pageSize: 50,
+        maxPages: 20,
+        signal,
+        fetchPage: async ({ page, size, signal: sig }: { page: number; size: number; signal?: AbortSignal }) => {
+          const res = await listWeatherAlerts({ status: 'REVIEW_REQUIRED', page, size, signal: sig })
+          return { items: res.items.map(mapAlert), total: res.total }
+        },
+      }),
     ])
-    const openPage = openRes.status === 'fulfilled' ? openRes.value : null
-    const reviewPage = reviewRes.status === 'fulfilled' ? reviewRes.value : null
-    if (!openPage && !reviewPage) {
-      throw openRes.status === 'rejected' ? openRes.reason : new Error('Không tải được cảnh báo thời tiết.')
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+    if (openSettled.status === 'rejected' && reviewSettled.status === 'rejected') {
+      throw openSettled.reason
     }
-    const mergedMap = new Map<string, {
-      id: string
-      cruiseId: string
-      cruiseCode: string
-      cruiseTitle: string
-      hazardLabel: string
-      priority: string
-      priorityLabel: string
-      status: string
-      statusLabel: string
-      reason: string
-    }>()
-    const priorityRank: Record<string, number> = { CRITICAL: 0, HIGH: 1, MEDIUM: 2, LOW: 3, INFO: 4 }
-    for (const raw of [...(openPage?.items ?? []), ...(reviewPage?.items ?? [])]) {
-      if (mergedMap.has(raw.id)) continue
-      mergedMap.set(raw.id, {
-        id: raw.id,
-        cruiseId: raw.cruiseId,
-        cruiseCode: raw.cruiseCode,
-        cruiseTitle: raw.cruiseTitle,
-        hazardLabel: formatWeatherHazardTypeVi(raw.hazardType),
-        priority: raw.reviewPriority,
-        priorityLabel: formatWeatherPriorityVi(raw.reviewPriority),
-        status: raw.alertStatus,
-        statusLabel: formatWeatherAlertStatusVi(raw.alertStatus),
-        reason: sanitizeWeatherTextVi(raw.reason),
-      })
-    }
-    const items = [...mergedMap.values()].sort(
-      (a, b) => (priorityRank[a.priority.toUpperCase()] ?? 9) - (priorityRank[b.priority.toUpperCase()] ?? 9),
-    )
-    return {
-      openCount: openPage?.total ?? 0,
-      reviewRequiredCount: reviewPage?.total ?? 0,
-      criticalOrHighCount: items.filter(a => a.priority === 'CRITICAL' || a.priority === 'HIGH').length,
-      items,
-    }
+    return aggregateOpsWeatherAlertsSummary({
+      open: openSettled.status === 'fulfilled'
+        ? { ok: true, result: openSettled.value }
+        : { ok: false, error: openSettled.reason instanceof Error ? openSettled.reason.message : 'Không tải được nhóm OPEN.' },
+      review: reviewSettled.status === 'fulfilled'
+        ? { ok: true, result: reviewSettled.value }
+        : { ok: false, error: reviewSettled.reason instanceof Error ? reviewSettled.reason.message : 'Không tải được nhóm REVIEW_REQUIRED.' },
+      previewLimit: 10,
+    })
   },
   loadFinanceActionSummary: async signal => {
     const [costsRes, payablesRes, suppliersRes] = await Promise.allSettled([
       listFinanceCosts({ verificationStatus: 'SUBMITTED', signal }),
       listSupplierPayables({ page: 0, size: 1, signal }),
-      listSuppliers({ page: 0, size: 100, signal }),
+      collectBoundedDashboardPages({
+        entityLabel: 'đối tác cung ứng',
+        getId: s => s.id,
+        pageSize: 100,
+        maxPages: 20,
+        signal,
+        fetchPage: ({ page, size, signal: sig }: { page: number; size: number; signal?: AbortSignal }) =>
+          listSuppliers({ page, size, signal: sig }),
+      }),
     ])
-    const pendingCostCount = costsRes.status === 'fulfilled' ? costsRes.value.length : null
-    const payables = payablesRes.status === 'fulfilled' ? payablesRes.value : null
-    let pendingContractCount: number | null = null
-    let pendingRateCount: number | null = null
-    let firstPendingSupplierId: string | null = null
-    let firstPendingSupplierName: string | null = null
-    if (suppliersRes.status === 'fulfilled') {
-      pendingContractCount = 0
-      pendingRateCount = 0
-      for (const s of suppliersRes.value.items) {
-        const pc = s.pendingContractCount ?? 0
-        const pr = s.pendingRateCount ?? 0
-        pendingContractCount += pc
-        pendingRateCount += pr
-        if (!firstPendingSupplierId && (pc > 0 || pr > 0)) {
-          firstPendingSupplierId = s.id
-          firstPendingSupplierName = s.name
-        }
-      }
-    }
-    return {
-      pendingCostCount,
-      pendingContractCount,
-      pendingRateCount,
-      firstPendingSupplierId,
-      firstPendingSupplierName,
-      overdueFinalizedVnd: payables ? payables.totalOverdueFinalizedVnd : null,
-      finalizedOutstandingVnd: payables ? payables.totalFinalizedOutstandingVnd : null,
-      pendingSettlementVnd: payables ? payables.totalPendingSettlementVnd : null,
-    }
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+    return aggregateFinanceActionSummary({
+      costs: costsRes.status === 'fulfilled'
+        ? { ok: true, count: costsRes.value.length }
+        : { ok: false, error: costsRes.reason instanceof Error ? costsRes.reason.message : 'Không tải được chi phí chờ duyệt.' },
+      payables: payablesRes.status === 'fulfilled'
+        ? {
+            ok: true,
+            totalOverdueFinalizedVnd: payablesRes.value.totalOverdueFinalizedVnd,
+            totalFinalizedOutstandingVnd: payablesRes.value.totalFinalizedOutstandingVnd,
+            totalPendingSettlementVnd: payablesRes.value.totalPendingSettlementVnd,
+          }
+        : { ok: false, error: payablesRes.reason instanceof Error ? payablesRes.reason.message : 'Không tải được công nợ đối tác.' },
+      suppliers: suppliersRes.status === 'fulfilled'
+        ? { ok: true, result: suppliersRes.value }
+        : { ok: false, error: suppliersRes.reason instanceof Error ? suppliersRes.reason.message : 'Không tải được danh sách đối tác.' },
+    })
   },
   loadAsmSupplierSummary: async signal => {
-    const page = await listSuppliers({ page: 0, size: 100, signal })
-    let activeSuppliers = 0
-    let draftSuppliers = 0
-    let pendingContractCount = 0
-    let firstAttentionSupplierId: string | null = null
-    let firstAttentionSupplierName: string | null = null
-    for (const s of page.items) {
-      if (s.status === 'ACTIVE') activeSuppliers += 1
-      if (s.status === 'DRAFT') {
-        draftSuppliers += 1
-        if (!firstAttentionSupplierId) {
-          firstAttentionSupplierId = s.id
-          firstAttentionSupplierName = s.name
-        }
-      }
-      const pc = s.pendingContractCount ?? 0
-      pendingContractCount += pc
-      if (!firstAttentionSupplierId && pc > 0) {
-        firstAttentionSupplierId = s.id
-        firstAttentionSupplierName = s.name
-      }
-    }
-    return {
-      totalSuppliers: page.total,
-      activeSuppliers,
-      draftSuppliers,
-      pendingContractCount,
-      firstAttentionSupplierId,
-      firstAttentionSupplierName,
-    }
+    const res = await collectBoundedDashboardPages({
+      entityLabel: 'đối tác cung ứng',
+      getId: s => s.id,
+      pageSize: 100,
+      maxPages: 20,
+      signal,
+      fetchPage: ({ page, size, signal: sig }: { page: number; size: number; signal?: AbortSignal }) =>
+        listSuppliers({ page, size, signal: sig }),
+    })
+    return aggregateAsmSupplierSummary(res)
   },
   loadSupplierShoreConfirmationSummary: async signal => {
-    const page = await listSupplierShoreConfirmationCruises({ page: 0, size: 30, signal })
-    let pendingCount = 0
-    let firstPendingCruiseCode: string | null = null
-    let firstPendingCruiseTitle: string | null = null
-    for (const item of page.items) {
-      const canConfirm = item.allowedActions.includes('CAN_CONFIRM')
-      const hasActiveConfirmation = item.existingConfirmations.some(x => x.status === 'CONFIRMED')
-      if (canConfirm && !hasActiveConfirmation) {
-        pendingCount += 1
-        if (!firstPendingCruiseCode) {
-          firstPendingCruiseCode = item.cruiseCode
-          firstPendingCruiseTitle = item.cruiseTitle
-        }
-      }
-    }
-    return {
-      pendingConfirmationCruiseCount: pendingCount,
-      totalEligibleCruises: page.total,
-      firstPendingCruiseCode,
-      firstPendingCruiseTitle,
-    }
+    const res = await collectBoundedDashboardPages({
+      entityLabel: 'chuyến cần xác nhận tour bờ',
+      getId: item => item.cruiseId,
+      pageSize: 50,
+      maxPages: 20,
+      signal,
+      fetchPage: ({ page, size, signal: sig }: { page: number; size: number; signal?: AbortSignal }) =>
+        listSupplierShoreConfirmationCruises({ page, size, signal: sig }),
+    })
+    return aggregateSupplierShoreSummary(res)
   },
   loadAdminCatalogHealth: async signal => {
     const [modelsRes, cabinTypesRes] = await Promise.allSettled([
-      listShipModels({ page: 0, size: 50, signal }),
+      collectBoundedDashboardPages({
+        entityLabel: 'mẫu tàu',
+        getId: m => m.id,
+        pageSize: 50,
+        maxPages: 20,
+        signal,
+        fetchPage: ({ page, size, signal: sig }: { page: number; size: number; signal?: AbortSignal }) =>
+          listShipModels({ page, size, signal: sig }),
+      }),
       listCabinTypes({ signal }),
     ])
-    const modelsPage = modelsRes.status === 'fulfilled' ? modelsRes.value : null
-    const cabinTypes = cabinTypesRes.status === 'fulfilled' ? cabinTypesRes.value : null
-    let approvedModels: number | null = null
-    let missingAssetModels: number | null = null
-    if (modelsPage) {
-      approvedModels = 0
-      missingAssetModels = 0
-      for (const m of modelsPage.items) {
-        const ver = m.version
-        if (ver?.standardEligibility === 'STANDARD_APPROVED' || m.status === 'ACTIVE') approvedModels += 1
-        if (ver && !ver.binaryAssetAvailable) missingAssetModels += 1
-      }
-    }
-    return {
-      totalModels: modelsPage ? modelsPage.total : null,
-      approvedModels,
-      missingAssetModels,
-      activeCabinTypes: cabinTypes ? cabinTypes.filter(c => c.status === 'ACTIVE').length : null,
-      totalCabinTypes: cabinTypes ? cabinTypes.length : null,
-    }
+    if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
+    return aggregateAdminCatalogHealth({
+      models: modelsRes.status === 'fulfilled'
+        ? { ok: true, result: modelsRes.value }
+        : { ok: false, error: modelsRes.reason instanceof Error ? modelsRes.reason.message : 'Không tải được danh sách mẫu tàu.' },
+      cabinTypes: cabinTypesRes.status === 'fulfilled'
+        ? { ok: true, items: cabinTypesRes.value }
+        : { ok: false, error: cabinTypesRes.reason instanceof Error ? cabinTypesRes.reason.message : 'Không tải được danh sách hạng phòng.' },
+    })
   },
   loadShipUpcomingCruises: async signal => {
     const all = await listCruises({ signal })
