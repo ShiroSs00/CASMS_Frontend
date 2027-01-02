@@ -54,6 +54,7 @@ import {
 } from '@/features/offline-clean-core/transaction-journal';
 
 import { posDeviceActions } from './device-credential-store';
+import { buildPosCredentialScopeKey, posLifecycleCoordinator } from './pos-operation-gate';
 import {
   checkInCruisePassenger,
   createAttendanceIntent,
@@ -834,6 +835,13 @@ function OperationsWorkspaceContent() {
       setNotice({ tone: 'error', text: 'Phiên quản lý đã hết hạn hoặc đăng xuất; không thể ghép nối khóa tạm.' });
       return;
     }
+    const directPairAcq = posLifecycleCoordinator.acquire('DIRECT_PAIR', posLifecycleCoordinator.getScopeKey());
+    if (!directPairAcq.ok) {
+      setNotice({ tone: 'error', text: directPairAcq.reason });
+      return;
+    }
+    const { token: pairToken } = directPairAcq;
+    let completed = false;
     try {
       await posDeviceActions.pair({
         credentialId: issuedCredential.credential.credentialId,
@@ -844,6 +852,15 @@ function OperationsWorkspaceContent() {
         status: 'ACTIVE',
         cruiseId: issuedCredential.frozenCruiseId,
       });
+      const nextScope = buildPosCredentialScopeKey(getApiUrl(), {
+        deviceId: issuedCredential.credential.deviceId,
+        shipId: issuedCredential.credential.shipId,
+        credentialId: issuedCredential.credential.credentialId,
+        generation: 1,
+        cruiseId: issuedCredential.frozenCruiseId,
+      });
+      posLifecycleCoordinator.completeTransition(pairToken, nextScope);
+      completed = true;
       setIssuedCredential(null);
       setShowTransferJson(false);
       setNotice({
@@ -855,6 +872,10 @@ function OperationsWorkspaceContent() {
         tone: 'error',
         text: error instanceof ApiError ? error.message : 'Không thể ghép nối thiết bị này.',
       });
+    } finally {
+      if (!completed) {
+        posLifecycleCoordinator.release(pairToken);
+      }
     }
   }
 

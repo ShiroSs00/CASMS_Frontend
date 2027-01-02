@@ -1,11 +1,12 @@
 import { useRouter } from 'expo-router';
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
-import { VoyageLoadingSkeleton, staggerDelay } from '@/components/motion/MotionPrimitives';
+import { TactilePressable, VoyageLoadingSkeleton, staggerDelay } from '@/components/motion/MotionPrimitives';
+import { HorizonLineReveal } from '@/components/motion/OceVieMotifs';
 import { PassengerScaffold } from '@/components/passenger/PassengerScaffold';
 import { EmptyState, SectionHeading, ui } from '@/components/passenger/PassengerUI';
 import { VoyageEntrance } from '@/components/passenger/VoyageEntrance';
-import { BentoCard, SecondaryButton, StatusBadge, space, typography, useThemeTokens } from '@/design-system';
+import { BentoCard, StatusBadge, space, typography, useThemeTokens } from '@/design-system';
 import { checkinStatusLabel } from '@/lib/display-labels';
 
 import { bookingStatusLabel, formatVnd, paymentStatusLabel } from './passenger-clean-core-api';
@@ -50,25 +51,29 @@ export function CleanCoreBookingsListScreen() {
           <View style={styles.section}>
             {bookings.data?.map((booking, index) => (
               <VoyageEntrance key={booking.id} delay={staggerDelay(index)}>
-                <BentoCard variant="glass" density="spacious">
-                  <View style={styles.cardHeaderRow}>
-                    <StatusBadge label={bookingStatusLabel(booking.bookingStatus)} tone="info" />
-                    <StatusBadge label={paymentStatusLabel(booking.paymentStatus)} tone="neutral" />
-                  </View>
-                  <Text style={[typography.h2, { color: colors.textPrimary }]}>{booking.cruiseTitle ?? booking.bookingCode}</Text>
-                  <Text style={[typography.caption, { color: colors.textSecondary }]}>Mã đặt chỗ: {booking.bookingCode}</Text>
-                  <View style={[styles.amountStrip, { borderTopColor: colors.divider }]}>
-                    <Text style={[typography.caption, { color: colors.textSecondary }]}>Tổng giá trị</Text>
-                    <Text style={[typography.bodyStrong, { color: colors.textPrimary, fontVariant: ['tabular-nums'] }]}>
-                      {formatVnd(booking.totalAmountVnd)}
+                <TactilePressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`Xem chi tiết đặt chỗ ${booking.bookingCode}`}
+                  haptic="selection"
+                  scaleTo={0.985}
+                  onPress={() => router.push({ pathname: '/passenger-bookings/[bookingId]', params: { bookingId: booking.id } })}>
+                  <BentoCard variant="glass" density="compact">
+                    <View style={styles.cardHeaderRow}>
+                      <StatusBadge label={bookingStatusLabel(booking.bookingStatus)} tone="info" size="sm" />
+                      <StatusBadge label={paymentStatusLabel(booking.paymentStatus)} tone="neutral" size="sm" />
+                    </View>
+                    <Text style={[typography.h3, { color: colors.textPrimary }]}>{booking.cruiseTitle ?? booking.bookingCode}</Text>
+                    <Text style={[typography.caption, { color: colors.textSecondary, fontVariant: ['tabular-nums'] }]}>
+                      Mã đặt chỗ: {booking.bookingCode}
                     </Text>
-                  </View>
-                  <SecondaryButton
-                    label="Xem chi tiết đặt chỗ"
-                    icon="chevron_right"
-                    onPress={() => router.push({ pathname: '/passenger-bookings/[bookingId]', params: { bookingId: booking.id } })}
-                  />
-                </BentoCard>
+                    <View style={[styles.amountStrip, { borderTopColor: colors.divider }]}>
+                      <Text style={[typography.caption, { color: colors.textSecondary }]}>Tổng giá trị</Text>
+                      <Text style={[typography.bodyStrong, { color: colors.textPrimary, fontVariant: ['tabular-nums'] }]}>
+                        {formatVnd(booking.totalAmountVnd)}
+                      </Text>
+                    </View>
+                  </BentoCard>
+                </TactilePressable>
               </VoyageEntrance>
             ))}
           </View>
@@ -107,6 +112,7 @@ export function CleanCoreBookingDetailScreen({ bookingId }: { bookingId: string 
                 <Text style={[typography.caption, { color: colors.textOnHeroSecondary }]}>
                   Gói: {booking.data.packageName ?? 'Chưa cập nhật'} · {paymentStatusLabel(booking.data.paymentStatus)}
                 </Text>
+                <HorizonLineReveal tone="hero" width={144} />
               </BentoCard>
             </VoyageEntrance>
 

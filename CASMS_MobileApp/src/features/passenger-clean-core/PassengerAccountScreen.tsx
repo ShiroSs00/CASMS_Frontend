@@ -3,6 +3,7 @@ import { useRef, useState } from 'react';
 import { RefreshControl, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { SlidingSegmentedControl, VoyageLoadingSkeleton, staggerDelay } from '@/components/motion/MotionPrimitives';
+import { HorizonLineReveal } from '@/components/motion/OceVieMotifs';
 import { PassengerButton } from '@/components/passenger/PassengerButton';
 import { PassengerScaffold } from '@/components/passenger/PassengerScaffold';
 import { PassengerSheet } from '@/components/passenger/PassengerSheet';
@@ -41,6 +42,7 @@ export function CleanCoreAccountScreen() {
   const [confirmPassword, setConfirmPassword] = useState('');
   const [passwordNotice, setPasswordNotice] = useState<string>();
   const [changingPassword, setChangingPassword] = useState(false);
+  const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
 
   const profileLockRef = useRef(false);
@@ -164,7 +166,8 @@ export function CleanCoreAccountScreen() {
               </View>
 
               <View style={[styles.profileMetaList, { borderTopColor: colors.divider }]}>
-                <Text style={[typography.caption, { color: colors.textSecondary }]}>
+                <HorizonLineReveal tone="teal" width={132} />
+                <Text style={[typography.caption, { color: colors.textSecondary, fontVariant: ['tabular-nums'] }]}>
                   Số điện thoại: {profile.data?.normalizedPhone ?? 'Chưa cập nhật'}
                 </Text>
                 <Text style={[typography.caption, { color: colors.textSecondary }]}>
@@ -219,19 +222,49 @@ export function CleanCoreAccountScreen() {
           label="Đăng xuất"
           tone="danger"
           loading={loggingOut}
-          onPress={() => {
-            setCurrentPassword('');
-            setNewPassword('');
-            setConfirmPassword('');
-            setLoggingOut(true);
-            void authActions.logout().finally(() => setLoggingOut(false));
-          }}
+          disabled={loggingOut}
+          onPress={() => setConfirmLogoutOpen(true)}
         />
       </ScrollView>
 
       <PassengerSheet
+        visible={confirmLogoutOpen}
+        title="Xác nhận đăng xuất"
+        dismissible={!loggingOut}
+        onClose={() => setConfirmLogoutOpen(false)}>
+        <View style={styles.form}>
+          <Text style={[typography.body, { color: colors.textSecondary }]}>
+            Bạn có chắc chắn muốn đăng xuất khỏi tài khoản hành khách trên thiết bị này không?
+          </Text>
+          <SecondaryButton
+            label={loggingOut ? 'Đang đăng xuất…' : 'Xác nhận đăng xuất'}
+            tone="danger"
+            loading={loggingOut}
+            disabled={loggingOut}
+            onPress={() => {
+              setCurrentPassword('');
+              setNewPassword('');
+              setConfirmPassword('');
+              setLoggingOut(true);
+              void authActions.logout().finally(() => {
+                setLoggingOut(false);
+                setConfirmLogoutOpen(false);
+              });
+            }}
+          />
+          <PassengerButton
+            label="Ở lại"
+            variant="text"
+            disabled={loggingOut}
+            onPress={() => setConfirmLogoutOpen(false)}
+          />
+        </View>
+      </PassengerSheet>
+
+      <PassengerSheet
         visible={editingProfile}
         title="Chỉnh sửa hồ sơ"
+        dismissible={!updateProfile.isPending}
         onClose={() => setEditingProfile(false)}>
         <View style={styles.form}>
           <AppInput
@@ -260,6 +293,7 @@ export function CleanCoreAccountScreen() {
       <PassengerSheet
         visible={changingPassword}
         title="Đổi mật khẩu"
+        dismissible={!changePassword.isPending}
         onClose={closePasswordSheet}>
         <View style={styles.form}>
           <AppInput
