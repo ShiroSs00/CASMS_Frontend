@@ -172,6 +172,8 @@ export type OnboardOfferingCandidateOption = {
   shipAreaId: string | null
   shipAreaName: string | null
   shipAreaStatus?: string | null
+  shipAreaUnknown?: boolean
+  shipAreaLoadError?: string | null
   deckCode: string | null
   supplierId: string | null
   supplierName: string | null
@@ -179,6 +181,7 @@ export type OnboardOfferingCandidateOption = {
   operationallyEligible: boolean
   rates: readonly OnboardOfferingRateOption[]
   menus: readonly OnboardOfferingMenuOption[]
+  menusLoadError?: string | null
 }
 
 const WEATHER_METRIC_LABELS_VI: Readonly<Record<string, string>> = {
@@ -3158,10 +3161,13 @@ export function StudioResourcesTab({
         )
         const pickerOptions: ReferencePickerOption[] = filteredCandidates.map(c => {
           const alreadyAdded = addedOfferingIds.has(c.offeringId)
-          const areaNotReady = !c.operationallyEligible || Boolean(c.shipAreaStatus && c.shipAreaStatus !== 'ACTIVE')
+          const areaUnknown = Boolean(c.shipAreaUnknown || (c.shipAreaId && !c.shipAreaStatus))
+          const areaNotReady = !c.operationallyEligible || areaUnknown || Boolean(c.shipAreaStatus && c.shipAreaStatus !== 'ACTIVE')
           const areaMeta = c.shipAreaName
             ? `${c.shipAreaName}${c.deckCode ? ` (${formatDeckCodeLabelVi(c.deckCode)})` : ''}`
-            : 'Vị trí trên tàu'
+            : c.shipAreaLoadError
+              ? 'Không xác minh được khu vực tàu'
+              : 'Vị trí trên tàu'
           const sourceMeta = c.sourceKind === 'SHIP_INCLUDED'
             ? 'Bao gồm theo tàu'
             : c.supplierName
@@ -3174,13 +3180,15 @@ export function StudioResourcesTab({
             meta: `${areaMeta} · ${sourceMeta}`,
             badgeLabel: alreadyAdded
               ? 'Đã có trong chuyến'
-              : areaNotReady
-                ? 'Khu vực chưa sẵn sàng'
-                : c.sourceKind === 'SHIP_INCLUDED'
-                  ? 'Hoạt động tàu'
-                  : c.rates.length > 0
-                    ? 'Dịch vụ thương mại'
-                    : 'Chưa có biểu giá duyệt',
+              : areaUnknown
+                ? 'Chưa rõ trạng thái khu vực'
+                : areaNotReady
+                  ? 'Khu vực chưa sẵn sàng'
+                  : c.sourceKind === 'SHIP_INCLUDED'
+                    ? 'Hoạt động tàu'
+                    : c.rates.length > 0
+                      ? 'Dịch vụ thương mại'
+                      : 'Chưa có biểu giá duyệt',
             badgeTone: alreadyAdded
               ? 'neutral'
               : areaNotReady
@@ -3193,8 +3201,11 @@ export function StudioResourcesTab({
           }
         })
         const selectedCandidate = onboardOfferingCandidates.find(c => c.placementId === selectedOnboardPlacementId) ?? null
+        const selectedAreaUnknown = Boolean(
+          selectedCandidate && (selectedCandidate.shipAreaUnknown || (selectedCandidate.shipAreaId && !selectedCandidate.shipAreaStatus)),
+        )
         const selectedAreaNotReady = Boolean(
-          selectedCandidate && (!selectedCandidate.operationallyEligible || (selectedCandidate.shipAreaStatus && selectedCandidate.shipAreaStatus !== 'ACTIVE')),
+          selectedCandidate && (!selectedCandidate.operationallyEligible || selectedAreaUnknown || (selectedCandidate.shipAreaStatus && selectedCandidate.shipAreaStatus !== 'ACTIVE')),
         )
         const alreadyInCruise = Boolean(selectedCandidate && addedOfferingIds.has(selectedCandidate.offeringId))
         const depDateVn = isoToVnDateYmd(cruise.departureAt)
@@ -3356,6 +3367,16 @@ export function StudioResourcesTab({
                       {rateCoverage && !rateCoverage.compatible && (
                         <Notice tone="warning" title="Biểu giá chưa khớp chế độ bao phủ">
                           {rateCoverage.reason}
+                        </Notice>
+                      )}
+                      {selectedCandidate.shipAreaLoadError && (
+                        <Notice tone="error" title="Không thể xác minh trạng thái khu vực trên tàu">
+                          {selectedCandidate.shipAreaLoadError} Không thể coi vị trí này là sẵn sàng cho đến khi tải lại danh sách khu vực tàu thành công.
+                        </Notice>
+                      )}
+                      {selectedCandidate.menusLoadError && (
+                        <Notice tone="warning" title="Không thể tải thực đơn tùy chọn của đối tác">
+                          {selectedCandidate.menusLoadError} Bạn có thể thử tải lại trang để chọn thực đơn hoặc tiếp tục thêm dịch vụ mà không gắn thực đơn riêng.
                         </Notice>
                       )}
                       {selectedCandidate.menus.length > 0 && (

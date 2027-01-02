@@ -47,6 +47,7 @@ import {
 import {
   canEditOrFinalizeSettlement,
   canRecordSettlementPayment,
+  createEmptyKeyedFinanceResource,
   formatCostHistoryActionVi,
   formatCostStatusVi,
   formatCostTypeVi,
@@ -57,10 +58,15 @@ import {
   formatSettlementLineDescriptionVi,
   formatSettlementStatusVi,
   isDefinitiveNonCreatedFinanceError,
+  markKeyedFinanceError,
+  markKeyedFinanceMutationPendingRefresh,
+  markKeyedFinanceSuccess,
   parseSignedIntegerVnd,
+  resolveKeyedFinanceView,
   todayIctIsoDate,
   validateSettlementFinalizeDueDate,
   validateSettlementPaymentInput,
+  type KeyedFinanceResource,
 } from './finance-ops-logic'
 import {
   formatObligationStatusLabel,
@@ -151,28 +157,30 @@ function parseFinanceOpsSearchParams(params: URLSearchParams): { tab: FinanceOps
   }
 }
 
-export function FinanceOperationsPage() {
+export function FinanceOperationsPage({ accountScopeKey = 'anon' }: { accountScopeKey?: string } = {}) {
   const navigate = useNavigate()
   const [searchParams, setSearchParams] = useSearchParams()
   const urlQueryKey = searchParams.toString()
   const initialQuery = parseFinanceOpsSearchParams(searchParams)
   const [syncedQueryKey, setSyncedQueryKey] = useState(urlQueryKey)
+  const [syncedAccountScopeKey, setSyncedAccountScopeKey] = useState(accountScopeKey)
   const [tab, setTab] = useState<FinanceOpsTab>(initialQuery.tab)
   const [focusCruiseId, setFocusCruiseId] = useState(initialQuery.cruiseId)
   const [focusCruiseCode, setFocusCruiseCode] = useState(initialQuery.cruiseCode)
   const [reloadTick, setReloadTick] = useState(0)
   const [feedback, setFeedback] = useState<string | null>(null)
-  const [errorState, setErrorState] = useState<{ key: string; message: string } | null>(null)
 
   // Supplementary non-blocking lookups for cruise code & supplier name context
   const [cruiseCodeById, setCruiseCodeById] = useState<ReadonlyMap<string, string>>(() => new Map())
   const [supplierNameById, setSupplierNameById] = useState<ReadonlyMap<string, string>>(() => new Map())
 
-  // Costs queue state
+  // Costs queue state (keyed by accountScopeKey + query)
   const [costStatusFilter, setCostStatusFilter] = useState('SUBMITTED')
   const [costGroupFilter, setCostGroupFilter] = useState<'' | 'MANAGEMENT' | 'OPERATION'>('')
   const [costQuery, setCostQuery] = useState('')
-  const [costs, setCosts] = useState<readonly FinanceCostVerificationView[]>([])
+  const [costsResource, setCostsResource] = useState<KeyedFinanceResource<readonly FinanceCostVerificationView[]>>(
+    () => createEmptyKeyedFinanceResource(accountScopeKey),
+  )
   const [costActionTarget, setCostActionTarget] = useState<{ cost: FinanceCostVerificationView; action: 'verify' | 'return' } | null>(null)
   const [costActionText, setCostActionText] = useState('')
   const [costHistoryTarget, setCostHistoryTarget] = useState<FinanceCostVerificationView | null>(null)
@@ -187,10 +195,12 @@ export function FinanceOperationsPage() {
   const costHistory = costHistoryState.key === costHistoryReqKey ? costHistoryState.items : []
   const costHistoryError = costHistoryState.key === costHistoryReqKey ? costHistoryState.error : null
 
-  // Settlements state
+  // Settlements state (keyed by accountScopeKey + query)
   const [settlementStatusFilter, setSettlementStatusFilter] = useState('')
   const [settlementQuery, setSettlementQuery] = useState('')
-  const [settlements, setSettlements] = useState<readonly SupplierSettlementView[]>([])
+  const [settlementsResource, setSettlementsResource] = useState<KeyedFinanceResource<readonly SupplierSettlementView[]>>(
+    () => createEmptyKeyedFinanceResource(accountScopeKey),
+  )
   const [generateOpen, setGenerateOpen] = useState(false)
   const [generateOpenTick, setGenerateOpenTick] = useState(0)
   const [completedCruisesSettledTick, setCompletedCruisesSettledTick] = useState(0)
@@ -290,11 +300,13 @@ export function FinanceOperationsPage() {
     paymentAttemptRef.current.reset()
   }, [selectedSettlement?.id, selectedSettlement?.revision])
 
-  // Supplier payables state (debounced search + server-side pagination + kind filter)
+  // Supplier payables state (debounced search + server-side pagination + kind filter, keyed by accountScopeKey + query)
   const [payablesQuery, setPayablesQuery] = useState('')
   const [debouncedPayablesQuery, setDebouncedPayablesQuery] = useState('')
   const [payablesKindFilter, setPayablesKindFilter] = useState<'' | 'SERVICE_ACTIVITY' | 'CREW'>('')
-  const [payablesPage, setPayablesPage] = useState<SupplierPayablesPage | null>(null)
+  const [payablesResource, setPayablesResource] = useState<KeyedFinanceResource<SupplierPayablesPage>>(
+    () => createEmptyKeyedFinanceResource(accountScopeKey),
+  )
   const [statementSupplierId, setStatementSupplierId] = useState<string | null>(null)
   const [statementFrom, setStatementFrom] = useState('')
   const [statementTo, setStatementTo] = useState('')
@@ -342,12 +354,14 @@ export function FinanceOperationsPage() {
     return () => controller.abort()
   }, [statementReq, statementReqKey])
 
-  // Bank transactions state (debounced search + validated date range)
+  // Bank transactions state (debounced search + validated date range, keyed by accountScopeKey + query)
   const [bankFrom, setBankFrom] = useState('')
   const [bankTo, setBankTo] = useState('')
   const [bankQuery, setBankQuery] = useState('')
   const [debouncedBankQuery, setDebouncedBankQuery] = useState('')
-  const [bankTxns, setBankTxns] = useState<readonly BankTransactionView[]>([])
+  const [bankResource, setBankResource] = useState<KeyedFinanceResource<readonly BankTransactionView[]>>(
+    () => createEmptyKeyedFinanceResource(accountScopeKey),
+  )
 
   // Pagination per tab (compact 10 rows/page; server-side for Payables)
   const [costsPage, setCostsPage] = useState(0)
@@ -396,17 +410,105 @@ export function FinanceOperationsPage() {
   const bankDateOrderError = Boolean(validBankFrom && validBankTo && validBankFrom > validBankTo)
   const bankDatesBlocked = bankFromInvalid || bankToInvalid || bankDateOrderError
 
-  const [settledKey, setSettledKey] = useState('')
+  // Reset all keyed finance state immediately on account/role switch (F01 / ADM-02)
+  if (syncedAccountScopeKey !== accountScopeKey) {
+    setSyncedAccountScopeKey(accountScopeKey)
+    setCostsResource(createEmptyKeyedFinanceResource(accountScopeKey))
+    setSettlementsResource(createEmptyKeyedFinanceResource(accountScopeKey))
+    setPayablesResource(createEmptyKeyedFinanceResource(accountScopeKey))
+    setBankResource(createEmptyKeyedFinanceResource(accountScopeKey))
+    setCruiseCodeById(new Map())
+    setSupplierNameById(new Map())
+    setSelectedSettlement(null)
+    setSettlementDetailReq(null)
+    setCostActionTarget(null)
+    setCostHistoryTarget(null)
+    setStatementReq(null)
+    setStatementSupplierId(null)
+    setFeedback(null)
+  }
+
   const [busy, setBusy] = useState(false)
   const [modalError, setModalError] = useState<string | null>(null)
   const [modalConflict, setModalConflict] = useState(false)
 
-  const loadKey = `${tab}|${focusCruiseId}|${costStatusFilter}|${settlementStatusFilter}|${debouncedPayablesQuery}|${payablesKindFilter}|${payablesPageIdx}|${validBankFrom}|${validBankTo}|${debouncedBankQuery}|${reloadTick}`
-  const error = (errorState?.key === loadKey ? errorState.message : null) ?? settlementDetailError
-  const costsLoading = tab === 'costs' && settledKey !== loadKey
-  const settlementsLoading = tab === 'settlements' && settledKey !== loadKey
-  const payablesLoading = tab === 'payables' && settledKey !== loadKey
-  const bankLoading = tab === 'bank' && !bankDatesBlocked && settledKey !== loadKey
+  const costsQueryKey = `costs|${focusCruiseId}|${costStatusFilter}`
+  const costsLoadKey = `${accountScopeKey}|${costsQueryKey}|${reloadTick}`
+  const costsQuerySummary = [
+    focusCruiseId ? `Chuyến ${focusCruiseCode || focusCruiseId}` : 'Tất cả chuyến',
+    costStatusFilter ? `Trạng thái: ${formatCostStatusVi(costStatusFilter).label}` : 'Tất cả trạng thái',
+  ].join(' · ')
+
+  const settlementsQueryKey = `settlements|${focusCruiseId}|${settlementStatusFilter}`
+  const settlementsLoadKey = `${accountScopeKey}|${settlementsQueryKey}|${reloadTick}`
+  const settlementsQuerySummary = [
+    focusCruiseId ? `Chuyến ${focusCruiseCode || focusCruiseId}` : 'Tất cả chuyến',
+    settlementStatusFilter ? `Trạng thái: ${formatSettlementStatusVi(settlementStatusFilter).label}` : 'Tất cả trạng thái',
+  ].join(' · ')
+
+  const payablesQueryKey = `payables|${debouncedPayablesQuery}|${payablesKindFilter}|${payablesPageIdx}`
+  const payablesLoadKey = `${accountScopeKey}|${payablesQueryKey}|${reloadTick}`
+  const payablesQuerySummary = [
+    debouncedPayablesQuery ? `Từ khóa: "${debouncedPayablesQuery}"` : 'Tất cả đối tác',
+    payablesKindFilter === 'CREW'
+      ? 'Nhóm: Đội nhân sự'
+      : payablesKindFilter === 'SERVICE_ACTIVITY'
+        ? 'Nhóm: Dịch vụ & hoạt động'
+        : 'Tất cả nhóm',
+    `Trang ${payablesPageIdx + 1}`,
+  ].join(' · ')
+
+  const bankQueryKey = `bank|${focusCruiseId}|${validBankFrom}|${validBankTo}|${debouncedBankQuery}`
+  const bankLoadKey = `${accountScopeKey}|${bankQueryKey}|${reloadTick}`
+  const bankQuerySummary = [
+    focusCruiseId ? `Chuyến ${focusCruiseCode || focusCruiseId}` : 'Tất cả chuyến',
+    validBankFrom || validBankTo ? `Ngày: ${validBankFrom ? formatIsoDateVn(validBankFrom) : '…'} → ${validBankTo ? formatIsoDateVn(validBankTo) : '…'}` : 'Mọi thời điểm',
+    debouncedBankQuery ? `Tham chiếu: "${debouncedBankQuery}"` : null,
+  ].filter(Boolean).join(' · ')
+
+  const costsView = resolveKeyedFinanceView(costsResource, {
+    active: tab === 'costs',
+    scopeKey: accountScopeKey,
+    queryKey: costsQueryKey,
+    loadKey: costsLoadKey,
+  })
+  const settlementsView = resolveKeyedFinanceView(settlementsResource, {
+    active: tab === 'settlements',
+    scopeKey: accountScopeKey,
+    queryKey: settlementsQueryKey,
+    loadKey: settlementsLoadKey,
+  })
+  const payablesView = resolveKeyedFinanceView(payablesResource, {
+    active: tab === 'payables',
+    scopeKey: accountScopeKey,
+    queryKey: payablesQueryKey,
+    loadKey: payablesLoadKey,
+  })
+  const bankView = resolveKeyedFinanceView(bankResource, {
+    active: tab === 'bank',
+    blocked: bankDatesBlocked,
+    scopeKey: accountScopeKey,
+    queryKey: bankQueryKey,
+    loadKey: bankLoadKey,
+  })
+
+  const activeTabView =
+    tab === 'costs'
+      ? costsView
+      : tab === 'settlements'
+        ? settlementsView
+        : tab === 'payables'
+          ? payablesView
+          : bankView
+  const error = activeTabView.error ?? settlementDetailError
+  const costs = costsView.data ?? []
+  const settlements = settlementsView.data ?? []
+  const payablesPage = payablesView.data
+  const bankTxns = bankView.data ?? []
+  const costsLoading = costsView.loading
+  const settlementsLoading = settlementsView.loading
+  const payablesLoading = payablesView.loading
+  const bankLoading = bankView.loading
 
   // Load supplementary cruise codes & supplier names (never blocks main tables)
   useEffect(() => {
@@ -423,7 +525,7 @@ export function FinanceOperationsPage() {
       })
       .catch(() => {})
     return () => controller.abort()
-  }, [reloadTick])
+  }, [accountScopeKey, reloadTick])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -435,14 +537,23 @@ export function FinanceOperationsPage() {
       })
         .then(items => {
           if (!controller.signal.aborted) {
-            setCosts(items)
-            setSettledKey(loadKey)
+            setCostsResource(prev => markKeyedFinanceSuccess(prev, {
+              scopeKey: accountScopeKey,
+              queryKey: costsQueryKey,
+              loadKey: costsLoadKey,
+              querySummary: costsQuerySummary,
+              data: items,
+            }))
           }
         })
         .catch(err => {
           if (controller.signal.aborted || (err instanceof CleanCoreApiError && err.kind === 'abort')) return
-          setErrorState({ key: loadKey, message: err instanceof CleanCoreApiError ? err.message : 'Không thể tải danh sách chi phí cần xác minh.' })
-          setSettledKey(loadKey)
+          setCostsResource(prev => markKeyedFinanceError(prev, {
+            scopeKey: accountScopeKey,
+            queryKey: costsQueryKey,
+            loadKey: costsLoadKey,
+            message: err instanceof CleanCoreApiError ? err.message : 'Không thể tải danh sách chi phí cần xác minh.',
+          }))
         })
     } else if (tab === 'settlements') {
       listFinanceSettlements({
@@ -452,14 +563,23 @@ export function FinanceOperationsPage() {
       })
         .then(items => {
           if (!controller.signal.aborted) {
-            setSettlements(items)
-            setSettledKey(loadKey)
+            setSettlementsResource(prev => markKeyedFinanceSuccess(prev, {
+              scopeKey: accountScopeKey,
+              queryKey: settlementsQueryKey,
+              loadKey: settlementsLoadKey,
+              querySummary: settlementsQuerySummary,
+              data: items,
+            }))
           }
         })
         .catch(err => {
           if (controller.signal.aborted || (err instanceof CleanCoreApiError && err.kind === 'abort')) return
-          setErrorState({ key: loadKey, message: err instanceof CleanCoreApiError ? err.message : 'Không thể tải danh sách phiếu quyết toán đối tác.' })
-          setSettledKey(loadKey)
+          setSettlementsResource(prev => markKeyedFinanceError(prev, {
+            scopeKey: accountScopeKey,
+            queryKey: settlementsQueryKey,
+            loadKey: settlementsLoadKey,
+            message: err instanceof CleanCoreApiError ? err.message : 'Không thể tải danh sách phiếu quyết toán đối tác.',
+          }))
         })
     } else if (tab === 'payables') {
       listSupplierPayables({
@@ -471,19 +591,28 @@ export function FinanceOperationsPage() {
       })
         .then(res => {
           if (!controller.signal.aborted) {
-            setPayablesPage(res)
+            setPayablesResource(prev => markKeyedFinanceSuccess(prev, {
+              scopeKey: accountScopeKey,
+              queryKey: payablesQueryKey,
+              loadKey: payablesLoadKey,
+              querySummary: payablesQuerySummary,
+              data: res,
+            }))
             setSupplierNameById(prev => {
               const next = new Map(prev)
               for (const row of res.items) next.set(row.supplierId, row.supplierName)
               return next
             })
-            setSettledKey(loadKey)
           }
         })
         .catch(err => {
           if (controller.signal.aborted || (err instanceof CleanCoreApiError && err.kind === 'abort')) return
-          setErrorState({ key: loadKey, message: err instanceof CleanCoreApiError ? err.message : 'Không thể tải bảng tổng hợp công nợ đối tác.' })
-          setSettledKey(loadKey)
+          setPayablesResource(prev => markKeyedFinanceError(prev, {
+            scopeKey: accountScopeKey,
+            queryKey: payablesQueryKey,
+            loadKey: payablesLoadKey,
+            message: err instanceof CleanCoreApiError ? err.message : 'Không thể tải bảng tổng hợp công nợ đối tác.',
+          }))
         })
     } else if (tab === 'bank') {
       if (bankDatesBlocked) return () => controller.abort()
@@ -496,18 +625,53 @@ export function FinanceOperationsPage() {
       })
         .then(items => {
           if (!controller.signal.aborted) {
-            setBankTxns(items)
-            setSettledKey(loadKey)
+            setBankResource(prev => markKeyedFinanceSuccess(prev, {
+              scopeKey: accountScopeKey,
+              queryKey: bankQueryKey,
+              loadKey: bankLoadKey,
+              querySummary: bankQuerySummary,
+              data: items,
+            }))
           }
         })
         .catch(err => {
           if (controller.signal.aborted || (err instanceof CleanCoreApiError && err.kind === 'abort')) return
-          setErrorState({ key: loadKey, message: err instanceof CleanCoreApiError ? err.message : 'Không thể tải sổ giao dịch ngân hàng.' })
-          setSettledKey(loadKey)
+          setBankResource(prev => markKeyedFinanceError(prev, {
+            scopeKey: accountScopeKey,
+            queryKey: bankQueryKey,
+            loadKey: bankLoadKey,
+            message: err instanceof CleanCoreApiError ? err.message : 'Không thể tải sổ giao dịch ngân hàng.',
+          }))
         })
     }
     return () => controller.abort()
-  }, [tab, focusCruiseId, costStatusFilter, settlementStatusFilter, debouncedPayablesQuery, payablesKindFilter, payablesPageIdx, validBankFrom, validBankTo, bankDatesBlocked, debouncedBankQuery, reloadTick, loadKey])
+  }, [
+    tab,
+    accountScopeKey,
+    focusCruiseId,
+    costStatusFilter,
+    settlementStatusFilter,
+    debouncedPayablesQuery,
+    payablesKindFilter,
+    payablesPageIdx,
+    validBankFrom,
+    validBankTo,
+    bankDatesBlocked,
+    debouncedBankQuery,
+    reloadTick,
+    costsQueryKey,
+    costsLoadKey,
+    costsQuerySummary,
+    settlementsQueryKey,
+    settlementsLoadKey,
+    settlementsQuerySummary,
+    payablesQueryKey,
+    payablesLoadKey,
+    payablesQuerySummary,
+    bankQueryKey,
+    bankLoadKey,
+    bankQuerySummary,
+  ])
 
   function closeCostHistoryModal() {
     setCostHistoryTarget(null)
@@ -533,10 +697,14 @@ export function FinanceOperationsPage() {
       const descVi = formatSettlementLineDescriptionVi(cost.description)
       if (action === 'verify') {
         await verifyCruiseCost({ cruiseId: cost.cruiseId, costId: cost.id, revision: cost.revision, note: costActionText })
-        setFeedback(`Đã xác minh chi phí thực tế cho "${descVi}".`)
+        const note = `Đã xác minh chi phí thực tế cho "${descVi}".`
+        setFeedback(note)
+        setCostsResource(prev => markKeyedFinanceMutationPendingRefresh(prev, note))
       } else {
         await returnCruiseCost({ cruiseId: cost.cruiseId, costId: cost.id, revision: cost.revision, reason: costActionText })
-        setFeedback(`Đã trả lại khoản chi phí "${descVi}" để vận hành rà soát lại.`)
+        const note = `Đã trả lại khoản chi phí "${descVi}" để vận hành rà soát lại.`
+        setFeedback(note)
+        setCostsResource(prev => markKeyedFinanceMutationPendingRefresh(prev, note))
       }
       setCostActionTarget(null)
       setCostActionText('')
@@ -567,7 +735,9 @@ export function FinanceOperationsPage() {
     setModalError(null)
     try {
       const created = await generateCruiseSettlements({ cruiseId: genCruiseId.trim() })
-      setFeedback(`Đã lập ${created.length} phiếu quyết toán cho chuyến. Mở từng phiếu để rà soát, điều chỉnh (nếu có) và chốt quyết toán.`)
+      const note = `Đã lập ${created.length} phiếu quyết toán cho chuyến. Mở từng phiếu để rà soát, điều chỉnh (nếu có) và chốt quyết toán.`
+      setFeedback(note)
+      setSettlementsResource(prev => markKeyedFinanceMutationPendingRefresh(prev, note))
       setGenerateOpen(false)
       setGenCruiseId('')
       setReadinessReq(null)
@@ -617,11 +787,12 @@ export function FinanceOperationsPage() {
       setFinalizeDueDate('')
       setFinalizeDueDateError(null)
       setSelectedSettlement(updated)
-      setFeedback(
-        updated.dueDate
-          ? `Đã chốt phiếu quyết toán ${updated.settlementCode} (hạn thanh toán ${formatIsoDateVn(updated.dueDate)}).`
-          : `Đã chốt phiếu quyết toán ${updated.settlementCode}.`,
-      )
+      const note = updated.dueDate
+        ? `Đã chốt phiếu quyết toán ${updated.settlementCode} (hạn thanh toán ${formatIsoDateVn(updated.dueDate)}).`
+        : `Đã chốt phiếu quyết toán ${updated.settlementCode}.`
+      setFeedback(note)
+      setSettlementsResource(prev => markKeyedFinanceMutationPendingRefresh(prev, note))
+      setPayablesResource(prev => markKeyedFinanceMutationPendingRefresh(prev, note))
       setReloadTick(t => t + 1)
     } catch (err) {
       if (
@@ -704,7 +875,10 @@ export function FinanceOperationsPage() {
       setPayAmount('')
       setPayRef('')
       setPayNote('')
-      setFeedback(`Đã ghi nhận thanh toán ${formatVnd(validated.amountVnd)} cho phiếu ${updated.settlementCode}.`)
+      const note = `Đã ghi nhận thanh toán ${formatVnd(validated.amountVnd)} cho phiếu ${updated.settlementCode}.`
+      setFeedback(note)
+      setSettlementsResource(prev => markKeyedFinanceMutationPendingRefresh(prev, note))
+      setPayablesResource(prev => markKeyedFinanceMutationPendingRefresh(prev, note))
       setReloadTick(t => t + 1)
     } catch (err) {
       // Preserve Idempotency-Key across timeout/network/5xx retries to prevent double payment
@@ -751,7 +925,10 @@ export function FinanceOperationsPage() {
       setSelectedSettlement(updated)
       setAdjAmount('')
       setAdjReason('')
-      setFeedback(`Đã thêm dòng điều chỉnh cho phiếu ${updated.settlementCode}.`)
+      const note = `Đã thêm dòng điều chỉnh cho phiếu ${updated.settlementCode}.`
+      setFeedback(note)
+      setSettlementsResource(prev => markKeyedFinanceMutationPendingRefresh(prev, note))
+      setPayablesResource(prev => markKeyedFinanceMutationPendingRefresh(prev, note))
       setReloadTick(t => t + 1)
     } catch (err) {
       if (err instanceof CleanCoreApiError && err.status === 409) {
@@ -874,8 +1051,34 @@ export function FinanceOperationsPage() {
         }
       />
 
-      {feedback && <Notice tone="success" title="Đã cập nhật">{feedback}</Notice>}
-      {error && <Notice tone="error" title="Không thể tải dữ liệu tài chính">{error}</Notice>}
+      {feedback && !activeTabView.mutationRefreshFailed && <Notice tone="success" title="Đã cập nhật">{feedback}</Notice>}
+      {activeTabView.mutationRefreshFailed && (
+        <Notice tone="warning" title="Thao tác đã ghi nhận nhưng chưa thể tải lại danh sách mới nhất">
+          <div className={styles.actionRow} style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+            <span>
+              {activeTabView.lastMutationNote ?? feedback ?? 'Thao tác tài chính trước đó đã thành công trên máy chủ.'} Tuy nhiên bước tải lại dữ liệu gặp lỗi — các nút xác minh, chốt và thanh toán tạm khóa cho đến khi đồng bộ thành công.
+            </span>
+            <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setReloadTick(t => t + 1)}>
+              Tải lại ngay
+            </Button>
+          </div>
+        </Notice>
+      )}
+      {error && (
+        <Notice tone="error" title="Không thể tải dữ liệu tài chính">
+          <div className={styles.actionRow} style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+            <span>{error}</span>
+            <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setReloadTick(t => t + 1)}>
+              Thử tải lại
+            </Button>
+          </div>
+        </Notice>
+      )}
+      {activeTabView.isStaleSnapshot && (
+        <Notice tone="warning" title="Đang hiển thị bản chụp cũ (đã khóa thao tác ghi)">
+          Dữ liệu bên dưới được tải lúc {formatVnDateTime(activeTabView.staleLoadedAtIso)} cho bộ lọc: {activeTabView.staleSummary ?? '—'}. Bấm "Thử tải lại" để đồng bộ trước khi xác minh, chốt phiếu hoặc thanh toán.
+        </Notice>
+      )}
       {focusCruiseId && (
         <Notice tone="info" title={`Đang lọc theo chuyến ${focusCruiseDisplay || 'đã chọn'}`}>
           <div className={styles.actionRow} style={{ justifyContent: 'space-between', alignItems: 'center' }}>
@@ -1028,6 +1231,7 @@ export function FinanceOperationsPage() {
                                   tone="primary"
                                   size="compact"
                                   autoWidth
+                                  disabled={costsView.mutationsLocked}
                                   onClick={() => {
                                     setCostActionTarget({ cost: c, action: 'verify' })
                                     setCostActionText('')
@@ -1041,6 +1245,7 @@ export function FinanceOperationsPage() {
                                   tone="secondary"
                                   size="compact"
                                   autoWidth
+                                  disabled={costsView.mutationsLocked}
                                   onClick={() => {
                                     setCostActionTarget({ cost: c, action: 'return' })
                                     setCostActionText('')
@@ -1163,7 +1368,7 @@ export function FinanceOperationsPage() {
                           )}
                         </td>
                         <td className={styles.nowrap}>
-                          <Button type="button" tone="secondary" size="compact" autoWidth disabled={settlementDetailLoading} onClick={() => openSettlementDetail(s.id)}>
+                          <Button type="button" tone="secondary" size="compact" autoWidth disabled={settlementDetailLoading || settlementsView.mutationsLocked} onClick={() => openSettlementDetail(s.id)}>
                             {canEditOrFinalizeSettlement(s.status) ? 'Rà soát & chốt' : 'Chi tiết & thanh toán'}
                           </Button>
                         </td>

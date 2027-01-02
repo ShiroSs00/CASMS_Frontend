@@ -1,7 +1,8 @@
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import type { Point, SceneMarker } from './ble'
+export type Point = { x: number; y: number; z: number }
+export type SceneMarker = { id: string; label: string; position: Point; color: string; radius?: number }
 export type CameraView = 'perspective' | 'top' | 'side' | 'front'
 export function createModelScene(host: HTMLDivElement, onPick: (name: string)=>void, onLost: ()=>void, onPlace?: (point:Point,node:string)=>void, onMarker?: (id:string)=>void) {
   const renderer=new THREE.WebGLRenderer({antialias:true,alpha:true})

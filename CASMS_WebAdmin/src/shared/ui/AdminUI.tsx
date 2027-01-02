@@ -3,14 +3,8 @@ import { Children, Fragment, cloneElement, isValidElement, useCallback, useEffec
 import { createPortal } from 'react-dom'
 import { FieldContext, type FieldAccessibilityContext } from './field-context'
 import { Link } from 'react-router'
-import { PermissionLink } from './PermissionLink'
-import { AdminShell } from './admin-shell'
 import styles from './AdminUI.module.css'
 export { Modal } from './Overlay'
-
-export function AdminFrame({ children, className = '', topbar }: { children: ReactNode; className?: string; topbar?: ReactNode }) {
-  return <AdminShell className={className} topbar={topbar}>{children}</AdminShell>
-}
 
 export function Button({ tone = 'primary', size = 'regular', autoWidth = false, fullWidth = false, className = '', type = 'button', busy = false, disabled, children, ...props }:
   ButtonHTMLAttributes<HTMLButtonElement> & {
@@ -26,20 +20,6 @@ export function Button({ tone = 'primary', size = 'regular', autoWidth = false, 
     {busy && <span className={styles.btnSpinner} aria-hidden="true" />}
     {children}
   </button>
-}
-export function ButtonLink({ to, children, tone = 'primary', size = 'regular', autoWidth = false, fullWidth = false, className = '', 'aria-label': ariaLabel }: {
-  to: string
-  'aria-label'?: string
-  children: ReactNode
-  tone?: 'primary' | 'secondary' | 'danger' | 'text'
-  size?: 'regular' | 'compact'
-  autoWidth?: boolean
-  fullWidth?: boolean
-  className?: string
-}) {
-  const sizeClass = size === 'compact' ? styles.compact : ''
-  const widthClass = fullWidth ? styles.fullWidth : autoWidth ? styles.autoWidth : ''
-  return <PermissionLink hideWhenDenied to={to} aria-label={ariaLabel} className={`${styles.button} ${styles[tone]} ${styles.buttonLink} ${sizeClass} ${widthClass} ${className}`.trim()}>{children}</PermissionLink>
 }
 export function PageHeader({ title, description, meta, breadcrumbItems = [], actions, variant = 'default' }:
   {

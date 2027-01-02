@@ -128,7 +128,7 @@ test('FE-BOOK-01..05: post-planning booking filter validation, checkout sync, pa
   const myTripsSrc = readFileSync(resolve(__dirname, '../src/features/booking/pages/CleanCoreMyTripsPage.tsx'), 'utf8')
   assert.match(myTripsSrc, /claimResendCooldownSec/)
   const personalTripSrc = readFileSync(resolve(__dirname, '../src/features/booking/pages/CleanCorePersonalTripPage.tsx'), 'utf8')
-  assert.match(personalTripSrc, /document\.title\s*=\s*trip \? `\$\{trip\.cruiseTitle\} — OceVie`/)
+  assert.match(personalTripSrc, /if \(trip\?\.cruiseTitle\)\s*\{\s*document\.title\s*=\s*`\$\{trip\.cruiseTitle\} — OceVie`/)
   assert.match(personalTripSrc, /passengerBenefitState\(ent,\s*nowMs\)/)
 })
 

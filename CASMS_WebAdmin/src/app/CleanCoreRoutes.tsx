@@ -1,5 +1,6 @@
 import { useCallback, useMemo, useState } from 'react'
 import { useParams } from 'react-router'
+import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import { CleanCoreShell, useCleanCoreAuth, WEBADMIN_CLEAN_CORE_ROLES, type CleanCoreContextualNav } from '@/features/auth/clean-core'
 import { CleanCoreDashboardPage, type DashboardPorts } from '@/features/dashboard-clean-core'
 import { AdminUsersPage, listAdminUsers } from '@/features/admin-users'
@@ -440,9 +441,11 @@ export function CleanCoreFinanceContractsRoute() {
 }
 
 export function CleanCoreFinanceOperationsRoute() {
+  const { session } = useCleanCoreAuth()
+  const accountScopeKey = session ? `${session.identity.id}|${session.identity.role}` : 'anon'
   return (
     <CleanCoreShell allowedRoles={['FINANCE_OFFICER']}>
-      <FinanceOperationsPage />
+      <FinanceOperationsPage accountScopeKey={accountScopeKey} />
     </CleanCoreShell>
   )
 }
@@ -645,18 +648,47 @@ export function CleanCoreCruiseStudioRoute({ actorMode }: { actorMode: 'cm' | 'a
       params: { shipId: string; departureAt: string; returnAt: string },
       signal?: AbortSignal,
     ): Promise<readonly OnboardOfferingCandidateOption[]> => {
-      const [placementsPage, areasRes, allSuppliers, shipIncludedOfferings] = await Promise.all([
+      const [placementsPage, areasSettled, allSuppliers, shipIncludedSettled] = await Promise.all([
         listAllCatalogPages(
           (page, size, sig) => listShipOfferingPlacements({ shipId: params.shipId, status: 'ACTIVE', page, size, signal: sig }),
           { pageSize: 50, maxPages: 20, signal, codePrefix: 'CRUISE_ONBOARD_PLACEMENTS', entityLabel: 'vị trí dịch vụ trên tàu' },
         ),
-        listAllShipAreas({ shipId: params.shipId, signal }).catch(() => []),
+        listAllShipAreas({ shipId: params.shipId, signal }).then(
+          value => ({ ok: true as const, value }),
+          reason => ({ ok: false as const, reason }),
+        ),
         listAllSuppliers({ signal }),
-        listAllOfferings({ scope: 'ship-included', signal }).catch(() => []),
+        listAllOfferings({ scope: 'ship-included', signal }).then(
+          value => ({ ok: true as const, value }),
+          reason => ({ ok: false as const, reason }),
+        ),
       ])
+
+      if (signal?.aborted) {
+        throw new DOMException('Aborted', 'AbortError')
+      }
+      if (!areasSettled.ok && areasSettled.reason instanceof CleanCoreApiError && areasSettled.reason.kind === 'abort') {
+        throw areasSettled.reason
+      }
+      if (!shipIncludedSettled.ok && shipIncludedSettled.reason instanceof CleanCoreApiError && shipIncludedSettled.reason.kind === 'abort') {
+        throw shipIncludedSettled.reason
+      }
 
       const activePlacements = placementsPage.filter(p => p.status !== 'RETIRED' && p.shipId === params.shipId)
       if (activePlacements.length === 0) return []
+
+      const hasShipIncludedPlacement = activePlacements.some(p => p.offeringSourceType === 'SHIP_INCLUDED')
+      if (!shipIncludedSettled.ok && hasShipIncludedPlacement) {
+        throw shipIncludedSettled.reason
+      }
+
+      const areasRes = areasSettled.ok ? areasSettled.value : []
+      const areaLoadError = areasSettled.ok
+        ? null
+        : areasSettled.reason instanceof Error
+          ? areasSettled.reason.message
+          : 'Không thể tải danh sách khu vực trên tàu.'
+      const shipIncludedOfferings = shipIncludedSettled.ok ? shipIncludedSettled.value : []
 
       const areaById = new Map(areasRes.map(a => [a.id, a]))
       const shipIncludedById = new Map(shipIncludedOfferings.map(o => [o.id, o]))
@@ -671,7 +703,7 @@ export function CleanCoreCruiseStudioRoute({ actorMode }: { actorMode: 'cm' | 'a
       const CONCURRENCY = 4
       if (supplierOfferingIds.size > 0) {
         for (let i = 0; i < activeServiceSuppliers.length; i += CONCURRENCY) {
-          if (signal?.aborted) break
+          if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
           const batch = activeServiceSuppliers.slice(i, i + CONCURRENCY)
           const batchResults = await Promise.all(
             batch.map(async s => {
@@ -697,30 +729,46 @@ export function CleanCoreCruiseStudioRoute({ actorMode }: { actorMode: 'cm' | 'a
 
       const ratesByOfferingId = new Map<string, OnboardOfferingRateOption[]>()
       const menusByOfferingId = new Map<string, OnboardOfferingMenuOption[]>()
+      const menusErrorBySupplierId = new Map<string, string>()
       const supplierIdsList = Array.from(relevantSupplierIds)
       for (let i = 0; i < supplierIdsList.length; i += CONCURRENCY) {
-        if (signal?.aborted) break
+        if (signal?.aborted) throw new DOMException('Aborted', 'AbortError')
         const batch = supplierIdsList.slice(i, i + CONCURRENCY)
         await Promise.all(
           batch.map(async supplierId => {
-            const [contracts, menus] = await Promise.all([
+            const [contracts, menusSettled] = await Promise.all([
               listAllSupplierContracts({ supplierId, signal }),
               listAllCatalogPages(
                 (page, size, sig) => listMenus({ scope: supplierId, page, size, signal: sig }),
                 { pageSize: 50, maxPages: 10, signal, codePrefix: 'CRUISE_ONBOARD_MENUS', entityLabel: 'thực đơn đối tác' },
-              ).catch(() => []),
+              ).then(
+                value => ({ ok: true as const, value }),
+                reason => ({ ok: false as const, reason }),
+              ),
             ])
-            for (const m of menus) {
-              if (m.status !== 'ACTIVE' || !supplierOfferingIds.has(m.offeringId)) continue
-              const list = menusByOfferingId.get(m.offeringId) ?? []
-              list.push({
-                menuId: m.id,
-                name: m.name,
-                status: m.status,
-                effectiveFrom: m.effectiveFrom,
-                effectiveTo: m.effectiveTo,
-              })
-              menusByOfferingId.set(m.offeringId, list)
+            if (!menusSettled.ok) {
+              if (menusSettled.reason instanceof CleanCoreApiError && menusSettled.reason.kind === 'abort') {
+                throw menusSettled.reason
+              }
+              menusErrorBySupplierId.set(
+                supplierId,
+                menusSettled.reason instanceof Error
+                  ? menusSettled.reason.message
+                  : 'Không thể tải danh sách thực đơn đối tác.',
+              )
+            } else {
+              for (const m of menusSettled.value) {
+                if (m.status !== 'ACTIVE' || !supplierOfferingIds.has(m.offeringId)) continue
+                const list = menusByOfferingId.get(m.offeringId) ?? []
+                list.push({
+                  menuId: m.id,
+                  name: m.name,
+                  status: m.status,
+                  effectiveFrom: m.effectiveFrom,
+                  effectiveTo: m.effectiveTo,
+                })
+                menusByOfferingId.set(m.offeringId, list)
+              }
             }
             const activeContracts = contracts.filter(c => c.status === 'ACTIVE')
             for (const contract of activeContracts) {
@@ -758,6 +806,7 @@ export function CleanCoreCruiseStudioRoute({ actorMode }: { actorMode: 'cm' | 'a
         if (!isShipIncluded && !owner) continue
         if (isShipIncluded && shipIncluded && shipIncluded.status !== 'ACTIVE') continue
         const area = p.shipAreaId ? areaById.get(p.shipAreaId) : null
+        const areaUnknown = Boolean(p.shipAreaId && (!areasSettled.ok || !area))
         out.push({
           placementId: p.id,
           offeringId: p.offeringId,
@@ -768,13 +817,18 @@ export function CleanCoreCruiseStudioRoute({ actorMode }: { actorMode: 'cm' | 'a
           shipAreaId: p.shipAreaId,
           shipAreaName: area?.name ?? null,
           shipAreaStatus: area?.status ?? null,
+          shipAreaUnknown: areaUnknown,
+          shipAreaLoadError: areaUnknown
+            ? (areaLoadError ?? 'Không tìm thấy khu vực tàu tương ứng với vị trí dịch vụ này.')
+            : null,
           deckCode: area?.deckCode ?? null,
           supplierId: isShipIncluded ? null : (owner?.supplierId ?? null),
           supplierName: isShipIncluded ? null : (owner?.supplierName ?? null),
           operatingConditions: p.operatingConditions,
-          operationallyEligible: p.operationallyEligible,
+          operationallyEligible: areaUnknown ? false : p.operationallyEligible,
           rates: isShipIncluded ? [] : (ratesByOfferingId.get(p.offeringId) ?? []),
           menus: isShipIncluded ? [] : (menusByOfferingId.get(p.offeringId) ?? []),
+          menusLoadError: isShipIncluded || !owner ? null : (menusErrorBySupplierId.get(owner.supplierId) ?? null),
         })
       }
       return out

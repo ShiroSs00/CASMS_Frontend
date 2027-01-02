@@ -62,7 +62,6 @@ import {
   matchFeaturedDestination,
 } from '../src/features/booking/lib/ocevie-media.ts'
 import { PUBLIC_SALE_STATE_LABELS } from '../src/features/booking/api/clean-core-public-booking-api.ts'
-import { safeNextPath } from '../src/features/customer-auth/login-redirect.ts'
 import {
   buildCalendarMonthGrid,
   isIncompleteOrInvalidDateSentinel,
@@ -493,8 +492,8 @@ test('Live E2E 2026-12-29 WebBooking regressions: deck/venue vi-VN, Da Nang Tiê
   assert.equal(PUBLIC_SALE_STATE_LABELS.SOLD_OUT, 'Đã hết chỗ')
 
   // BUG-FE-WB-07: /activate-passenger blocked as login next redirect target
-  assert.equal(safeNextPath('/activate-passenger'), '/my-bookings')
-  assert.equal(safeNextPath('/activate'), '/my-bookings')
+  assert.equal(safeCleanCoreCustomerNextPath('/activate-passenger'), '/my-bookings')
+  assert.equal(safeCleanCoreCustomerNextPath('/activate'), '/my-bookings')
 })
 
 test('AUDIT-R2: WebBooking /my-trips scheduled entitlement highlights localize deckCode and English venue summary', () => {

@@ -1,5 +1,0 @@
-.workspace,.records { display:grid; gap:var(--space-4); min-width:0; }
-.selection { display:flex; flex-wrap:wrap; align-items:end; gap:var(--space-4); }
-.selection > :first-child { flex:0 1 14rem; min-width:0; }
-.selection > :last-child { flex:0 1 28rem; min-width:0; }
-@media(max-width:600px) { .selection > * { flex-basis:100%; } }
