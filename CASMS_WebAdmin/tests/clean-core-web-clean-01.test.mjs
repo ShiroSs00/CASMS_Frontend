@@ -10,7 +10,10 @@ import {
   resolveKeyedFinanceView,
 } from '../src/features/finance-clean-core/finance-ops-logic.ts'
 import { listSupplierPayables } from '../src/features/finance-clean-core/finance-ops-api.ts'
-import { loadAllShipAreasCanonical } from '../src/features/fleet-clean-core/fleet-stage2-helpers.ts'
+import {
+  loadAllShipAreasCanonical,
+  loadAllShipDevicesCanonical,
+} from '../src/features/fleet-clean-core/fleet-stage2-helpers.ts'
 import { CleanCoreApiError } from '../src/shared/api/clean-core-errors.ts'
 import { setCleanCoreAccessToken, clearCleanCoreSession } from '../src/shared/api/clean-core-session.ts'
 
@@ -260,7 +263,44 @@ test('F04 ADM-05: loadAllShipAreasCanonical paginates >=301 areas without silent
   assert.equal(partial.loadedItems.length, 50)
   assert.match(partial.reason, /trang 2/i)
 
-  // 3. Switch ship aborts cleanly
+  // 3. Server-enforced smaller page size (returns 20 items even when 50 requested) still collects all 65 areas
+  const all65 = Array.from({ length: 65 }, (_, i) => mkArea(i + 1))
+  const smallerPage = await loadAllShipAreasCanonical({
+    shipId: 'ship-65',
+    pageSize: 50,
+    fetchPage: async ({ page }) => ({
+      items: all65.slice(page * 20, (page + 1) * 20),
+      total: 65,
+    }),
+  })
+  assert.equal(smallerPage.status, 'complete')
+  assert.equal(smallerPage.allItems.length, 65)
+
+  // 4. Duplicate ID across pages fails closed as partial
+  const dup = await loadAllShipAreasCanonical({
+    shipId: 'ship-dup',
+    pageSize: 2,
+    fetchPage: async ({ page }) => ({
+      items: page === 0 ? [mkArea(1), mkArea(2)] : [mkArea(2), mkArea(3)],
+      total: 4,
+    }),
+  })
+  assert.equal(dup.status, 'partial')
+  assert.match(dup.reason, /trùng mã/i)
+
+  // 5. Total drift between page 1 and page 2 fails closed as partial
+  const drift = await loadAllShipAreasCanonical({
+    shipId: 'ship-drift',
+    pageSize: 2,
+    fetchPage: async ({ page }) => ({
+      items: page === 0 ? [mkArea(1), mkArea(2)] : [mkArea(3), mkArea(4)],
+      total: page === 0 ? 4 : 5,
+    }),
+  })
+  assert.equal(drift.status, 'partial')
+  assert.match(drift.reason, /thay đổi giữa các trang/i)
+
+  // 6. Switch ship aborts cleanly
   const ac = new AbortController()
   ac.abort()
   await assert.rejects(
@@ -271,4 +311,41 @@ test('F04 ADM-05: loadAllShipAreasCanonical paginates >=301 areas without silent
     }),
     err => err instanceof DOMException && err.name === 'AbortError',
   )
+})
+
+test('F04 ADM-05 (devices): loadAllShipDevicesCanonical paginates >20 devices, fails closed on page 2 error/drift/duplicate, and ShipsWorkspacePage refreshDevicesOnly uses abort + canonical helper', async () => {
+  const mkDev = idx => ({
+    id: `dev-${idx}`,
+    deviceCode: `POS-${idx}`,
+    deviceTypeCode: 'HANDHELD',
+    status: 'ACTIVE',
+    currentPlacementId: null,
+  })
+  const all55 = Array.from({ length: 55 }, (_, i) => mkDev(i + 1))
+  const complete = await loadAllShipDevicesCanonical({
+    shipId: 'ship-dev-55',
+    pageSize: 20,
+    fetchPage: async ({ page, size }) => ({
+      items: all55.slice(page * size, (page + 1) * size),
+      total: 55,
+    }),
+  })
+  assert.equal(complete.status, 'complete')
+  assert.equal(complete.allItems.length, 55)
+
+  const partial = await loadAllShipDevicesCanonical({
+    shipId: 'ship-dev-fail',
+    pageSize: 20,
+    fetchPage: async ({ page, size }) => {
+      if (page === 1) throw new Error('HTTP 503')
+      return { items: all55.slice(page * size, (page + 1) * size), total: 55 }
+    },
+  })
+  assert.equal(partial.status, 'partial')
+  assert.equal(partial.failedPage, 1)
+
+  const shipsSrc = readFileSync(new URL('../src/features/fleet-clean-core/ShipsWorkspacePage.tsx', import.meta.url), 'utf8')
+  assert.match(shipsSrc, /refreshDevicesAbortRef/)
+  assert.match(shipsSrc, /loadAllShipDevicesCanonical/)
+  assert.match(shipsSrc, /devicesPartialError/)
 })

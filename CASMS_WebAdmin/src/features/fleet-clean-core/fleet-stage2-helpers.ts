@@ -3,7 +3,7 @@
  * Zero React/DOM imports so Node regression tests (AUDIT-GD2) verify exact production logic.
  */
 
-import type { FleetArea, FleetDailyAvailabilityWindow, FleetOfferingLocation } from './fleet-api'
+import type { FleetArea, FleetDailyAvailabilityWindow, FleetDevice, FleetOfferingLocation } from './fleet-api'
 
 export type PosScopeReconciliation<T extends { offeringId: string }> = {
   uniquePlacements: readonly T[]
@@ -309,30 +309,36 @@ export function formatPlacementAvailabilitySummaryVi(placement: {
 }
 
 /**
- * F04 / ADM-05: Canonical ship-area pagination loader.
- * Loops through all pages until total is reached (no silent cap at 300 items, no silent catch -> []).
- * Returns an explicit discriminated result so callers never treat a partial list as complete
- * for POS/maintenance/placement pickers or 3D viewer mapping.
+ * F04 / ADM-05 (WEB-CLEAN-01.1 hardened): Generic canonical paginated fleet collection loader.
+ * - Loops across ALL pages until total is reached (no silent 300-area or 20-device cap).
+ * - Respects server-enforced smaller page sizes.
+ * - Fails closed as `partial` on page 2+ errors, duplicate IDs, total drift between pages,
+ *   empty premature pages, or safety cap overflow.
+ * - Rethrows AbortError cleanly so ship switches cancel in-flight refreshes without race corruption.
  */
-export type ShipAreasCanonicalLoadResult =
+export type CanonicalFleetCollectionResult<T> =
   | {
       readonly status: 'complete'
-      readonly firstPageItems: readonly FleetArea[]
-      readonly allItems: readonly FleetArea[]
+      readonly firstPageItems: readonly T[]
+      readonly allItems: readonly T[]
       readonly total: number
     }
   | {
       readonly status: 'partial'
-      readonly firstPageItems: readonly FleetArea[]
-      readonly loadedItems: readonly FleetArea[]
+      readonly firstPageItems: readonly T[]
+      readonly loadedItems: readonly T[]
       readonly total: number
       readonly failedPage: number
       readonly reason: string
     }
 
-export async function loadAllShipAreasCanonical(params: {
+export type ShipAreasCanonicalLoadResult = CanonicalFleetCollectionResult<FleetArea>
+export type ShipDevicesCanonicalLoadResult = CanonicalFleetCollectionResult<FleetDevice>
+
+async function loadAllFleetCollectionCanonical<T extends { readonly id: string }>(params: {
   readonly shipId: string
-  readonly firstPage?: { readonly items: readonly FleetArea[]; readonly total: number }
+  readonly entityLabel: string
+  readonly firstPage?: { readonly items: readonly T[]; readonly total: number }
   readonly pageSize?: number
   readonly maxPages?: number
   readonly signal?: AbortSignal
@@ -341,8 +347,8 @@ export async function loadAllShipAreasCanonical(params: {
     page: number
     size: number
     signal?: AbortSignal
-  }) => Promise<{ readonly items: readonly FleetArea[]; readonly total: number }>
-}): Promise<ShipAreasCanonicalLoadResult> {
+  }) => Promise<{ readonly items: readonly T[]; readonly total: number }>
+}): Promise<CanonicalFleetCollectionResult<T>> {
   const pageSize = Math.max(1, params.pageSize ?? 50)
   const maxPages = Math.max(1, params.maxPages ?? 100)
 
@@ -368,28 +374,53 @@ export async function loadAllShipAreasCanonical(params: {
   checkAborted()
 
   const firstPageItems = page0.items
-  const total = Math.max(page0.total, firstPageItems.length)
-  const merged: FleetArea[] = [...firstPageItems]
-  const seenIds = new Set<string>(firstPageItems.map(a => a.id))
+  const expectedTotal = page0.total
+  const merged: T[] = []
+  const seenIds = new Set<string>()
+  for (const item of firstPageItems) {
+    if (seenIds.has(item.id)) {
+      return {
+        status: 'partial',
+        firstPageItems,
+        loadedItems: merged,
+        total: expectedTotal,
+        failedPage: 0,
+        reason: `Phát hiện bản ghi trùng mã (${item.id}) trong trang 1 danh sách ${params.entityLabel}.`,
+      }
+    }
+    seenIds.add(item.id)
+    merged.push(item)
+  }
 
-  if (merged.length >= total || firstPageItems.length === 0) {
-    return { status: 'complete', firstPageItems, allItems: merged, total }
+  if (expectedTotal > 0 && firstPageItems.length === 0) {
+    return {
+      status: 'partial',
+      firstPageItems,
+      loadedItems: merged,
+      total: expectedTotal,
+      failedPage: 0,
+      reason: `Trang 1 danh sách ${params.entityLabel} trả về rỗng dù tổng số là ${expectedTotal}.`,
+    }
+  }
+
+  if (merged.length >= expectedTotal) {
+    return { status: 'complete', firstPageItems, allItems: merged, total: Math.max(expectedTotal, merged.length) }
   }
 
   let page = 1
-  while (merged.length < total) {
+  while (merged.length < expectedTotal) {
     checkAborted()
     if (page >= maxPages) {
       return {
         status: 'partial',
         firstPageItems,
         loadedItems: merged,
-        total,
+        total: expectedTotal,
         failedPage: page,
-        reason: `Danh sách khu vực vượt giới hạn an toàn ${maxPages} trang (${merged.length}/${total} khu vực). Vui lòng dùng bộ lọc tìm kiếm hoặc tải lại.`,
+        reason: `Danh sách ${params.entityLabel} vượt giới hạn an toàn ${maxPages} trang (${merged.length}/${expectedTotal}). Vui lòng dùng bộ lọc tìm kiếm hoặc tải lại.`,
       }
     }
-    let nextRes: { readonly items: readonly FleetArea[]; readonly total: number }
+    let nextRes: { readonly items: readonly T[]; readonly total: number }
     try {
       nextRes = await params.fetchPage({
         shipId: params.shipId,
@@ -399,47 +430,85 @@ export async function loadAllShipAreasCanonical(params: {
       })
     } catch (err) {
       if (isAbortErr(err)) throw err
-      const msg = err instanceof Error && err.message ? err.message : `Không thể tải trang ${page + 1} danh sách khu vực.`
+      const msg = err instanceof Error && err.message ? err.message : `Không thể tải trang ${page + 1} danh sách ${params.entityLabel}.`
       return {
         status: 'partial',
         firstPageItems,
         loadedItems: merged,
-        total,
+        total: expectedTotal,
         failedPage: page,
-        reason: `Tải danh sách khu vực bị gián đoạn ở trang ${page + 1} (${merged.length}/${total} khu vực): ${msg}`,
+        reason: `Tải danh sách ${params.entityLabel} bị gián đoạn ở trang ${page + 1} (${merged.length}/${expectedTotal}): ${msg}`,
       }
     }
     checkAborted()
+    if (nextRes.total !== expectedTotal) {
+      return {
+        status: 'partial',
+        firstPageItems,
+        loadedItems: merged,
+        total: expectedTotal,
+        failedPage: page,
+        reason: `Tổng số ${params.entityLabel} thay đổi giữa các trang (trang 1: ${expectedTotal}, trang ${page + 1}: ${nextRes.total}). Vui lòng tải lại để đồng bộ.`,
+      }
+    }
     if (nextRes.items.length === 0) {
       return {
         status: 'partial',
         firstPageItems,
         loadedItems: merged,
-        total,
+        total: expectedTotal,
         failedPage: page,
-        reason: `Danh sách khu vực trả về thiếu dữ liệu ở trang ${page + 1} (${merged.length}/${total} khu vực).`,
+        reason: `Danh sách ${params.entityLabel} trả về thiếu dữ liệu ở trang ${page + 1} (${merged.length}/${expectedTotal}).`,
       }
     }
-    let added = 0
     for (const item of nextRes.items) {
-      if (!seenIds.has(item.id)) {
-        seenIds.add(item.id)
-        merged.push(item)
-        added += 1
+      if (seenIds.has(item.id)) {
+        return {
+          status: 'partial',
+          firstPageItems,
+          loadedItems: merged,
+          total: expectedTotal,
+          failedPage: page,
+          reason: `Phát hiện bản ghi trùng mã (${item.id}) khi tải ${params.entityLabel} tại trang ${page + 1} (${merged.length}/${expectedTotal}).`,
+        }
       }
-    }
-    if (added === 0) {
-      return {
-        status: 'partial',
-        firstPageItems,
-        loadedItems: merged,
-        total,
-        failedPage: page,
-        reason: `Phát hiện lặp trang khi tải khu vực tại trang ${page + 1} (${merged.length}/${total} khu vực).`,
-      }
+      seenIds.add(item.id)
+      merged.push(item)
     }
     page += 1
   }
 
-  return { status: 'complete', firstPageItems, allItems: merged, total }
+  return { status: 'complete', firstPageItems, allItems: merged, total: Math.max(expectedTotal, merged.length) }
+}
+
+export function loadAllShipAreasCanonical(params: {
+  readonly shipId: string
+  readonly firstPage?: { readonly items: readonly FleetArea[]; readonly total: number }
+  readonly pageSize?: number
+  readonly maxPages?: number
+  readonly signal?: AbortSignal
+  readonly fetchPage: (args: {
+    shipId: string
+    page: number
+    size: number
+    signal?: AbortSignal
+  }) => Promise<{ readonly items: readonly FleetArea[]; readonly total: number }>
+}): Promise<ShipAreasCanonicalLoadResult> {
+  return loadAllFleetCollectionCanonical({ ...params, entityLabel: 'khu vực trên tàu' })
+}
+
+export function loadAllShipDevicesCanonical(params: {
+  readonly shipId: string
+  readonly firstPage?: { readonly items: readonly FleetDevice[]; readonly total: number }
+  readonly pageSize?: number
+  readonly maxPages?: number
+  readonly signal?: AbortSignal
+  readonly fetchPage: (args: {
+    shipId: string
+    page: number
+    size: number
+    signal?: AbortSignal
+  }) => Promise<{ readonly items: readonly FleetDevice[]; readonly total: number }>
+}): Promise<ShipDevicesCanonicalLoadResult> {
+  return loadAllFleetCollectionCanonical({ ...params, pageSize: params.pageSize ?? 50, entityLabel: 'thiết bị POS trên tàu' })
 }
