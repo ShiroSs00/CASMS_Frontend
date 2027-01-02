@@ -29,6 +29,7 @@ import { overlays } from '@/constants/ocevie';
 import { useThemeTokens } from '@/design-system';
 import { useAuth } from '@/features/auth/session-store';
 import { useSelectedTrip } from '@/features/passenger-clean-core/passenger-trip-store';
+import { usePosDeviceStore } from '@/features/pos-clean-core/device-credential-store';
 import { hapticRecognition } from '@/lib/haptics';
 
 import { MaterialIcon } from './MaterialIcon';
@@ -63,11 +64,18 @@ export function PassengerSheet({
   const reduced = useMotionPreference();
   const sessionEpoch = useAuth(state => state.session?.signedInAt ?? 0);
   const selectionSeq = useSelectedTrip(state => state.selectionSeq);
-  const scopeKey = `${sessionEpoch}:${selectionSeq}`;
+  const posCredId = usePosDeviceStore(state => state.credential?.credentialId ?? '');
+  const posCredGen = usePosDeviceStore(state => state.credential?.generation ?? 0);
+  const scopeKey = `${sessionEpoch}:${selectionSeq}:${posCredId}:${posCredGen}`;
   const closingRef = useRef(false);
 
   const translateY = useSharedValue(visible ? 0 : sheetTravel);
   const dragStartY = useSharedValue(0);
+  const panEpoch = useSharedValue(0);
+  const gestureEpoch = useSharedValue(0);
+  const canDismissSV = useSharedValue(visible && dismissible);
+  const isVisibleSV = useSharedValue(visible);
+  const closingSV = useSharedValue(false);
   const [mounted, setMounted] = useState(visible);
   const [snapshot, setSnapshot] = useState<{ title: string; children: ReactNode; contentKey?: string; scopeKey: string }>({
     title,
@@ -76,9 +84,16 @@ export function PassengerSheet({
     scopeKey,
   });
 
+  useLayoutEffect(() => {
+    canDismissSV.set(visible && dismissible);
+    isVisibleSV.set(visible);
+  }, [canDismissSV, dismissible, isVisibleSV, visible]);
+
   useEffect(() => {
     closingRef.current = false;
-  }, [visible, contentKey, scopeKey]);
+    closingSV.set(false);
+    panEpoch.set(panEpoch.get() + 1);
+  }, [visible, contentKey, scopeKey, closingSV, panEpoch]);
 
   // Drop any retained exit snapshot immediately if the authenticated session or Active Voyage changed.
   if (snapshot.scopeKey !== scopeKey) {
@@ -125,8 +140,9 @@ export function PassengerSheet({
   const close = useCallback(() => {
     if (!visible || !dismissible || closingRef.current) return;
     closingRef.current = true;
+    closingSV.set(true);
     onClose();
-  }, [dismissible, onClose, visible]);
+  }, [closingSV, dismissible, onClose, visible]);
 
   const panGesture = useMemo(
     () =>
@@ -136,12 +152,14 @@ export function PassengerSheet({
         .onStart(() => {
           cancelAnimation(translateY);
           dragStartY.set(translateY.get());
+          gestureEpoch.set(panEpoch.get());
         })
         .onUpdate(e => {
           const next = dragStartY.get() + e.translationY;
           translateY.set(next >= 0 ? next : rubberbandOffset(next, sheetTravel));
         })
         .onEnd(e => {
+          const startedEpoch = gestureEpoch.get();
           const projected = translateY.get() + projectVelocity(e.velocityY);
           if (projected > sheetTravel * 0.34) {
             translateY.set(
@@ -149,7 +167,13 @@ export function PassengerSheet({
                 sheetTravel,
                 { ...motion.springSheetDismiss, velocity: e.velocityY },
                 finished => {
-                  if (finished) scheduleOnRN(onClose);
+                  if (!finished) return;
+                  if (canDismissSV.get() && !closingSV.get() && panEpoch.get() === startedEpoch) {
+                    closingSV.set(true);
+                    scheduleOnRN(onClose);
+                  } else if (isVisibleSV.get()) {
+                    translateY.set(withSpring(0, motion.springSheet));
+                  }
                 },
               ),
             );
@@ -158,7 +182,7 @@ export function PassengerSheet({
             scheduleOnRN(hapticRecognition);
           }
         }),
-    [dismissible, dragStartY, onClose, sheetTravel, translateY, visible],
+    [canDismissSV, closingSV, dismissible, dragStartY, gestureEpoch, isVisibleSV, onClose, panEpoch, sheetTravel, translateY, visible],
   );
 
   const backdropStyle = useAnimatedStyle(() => ({

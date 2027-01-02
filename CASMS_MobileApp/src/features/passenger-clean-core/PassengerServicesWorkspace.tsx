@@ -217,17 +217,23 @@ export function CleanCoreServicesWorkspace({
                   },
                 ]}>
                 <View style={styles.packageSummaryTop}>
-                  <StatusBadge
-                    label={`${detail.data?.entitlements?.length ?? 0} quyền lợi`}
-                    tone="gold"
-                    size="sm"
-                  />
-                  <MaterialIcon name="chevron_right" color={colors.accentGold} size={22} />
+                  <View style={styles.packageSummaryLead}>
+                    <Text style={[typography.h3, { color: colors.textOnHero }]} numberOfLines={1}>
+                      Gói & quyền lợi cá nhân
+                    </Text>
+                    <Text style={[typography.caption, { color: colors.textOnHeroSecondary }]} numberOfLines={1}>
+                      {detail.data?.packageName ?? 'Xem chi tiết gói & đặc quyền đã đăng ký'}
+                    </Text>
+                  </View>
+                  <View style={styles.packageSummaryTrail}>
+                    <StatusBadge
+                      label={`${detail.data?.entitlements?.length ?? 0} quyền lợi`}
+                      tone="gold"
+                      size="sm"
+                    />
+                    <MaterialIcon name="chevron_right" color={colors.accentGold} size={20} />
+                  </View>
                 </View>
-                <Text style={[typography.h2, { color: colors.textOnHero }]}>Gói & quyền lợi cá nhân</Text>
-                <Text style={[typography.caption, { color: colors.textOnHeroSecondary }]}>
-                  {detail.data?.packageName ?? 'Xem chi tiết gói & đặc quyền đã đăng ký'}
-                </Text>
               </TactilePressable>
             </VoyageEntrance>
 
@@ -711,14 +717,24 @@ const styles = StyleSheet.create({
   packageSummaryCard: {
     borderRadius: radii.lg,
     borderWidth: 1,
-    padding: space.md,
-    gap: 6,
+    paddingVertical: 12,
+    paddingHorizontal: space.md,
   },
   packageSummaryTop: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    gap: space.xs,
+    gap: space.sm,
+  },
+  packageSummaryLead: {
+    flex: 1,
+    minWidth: 0,
+    gap: 2,
+  },
+  packageSummaryTrail: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
   },
   filterWrap: {
     flexDirection: 'row',

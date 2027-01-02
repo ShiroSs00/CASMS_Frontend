@@ -276,7 +276,7 @@ export function PassengerShipMapWorkspace() {
 
             <VoyageEntrance variant="hero">
               <View style={styles.fullBleedHeroWrap}>
-                <LuxuryImageHero media={resolveVoyageHeroMedia(shipMap.shipName, shipMap.shipCode)} height={224}>
+                <LuxuryImageHero media={resolveVoyageHeroMedia(shipMap.shipName, shipMap.shipCode)} height={156}>
                   <View style={styles.shipHeroBody}>
                     <View style={styles.shipHeroTop}>
                       <StatusBadge
@@ -286,8 +286,10 @@ export function PassengerShipMapWorkspace() {
                       />
                       <Text style={[styles.shipCode, { color: colors.accentGold }]}>{shipMap.shipCode}</Text>
                     </View>
-                    <View style={{ gap: 4 }}>
-                      <Text style={[typography.display, { color: colors.textOnHero }]}>{shipMap.shipName}</Text>
+                    <View style={{ gap: 2 }}>
+                      <Text style={[typography.h1, { color: colors.textOnHero }]} numberOfLines={1}>
+                        {shipMap.shipName}
+                      </Text>
                       <Text style={[typography.caption, { color: colors.textOnHeroSecondary }]}>
                         {shipMap.decks.length} tầng boong
                         {shipMap.modelVersionId ? ' · Sơ đồ cố định theo chuyến' : ''}
@@ -573,8 +575,8 @@ const styles = StyleSheet.create({
     flex: 1,
     justifyContent: 'space-between',
     paddingHorizontal: spacing.xl,
-    paddingVertical: space.lg,
-    gap: space.md,
+    paddingVertical: space.md,
+    gap: space.xs,
   },
   carouselBleed: {
     marginHorizontal: -spacing.xl,
@@ -628,6 +630,8 @@ const styles = StyleSheet.create({
   },
   chipRow: { gap: space.xs, paddingVertical: 2 },
   chip: {
+    minHeight: 48,
+    justifyContent: 'center',
     paddingHorizontal: space.md,
     paddingVertical: 10,
     borderRadius: radii.pill,

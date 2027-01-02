@@ -1,12 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 
-import { LottieFeedback } from '@/components/motion/LottieFeedback';
+import { OneShotLottieFeedback } from '@/components/motion/LottieFeedback';
 import { SPRING_LAYOUT_TRANSITION } from '@/components/motion/MotionPrimitives';
 import { StatusBanner } from '@/components/passenger/StatusBanner';
 import { useMotionPreference } from '@/components/passenger/useMotionPreference';
-import { posMotionEventTracker } from '@/features/pos-clean-core/pos-operation-gate';
 import {
   BentoCard,
   BentoCell,
@@ -114,24 +113,7 @@ export function OfflineStatusPanel({
   const hasAttention =
     pendingCount > 0 || uncertainCount > 0 || reviewRequiredCount > 0 || Boolean(safeErrorMessage);
   const [expanded, setExpanded] = useState<boolean>(defaultExpanded ?? hasAttention);
-  const [eligibleSyncKey] = useState<string | null>(() =>
-    connectionState === 'SYNCED' && syncSuccessEventKey && !reduced
-      ? (posMotionEventTracker.hasConsumed(syncSuccessEventKey) ? null : syncSuccessEventKey)
-      : null,
-  );
   const badge = statusBadgeTone(connectionState);
-
-  useEffect(() => {
-    if (eligibleSyncKey) {
-      posMotionEventTracker.tryConsume(eligibleSyncKey, reduced);
-    }
-  }, [eligibleSyncKey, reduced]);
-
-  const showSyncLottie =
-    connectionState === 'SYNCED'
-    && Boolean(syncSuccessEventKey)
-    && eligibleSyncKey === syncSuccessEventKey
-    && !reduced;
 
   const countDisplay = (n: number) => (journalUnavailable ? '—' : String(n));
 
@@ -147,8 +129,13 @@ export function OfflineStatusPanel({
         accessibilityLabel={`${offlineStatusLabel(connectionState)}. ${expanded ? 'Thu gọn chi tiết đồng bộ' : 'Xem chi tiết đồng bộ'}`}
         style={styles.headerTouchRow}>
         <View style={styles.headerLeft}>
-          {showSyncLottie ? (
-            <LottieFeedback kind="sync" size={28} loop={false} />
+          {connectionState === 'SYNCED' && syncSuccessEventKey ? (
+            <OneShotLottieFeedback
+              key={syncSuccessEventKey}
+              eventKey={syncSuccessEventKey}
+              kind="sync"
+              size={28}
+            />
           ) : null}
           <StatusBadge label={offlineStatusLabel(connectionState)} tone={badge.tone} live={badge.live} size="sm" />
           <Text style={[typography.caption, { color: colors.textSecondary, fontVariant: ['tabular-nums'] }]}>

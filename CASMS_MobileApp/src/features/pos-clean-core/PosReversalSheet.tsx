@@ -27,6 +27,7 @@ export function PosReversalSheet({
     <PassengerSheet
       visible={target !== null}
       title="Xác nhận hoàn tác sử dụng dịch vụ"
+      dismissible={!reversing}
       onClose={onClose}>
       <Text style={[typography.body, { color: colors.textSecondary }]}>
         Hoàn tác sự kiện sử dụng dịch vụ (không phải hoàn tiền tài chính). Vui lòng nhập lý do cụ thể.

@@ -343,7 +343,7 @@ export function SlidingSegmentedControl<T extends string>({
                   color:
                     tone === 'navy'
                       ? (active ? '#061523' : '#F8F6EC')
-                      : (active ? colors.primaryActionText : colors.textSecondary),
+                      : (active ? colors.primaryActionText : colors.textPrimary),
                   fontWeight: active ? '700' : '600',
                 },
               ]}>
@@ -400,21 +400,26 @@ const styles = StyleSheet.create({
     left: 0,
     borderRadius: controls.radius - 3,
     borderCurve: 'continuous',
+    zIndex: 0,
+    elevation: 0,
   },
   segmentPillLight: {
+    // V5.3.1 F13 (R18): Never set Android `elevation > 0` on the sliding pill sibling,
+    // which causes Android to draw the dark pill ABOVE adjacent Pressable labels regardless of zIndex.
     shadowColor: brand.midnight,
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.14,
-    shadowRadius: 6,
-    elevation: 2,
+    shadowOffset: { width: 0, height: 1 },
+    shadowOpacity: 0.12,
+    shadowRadius: 4,
+    elevation: 0,
   },
   segmentItem: {
     flex: 1,
-    minHeight: 44,
+    minHeight: 48,
     alignItems: 'center',
     justifyContent: 'center',
-    paddingHorizontal: 8,
-    zIndex: 1,
+    paddingHorizontal: 6,
+    zIndex: 2,
+    elevation: 0,
   },
   segmentLabel: {
     fontSize: 13,

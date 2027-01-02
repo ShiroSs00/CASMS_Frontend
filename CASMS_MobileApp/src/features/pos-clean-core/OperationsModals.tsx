@@ -50,7 +50,11 @@ export function CheckinConfirmSheet({
 }) {
   const { colors } = useThemeTokens();
   return (
-    <PassengerSheet visible={target !== null} title="Xác nhận check-in hành khách" onClose={onClose}>
+    <PassengerSheet
+      visible={target !== null}
+      title="Xác nhận check-in hành khách"
+      dismissible={!submitting}
+      onClose={onClose}>
       {target && (
         <>
           <Text style={[typography.body, { color: colors.textSecondary }]}>
@@ -78,22 +82,33 @@ export function CheckinConfirmSheet({
 
 export function ProvisionDeviceConfirmSheet({
   target,
+  submitting = false,
   onConfirm,
   onClose,
 }: {
   target: ImmutableProvisionConfirm | null;
+  submitting?: boolean;
   onConfirm: (target: ImmutableProvisionConfirm) => void;
   onClose: () => void;
 }) {
   const { colors } = useThemeTokens();
   return (
-    <PassengerSheet visible={target !== null} title="Xác nhận cấp / xoay vòng khóa POS" onClose={onClose}>
+    <PassengerSheet
+      visible={target !== null}
+      title="Xác nhận cấp / xoay vòng khóa POS"
+      dismissible={!submitting}
+      onClose={onClose}>
       {target && (
         <>
           <Text style={[typography.body, { color: colors.textSecondary }]}>
             Cấp khóa mới ({target.ttlHours} giờ) cho thiết bị {target.deviceName} trên tàu {target.shipName}, gắn chuyến {target.cruiseCode} ({target.cruiseTitle}). Thao tác này sẽ tự động vô hiệu hóa khóa cũ đang hoạt động (nếu có).
           </Text>
-          <PassengerButton label="Xác nhận cấp khóa mới" onPress={() => onConfirm(target)} />
+          <PassengerButton
+            label={submitting ? 'Đang cấp khóa mới…' : 'Xác nhận cấp khóa mới'}
+            loading={submitting}
+            disabled={submitting}
+            onPress={() => onConfirm(target)}
+          />
         </>
       )}
     </PassengerSheet>
@@ -102,22 +117,33 @@ export function ProvisionDeviceConfirmSheet({
 
 export function RevokeDeviceConfirmSheet({
   target,
+  submitting = false,
   onConfirm,
   onClose,
 }: {
   target: ImmutableRevokeDeviceConfirm | null;
+  submitting?: boolean;
   onConfirm: (target: ImmutableRevokeDeviceConfirm) => void;
   onClose: () => void;
 }) {
   const { colors } = useThemeTokens();
   return (
-    <PassengerSheet visible={target !== null} title="Xác nhận thu hồi khóa POS" onClose={onClose}>
+    <PassengerSheet
+      visible={target !== null}
+      title="Xác nhận thu hồi khóa POS"
+      dismissible={!submitting}
+      onClose={onClose}>
       {target && (
         <>
           <Text style={[typography.body, { color: colors.textSecondary }]}>
             Thu hồi khóa trên máy chủ cho thiết bị {target.deviceName} (tàu {target.shipName}) sẽ chấm dứt quyền ghi nhận dịch vụ của khóa hiện hành.
           </Text>
-          <PassengerButton label="Xác nhận thu hồi" onPress={() => onConfirm(target)} />
+          <PassengerButton
+            label={submitting ? 'Đang thu hồi…' : 'Xác nhận thu hồi'}
+            loading={submitting}
+            disabled={submitting}
+            onPress={() => onConfirm(target)}
+          />
         </>
       )}
     </PassengerSheet>

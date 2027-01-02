@@ -1,11 +1,10 @@
-import { type ReactNode, useEffect, useState } from 'react';
+import { type ReactNode } from 'react';
 import { StyleSheet, Text, View } from 'react-native';
 import Animated, { FadeIn } from 'react-native-reanimated';
 
-import { LottieFeedback } from '@/components/motion/LottieFeedback';
+import { LottieFeedback, OneShotLottieFeedback } from '@/components/motion/LottieFeedback';
 import { useMotionPreference } from '@/components/passenger/useMotionPreference';
 import { useThemeTokens } from '@/design-system';
-import { posMotionEventTracker } from '@/features/pos-clean-core/pos-operation-gate';
 
 import { MaterialIcon, type MaterialIconName } from './MaterialIcon';
 
@@ -32,22 +31,11 @@ export function StatusBanner({
   action?: ReactNode;
   animatedSuccess?: boolean;
   animatedSync?: boolean;
-  /** V5.3 R12: Optional monotonic event key so one-shot Lottie never replays on remount/reopen. */
+  /** V5.3.1 R12/R16: Optional monotonic event key so one-shot Lottie reacts to new keys while mounted and never replays on reopen. */
   eventKey?: string | null;
 }) {
   const { colors, radii, space } = useThemeTokens();
   const reduced = useMotionPreference();
-  const [eligibleForKey] = useState<string | null>(() =>
-    tone === 'success' && (animatedSuccess || animatedSync) && eventKey && !reduced
-      ? (posMotionEventTracker.hasConsumed(eventKey) ? null : eventKey)
-      : null,
-  );
-
-  useEffect(() => {
-    if (eligibleForKey) {
-      posMotionEventTracker.tryConsume(eligibleForKey, reduced);
-    }
-  }, [eligibleForKey, reduced]);
 
   if (!title && !message) return null;
 
@@ -62,11 +50,12 @@ export function StatusBanner({
           ? 'notifications'
           : 'error';
   const isAlert = tone === 'error' || tone === 'warning' || tone === 'offline';
-  const shouldPlayLottie =
-    tone === 'success'
-    && (animatedSuccess || animatedSync)
-    && !reduced
-    && (!eventKey || eligibleForKey === eventKey);
+  const wantsLottie = tone === 'success' && (animatedSuccess || animatedSync);
+  const staticIconBadge = (
+    <View style={[styles.iconWrap, { backgroundColor: colors.glassHighlight }]}>
+      <MaterialIcon name={icon ?? defaultIcon} color={token.fg} size={17} />
+    </View>
+  );
 
   return (
     <Animated.View
@@ -83,12 +72,18 @@ export function StatusBanner({
       ]}
       accessibilityRole={isAlert ? 'alert' : undefined}
       accessibilityLiveRegion={isAlert ? 'polite' : undefined}>
-      {shouldPlayLottie ? (
+      {wantsLottie && eventKey ? (
+        <OneShotLottieFeedback
+          key={eventKey}
+          eventKey={eventKey}
+          kind={animatedSync ? 'sync' : 'success'}
+          size={34}
+          fallback={staticIconBadge}
+        />
+      ) : wantsLottie && !reduced ? (
         <LottieFeedback kind={animatedSync ? 'sync' : 'success'} size={34} loop={false} />
       ) : (
-        <View style={[styles.iconWrap, { backgroundColor: colors.glassHighlight }]}>
-          <MaterialIcon name={icon ?? defaultIcon} color={token.fg} size={17} />
-        </View>
+        staticIconBadge
       )}
       <View style={styles.body}>
         {!!title && <Text style={[styles.title, { color: colors.textPrimary }]}>{title}</Text>}
