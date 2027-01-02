@@ -42,6 +42,136 @@ export function DashboardFilterFields({ label, grid, children }: {
   )
 }
 
+export function DashboardHeader({
+  title,
+  subtitle,
+  meta,
+  staleNotice,
+  loading,
+  onReload,
+  primaryAction,
+  secondaryAction,
+}: {
+  title: string
+  subtitle: ReactNode
+  meta?: ReportMetadata | null
+  staleNotice?: string | null
+  loading: boolean
+  onReload: () => void
+  primaryAction?: ReactNode
+  secondaryAction?: ReactNode
+}) {
+  const completeness = meta ? formatDataCompleteness(meta.dataCompleteness) : null
+  const asOfCompact = meta?.asOf ? formatVnShortDateTime(meta.asOf) : null
+  return (
+    <div style={{ display: 'grid', gap: 10 }}>
+      <div className={styles.pageTop}>
+        <div className={styles.pageTitleBlock}>
+          <h1 className={styles.pageTitle}>{title}</h1>
+          <div className={styles.headerMetaInline}>
+            <span className={styles.pageSubtitle}>{subtitle}</span>
+            {asOfCompact && (
+              <span title={formatAsOfLabel(meta?.asOf)}>· Cập nhật {asOfCompact}</span>
+            )}
+            {completeness?.isPartial && <Badge label={completeness.label} tone="warning" />}
+          </div>
+        </div>
+        <div className={styles.headerControls}>
+          <button
+            type="button"
+            className={styles.headerRefreshBtn}
+            disabled={loading}
+            title={meta ? formatAsOfLabel(meta.asOf) : 'Tải lại số liệu'}
+            onClick={onReload}
+          >
+            <Icon name="refreshCw" size={14} />
+            <span>{loading ? 'Đang tải…' : 'Tải lại'}</span>
+          </button>
+          {secondaryAction}
+          {primaryAction}
+        </div>
+      </div>
+      {staleNotice && (
+        <Notice tone="warning" title="Đang hiển thị số liệu đã tải trước đó">
+          {staleNotice}
+        </Notice>
+      )}
+    </div>
+  )
+}
+
+export function PriorityAlertStrip({
+  tone = 'warning',
+  title,
+  description,
+  primaryLabel,
+  onPrimary,
+  secondaryAction,
+  disabledPrimary = false,
+}: {
+  tone?: 'info' | 'warning' | 'error'
+  title: string
+  description: string
+  primaryLabel: string
+  onPrimary: () => void
+  secondaryAction?: ReactNode
+  disabledPrimary?: boolean
+}) {
+  const toneClass = tone === 'error'
+    ? styles.priorityStripError
+    : tone === 'warning'
+      ? styles.priorityStripWarning
+      : ''
+  return (
+    <section className={`${styles.priorityStrip} ${toneClass}`.trim()} aria-label="Ưu tiên xử lý ngay">
+      <div className={styles.priorityStripMain}>
+        <span className={styles.priorityStripIcon} aria-hidden="true">
+          <Icon name={tone === 'error' ? 'circleAlert' : tone === 'warning' ? 'triangleAlert' : 'info'} size={18} />
+        </span>
+        <div className={styles.priorityStripText}>
+          <span className={styles.priorityStripTitle}>{title}</span>
+          <span className={styles.priorityStripBody}>{description}</span>
+        </div>
+      </div>
+      <div className={styles.priorityStripActions}>
+        {secondaryAction}
+        <Button type="button" tone="primary" size="compact" autoWidth disabled={disabledPrimary} onClick={onPrimary}>
+          <span>{primaryLabel}</span>
+          <Icon name="chevronRight" size={15} />
+        </Button>
+      </div>
+    </section>
+  )
+}
+
+export function ViewToggle<T extends string>({
+  items,
+  activeId,
+  onChange,
+  ariaLabel,
+}: {
+  items: ReadonlyArray<{ id: T; label: string }>
+  activeId: T
+  onChange: (id: T) => void
+  ariaLabel: string
+}) {
+  return (
+    <div className={styles.segmentedGroup} role="group" aria-label={ariaLabel}>
+      {items.map(item => (
+        <button
+          key={item.id}
+          type="button"
+          className={`${styles.segmentedBtn} ${activeId === item.id ? styles.segmentedBtnActive : ''}`.trim()}
+          aria-pressed={activeId === item.id}
+          onClick={() => onChange(item.id)}
+        >
+          {item.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
 export function DashboardFreshnessBar({
   meta,
   staleNotice,
@@ -129,6 +259,7 @@ export type KpiTileEntry = {
   label: string
   value: string
   caption: string
+  hint?: string
   tone?: 'info' | 'warning' | 'error' | 'success' | 'neutral'
   onClick?: () => void
 }
@@ -176,6 +307,11 @@ export function KpiTileStrip({
                 <Icon name={entry.icon} size={15} />
               </span>
               <span>{entry.label}</span>
+              {entry.hint && (
+                <span className={styles.kpiHintIcon} title={entry.hint} aria-label={entry.hint}>
+                  <Icon name="info" size={13} />
+                </span>
+              )}
               {entry.onClick && <Icon name="chevronRight" size={14} className={styles.kpiChevron} />}
             </span>
             <strong className={`${styles.kpiValue} ${valueToneClass}`.trim()}>
@@ -277,6 +413,9 @@ export function ActionRow({
   badgeLabel,
   badgeTone = 'neutral',
   highlight = false,
+  selected = false,
+  compact = false,
+  truncate = false,
   onClick,
 }: {
   eyebrow?: string
@@ -286,6 +425,9 @@ export function ActionRow({
   badgeLabel?: string
   badgeTone?: 'neutral' | 'success' | 'warning' | 'info' | 'error'
   highlight?: boolean
+  selected?: boolean
+  compact?: boolean
+  truncate?: boolean
   onClick: () => void
 }) {
   const eyebrowClass = eyebrowTone === 'error'
@@ -296,13 +438,26 @@ export function ActionRow({
   return (
     <button
       type="button"
-      className={`${styles.actionRow} ${highlight ? styles.actionRowHighlight : ''}`.trim()}
+      className={`${styles.actionRow} ${compact ? styles.actionRowCompact : ''} ${selected ? styles.actionRowSelected : highlight ? styles.actionRowHighlight : ''}`.trim()}
+      aria-current={selected ? 'true' : undefined}
       onClick={onClick}
     >
       <span className={styles.actionRowMain}>
         {eyebrow && <span className={`${styles.actionRowEyebrow} ${eyebrowClass}`.trim()}>{eyebrow}</span>}
-        <span className={styles.actionRowTitle}>{title}</span>
-        {subtitle && <span className={styles.actionRowSub}>{subtitle}</span>}
+        <span
+          className={`${styles.actionRowTitle} ${truncate ? styles.actionRowTitleEllipsis : ''}`.trim()}
+          title={truncate ? title : undefined}
+        >
+          {title}
+        </span>
+        {subtitle && (
+          <span
+            className={`${styles.actionRowSub} ${truncate ? styles.actionRowSubEllipsis : ''}`.trim()}
+            title={truncate ? subtitle : undefined}
+          >
+            {subtitle}
+          </span>
+        )}
       </span>
       <span className={styles.actionRowMeta}>
         {badgeLabel && <Badge label={badgeLabel} tone={badgeTone} />}
@@ -490,6 +645,10 @@ export function FleetCalendarPanel({
   onToday,
   onSpanChange,
   onSelectCruise,
+  hideToolbarNavigation = false,
+  headerExtra,
+  footerExtra,
+  embedded = false,
 }: {
   windowSpec: ScheduleWindowSpec
   cruises: readonly OperationsCruiseItem[]
@@ -500,6 +659,10 @@ export function FleetCalendarPanel({
   onToday: () => void
   onSpanChange: (span: 1 | 7) => void
   onSelectCruise: (cruise: OperationsCruiseItem) => void
+  hideToolbarNavigation?: boolean
+  headerExtra?: ReactNode
+  footerExtra?: ReactNode
+  embedded?: boolean
 }) {
   const [focusedCruise, setFocusedCruise] = useState<OperationsCruiseItem | null>(null)
   const lanes = buildShipScheduleLanes(cruises, windowSpec.windowFromMs, windowSpec.windowToExclusiveMs)
@@ -526,48 +689,55 @@ export function FleetCalendarPanel({
     ? ((nowMs - windowSpec.windowFromMs) / (windowSpec.windowToExclusiveMs - windowSpec.windowFromMs)) * 100
     : null
 
-  return (
-    <section className={styles.card} aria-label="Lịch vận hành theo tàu">
-      <div className={styles.cardHeader}>
-        <div className={styles.cardTitleGroup}>
-          <h2 className={styles.cardTitle}>Lịch đội tàu</h2>
-          <p className={styles.cardSubtitle}>
-            Cửa sổ {windowSpec.spanDays === 1 ? '1 ngày' : '7 ngày'} theo giờ Việt Nam · {rangeLabel}
-          </p>
-        </div>
+  const body = (
+    <>
+      {!embedded && (
+        <div className={styles.cardHeader}>
+          <div className={styles.cardTitleGroup}>
+            <h2 className={styles.cardTitle}>Lịch đội tàu</h2>
+            <p className={styles.cardSubtitle}>
+              Cửa sổ {windowSpec.spanDays === 1 ? '1 ngày' : '7 ngày'} theo giờ Việt Nam · {rangeLabel}
+            </p>
+          </div>
 
-        <div className={styles.calendarToolbar}>
-          <Button type="button" tone="secondary" size="compact" autoWidth onClick={onToday}>
-            Hôm nay
-          </Button>
-          <div className={styles.segmentedGroup} role="group" aria-label="Điều hướng thời gian lịch">
-            <button type="button" className={styles.segmentedBtn} aria-label="Kỳ trước" onClick={onPrev}>
-              <Icon name="chevronLeft" size={15} />
-            </button>
-            <button type="button" className={styles.segmentedBtn} aria-label="Kỳ sau" onClick={onNext}>
-              <Icon name="chevronRight" size={15} />
-            </button>
-          </div>
-          <div className={styles.segmentedGroup} role="group" aria-label="Chế độ xem lịch">
-            <button
-              type="button"
-              className={`${styles.segmentedBtn} ${windowSpec.spanDays === 1 ? styles.segmentedBtnActive : ''}`.trim()}
-              aria-pressed={windowSpec.spanDays === 1}
-              onClick={() => onSpanChange(1)}
-            >
-              Ngày
-            </button>
-            <button
-              type="button"
-              className={`${styles.segmentedBtn} ${windowSpec.spanDays === 7 ? styles.segmentedBtnActive : ''}`.trim()}
-              aria-pressed={windowSpec.spanDays === 7}
-              onClick={() => onSpanChange(7)}
-            >
-              Tuần
-            </button>
+          <div className={styles.calendarToolbar}>
+            {!hideToolbarNavigation && (
+              <>
+                <Button type="button" tone="secondary" size="compact" autoWidth onClick={onToday}>
+                  Hôm nay
+                </Button>
+                <div className={styles.segmentedGroup} role="group" aria-label="Điều hướng thời gian lịch">
+                  <button type="button" className={styles.segmentedBtn} aria-label="Kỳ trước" onClick={onPrev}>
+                    <Icon name="chevronLeft" size={15} />
+                  </button>
+                  <button type="button" className={styles.segmentedBtn} aria-label="Kỳ sau" onClick={onNext}>
+                    <Icon name="chevronRight" size={15} />
+                  </button>
+                </div>
+                <div className={styles.segmentedGroup} role="group" aria-label="Chế độ xem lịch">
+                  <button
+                    type="button"
+                    className={`${styles.segmentedBtn} ${windowSpec.spanDays === 1 ? styles.segmentedBtnActive : ''}`.trim()}
+                    aria-pressed={windowSpec.spanDays === 1}
+                    onClick={() => onSpanChange(1)}
+                  >
+                    Ngày
+                  </button>
+                  <button
+                    type="button"
+                    className={`${styles.segmentedBtn} ${windowSpec.spanDays === 7 ? styles.segmentedBtnActive : ''}`.trim()}
+                    aria-pressed={windowSpec.spanDays === 7}
+                    onClick={() => onSpanChange(7)}
+                  >
+                    Tuần
+                  </button>
+                </div>
+              </>
+            )}
+            {headerExtra}
           </div>
         </div>
-      </div>
+      )}
 
       {!overlapConfirmed && (
         <div style={{ padding: '12px 18px 0' }}>
@@ -746,10 +916,19 @@ export function FleetCalendarPanel({
               <strong>{formatCruiseStatusLabel(focusedCruise.status)}</strong> · Bấm để mở hồ sơ chi tiết.
             </span>
           ) : (
-            <span>Đơn vị: lịch khai thác theo ngày (giờ Việt Nam) · Di chuột hoặc nhấn Tab vào thanh chuyến để xem chi tiết.</span>
+            <span>Di chuột hoặc nhấn Tab vào thanh chuyến để xem chi tiết · Bấm để mở hồ sơ đối chiếu.</span>
           )}
         </div>
       </div>
+      {footerExtra}
+    </>
+  )
+
+  if (embedded) return body
+
+  return (
+    <section className={styles.card} aria-label="Lịch vận hành theo tàu">
+      {body}
     </section>
   )
 }

@@ -37,14 +37,14 @@ export function CleanCoreDashboardPage({
     )
   }
 
-  const { role, actorId, generation } = session
+  const { role, actorId, generation, supplierCapabilities } = session
   const sessionKey = `${generation}:${actorId}:${role}`
 
   switch (role) {
     case 'OPERATIONS_MANAGER':
       return <OperationsOverviewView key={sessionKey} actorId={actorId} ports={ports} />
     case 'FINANCE_OFFICER':
-      return <FinanceOverviewView key={sessionKey} actorId={actorId} />
+      return <FinanceOverviewView key={sessionKey} actorId={actorId} ports={ports} />
     case 'CRUISE_MANAGER':
       return <CruiseManagerOverviewView key={sessionKey} actorId={actorId} />
     case 'ACTIVITY_SERVICE_MANAGER':
@@ -54,7 +54,14 @@ export function CleanCoreDashboardPage({
     case 'STAFF_MANAGER':
       return <StaffManagerOverviewView key={sessionKey} actorId={actorId} ports={ports} />
     case 'SUPPLIER':
-      return <SupplierOverviewView key={sessionKey} actorId={actorId} />
+      return (
+        <SupplierOverviewView
+          key={sessionKey}
+          actorId={actorId}
+          ports={ports}
+          supplierCapabilities={supplierCapabilities}
+        />
+      )
     case 'ADMIN':
       return <AdminOverviewView key={sessionKey} actorId={actorId} ports={ports} />
   }

@@ -20,7 +20,6 @@ import {
   formatCompactVnd,
   formatCruiseStatusLabel,
   formatFinanceDateBasisLabel,
-  formatPercent,
   formatReconciliationExceptionLabel,
   formatReconciliationStatusLabel,
   formatSettlementStatusLabel,
@@ -36,15 +35,17 @@ import {
   detectReconciliationDrift,
   resolveActiveDatePresetId,
 } from './dashboard-logic'
+import type { DashboardFinanceActionSummaryPort, DashboardPorts } from './dashboard-ports'
 import {
   ActionRow,
-  DashboardFreshnessBar,
+  DashboardHeader,
   DashboardTabs,
   FactList,
   KpiTileStrip,
   PaginationControls,
+  PriorityAlertStrip,
+  ViewToggle,
   type KpiTileEntry,
-  DashboardFilterFields,
 } from './DashboardPrimitives'
 import {
   DonutChart,
@@ -54,6 +55,7 @@ import {
 import styles from './Dashboard.module.css'
 
 type FinanceTab = 'RECONCILIATION' | 'CRUISES' | 'PARTNERS'
+type FinanceCruiseViewMode = 'CHART' | 'WATERFALL' | 'TABLE'
 
 const RECON_METRIC_LABELS: Readonly<Record<FinanceReconciliationMetric, string>> = {
   unallocatedReceiptsVnd: 'Tiền chưa phân bổ',
@@ -75,7 +77,7 @@ type ReconSnap = {
   error: string | null
 }
 
-export function FinanceOverviewView({ actorId }: { actorId: string }) {
+export function FinanceOverviewView({ actorId, ports }: { actorId: string; ports?: DashboardPorts }) {
   const navigate = useNavigate()
   const [defaultRange] = useState(() => {
     const toDate = todayVnYmd()
@@ -92,13 +94,17 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
   const [dateBasis, setDateBasis] = useState<FinanceDateBasis>('PLANNED_DEPARTURE')
   const [statusFilter, setStatusFilter] = useState<'' | 'APPROVED' | 'IN_PROGRESS' | 'COMPLETED'>('')
   const [cruiseIdFilter, setCruiseIdFilter] = useState('')
+  const [advancedFiltersOpen, setAdvancedFiltersOpen] = useState(false)
+  const [scopeHelpOpen, setScopeHelpOpen] = useState(false)
   const [activeTab, setActiveTab] = useState<FinanceTab>('RECONCILIATION')
+  const [cruiseViewMode, setCruiseViewMode] = useState<FinanceCruiseViewMode>('CHART')
   const [reloadTick, setReloadTick] = useState(0)
 
   const [dashSnap, setDashSnap] = useState<FinanceDashSnap | null>(null)
+  const [actionSummary, setActionSummary] = useState<DashboardFinanceActionSummaryPort | null>(null)
   const [knownCruises, setKnownCruises] = useState<ReadonlyArray<{ cruiseId: string; cruiseCode: string }>>([])
 
-  // Reconciliation drilldown state (reset page in event handlers instead of effect)
+  // Reconciliation drilldown state
   const [reconMetric, setReconMetric] = useState<FinanceReconciliationMetric | null>(null)
   const [reconPageNum, setReconPageNum] = useState(0)
   const [reconSize, setReconSize] = useState(10)
@@ -186,6 +192,20 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
 
     return () => controller.abort()
   }, [cruiseIdFilter, currentReqKey, currentScopeKey, dateBasis, filterValidationError, from, statusFilter, to])
+
+  useEffect(() => {
+    const loadActionSummary = ports?.loadFinanceActionSummary
+    if (!loadActionSummary) return
+    const controller = new AbortController()
+    loadActionSummary(controller.signal)
+      .then(summary => {
+        if (!controller.signal.aborted) setActionSummary(summary)
+      })
+      .catch(() => {
+        // Non-blocking fail-safe: main financial overview stays usable
+      })
+    return () => controller.abort()
+  }, [actorId, ports, reloadTick])
 
   const reconKey = reconMetric && !filterValidationError
     ? `${currentScopeKey}|${reconMetric}|${reconPageNum}|${reconSize}|${reconReloadTick}`
@@ -305,27 +325,17 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
     ? 'Theo ngày tạo hồ sơ đối soát · Chỉ trong chuyến đã chọn'
     : 'Theo ngày tạo hồ sơ đối soát · Không lọc trạng thái chuyến')
 
+  // Persistent 4-tile KPI Strip above tabs — concise 1-line captions, technical scope notes cleanly in hover tooltips (hint)
   const kpiEntries: readonly KpiTileEntry[] = useMemo(() => {
-    if (!data) return []
-    const totalPayable = data.commercialSupplierPayableVnd + data.crewSupplierPayableVnd
+    if (!data || !profitSummary) return []
+    const totalCruises = data.completeCruiseCount + data.incompleteCruiseCount
+    const profitCaption = profitSummary.isComplete
+      ? totalCruises > 0 ? `Đủ chi phí xác minh (${totalCruises} chuyến)` : 'Chưa có chuyến trong kỳ'
+      : data.completeCruiseCount > 0 && data.completedRealizedProfitSubtotalVnd !== null
+        ? `Đủ ${data.completeCruiseCount}/${totalCruises} chuyến: ${formatCompactVnd(data.completedRealizedProfitSubtotalVnd)}`
+        : `${data.incompleteCruiseCount} chuyến chờ xác minh chi phí`
+
     return [
-      {
-        id: 'matched',
-        icon: 'receiptText',
-        label: 'Tiền đã khớp',
-        value: formatCompactVnd(data.matchedReceiptsVnd),
-        caption: matchedScope,
-        tone: 'info',
-      },
-      {
-        id: 'unallocated',
-        icon: 'wallet',
-        label: 'Chưa phân bổ',
-        value: formatCompactVnd(data.unallocatedReceiptsVnd),
-        caption: reconScopeText,
-        tone: data.unallocatedReceiptsVnd > 0 ? 'warning' : 'success',
-        onClick: () => openReconMetric('unallocatedReceiptsVnd'),
-      },
       {
         id: 'company-rev',
         icon: 'checkCheck',
@@ -335,16 +345,40 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
         tone: 'info',
       },
       {
-        id: 'payable',
+        id: 'matched',
+        icon: 'receiptText',
+        label: 'Tiền đã khớp',
+        value: formatCompactVnd(data.matchedReceiptsVnd),
+        caption: `${data.confirmedBookings} đơn · ${data.paidPassengers} khách${statusFilter && matchedReceiptsIgnoresStatus ? ' (gồm mọi trạng thái)' : ''}`,
+        hint: matchedScope,
+        tone: 'info',
+      },
+      {
+        id: 'unallocated',
+        icon: 'wallet',
+        label: 'Tiền chưa phân bổ',
+        value: formatCompactVnd(data.unallocatedReceiptsVnd),
+        caption: data.overpaymentExcessVnd > 0 || data.underpaidAmountVnd > 0
+          ? `Thu thừa ${formatCompactVnd(data.overpaymentExcessVnd)} · Thu thiếu ${formatCompactVnd(data.underpaidAmountVnd)}`
+          : 'Bấm để kiểm tra hồ sơ đối soát',
+        hint: reconScopeText,
+        tone: data.unallocatedReceiptsVnd > 0 || data.underpaidAmountVnd > 0 ? 'warning' : 'success',
+        onClick: () => openReconMetric('unallocatedReceiptsVnd'),
+      },
+      {
+        id: 'profit',
         icon: 'building2',
-        label: 'Phải trả đối tác phát sinh',
-        value: formatCompactVnd(totalPayable),
-        caption: `Dịch vụ ${formatCompactVnd(data.commercialSupplierPayableVnd)} · Thuê đội ${formatCompactVnd(data.crewSupplierPayableVnd)}`,
-        tone: 'neutral',
-        onClick: () => setActiveTab('PARTNERS'),
+        label: 'Lợi nhuận thực tế',
+        value: profitSummary.isComplete ? formatCompactVnd(data.realizedProfitVnd) : 'Chưa xác định',
+        caption: profitCaption,
+        hint: profitSummary.caveat ?? undefined,
+        tone: profitSummary.isComplete
+          ? (data.realizedProfitVnd !== null && data.realizedProfitVnd < 0 ? 'error' : 'success')
+          : 'neutral',
+        onClick: () => setActiveTab('CRUISES'),
       },
     ]
-  }, [data, reconScopeText, matchedScope])
+  }, [data, matchedReceiptsIgnoresStatus, matchedScope, profitSummary, reconScopeText, statusFilter])
 
   const dashboardAmountForOpenRecon = useMemo(() => {
     if (!data || !reconMetric) return null
@@ -360,162 +394,215 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
 
   const reconScopeInfo = useMemo(() => (reconData ? describeReconciliationScope(reconData) : null), [reconData])
 
+  const financePresets = useMemo(
+    () => [
+      { id: '7d' as const, label: '7 ngày', from: reportStartYmd(defaultRange.to, 7), to: defaultRange.to },
+      { id: '30d' as const, label: '30 ngày', from: defaultRange.from, to: defaultRange.to },
+      { id: 'month' as const, label: 'Tháng này', from: `${defaultRange.to.slice(0, 7)}-01`, to: defaultRange.to },
+      { id: '90d' as const, label: '90 ngày', from: reportStartYmd(defaultRange.to, 90), to: defaultRange.to },
+    ],
+    [defaultRange.from, defaultRange.to],
+  )
+  const activePresetId = resolveActiveDatePresetId(financePresets, from, to, selectedPresetId)
+  const customFilterCount = [
+    statusFilter,
+    cruiseIdFilter,
+    activePresetId === null && (from || to) ? 'customRange' : '',
+  ].filter(Boolean).length
+  const showAdvanced = advancedFiltersOpen || Boolean(filterValidationError)
+
+  const pendingContractsAndRates = (actionSummary?.pendingContractCount ?? 0) + (actionSummary?.pendingRateCount ?? 0)
+  const pendingCostCount = actionSummary?.pendingCostCount ?? 0
+  const overduePayableVnd = actionSummary?.overdueFinalizedVnd ?? 0
+  const finalizedOutstandingVnd = actionSummary?.finalizedOutstandingVnd ?? 0
+  const totalActionItemsCount =
+    (data && (data.unallocatedReceiptsVnd > 0 || data.overpaymentExcessVnd > 0 || data.underpaidAmountVnd > 0) ? 1 : 0)
+    + (pendingCostCount > 0 ? 1 : 0)
+    + (pendingContractsAndRates > 0 ? 1 : 0)
+    + (overduePayableVnd > 0 ? 1 : 0)
+
+  const waterfallResult = useMemo(() => (data ? buildFinanceWaterfallSteps(data) : null), [data])
+  const effectiveCruiseView: FinanceCruiseViewMode =
+    cruiseViewMode === 'WATERFALL' && !waterfallResult?.eligible ? 'CHART' : cruiseViewMode
+
   return (
     <div className={styles.dashboardRoot}>
-      <div className={styles.pageTop}>
-        <div className={styles.pageTitleBlock}>
-          <h1 className={styles.pageTitle}>Tổng quan tài chính</h1>
-          <p className={styles.pageSubtitle}>
-            {formatFinanceDateBasisLabel(data?.meta.dateBasis ?? dateBasis)} · Kỳ Việt Nam {from ? formatYmdDisplay(from) : 'từ đầu'} đến {to ? formatYmdDisplay(to) : 'hiện tại'}
-          </p>
-        </div>
-
-        <div className={styles.headerControls}>
-          <Button type="button" tone="secondary" autoWidth onClick={() => navigate('/finance/operations')}>
-            <span>Chi phí & quyết toán</span>
+      <DashboardHeader
+        title="Tổng quan tài chính"
+        subtitle={
+          <>
+            {formatFinanceDateBasisLabel(data?.meta.dateBasis ?? dateBasis)} · Kỳ VN {from ? formatYmdDisplay(from) : 'từ đầu'} – {to ? formatYmdDisplay(to) : 'hiện tại'}
+          </>
+        }
+        meta={data?.meta ?? null}
+        staleNotice={staleNotice}
+        loading={loading}
+        onReload={() => setReloadTick(t => t + 1)}
+        primaryAction={
+          <Button type="button" tone="primary" autoWidth onClick={() => navigate('/finance/operations')}>
+            <span>Chi phí &amp; quyết toán</span>
             <Icon name="chevronRight" size={16} />
           </Button>
-          <Button type="button" tone="primary" autoWidth onClick={() => navigate('/finance/contracts')}>
-            <span>Hợp đồng và đơn giá</span>
-            <Icon name="chevronRight" size={16} />
-          </Button>
-        </div>
-      </div>
+        }
+      />
 
-      <section className={styles.filterBar} aria-label="Bộ lọc kỳ tài chính">
-        <div className={styles.filterToolbarHeader}>
+      {/* Compact 1-row Filter Bar with collapsible Custom Dates / Status / Cruise */}
+      <section className={styles.compactFilterBar} aria-label="Bộ lọc kỳ tài chính">
+        <div className={styles.compactFilterPrimary}>
           <div className={styles.presetRow} role="group" aria-label="Chọn nhanh khoảng ngày Việt Nam">
-            <span className={styles.presetLabel}>Khoảng nhanh:</span>
-            {(() => {
-              const financePresets = [
-                { id: '7d' as const, label: '7 ngày', from: reportStartYmd(defaultRange.to, 7), to: defaultRange.to },
-                { id: '30d' as const, label: '30 ngày', from: defaultRange.from, to: defaultRange.to },
-                { id: 'month' as const, label: 'Tháng này', from: `${defaultRange.to.slice(0, 7)}-01`, to: defaultRange.to },
-                { id: '90d' as const, label: '90 ngày', from: reportStartYmd(defaultRange.to, 90), to: defaultRange.to },
-              ]
-              const activePresetId = resolveActiveDatePresetId(financePresets, from, to, selectedPresetId)
-              return financePresets.map(preset => {
-                const isActive = activePresetId === preset.id
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    className={`${styles.presetBtn} ${isActive ? styles.presetBtnActive : ''}`.trim()}
-                    aria-pressed={isActive}
-                    onClick={() => {
-                      setSelectedPresetId(preset.id)
-                      setFrom(preset.from)
-                      setTo(preset.to)
-                      setFromInput(preset.from)
-                      setToInput(preset.to)
-                      setFromBlurredIncomplete(false)
-                      setToBlurredIncomplete(false)
-                      setReconPageNum(0)
-                      setCruiseTablePage(0)
-                      setPartnerPage(0)
-                    }}
-                  >
-                    {preset.label}
-                  </button>
-                )
-              })
-            })()}
+            {financePresets.map(preset => {
+              const isActive = activePresetId === preset.id
+              return (
+                <button
+                  key={preset.id}
+                  type="button"
+                  className={`${styles.presetBtn} ${isActive ? styles.presetBtnActive : ''}`.trim()}
+                  aria-pressed={isActive}
+                  onClick={() => {
+                    setSelectedPresetId(preset.id)
+                    setFrom(preset.from)
+                    setTo(preset.to)
+                    setFromInput(preset.from)
+                    setToInput(preset.to)
+                    setFromBlurredIncomplete(false)
+                    setToBlurredIncomplete(false)
+                    setReconPageNum(0)
+                    setCruiseTablePage(0)
+                    setPartnerPage(0)
+                  }}
+                >
+                  {preset.label}
+                </button>
+              )
+            })}
           </div>
-          <span className={styles.chartUnit}>
-            Kỳ VN: {from ? formatYmdDisplay(from) : 'Từ đầu'} – {to ? formatYmdDisplay(to) : 'Hiện tại'}
-          </span>
-        </div>
 
-        <DashboardFilterFields label="Tùy chỉnh kỳ và lọc chuyến" grid={styles.filterGrid5}>
-          <div className={styles.filterField}>
-            <label htmlFor="fin-from" className={styles.filterLabel}>Từ ngày (VN)</label>
-            <CleanCoreDateInput
-              id="fin-from"
-              emitSentinels
-              className={styles.filterControl}
-              value={fromInput}
-              onChangeIso={next => {
-                setSelectedPresetId(null)
-                setFromInput(next)
-                setFromBlurredIncomplete(false)
-                if (next === '' || isValidIsoDateString(next)) {
-                  setFrom(next)
-                  setReconPageNum(0)
-                  setCruiseTablePage(0)
-                  setPartnerPage(0)
-                }
-              }}
-              onBlur={() => {
-                if (fromInput.startsWith('PARTIAL:')) setFromBlurredIncomplete(true)
-              }}
-            />
-          </div>
-          <div className={styles.filterField}>
-            <label htmlFor="fin-to" className={styles.filterLabel}>Đến ngày (VN)</label>
-            <CleanCoreDateInput
-              id="fin-to"
-              emitSentinels
-              className={styles.filterControl}
-              value={toInput}
-              onChangeIso={next => {
-                setSelectedPresetId(null)
-                setToInput(next)
-                setToBlurredIncomplete(false)
-                if (next === '' || isValidIsoDateString(next)) {
-                  setTo(next)
-                  setReconPageNum(0)
-                  setCruiseTablePage(0)
-                  setPartnerPage(0)
-                }
-              }}
-              onBlur={() => {
-                if (toInput.startsWith('PARTIAL:')) setToBlurredIncomplete(true)
-              }}
-            />
-          </div>
-          <div className={styles.filterField}>
-            <label htmlFor="fin-basis" className={styles.filterLabel}>Mốc ngày báo cáo</label>
+          <div className={styles.compactFilterGroup}>
+            <label htmlFor="fin-basis" className={styles.srOnly}>Mốc ngày báo cáo</label>
             <select
               id="fin-basis"
-              className={styles.filterControl}
+              className={styles.compactSelect}
               value={dateBasis}
               onChange={e => { setDateBasis(e.target.value as FinanceDateBasis); setReconPageNum(0); setCruiseTablePage(0); setPartnerPage(0) }}
             >
-              <option value="PLANNED_DEPARTURE">Khởi hành dự kiến</option>
-              <option value="BOOKING_CREATED">Ngày tạo đơn</option>
-              <option value="PAYMENT_RECEIVED">Ngày xác minh giao dịch</option>
-              <option value="ACTUAL_COMPLETION">Ngày kết thúc thực tế</option>
+              <option value="PLANNED_DEPARTURE">Mốc: Khởi hành dự kiến</option>
+              <option value="BOOKING_CREATED">Mốc: Ngày tạo đơn</option>
+              <option value="PAYMENT_RECEIVED">Mốc: Ngày xác minh giao dịch</option>
+              <option value="ACTUAL_COMPLETION">Mốc: Ngày kết thúc thực tế</option>
             </select>
-          </div>
-          <div className={styles.filterField}>
-            <label htmlFor="fin-status" className={styles.filterLabel}>Trạng thái chuyến</label>
-            <select
-              id="fin-status"
-              className={styles.filterControl}
-              value={statusFilter}
-              onChange={e => { setStatusFilter(e.target.value as '' | 'APPROVED' | 'IN_PROGRESS' | 'COMPLETED'); setReconPageNum(0); setCruiseTablePage(0); setPartnerPage(0) }}
+
+            <button
+              type="button"
+              className={`${styles.filterToggleBtn} ${showAdvanced || customFilterCount > 0 ? styles.filterToggleBtnActive : ''}`.trim()}
+              aria-expanded={showAdvanced}
+              onClick={() => setAdvancedFiltersOpen(v => !v)}
             >
-              <option value="">Tất cả trạng thái</option>
-              <option value="APPROVED">Đã phê duyệt</option>
-              <option value="IN_PROGRESS">Đang vận hành</option>
-              <option value="COMPLETED">Đã hoàn thành</option>
-            </select>
-          </div>
-          <div className={styles.filterField}>
-            <label htmlFor="fin-cruise" className={styles.filterLabel}>Lọc theo chuyến</label>
-            <select
-              id="fin-cruise"
-              className={styles.filterControl}
-              value={cruiseIdFilter}
-              onChange={e => { setCruiseIdFilter(e.target.value); setReconPageNum(0); setCruiseTablePage(0); setPartnerPage(0) }}
+              <span>Tùy chỉnh kỳ &amp; lọc</span>
+              {customFilterCount > 0 && <span className={styles.filterCountBadge}>{customFilterCount}</span>}
+              <Icon name={showAdvanced ? 'chevronUp' : 'chevronDown'} size={14} />
+            </button>
+
+            <button
+              type="button"
+              className={`${styles.filterToggleBtn} ${scopeHelpOpen ? styles.filterToggleBtnActive : ''}`.trim()}
+              aria-expanded={scopeHelpOpen}
+              title="Xem quy ước phạm vi và mốc ngày của từng nhóm số liệu"
+              onClick={() => setScopeHelpOpen(v => !v)}
             >
-              <option value="">Tất cả chuyến</option>
-              {knownCruises.map(c => (
-                <option key={c.cruiseId} value={c.cruiseId}>{c.cruiseCode}</option>
-              ))}
-            </select>
+              <Icon name="info" size={14} />
+              <span>Quy ước số liệu</span>
+            </button>
           </div>
-        </DashboardFilterFields>
+        </div>
+
+        {scopeHelpOpen && (
+          <div className={styles.scopeHelpBox} role="note">
+            <span><strong>Tiền đã khớp:</strong> {matchedScope}</span>
+            <span><strong>Đối soát tiền về:</strong> {reconScopeText}</span>
+            <span><strong>Phát sinh đối tác:</strong> {metricScope(['cabinAndCommission', 'commissionBySupplier'], 'Đơn xác nhận theo ngày khởi hành dự kiến · Không lọc trạng thái chuyến')}</span>
+          </div>
+        )}
+
+        {showAdvanced && (
+          <div className={styles.advancedFilterPanel}>
+            <div className={styles.filterGrid4}>
+              <div className={styles.filterField}>
+                <label htmlFor="fin-from" className={styles.filterLabel}>Từ ngày (VN)</label>
+                <CleanCoreDateInput
+                  id="fin-from"
+                  emitSentinels
+                  className={styles.filterControlCompact}
+                  value={fromInput}
+                  onChangeIso={next => {
+                    setSelectedPresetId(null)
+                    setFromInput(next)
+                    setFromBlurredIncomplete(false)
+                    if (next === '' || isValidIsoDateString(next)) {
+                      setFrom(next)
+                      setReconPageNum(0)
+                      setCruiseTablePage(0)
+                      setPartnerPage(0)
+                    }
+                  }}
+                  onBlur={() => {
+                    if (fromInput.startsWith('PARTIAL:')) setFromBlurredIncomplete(true)
+                  }}
+                />
+              </div>
+              <div className={styles.filterField}>
+                <label htmlFor="fin-to" className={styles.filterLabel}>Đến ngày (VN)</label>
+                <CleanCoreDateInput
+                  id="fin-to"
+                  emitSentinels
+                  className={styles.filterControlCompact}
+                  value={toInput}
+                  onChangeIso={next => {
+                    setSelectedPresetId(null)
+                    setToInput(next)
+                    setToBlurredIncomplete(false)
+                    if (next === '' || isValidIsoDateString(next)) {
+                      setTo(next)
+                      setReconPageNum(0)
+                      setCruiseTablePage(0)
+                      setPartnerPage(0)
+                    }
+                  }}
+                  onBlur={() => {
+                    if (toInput.startsWith('PARTIAL:')) setToBlurredIncomplete(true)
+                  }}
+                />
+              </div>
+              <div className={styles.filterField}>
+                <label htmlFor="fin-status" className={styles.filterLabel}>Trạng thái chuyến</label>
+                <select
+                  id="fin-status"
+                  className={styles.filterControlCompact}
+                  value={statusFilter}
+                  onChange={e => { setStatusFilter(e.target.value as '' | 'APPROVED' | 'IN_PROGRESS' | 'COMPLETED'); setReconPageNum(0); setCruiseTablePage(0); setPartnerPage(0) }}
+                >
+                  <option value="">Tất cả trạng thái</option>
+                  <option value="APPROVED">Đã phê duyệt</option>
+                  <option value="IN_PROGRESS">Đang vận hành</option>
+                  <option value="COMPLETED">Đã hoàn thành</option>
+                </select>
+              </div>
+              <div className={styles.filterField}>
+                <label htmlFor="fin-cruise" className={styles.filterLabel}>Lọc theo chuyến</label>
+                <select
+                  id="fin-cruise"
+                  className={styles.filterControlCompact}
+                  value={cruiseIdFilter}
+                  onChange={e => { setCruiseIdFilter(e.target.value); setReconPageNum(0); setCruiseTablePage(0); setPartnerPage(0) }}
+                >
+                  <option value="">Tất cả chuyến</option>
+                  {knownCruises.map(c => (
+                    <option key={c.cruiseId} value={c.cruiseId}>{c.cruiseCode}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          </div>
+        )}
 
         {(statusFilter || cruiseIdFilter || dateBasis !== 'PLANNED_DEPARTURE' || from !== defaultRange.from || to !== defaultRange.to) && (
           <div className={styles.filterActiveRow}>
@@ -588,13 +675,6 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
         <Notice tone="error" title="Khoảng ngày lọc chưa hợp lệ">{filterValidationError}</Notice>
       )}
 
-      <DashboardFreshnessBar
-        meta={data?.meta ?? null}
-        staleNotice={staleNotice}
-        loading={loading}
-        onReload={() => setReloadTick(t => t + 1)}
-      />
-
       {error && !data && (
         <Notice tone="error" title="Chưa thể tải dữ liệu tài chính">
           <p style={{ margin: '0 0 10px' }}>{error}</p>
@@ -608,149 +688,237 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
         <Loading label="Đang tổng hợp số liệu tài chính…" />
       ) : data && (
         <>
+          {/* Action-First Urgent Strip: Overdue Payables > Unallocated/Underpaid Receipts > Pending Cost/Contract Approvals */}
+          {overduePayableVnd > 0 ? (
+            <PriorityAlertStrip
+              tone="error"
+              title={`Có ${formatVnd(overduePayableVnd)} công nợ đối tác đã chốt quá hạn thanh toán`}
+              description={`Tổng công nợ đã chốt còn chờ trả: ${formatVnd(finalizedOutstandingVnd)}. Mở mục Công nợ đối tác để ưu tiên chi trả.`}
+              primaryLabel="Xem công nợ quá hạn"
+              onPrimary={() => navigate('/finance/operations?tab=payables')}
+              secondaryAction={data.unallocatedReceiptsVnd > 0 ? (
+                <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => openReconMetric('unallocatedReceiptsVnd')}>
+                  Đối soát tiền về
+                </Button>
+              ) : undefined}
+            />
+          ) : (data.unallocatedReceiptsVnd > 0 || data.underpaidAmountVnd > 0) ? (
+            <PriorityAlertStrip
+              tone="warning"
+              title={`Cần đối soát dòng tiền: ${formatVnd(data.unallocatedReceiptsVnd)} chưa phân bổ`}
+              description={
+                data.underpaidAmountVnd > 0
+                  ? `Kèm ${formatVnd(data.underpaidAmountVnd)} thu thiếu cần hoàn trả (không nhận bù) và ${formatVnd(data.overpaymentExcessVnd)} thu thừa.`
+                  : 'Kiểm tra các giao dịch chuyển khoản chưa khớp đơn hoặc đến muộn để chốt đối soát.'
+              }
+              primaryLabel="Đối soát ngay"
+              onPrimary={() => openReconMetric(data.unallocatedReceiptsVnd > 0 ? 'unallocatedReceiptsVnd' : 'underpaidAmountVnd')}
+            />
+          ) : pendingCostCount > 0 ? (
+            <PriorityAlertStrip
+              tone="warning"
+              title={`Có ${pendingCostCount} khoản chi phí thực tế đang chờ xác minh`}
+              description="Xác minh đủ chi phí thực tế giúp chốt chính xác lợi nhuận thực tế của các chuyến đã hoàn thành."
+              primaryLabel="Xác minh chi phí"
+              onPrimary={() => navigate('/finance/operations?tab=costs')}
+            />
+          ) : pendingContractsAndRates > 0 ? (
+            <PriorityAlertStrip
+              tone="info"
+              title={`Có ${actionSummary?.pendingContractCount ?? 0} hợp đồng và ${actionSummary?.pendingRateCount ?? 0} đơn giá chờ phê duyệt`}
+              description={
+                actionSummary?.firstPendingSupplierName
+                  ? `Ưu tiên kiểm tra hồ sơ của đối tác ${actionSummary.firstPendingSupplierName}.`
+                  : 'Mở mục Hợp đồng và đơn giá để rà soát và phê duyệt.'
+              }
+              primaryLabel="Duyệt hợp đồng"
+              onPrimary={() =>
+                navigate(
+                  actionSummary?.firstPendingSupplierId
+                    ? `/finance/contracts/${actionSummary.firstPendingSupplierId}`
+                    : '/finance/contracts',
+                )
+              }
+            />
+          ) : null}
+
+          <KpiTileStrip entries={kpiEntries} layout="row4" ariaLabel="Chỉ số tài chính chính" />
+
           <DashboardTabs<FinanceTab>
             ariaLabel="Nhóm nội dung tài chính"
             activeId={activeTab}
             onChange={setActiveTab}
             items={[
-              { id: 'RECONCILIATION', label: 'Đối soát & doanh thu' },
+              { id: 'RECONCILIATION', label: 'Việc cần xử lý & Dòng tiền', count: totalActionItemsCount > 0 ? totalActionItemsCount : undefined },
               { id: 'CRUISES', label: 'Kết quả chuyến', count: data.revenueByCruise.length },
-              { id: 'PARTNERS', label: 'Đối tác & hợp đồng', count: data.commissionBySupplier.length },
+              { id: 'PARTNERS', label: 'Đối tác & quyết toán', count: data.commissionBySupplier.length },
             ]}
           />
 
-          {activeTab !== 'PARTNERS' && (
-            <p className={styles.cardSubtitle}>
-              {dateBasis === 'BOOKING_CREATED'
-                ? 'Doanh thu gồm toàn bộ đơn xác nhận của chuyến có đơn xác nhận được tạo trong kỳ. '
-                : dateBasis === 'PAYMENT_RECEIVED'
-                  ? 'Doanh thu tính cho toàn chuyến có giao dịch được xác minh trong kỳ. '
-                  : dateBasis === 'ACTUAL_COMPLETION'
-                    ? 'Doanh thu tính theo ngày hoàn thành của chuyến. '
-                    : 'Doanh thu tính theo ngày khởi hành dự kiến. '}
-              {activeTab === 'RECONCILIATION' && statusFilter && matchedReceiptsIgnoresStatus && (
-                <strong>Tiền đã khớp có thể bao gồm chuyến ở trạng thái khác.</strong>
-              )}
-            </p>
-          )}
-
           {activeTab === 'RECONCILIATION' && (
-            <>
-              <KpiTileStrip entries={kpiEntries} layout="row4" ariaLabel="Chỉ số tài chính chính" />
-
-              <div className={styles.pairGrid}>
-                <section className={styles.card} aria-label="Cơ cấu giá trị đặt chỗ đã xác nhận">
-                  <div className={styles.cardHeader}>
-                    <div className={styles.cardTitleGroup}>
-                      <h2 className={styles.cardTitle}>Cơ cấu giá trị đặt chỗ</h2>
-                      <p className={styles.cardSubtitle}>
-                        {data.confirmedBookings} đơn xác nhận · {data.paidPassengers} hành khách · {data.soldCabins} phòng đã bán
-                      </p>
-                    </div>
-                    <strong>{formatVnd(data.confirmedBookingValueVnd)}</strong>
+            <div className={styles.financePairGrid}>
+              {/* Action-First 55% Left Column: 4 Real Finance Workstreams */}
+              <section className={styles.card} aria-label="Bàn việc tài chính cần xử lý">
+                <div className={styles.cardHeader}>
+                  <div className={styles.cardTitleGroup}>
+                    <h2 className={styles.cardTitle}>Bàn việc tài chính cần xử lý</h2>
+                    <p className={styles.cardSubtitle}>4 đầu việc tác nghiệp chính: đối soát tiền về, chi phí, hợp đồng và quyết toán đối tác</p>
                   </div>
-                  <div className={styles.cardBody}>
-                    <DonutChart
-                      title="Phân bổ cơ cấu giá trị đặt chỗ"
-                      subtitle="Tách rõ phần thuộc doanh thu công ty và phần chuyển trả đối tác dịch vụ"
-                      unit="Đơn vị: VNĐ"
-                      centerValue={formatCompactVnd(data.confirmedBookingValueVnd)}
-                      centerLabel="tổng đặt chỗ"
-                      ariaLabel="Biểu đồ tròn cơ cấu giá trị đặt chỗ đã xác nhận"
-                      summaryInsight={
-                        data.confirmedBookingValueVnd > 0
-                          ? `Công ty giữ lại ${formatPercent((data.companyRevenueVnd / data.confirmedBookingValueVnd) * 100)} (${formatCompactVnd(data.companyRevenueVnd)} gồm phòng + hoa hồng) · Đối tác dịch vụ nhận ${formatPercent((data.commercialSupplierPayableVnd / data.confirmedBookingValueVnd) * 100)} (${formatCompactVnd(data.commercialSupplierPayableVnd)}).`
-                          : 'Chưa phát sinh giá trị đặt chỗ xác nhận trong kỳ lọc.'
-                      }
-                      slices={[
-                        {
-                          id: 'room',
-                          label: 'Doanh thu phòng (công ty)',
-                          value: data.roomRevenueVnd,
-                          formattedValue: formatVnd(data.roomRevenueVnd),
-                          tone: 'navy',
-                        },
-                        {
-                          id: 'commission',
-                          label: 'Hoa hồng công ty từ gói',
-                          value: data.companyCommissionVnd,
-                          formattedValue: formatVnd(data.companyCommissionVnd),
-                          tone: 'gold',
-                        },
-                        {
-                          id: 'supplier-part',
-                          label: 'Phần phải trả đối tác dịch vụ',
-                          value: data.commercialSupplierPayableVnd,
-                          formattedValue: formatVnd(data.commercialSupplierPayableVnd),
-                          tone: 'muted',
-                        },
-                      ]}
-                    />
-                    <FactList
-                      items={[
-                        { term: 'Tổng doanh thu công ty (phòng + hoa hồng)', value: formatVnd(data.companyRevenueVnd) },
-                        { term: 'Phải trả đối tác dịch vụ', value: formatVnd(data.commercialSupplierPayableVnd) },
-                        { term: 'Phải trả thuê đội nhân sự', value: formatVnd(data.crewSupplierPayableVnd) },
-                      ]}
-                    />
-                  </div>
-                </section>
-
-                <section className={styles.card} aria-label="Các khoản tiền cần đối chiếu">
-                  <div className={styles.cardHeader}>
-                    <div className={styles.cardTitleGroup}>
-                      <h2 className={styles.cardTitle}>Tiền cần đối chiếu</h2>
-                      <p className={styles.cardSubtitle}>{reconScopeText}</p>
-                    </div>
-                  </div>
-                  <div className={styles.rowList}>
+                </div>
+                <div className={styles.rowList}>
+                  <ActionRow
+                    compact
+                    eyebrow="1 · Đối soát tiền về — Chưa phân bổ"
+                    eyebrowTone={data.unallocatedReceiptsVnd > 0 ? 'warning' : 'info'}
+                    title={formatVnd(data.unallocatedReceiptsVnd)}
+                    subtitle={
+                      data.overpaymentExcessVnd > 0 || data.underpaidAmountVnd > 0
+                        ? `Thu thừa ${formatCompactVnd(data.overpaymentExcessVnd)} · Thu thiếu ${formatCompactVnd(data.underpaidAmountVnd)} (bấm mở hồ sơ đối soát)`
+                        : 'Giao dịch chưa khớp đơn, đến muộn hoặc hủy (chưa tính vào doanh thu).'
+                    }
+                    badgeLabel={data.unallocatedReceiptsVnd > 0 ? 'Xử lý' : 'Đã sạch'}
+                    badgeTone={data.unallocatedReceiptsVnd > 0 ? 'warning' : 'success'}
+                    onClick={() => openReconMetric('unallocatedReceiptsVnd')}
+                  />
+                  {data.overpaymentExcessVnd > 0 && (
                     <ActionRow
-                      eyebrow="Đối soát khoản chưa phân bổ"
-                      eyebrowTone={data.unallocatedReceiptsVnd > 0 ? 'warning' : 'info'}
-                      title={`Chưa phân bổ: ${formatVnd(data.unallocatedReceiptsVnd)}`}
-                      subtitle="Gồm các giao dịch chưa khớp đơn, đến muộn, hủy hoặc phần chuyển thừa (chưa tính vào doanh thu công ty)."
-                      badgeLabel={data.unallocatedReceiptsVnd > 0 ? 'Xem hồ sơ' : '0 ₫'}
-                      badgeTone={data.unallocatedReceiptsVnd > 0 ? 'warning' : 'success'}
-                      onClick={() => openReconMetric('unallocatedReceiptsVnd')}
-                    />
-                    <ActionRow
-                      eyebrow="Đối soát thu thừa"
-                      eyebrowTone={data.overpaymentExcessVnd > 0 ? 'warning' : 'info'}
-                      title={`Thu thừa: ${formatVnd(data.overpaymentExcessVnd)}`}
-                      subtitle="Phần tiền nhận vượt số tiền kỳ vọng trên các hồ sơ chuyển thừa."
-                      badgeLabel={data.overpaymentExcessVnd > 0 ? 'Xem hồ sơ' : '0 ₫'}
-                      badgeTone={data.overpaymentExcessVnd > 0 ? 'warning' : 'neutral'}
+                      compact
+                      eyebrow="Đối soát tiền về — Thu thừa so với đơn"
+                      eyebrowTone="warning"
+                      title={formatVnd(data.overpaymentExcessVnd)}
+                      subtitle="Phần tiền nhận vượt số tiền kỳ vọng cần đối chiếu hoặc hoàn trả cho khách."
+                      badgeLabel="Xử lý"
+                      badgeTone="warning"
                       onClick={() => openReconMetric('overpaymentExcessVnd')}
                     />
+                  )}
+                  {data.underpaidAmountVnd > 0 && (
                     <ActionRow
-                      eyebrow="Đối soát thu thiếu"
-                      eyebrowTone={data.underpaidAmountVnd > 0 ? 'error' : 'info'}
-                      title={`Thu thiếu: ${formatVnd(data.underpaidAmountVnd)}`}
-                      subtitle="Phần chênh lệch còn thiếu so với số tiền kỳ vọng trên các hồ sơ chuyển thiếu."
-                      badgeLabel={data.underpaidAmountVnd > 0 ? 'Xem hồ sơ' : '0 ₫'}
-                      badgeTone={data.underpaidAmountVnd > 0 ? 'error' : 'neutral'}
+                      compact
+                      eyebrow="Đối soát tiền về — Thu thiếu so với đơn"
+                      eyebrowTone="error"
+                      title={formatVnd(data.underpaidAmountVnd)}
+                      subtitle="Chênh lệch thiếu do khách tự sửa tiền QR (hoàn trả, không nhận bù)."
+                      badgeLabel="Xử lý"
+                      badgeTone="error"
                       onClick={() => openReconMetric('underpaidAmountVnd')}
                     />
-                  </div>
-                  {profitSummary && (
-                    <div className={styles.summaryFooter}>
-                      <div>
-                        <strong>Lợi nhuận thực tế cả kỳ: {profitSummary.headlineValue}</strong>
-                        <div className={styles.tableCellSub}>{profitSummary.caption}</div>
-                      </div>
-                      <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setActiveTab('CRUISES')}>
-                        Xem từng chuyến
-                      </Button>
-                    </div>
                   )}
-                </section>
-              </div>
-            </>
+                  <ActionRow
+                    compact
+                    eyebrow="2 · Xác minh chi phí thực tế"
+                    eyebrowTone={pendingCostCount > 0 ? 'warning' : 'info'}
+                    title={
+                      actionSummary?.pendingCostCount !== null && actionSummary?.pendingCostCount !== undefined
+                        ? `${pendingCostCount} khoản chi phí chờ xác minh`
+                        : `${data.incompleteCruiseCount} chuyến chưa đủ chi phí xác minh`
+                    }
+                    subtitle="Xác minh chứng từ chi phí sau chuyến để kết luận lợi nhuận thực tế."
+                    badgeLabel={pendingCostCount > 0 ? 'Xác minh' : 'Xem chi phí'}
+                    badgeTone={pendingCostCount > 0 ? 'warning' : 'neutral'}
+                    onClick={() => navigate('/finance/operations?tab=costs')}
+                  />
+                  <ActionRow
+                    compact
+                    eyebrow="3 · Duyệt hợp đồng & đơn giá đối tác"
+                    eyebrowTone={pendingContractsAndRates > 0 ? 'warning' : 'info'}
+                    title={
+                      actionSummary?.pendingContractCount !== null && actionSummary?.pendingContractCount !== undefined
+                        ? `${actionSummary.pendingContractCount} hợp đồng · ${actionSummary.pendingRateCount ?? 0} đơn giá chờ duyệt`
+                        : 'Quản lý phê duyệt hợp đồng & đơn giá'
+                    }
+                    subtitle={
+                      actionSummary?.firstPendingSupplierName
+                        ? `Đối tác chờ xử lý: ${actionSummary.firstPendingSupplierName}`
+                        : 'Rà soát hợp đồng dài hạn và đơn giá dịch vụ từ Quản lý dịch vụ.'
+                    }
+                    badgeLabel={pendingContractsAndRates > 0 ? 'Phê duyệt' : 'Đã sạch'}
+                    badgeTone={pendingContractsAndRates > 0 ? 'warning' : 'success'}
+                    onClick={() =>
+                      navigate(
+                        actionSummary?.firstPendingSupplierId
+                          ? `/finance/contracts/${actionSummary.firstPendingSupplierId}`
+                          : '/finance/contracts',
+                      )
+                    }
+                  />
+                  <ActionRow
+                    compact
+                    eyebrow="4 · Quyết toán & Công nợ đối tác"
+                    eyebrowTone={overduePayableVnd > 0 ? 'error' : finalizedOutstandingVnd > 0 ? 'warning' : 'info'}
+                    title={
+                      actionSummary?.finalizedOutstandingVnd !== null && actionSummary?.finalizedOutstandingVnd !== undefined
+                        ? `${formatVnd(finalizedOutstandingVnd)} đã chốt chờ thanh toán`
+                        : 'Lập phiếu quyết toán & ghi nhận chi trả'
+                    }
+                    subtitle={
+                      overduePayableVnd > 0
+                        ? `Trong đó ${formatVnd(overduePayableVnd)} đã quá hạn thanh toán · Chờ lập phiếu: ${formatCompactVnd(actionSummary?.pendingSettlementVnd ?? 0)}`
+                        : actionSummary?.pendingSettlementVnd && actionSummary.pendingSettlementVnd > 0
+                          ? `Chờ lập/chốt quyết toán: ${formatVnd(actionSummary.pendingSettlementVnd)}`
+                          : 'Theo dõi phiếu quyết toán đối tác dịch vụ và đội nhân sự.'
+                    }
+                    badgeLabel={overduePayableVnd > 0 ? 'Quá hạn' : finalizedOutstandingVnd > 0 ? 'Chờ trả' : 'Xem'}
+                    badgeTone={overduePayableVnd > 0 ? 'error' : finalizedOutstandingVnd > 0 ? 'warning' : 'neutral'}
+                    onClick={() => navigate('/finance/operations?tab=payables')}
+                  />
+                </div>
+              </section>
+
+              {/* Supporting 45% Right Column: Confirmed Booking Revenue Composition */}
+              <section className={styles.card} aria-label="Cơ cấu giá trị đặt chỗ đã xác nhận">
+                <div className={styles.cardHeader}>
+                  <div className={styles.cardTitleGroup}>
+                    <h2 className={styles.cardTitle}>Cơ cấu giá trị đặt chỗ</h2>
+                    <p className={styles.cardSubtitle}>
+                      {data.confirmedBookings} đơn · {data.paidPassengers} khách · {data.soldCabins} phòng đã bán
+                    </p>
+                  </div>
+                  <strong>{formatVnd(data.confirmedBookingValueVnd)}</strong>
+                </div>
+                <div className={styles.cardBody}>
+                  <DonutChart
+                    hideHeader
+                    hideInsight
+                    title="Cơ cấu giá trị đặt chỗ"
+                    unit="Đơn vị: VNĐ"
+                    centerValue={formatCompactVnd(data.confirmedBookingValueVnd)}
+                    centerLabel="tổng đặt chỗ"
+                    ariaLabel="Biểu đồ tròn cơ cấu giá trị đặt chỗ đã xác nhận"
+                    slices={[
+                      {
+                        id: 'room',
+                        label: 'Doanh thu phòng (công ty)',
+                        value: data.roomRevenueVnd,
+                        formattedValue: formatVnd(data.roomRevenueVnd),
+                        tone: 'navy',
+                      },
+                      {
+                        id: 'commission',
+                        label: 'Hoa hồng công ty từ gói',
+                        value: data.companyCommissionVnd,
+                        formattedValue: formatVnd(data.companyCommissionVnd),
+                        tone: 'gold',
+                      },
+                      {
+                        id: 'supplier-part',
+                        label: 'Phần phải trả đối tác dịch vụ',
+                        value: data.commercialSupplierPayableVnd,
+                        formattedValue: formatVnd(data.commercialSupplierPayableVnd),
+                        tone: 'muted',
+                      },
+                    ]}
+                  />
+                </div>
+                <div className={styles.summaryFooter}>
+                  <span className={styles.tableCellSub}>Phải trả thuê đội nhân sự (ngoài đơn đặt)</span>
+                  <strong>{formatVnd(data.crewSupplierPayableVnd)}</strong>
+                </div>
+              </section>
+            </div>
           )}
 
-          {activeTab === 'CRUISES' && (() => {
-            const waterfallResult = buildFinanceWaterfallSteps(data)
-            return (
+          {activeTab === 'CRUISES' && waterfallResult && (
             <>
               {profitSummary?.caveat && (
                 <Notice tone="warning" title="Chưa thể kết luận lợi nhuận thực tế cả kỳ">
@@ -758,174 +926,182 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
                 </Notice>
               )}
 
-              {waterfallResult.eligible ? (
-                <>
-                  <section className={styles.card} aria-label="Biểu đồ thác nước lợi nhuận thực tế">
-                    <div className={styles.cardBody}>
-                      <FinanceWaterfallChart result={waterfallResult} />
-                    </div>
-                  </section>
-
-                  <section className={styles.card} aria-label="Biểu đồ doanh thu, chi phí và lợi nhuận theo chuyến">
-                    <div className={styles.cardBody}>
-                      <FinanceGroupedColumnChart
-                        rows={data.revenueByCruise}
-                        onSelectCruise={row => setSelectedCruiseRow(row)}
-                      />
-                    </div>
-                  </section>
-                </>
-              ) : (
-                <div className={styles.pairGrid}>
-                  <section className={styles.card} aria-label="Biểu đồ doanh thu, chi phí và lợi nhuận theo chuyến">
-                    <div className={styles.cardBody}>
-                      <FinanceGroupedColumnChart
-                        rows={data.revenueByCruise}
-                        onSelectCruise={row => setSelectedCruiseRow(row)}
-                      />
-                    </div>
-                  </section>
-
-                  <section className={styles.card} aria-label="Biểu đồ thác nước lợi nhuận thực tế">
-                    <div className={styles.cardBody}>
-                      <FinanceWaterfallChart result={waterfallResult} />
-                    </div>
-                  </section>
-                </div>
-              )}
-
+              {/* Full-width single-mode card (never cramps wide SVG column chart into 50% width!) */}
               <section className={styles.card} aria-label="Kết quả tài chính theo chuyến">
                 <div className={styles.cardHeader}>
                   <div className={styles.cardTitleGroup}>
-                    <h2 className={styles.cardTitle}>Kết quả theo chuyến</h2>
+                    <h2 className={styles.cardTitle}>
+                      {effectiveCruiseView === 'WATERFALL'
+                        ? 'Cấu thành lợi nhuận thực tế cả kỳ'
+                        : effectiveCruiseView === 'CHART'
+                          ? 'So sánh doanh thu, chi phí & lợi nhuận theo chuyến'
+                          : 'Bảng kết quả tài chính theo chuyến'}
+                    </h2>
                     <p className={styles.cardSubtitle}>
                       {formatFinanceDateBasisLabel(data.meta.dateBasis ?? dateBasis)} · Chi phí dự toán tách riêng với chi phí thực tế đã xác minh
                     </p>
                   </div>
+                  <ViewToggle<FinanceCruiseViewMode>
+                    ariaLabel="Chế độ xem kết quả tài chính theo chuyến"
+                    activeId={effectiveCruiseView}
+                    onChange={setCruiseViewMode}
+                    items={[
+                      { id: 'CHART', label: 'Biểu đồ chuyến' },
+                      ...(waterfallResult.eligible ? [{ id: 'WATERFALL' as const, label: 'Thác nước' }] : []),
+                      { id: 'TABLE', label: `Bảng (${data.revenueByCruise.length})` },
+                    ]}
+                  />
                 </div>
 
-                {data.revenueByCruise.length > 0 && (
-                  <div className={styles.filterInlineBar}>
-                    <div className={styles.filterField} style={{ maxWidth: 260 }}>
-                      <label htmlFor="fin-cruise-q" className={styles.filterLabel}>Tìm mã chuyến</label>
-                      <input
-                        id="fin-cruise-q"
-                        type="search"
-                        className={styles.filterControlCompact}
-                        placeholder="Nhập mã chuyến…"
-                        value={cruiseTableQuery}
-                        onChange={e => { setCruiseTableQuery(e.target.value); setCruiseTablePage(0) }}
-                      />
-                    </div>
-                    <div className={styles.filterFieldCompact} style={{ maxWidth: 210 }}>
-                      <label htmlFor="fin-cruise-sort" className={styles.filterLabel}>Sắp xếp</label>
-                      <select
-                        id="fin-cruise-sort"
-                        className={styles.filterControlCompact}
-                        value={cruiseTableSort}
-                        onChange={e => { setCruiseTableSort(e.target.value as 'DEFAULT' | 'REV_DESC' | 'PROFIT_DESC'); setCruiseTablePage(0) }}
-                      >
-                        <option value="DEFAULT">Mặc định</option>
-                        <option value="REV_DESC">Doanh thu phòng cao nhất</option>
-                        <option value="PROFIT_DESC">Lợi nhuận thực tế cao nhất</option>
-                      </select>
-                    </div>
-                    <div className={styles.filterFieldCompact} style={{ flex: '0 0 148px' }}>
-                      <label htmlFor="fin-cruise-size" className={styles.filterLabel}>Hiển thị</label>
-                      <select
-                        id="fin-cruise-size"
-                        className={styles.filterControlCompact}
-                        value={cruiseTablePageSize}
-                        onChange={e => { setCruiseTablePageSize(Number(e.target.value)); setCruiseTablePage(0) }}
-                      >
-                        {[8, 15, 30].map(n => <option key={n} value={n}>{n} dòng/trang</option>)}
-                      </select>
-                    </div>
+                {effectiveCruiseView === 'WATERFALL' && (
+                  <div className={styles.cardBody}>
+                    <FinanceWaterfallChart result={waterfallResult} />
                   </div>
                 )}
 
-                {(() => {
-                  const kw = cruiseTableQuery.trim().toLowerCase()
-                  const baseRows = kw
-                    ? data.revenueByCruise.filter(r => r.cruiseCode.toLowerCase().includes(kw))
-                    : data.revenueByCruise
-                  const sortedRows = cruiseTableSort === 'REV_DESC'
-                    ? [...baseRows].sort((a, b) => b.roomRevenueVnd - a.roomRevenueVnd)
-                    : cruiseTableSort === 'PROFIT_DESC'
-                      ? [...baseRows].sort((a, b) => (b.actualProfitVnd ?? -Infinity) - (a.actualProfitVnd ?? -Infinity))
-                      : baseRows
-                  const totalPages = Math.max(1, Math.ceil(sortedRows.length / cruiseTablePageSize))
-                  const safePage = Math.min(cruiseTablePage, totalPages - 1)
-                  const pagedRows = sortedRows.slice(safePage * cruiseTablePageSize, (safePage + 1) * cruiseTablePageSize)
-
-                  if (sortedRows.length === 0) {
-                    return (
-                      <div className={styles.cardBody}>
-                        <Empty title={data.revenueByCruise.length === 0 ? 'Chưa có chuyến phát sinh trong kỳ lọc' : 'Không tìm thấy chuyến khớp từ khóa'}>
-                          {data.revenueByCruise.length === 0
-                            ? 'Thử mở rộng khoảng ngày hoặc đổi mốc ngày để xem dữ liệu các chuyến khác.'
-                            : 'Thử xóa từ khóa tìm kiếm để xem toàn bộ chuyến trong kỳ.'}
-                        </Empty>
-                      </div>
-                    )
-                  }
-                  return (
-                    <>
-                      <DataTable
-                        label="Bảng kết quả tài chính theo chuyến"
-                        numericColumns={[2, 3, 4, 5, 6]}
-                        compact
-                        stickyLastColumn
-                        headers={['Chuyến', 'Trạng thái', 'Doanh thu phòng', 'Hoa hồng', 'Chi phí dự toán', 'Chi phí xác minh', 'Lợi nhuận thực tế', 'Thao tác']}
-                      >
-                        {pagedRows.map(row => (
-                          <tr key={row.cruiseId}>
-                            <td style={{ whiteSpace: 'nowrap' }}>
-                              <strong>{row.cruiseCode}</strong>
-                              <div className={styles.tableCellSub}>{row.confirmedBookings} đơn · {row.paidPassengers} khách</div>
-                            </td>
-                            <td>
-                              <Badge label={formatCruiseStatusLabel(row.status)} tone={cruiseStatusTone(row.status)} />
-                            </td>
-                            <td className={styles.numericCell}>{formatVnd(row.roomRevenueVnd)}</td>
-                            <td className={styles.numericCell}>{formatVnd(row.companyCommissionVnd)}</td>
-                            <td className={styles.numericCell}>{formatVnd(row.estimatedCostVnd)}</td>
-                            <td className={styles.numericCell}>
-                              {row.verifiedActualCostVnd !== null
-                                ? formatVnd(row.verifiedActualCostVnd)
-                                : <Badge label="Chờ xác minh đủ" tone="warning" />}
-                            </td>
-                            <td className={styles.numericCell}>
-                              {row.actualProfitVnd !== null ? (
-                                <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
-                                  <strong style={row.actualProfitVnd < 0 ? { color: 'var(--danger, #b42318)' } : undefined}>
-                                    {formatVnd(row.actualProfitVnd)}
-                                  </strong>
-                                  {row.actualProfitVnd < 0 && <Badge label="Lỗ thực tế" tone="error" />}
-                                </div>
-                              ) : (
-                                <span className={styles.tableCellSub}>Chưa xác định</span>
-                              )}
-                            </td>
-                            <td>
-                              <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setSelectedCruiseRow(row)}>
-                                <Icon name="eye" size={14} />
-                                <span>Chi tiết</span>
-                              </Button>
-                            </td>
-                          </tr>
-                        ))}
-                      </DataTable>
-                      <PaginationControls
-                        page={safePage}
-                        size={cruiseTablePageSize}
-                        totalElements={sortedRows.length}
-                        loading={false}
-                        onPageChange={setCruiseTablePage}
+                {effectiveCruiseView === 'CHART' && (
+                  <div className={styles.cardBody}>
+                    {data.revenueByCruise.length === 0 ? (
+                      <Empty title="Chưa có chuyến phát sinh trong kỳ lọc">
+                        Thử mở rộng khoảng ngày hoặc đổi mốc ngày để xem dữ liệu các chuyến khác.
+                      </Empty>
+                    ) : (
+                      <FinanceGroupedColumnChart
+                        rows={data.revenueByCruise}
+                        onSelectCruise={row => setSelectedCruiseRow(row)}
                       />
-                    </>
-                  )
-                })()}
+                    )}
+                  </div>
+                )}
+
+                {effectiveCruiseView === 'TABLE' && (
+                  <>
+                    {data.revenueByCruise.length > 0 && (
+                      <div className={styles.filterInlineBar}>
+                        <div className={styles.filterField} style={{ maxWidth: 260 }}>
+                          <label htmlFor="fin-cruise-q" className={styles.filterLabel}>Tìm mã chuyến</label>
+                          <input
+                            id="fin-cruise-q"
+                            type="search"
+                            className={styles.filterControlCompact}
+                            placeholder="Nhập mã chuyến…"
+                            value={cruiseTableQuery}
+                            onChange={e => { setCruiseTableQuery(e.target.value); setCruiseTablePage(0) }}
+                          />
+                        </div>
+                        <div className={styles.filterFieldCompact} style={{ maxWidth: 210 }}>
+                          <label htmlFor="fin-cruise-sort" className={styles.filterLabel}>Sắp xếp</label>
+                          <select
+                            id="fin-cruise-sort"
+                            className={styles.filterControlCompact}
+                            value={cruiseTableSort}
+                            onChange={e => { setCruiseTableSort(e.target.value as 'DEFAULT' | 'REV_DESC' | 'PROFIT_DESC'); setCruiseTablePage(0) }}
+                          >
+                            <option value="DEFAULT">Mặc định</option>
+                            <option value="REV_DESC">Doanh thu phòng cao nhất</option>
+                            <option value="PROFIT_DESC">Lợi nhuận thực tế cao nhất</option>
+                          </select>
+                        </div>
+                        <div className={styles.filterFieldCompact} style={{ flex: '0 0 148px' }}>
+                          <label htmlFor="fin-cruise-size" className={styles.filterLabel}>Hiển thị</label>
+                          <select
+                            id="fin-cruise-size"
+                            className={styles.filterControlCompact}
+                            value={cruiseTablePageSize}
+                            onChange={e => { setCruiseTablePageSize(Number(e.target.value)); setCruiseTablePage(0) }}
+                          >
+                            {[8, 15, 30].map(n => <option key={n} value={n}>{n} dòng/trang</option>)}
+                          </select>
+                        </div>
+                      </div>
+                    )}
+
+                    {(() => {
+                      const kw = cruiseTableQuery.trim().toLowerCase()
+                      const baseRows = kw
+                        ? data.revenueByCruise.filter(r => r.cruiseCode.toLowerCase().includes(kw))
+                        : data.revenueByCruise
+                      const sortedRows = cruiseTableSort === 'REV_DESC'
+                        ? [...baseRows].sort((a, b) => b.roomRevenueVnd - a.roomRevenueVnd)
+                        : cruiseTableSort === 'PROFIT_DESC'
+                          ? [...baseRows].sort((a, b) => (b.actualProfitVnd ?? -Infinity) - (a.actualProfitVnd ?? -Infinity))
+                          : baseRows
+                      const totalPages = Math.max(1, Math.ceil(sortedRows.length / cruiseTablePageSize))
+                      const safePage = Math.min(cruiseTablePage, totalPages - 1)
+                      const pagedRows = sortedRows.slice(safePage * cruiseTablePageSize, (safePage + 1) * cruiseTablePageSize)
+
+                      if (sortedRows.length === 0) {
+                        return (
+                          <div className={styles.cardBody}>
+                            <Empty title={data.revenueByCruise.length === 0 ? 'Chưa có chuyến phát sinh trong kỳ lọc' : 'Không tìm thấy chuyến khớp từ khóa'}>
+                              {data.revenueByCruise.length === 0
+                                ? 'Thử mở rộng khoảng ngày hoặc đổi mốc ngày để xem dữ liệu các chuyến khác.'
+                                : 'Thử xóa từ khóa tìm kiếm để xem toàn bộ chuyến trong kỳ.'}
+                            </Empty>
+                          </div>
+                        )
+                      }
+                      return (
+                        <>
+                          <DataTable
+                            label="Bảng kết quả tài chính theo chuyến"
+                            numericColumns={[2, 3, 4, 5, 6]}
+                            compact
+                            stickyLastColumn
+                            headers={['Chuyến', 'Trạng thái', 'Doanh thu phòng', 'Hoa hồng', 'Chi phí dự toán', 'Chi phí xác minh', 'Lợi nhuận thực tế', 'Thao tác']}
+                          >
+                            {pagedRows.map(row => (
+                              <tr key={row.cruiseId}>
+                                <td style={{ whiteSpace: 'nowrap' }}>
+                                  <strong>{row.cruiseCode}</strong>
+                                  <div className={styles.tableCellSub}>{row.confirmedBookings} đơn · {row.paidPassengers} khách</div>
+                                </td>
+                                <td>
+                                  <Badge label={formatCruiseStatusLabel(row.status)} tone={cruiseStatusTone(row.status)} />
+                                </td>
+                                <td className={styles.numericCell}>{formatVnd(row.roomRevenueVnd)}</td>
+                                <td className={styles.numericCell}>{formatVnd(row.companyCommissionVnd)}</td>
+                                <td className={styles.numericCell}>{formatVnd(row.estimatedCostVnd)}</td>
+                                <td className={styles.numericCell}>
+                                  {row.verifiedActualCostVnd !== null
+                                    ? formatVnd(row.verifiedActualCostVnd)
+                                    : <Badge label="Chờ xác minh đủ" tone="warning" />}
+                                </td>
+                                <td className={styles.numericCell}>
+                                  {row.actualProfitVnd !== null ? (
+                                    <div style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'flex-end', gap: 4 }}>
+                                      <strong style={row.actualProfitVnd < 0 ? { color: 'var(--danger, #b42318)' } : undefined}>
+                                        {formatVnd(row.actualProfitVnd)}
+                                      </strong>
+                                      {row.actualProfitVnd < 0 && <Badge label="Lỗ thực tế" tone="error" />}
+                                    </div>
+                                  ) : (
+                                    <span className={styles.tableCellSub}>Chưa xác định</span>
+                                  )}
+                                </td>
+                                <td>
+                                  <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => setSelectedCruiseRow(row)}>
+                                    <Icon name="eye" size={14} />
+                                    <span>Chi tiết</span>
+                                  </Button>
+                                </td>
+                              </tr>
+                            ))}
+                          </DataTable>
+                          {sortedRows.length > cruiseTablePageSize && (
+                            <PaginationControls
+                              page={safePage}
+                              size={cruiseTablePageSize}
+                              totalElements={sortedRows.length}
+                              loading={false}
+                              onPageChange={setCruiseTablePage}
+                            />
+                          )}
+                        </>
+                      )
+                    })()}
+                  </>
+                )}
 
                 {profitSummary && (
                   <div className={styles.summaryFooter}>
@@ -954,160 +1130,167 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
                 )}
               </section>
             </>
-            )
-          })()}
+          )}
 
-          {activeTab === 'PARTNERS' && (
-            <div className={styles.pairGrid}>
-              <section className={styles.card} aria-label="Hoa hồng và phải trả theo đối tác">
-                <div className={styles.cardHeader}>
-                  <div className={styles.cardTitleGroup}>
-                    <h2 className={styles.cardTitle}>Phát sinh theo đối tác cung ứng</h2>
-                    <p className={styles.cardSubtitle}>{metricScope(['cabinAndCommission', 'commissionBySupplier'], 'Đơn xác nhận theo ngày khởi hành dự kiến · Không lọc trạng thái chuyến')}</p>
-                  </div>
-                  <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/finance/contracts')}>
-                    Mở quản lý hợp đồng
-                  </Button>
-                </div>
-
-                {data.commissionBySupplier.length > 0 && (
-                  <div className={styles.filterInlineBar}>
-                    <div className={styles.filterField}>
-                      <label htmlFor="fin-partner-q" className={styles.filterLabel}>Tìm đối tác</label>
-                      <input
-                        id="fin-partner-q"
-                        type="search"
-                        className={styles.filterControlCompact}
-                        placeholder="Nhập tên đối tác…"
-                        value={partnerQuery}
-                        onChange={e => { setPartnerQuery(e.target.value); setPartnerPage(0) }}
-                      />
+          {activeTab === 'PARTNERS' && (() => {
+            const totalCruises = data.completeCruiseCount + data.incompleteCruiseCount
+            const formatVerifiedCost = (fullVal: number | null, subtotalVal: number | null | undefined) => {
+              if (fullVal !== null) return formatVnd(fullVal)
+              if (subtotalVal !== null && subtotalVal !== undefined && data.completeCruiseCount > 0) {
+                return `${formatCompactVnd(subtotalVal)} (${data.completeCruiseCount}/${totalCruises} chuyến)`
+              }
+              if (data.completeCruiseCount > 0) {
+                return `Chờ đủ kỳ (${data.completeCruiseCount}/${totalCruises})`
+              }
+              return 'Chưa xác định'
+            }
+            const settlementEntries = Object.entries(data.settlementStatusCounts)
+            return (
+              <div style={{ display: 'grid', gap: 16 }}>
+                {/* Compact Full-Width Cost & Settlement Summary Strip */}
+                <section className={styles.card} aria-label="Tổng hợp chi phí và phiếu quyết toán">
+                  <div className={styles.cardHeader}>
+                    <div className={styles.cardTitleGroup}>
+                      <h2 className={styles.cardTitle}>Chi phí xác minh &amp; phiếu quyết toán</h2>
+                      <p className={styles.cardSubtitle}>
+                        Tách dự toán với chi phí xác minh · Đếm phiếu: {metricScope(['statusCounters', 'settlementStatusCounts'], 'Toàn hệ thống')}
+                      </p>
                     </div>
-                    <div className={styles.filterFieldCompact} style={{ flex: '0 0 148px' }}>
-                      <label htmlFor="fin-partner-size" className={styles.filterLabel}>Hiển thị</label>
-                      <select
-                        id="fin-partner-size"
-                        className={styles.filterControlCompact}
-                        value={partnerPageSize}
-                        onChange={e => { setPartnerPageSize(Number(e.target.value)); setPartnerPage(0) }}
-                      >
-                        {[8, 15, 30].map(n => <option key={n} value={n}>{n} dòng/trang</option>)}
-                      </select>
-                    </div>
+                    <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/finance/contracts')}>
+                      Hợp đồng &amp; đơn giá
+                    </Button>
                   </div>
-                )}
-
-                {(() => {
-                  const kw = partnerQuery.trim().toLowerCase()
-                  const list = kw
-                    ? data.commissionBySupplier.filter(s => s.supplierName.toLowerCase().includes(kw))
-                    : data.commissionBySupplier
-                  const totalPages = Math.max(1, Math.ceil(list.length / partnerPageSize))
-                  const safePage = Math.min(partnerPage, totalPages - 1)
-                  const pagedPartners = list.slice(safePage * partnerPageSize, (safePage + 1) * partnerPageSize)
-
-                  if (list.length === 0) {
-                    return (
-                      <div className={styles.cardBody}>
-                        <Empty title={data.commissionBySupplier.length === 0 ? 'Chưa có phát sinh đối tác dịch vụ trong kỳ' : 'Không tìm thấy đối tác khớp từ khóa'}>
-                          {data.commissionBySupplier.length === 0
-                            ? 'Vẫn có thể quản lý hợp đồng và đơn giá tại mục Hợp đồng và đơn giá.'
-                            : 'Thử xóa từ khóa tìm kiếm để xem toàn bộ đối tác.'}
-                        </Empty>
-                      </div>
-                    )
-                  }
-                  return (
-                    <>
-                      <DataTable
-                        label="Bảng hoa hồng và phải trả theo đối tác"
-                        numericColumns={[1, 2, 3]}
-                        compact
-                        headers={['Đối tác', 'Giá trị dịch vụ', 'Hoa hồng công ty', 'Phải trả đối tác']}
-                      >
-                        {pagedPartners.map(s => (
-                          <tr key={s.supplierId}>
-                            <td>
-                              <button
-                                type="button"
-                                className={styles.inlineLinkBtn}
-                                onClick={() => navigate(`/finance/contracts/${s.supplierId}`)}
-                              >
-                                <span>{s.supplierName}</span>
-                                <Icon name="chevronRight" size={14} />
-                              </button>
-                            </td>
-                            <td className={styles.numericCell}>{formatVnd(s.grossVnd)}</td>
-                            <td className={styles.numericCell}>{formatVnd(s.commissionVnd)}</td>
-                            <td className={styles.numericCell}><strong>{formatVnd(s.payableVnd)}</strong></td>
-                          </tr>
+                  <div className={styles.cardBody}>
+                    <div className={styles.metricPillRow}>
+                      <span className={styles.metricPill}>
+                        <span className={styles.metricPillLabel}>CP quản lý (dự toán / xác minh):</span>
+                        <strong>{formatCompactVnd(data.estimatedManagementCostVnd)}</strong>
+                        <span>/</span>
+                        <strong>{formatVerifiedCost(data.verifiedManagementCostVnd, data.verifiedManagementCostSubtotalVnd)}</strong>
+                      </span>
+                      <span className={styles.metricPill}>
+                        <span className={styles.metricPillLabel}>CP vận hành (dự toán / xác minh):</span>
+                        <strong>{formatCompactVnd(data.estimatedOperatingCostVnd)}</strong>
+                        <span>/</span>
+                        <strong>{formatVerifiedCost(data.verifiedOperatingCostVnd, data.verifiedOperatingCostSubtotalVnd)}</strong>
+                      </span>
+                      <span className={styles.metricPill}>
+                        <span className={styles.metricPillLabel}>Thuê đội nhân sự:</span>
+                        <strong>{formatVnd(data.crewSupplierPayableVnd)}</strong>
+                      </span>
+                    </div>
+                    {settlementEntries.length > 0 && (
+                      <div className={styles.metricPillRow}>
+                        <span className={styles.inlineStatusLabel}>Phiếu quyết toán:</span>
+                        {settlementEntries.map(([k, v]) => (
+                          <Badge key={k} label={`${formatSettlementStatusLabel(k)}: ${v}`} tone="neutral" />
                         ))}
-                      </DataTable>
-                      <PaginationControls
-                        page={safePage}
-                        size={partnerPageSize}
-                        totalElements={list.length}
-                        loading={false}
-                        onPageChange={setPartnerPage}
-                      />
-                    </>
-                  )
-                })()}
-              </section>
-
-              <section className={styles.card} aria-label="Tình trạng đối soát và quyết toán">
-                <div className={styles.cardHeader}>
-                  <div className={styles.cardTitleGroup}>
-                    <h2 className={styles.cardTitle}>Tổng hợp chi phí & quyết toán</h2>
-                    <p className={styles.cardSubtitle}>Tách dự toán và chi phí thực tế đã xác minh</p>
+                      </div>
+                    )}
                   </div>
-                </div>
-                <div className={styles.cardBody}>
-                  {(() => {
-                    const totalCruises = data.completeCruiseCount + data.incompleteCruiseCount
-                    const formatVerifiedCost = (fullVal: number | null, subtotalVal: number | null | undefined) => {
-                      if (fullVal !== null) return formatVnd(fullVal)
-                      if (subtotalVal !== null && subtotalVal !== undefined && data.completeCruiseCount > 0) {
-                        return `${formatVnd(subtotalVal)} (${data.completeCruiseCount}/${totalCruises} chuyến đã xác minh)`
-                      }
-                      if (data.completeCruiseCount > 0) {
-                        return `Chờ đủ kỳ (${data.completeCruiseCount}/${totalCruises} chuyến đã xác minh)`
-                      }
-                      return 'Chưa xác định'
-                    }
-                    return (
-                      <FactList
-                        items={[
-                          { term: 'Dự toán chi phí quản lý', value: formatVnd(data.estimatedManagementCostVnd) },
-                          { term: 'Dự toán chi phí vận hành', value: formatVnd(data.estimatedOperatingCostVnd) },
-                          {
-                            term: 'Chi phí quản lý đã xác minh',
-                            value: formatVerifiedCost(data.verifiedManagementCostVnd, data.verifiedManagementCostSubtotalVnd),
-                          },
-                          {
-                            term: 'Chi phí vận hành đã xác minh',
-                            value: formatVerifiedCost(data.verifiedOperatingCostVnd, data.verifiedOperatingCostSubtotalVnd),
-                          },
-                          { term: 'Phải trả thuê đội nhân sự', value: formatVnd(data.crewSupplierPayableVnd) },
-                        ]}
-                      />
-                    )
-                  })()}
-                  {Object.keys(data.settlementStatusCounts).length > 0 && (
-                    <div>
-                      <h3 className={styles.drawerSectionTitle}>Số phiếu quyết toán theo trạng thái · {metricScope(['statusCounters', 'settlementStatusCounts'], 'Toàn hệ thống, không áp dụng bộ lọc')}</h3>
-                      <FactList
-                        items={Object.entries(data.settlementStatusCounts).map(([k, v]) => ({
-                          term: formatSettlementStatusLabel(k),
-                          value: `${v} phiếu`,
-                        }))}
-                      />
+                </section>
+
+                {/* Full-Width Partner Commission & Payable Table */}
+                <section className={styles.card} aria-label="Hoa hồng và phải trả theo đối tác">
+                  <div className={styles.cardHeader}>
+                    <div className={styles.cardTitleGroup}>
+                      <h2 className={styles.cardTitle}>Phát sinh theo đối tác cung ứng</h2>
+                      <p className={styles.cardSubtitle}>
+                        {metricScope(['cabinAndCommission', 'commissionBySupplier'], 'Đơn xác nhận theo ngày khởi hành dự kiến · Không lọc trạng thái chuyến')}
+                      </p>
+                    </div>
+                    <span className={styles.chartUnit}>{data.commissionBySupplier.length} đối tác</span>
+                  </div>
+
+                  {data.commissionBySupplier.length > 4 && (
+                    <div className={styles.filterInlineBar}>
+                      <div className={styles.filterField} style={{ maxWidth: 300 }}>
+                        <label htmlFor="fin-partner-q" className={styles.filterLabel}>Tìm đối tác</label>
+                        <input
+                          id="fin-partner-q"
+                          type="search"
+                          className={styles.filterControlCompact}
+                          placeholder="Nhập tên đối tác…"
+                          value={partnerQuery}
+                          onChange={e => { setPartnerQuery(e.target.value); setPartnerPage(0) }}
+                        />
+                      </div>
+                      <div className={styles.filterFieldCompact} style={{ flex: '0 0 148px' }}>
+                        <label htmlFor="fin-partner-size" className={styles.filterLabel}>Hiển thị</label>
+                        <select
+                          id="fin-partner-size"
+                          className={styles.filterControlCompact}
+                          value={partnerPageSize}
+                          onChange={e => { setPartnerPageSize(Number(e.target.value)); setPartnerPage(0) }}
+                        >
+                          {[8, 15, 30].map(n => <option key={n} value={n}>{n} dòng/trang</option>)}
+                        </select>
+                      </div>
                     </div>
                   )}
-                </div>
-              </section>
-            </div>
-          )}
+
+                  {(() => {
+                    const kw = partnerQuery.trim().toLowerCase()
+                    const list = kw
+                      ? data.commissionBySupplier.filter(s => s.supplierName.toLowerCase().includes(kw))
+                      : data.commissionBySupplier
+                    const totalPages = Math.max(1, Math.ceil(list.length / partnerPageSize))
+                    const safePage = Math.min(partnerPage, totalPages - 1)
+                    const pagedPartners = list.slice(safePage * partnerPageSize, (safePage + 1) * partnerPageSize)
+
+                    if (list.length === 0) {
+                      return (
+                        <div className={styles.cardBody}>
+                          <Empty title={data.commissionBySupplier.length === 0 ? 'Chưa có phát sinh đối tác dịch vụ trong kỳ' : 'Không tìm thấy đối tác khớp từ khóa'}>
+                            {data.commissionBySupplier.length === 0
+                              ? 'Vẫn có thể quản lý hợp đồng và đơn giá tại mục Hợp đồng và đơn giá.'
+                              : 'Thử xóa từ khóa tìm kiếm để xem toàn bộ đối tác.'}
+                          </Empty>
+                        </div>
+                      )
+                    }
+                    return (
+                      <>
+                        <DataTable
+                          label="Bảng hoa hồng và phải trả theo đối tác"
+                          numericColumns={[1, 2, 3]}
+                          compact
+                          headers={['Đối tác', 'Giá trị dịch vụ', 'Hoa hồng công ty', 'Phải trả đối tác']}
+                        >
+                          {pagedPartners.map(s => (
+                            <tr key={s.supplierId}>
+                              <td>
+                                <button
+                                  type="button"
+                                  className={styles.inlineLinkBtn}
+                                  onClick={() => navigate(`/finance/contracts/${s.supplierId}`)}
+                                >
+                                  <span>{s.supplierName}</span>
+                                  <Icon name="chevronRight" size={14} />
+                                </button>
+                              </td>
+                              <td className={styles.numericCell}>{formatVnd(s.grossVnd)}</td>
+                              <td className={styles.numericCell}>{formatVnd(s.commissionVnd)}</td>
+                              <td className={styles.numericCell}><strong>{formatVnd(s.payableVnd)}</strong></td>
+                            </tr>
+                          ))}
+                        </DataTable>
+                        {list.length > partnerPageSize && (
+                          <PaginationControls
+                            page={safePage}
+                            size={partnerPageSize}
+                            totalElements={list.length}
+                            loading={false}
+                            onPageChange={setPartnerPage}
+                          />
+                        )}
+                      </>
+                    )
+                  })()}
+                </section>
+              </div>
+            )
+          })()}
         </>
       )}
 
@@ -1209,7 +1392,7 @@ export function FinanceOverviewView({ actorId }: { actorId: string }) {
                     }}
                   >
                     <strong>
-                      Xử lý & chốt hồ sơ đối soát — {formatReconciliationExceptionLabel(resolveTarget.exceptionType)}
+                      Xử lý &amp; chốt hồ sơ đối soát — {formatReconciliationExceptionLabel(resolveTarget.exceptionType)}
                       {resolveTarget.bookingCode ? ` (Đơn ${resolveTarget.bookingCode})` : ''}
                     </strong>
                     {resolveError && <Notice tone="error" title="Chưa thể chốt xử lý">{resolveError}</Notice>}

@@ -1,8 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
-import { Badge, Button, DataTable, Icon, Loading, Notice } from '@/shared/ui'
+import { Badge, Button, DataTable, Empty, Icon, Loading, Notice } from '@/shared/ui'
 import { CleanCoreApiError } from '@/shared/api/clean-core-errors'
 import type {
+  DashboardAsmSupplierSummaryPort,
   DashboardCruiseOfferingPort,
   DashboardPorts,
   DashboardTimelinePort,
@@ -21,17 +22,33 @@ import {
   formatSaleStateLabel,
   formatVnShortDateTime,
 } from './dashboard-format'
-import { isActiveActivityImpactWarning, partitionAsmCruises } from './dashboard-logic'
+import { isActiveActivityImpactWarning } from './dashboard-logic'
 import {
   ActionRow,
-  PaginationControls,
+  DashboardHeader,
+  DashboardTabs,
+  KpiTileStrip,
+  PriorityAlertStrip,
   ProgressRow,
-  DashboardFilterFields,
+  ViewToggle,
+  type KpiTileEntry,
 } from './DashboardPrimitives'
 import { GroupedHorizontalBarChart } from './DashboardCharts'
 import styles from './Dashboard.module.css'
 
 const PAGE_SIZE = 10
+
+type AsmRailTab = 'IN_PROGRESS' | 'PENDING_APPROVAL' | 'APPROVED' | 'ALL'
+type AsmUsageViewMode = 'TABLE' | 'CHART'
+
+type AsmCountsSnap = {
+  key: string
+  operating: number
+  draft: number
+  pending: number
+  approved: number
+  loadedAtIso: string
+}
 
 type AsmListSnap = {
   reqKey: string
@@ -52,19 +69,22 @@ type AsmDetailSnap = {
 export function ActivityServiceOverviewView({ actorId, ports }: { actorId: string; ports: DashboardPorts }) {
   const navigate = useNavigate()
 
+  const [activeTab, setActiveTab] = useState<AsmRailTab>('IN_PROGRESS')
+  const userPickedTabRef = useRef(false)
   const [q, setQ] = useState('')
   const [debouncedQ, setDebouncedQ] = useState('')
-  const [statusFilter, setStatusFilter] = useState('')
-  const [saleStateFilter, setSaleStateFilter] = useState('')
-  const [sortBy, setSortBy] = useState<'ACTIONABLE' | 'DEPARTURE_ASC' | 'DEPARTURE_DESC'>('ACTIONABLE')
   const [pageNum, setPageNum] = useState(0)
   const [reloadTick, setReloadTick] = useState(0)
+  const [usageViewMode, setUsageViewMode] = useState<AsmUsageViewMode>('TABLE')
 
+  const [countsSnap, setCountsSnap] = useState<AsmCountsSnap | null>(null)
+  const [supplierSummary, setSupplierSummary] = useState<DashboardAsmSupplierSummaryPort | null>(null)
   const [listSnap, setListSnap] = useState<AsmListSnap | null>(null)
   const [selectedCruiseId, setSelectedCruiseId] = useState<string | null>(null)
   const [detailReloadTick, setDetailReloadTick] = useState(0)
   const [detailSnap, setDetailSnap] = useState<AsmDetailSnap | null>(null)
 
+  const countsSeqRef = useRef(0)
   const listSeqRef = useRef(0)
   const detailSeqRef = useRef(0)
 
@@ -76,7 +96,48 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
     return () => window.clearTimeout(timer)
   }, [q])
 
-  const reqKey = `${actorId}|${debouncedQ.trim()}|${statusFilter}|${saleStateFilter}|${sortBy}|${pageNum}|${reloadTick}`
+  // Load real status totals for actionable cruise stages + partner supply summary (avoids redundant ALL fetch)
+  const countsKey = `${actorId}|${reloadTick}`
+  useEffect(() => {
+    const controller = new AbortController()
+    const seq = ++countsSeqRef.current
+
+    Promise.allSettled([
+      listCruiseSummaries({ status: 'IN_PROGRESS', page: 0, size: 1, signal: controller.signal }),
+      listCruiseSummaries({ status: 'DRAFT', page: 0, size: 1, signal: controller.signal }),
+      listCruiseSummaries({ status: 'PENDING_APPROVAL', page: 0, size: 1, signal: controller.signal }),
+      listCruiseSummaries({ status: 'APPROVED', page: 0, size: 1, signal: controller.signal }),
+      ports.loadAsmSupplierSummary ? ports.loadAsmSupplierSummary(controller.signal) : Promise.resolve(null),
+    ]).then(([op, dr, pe, ap, sup]) => {
+      if (controller.signal.aborted || seq !== countsSeqRef.current) return
+      if (sup.status === 'fulfilled' && sup.value) {
+        setSupplierSummary(sup.value)
+      }
+      if (op.status !== 'fulfilled' && dr.status !== 'fulfilled' && pe.status !== 'fulfilled' && ap.status !== 'fulfilled') {
+        return
+      }
+      const next: AsmCountsSnap = {
+        key: countsKey,
+        operating: op.status === 'fulfilled' ? op.value.total : 0,
+        draft: dr.status === 'fulfilled' ? dr.value.total : 0,
+        pending: pe.status === 'fulfilled' ? pe.value.total : 0,
+        approved: ap.status === 'fulfilled' ? ap.value.total : 0,
+        loadedAtIso: new Date().toISOString(),
+      }
+      setCountsSnap(next)
+      // If there are no IN_PROGRESS cruises on initial load, switch automatically to the first populated bucket
+      if (!userPickedTabRef.current && next.operating === 0) {
+        if (next.pending > 0) setActiveTab('PENDING_APPROVAL')
+        else if (next.approved > 0) setActiveTab('APPROVED')
+        else setActiveTab('ALL')
+      }
+    })
+
+    return () => controller.abort()
+  }, [countsKey, ports])
+
+  const statusParam = activeTab === 'ALL' ? undefined : activeTab
+  const reqKey = `${actorId}|${activeTab}|${debouncedQ.trim()}|${pageNum}|${reloadTick}`
   const loading = listSnap?.reqKey !== reqKey
   const summaryPage = listSnap?.reqKey === reqKey ? listSnap.data : null
   const error = listSnap?.reqKey === reqKey ? listSnap.error : null
@@ -87,11 +148,10 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
 
     listCruiseSummaries({
       q: debouncedQ.trim() || undefined,
-      status: statusFilter || undefined,
-      saleState: saleStateFilter || undefined,
+      status: statusParam,
       page: pageNum,
       size: PAGE_SIZE,
-      sort: sortBy,
+      sort: activeTab === 'APPROVED' ? 'DEPARTURE_ASC' : 'ACTIONABLE',
       signal: controller.signal,
     })
       .then(res => {
@@ -116,7 +176,7 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
       })
 
     return () => controller.abort()
-  }, [debouncedQ, pageNum, reqKey, saleStateFilter, sortBy, statusFilter])
+  }, [activeTab, debouncedQ, pageNum, reqKey, statusParam])
 
   const summaryItems = useMemo(() => summaryPage?.items ?? [], [summaryPage])
 
@@ -155,7 +215,8 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
           usageMetrics.status === 'rejected' && 'mức sử dụng',
         ].filter(Boolean)
         setDetailSnap({
-          key: detailKey, cruiseId: cid,
+          key: detailKey,
+          cruiseId: cid,
           timeline: timeline.status === 'fulfilled' ? timeline.value : null,
           offerings: offerings.status === 'fulfilled' ? offerings.value : [],
           usageMetrics: usageMetrics.status === 'fulfilled' ? usageMetrics.value : [],
@@ -179,8 +240,6 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
     return () => controller.abort()
   }, [detailKey, ports, selectedCruise])
 
-  const partitioned = useMemo(() => partitionAsmCruises(summaryItems), [summaryItems])
-
   const supplierIdByOfferingId = useMemo(() => {
     const map = new Map<string, string | null>()
     for (const off of detailBundle?.offerings ?? []) {
@@ -201,137 +260,130 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
     return map
   }, [detailBundle])
 
+  function selectRailTab(nextTab: AsmRailTab) {
+    userPickedTabRef.current = true
+    setActiveTab(nextTab)
+    setPageNum(0)
+  }
+
+  const activeCounts = countsSnap?.key === countsKey ? countsSnap : countsSnap
+  const actionableTotal = activeCounts
+    ? activeCounts.operating + activeCounts.draft + activeCounts.pending + activeCounts.approved
+    : null
+  const supplierAttentionCount = supplierSummary
+    ? supplierSummary.draftSuppliers + supplierSummary.pendingContractCount
+    : 0
+
+  const kpiEntries: readonly KpiTileEntry[] = useMemo(() => {
+    const operating = activeCounts?.operating ?? null
+    const pending = activeCounts?.pending ?? null
+    const draft = activeCounts?.draft ?? null
+    const approved = activeCounts?.approved ?? null
+    return [
+      {
+        id: 'operating',
+        icon: 'ship',
+        label: 'Đang vận hành',
+        value: operating !== null ? String(operating) : '—',
+        caption: operating && operating > 0 ? 'Theo dõi xung đột & mức dùng dịch vụ' : 'Không có chuyến đang chạy',
+        tone: operating && operating > 0 ? 'info' : 'neutral',
+        onClick: () => selectRailTab('IN_PROGRESS'),
+      },
+      {
+        id: 'pending',
+        icon: 'clock',
+        label: 'Cần chuẩn bị & Chờ duyệt',
+        value: pending !== null && draft !== null ? String(pending + draft) : '—',
+        caption: pending !== null && draft !== null ? `${pending} chờ duyệt · ${draft} bản nháp` : 'Hồ sơ đang chuẩn bị',
+        tone: pending && pending > 0 ? 'warning' : 'neutral',
+        onClick: () => selectRailTab(pending && pending > 0 ? 'PENDING_APPROVAL' : 'ALL'),
+      },
+      {
+        id: 'approved',
+        icon: 'calendarCheck',
+        label: 'Đã duyệt sắp khởi hành',
+        value: approved !== null ? String(approved) : '—',
+        caption: 'Rà soát bố trí dịch vụ trước chuyến',
+        tone: approved && approved > 0 ? 'success' : 'neutral',
+        onClick: () => selectRailTab('APPROVED'),
+      },
+      {
+        id: 'suppliers',
+        icon: 'building2',
+        label: 'Đối tác & Hợp đồng',
+        value: supplierSummary ? `${supplierSummary.activeSuppliers} hoạt động` : (actionableTotal !== null ? `${actionableTotal} chuyến` : '—'),
+        caption: supplierSummary
+          ? supplierAttentionCount > 0
+            ? `${supplierSummary.draftSuppliers} đối tác nháp · ${supplierSummary.pendingContractCount} hợp đồng chờ`
+            : `${supplierSummary.totalSuppliers} đối tác sẵn sàng cung ứng`
+          : 'Mở danh sách đối tác cung ứng',
+        tone: supplierAttentionCount > 0 ? 'warning' : 'success',
+        onClick: () =>
+          navigate(
+            supplierSummary?.firstAttentionSupplierId
+              ? `/asm/suppliers/${supplierSummary.firstAttentionSupplierId}`
+              : '/asm/suppliers',
+          ),
+      },
+    ]
+  }, [actionableTotal, activeCounts, navigate, supplierAttentionCount, supplierSummary])
+
+  const totalPages = summaryPage ? Math.max(1, Math.ceil(summaryPage.total / Math.max(1, summaryPage.size))) : 1
+  const currentPage = summaryPage ? summaryPage.page : pageNum
+
   return (
     <div className={styles.dashboardRoot}>
-      <div className={styles.pageTop}>
-        <div className={styles.pageTitleBlock}>
-          <h1 className={styles.pageTitle}>Chương trình và dịch vụ</h1>
-          <p className={styles.pageSubtitle}>
-            {summaryPage
-              ? `Tìm thấy ${summaryPage.total} chuyến theo bộ lọc hiện tại (hiển thị trang ${summaryPage.page + 1})`
-              : 'Theo dõi chuyến đang vận hành và lịch chuẩn bị dịch vụ'}
-          </p>
-        </div>
-
-        <div className={styles.headerControls}>
-          <Button type="button" tone="secondary" size="compact" autoWidth busy={loading} onClick={() => setReloadTick(t => t + 1)}>
-            <Icon name="refreshCw" size={14} />
-            <span>Tải lại</span>
-          </Button>
-          <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/asm/suppliers')}>
-            Đối tác cung ứng
-          </Button>
-          <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => navigate('/asm/placements')}>
-            Bố trí dịch vụ
-          </Button>
+      <DashboardHeader
+        title="Chương trình và dịch vụ"
+        subtitle={
+          actionableTotal !== null
+            ? `${actionableTotal} chuyến đang chuẩn bị hoặc vận hành${supplierSummary ? ` · ${supplierSummary.activeSuppliers} đối tác đang hoạt động` : ''}`
+            : 'Điều phối dịch vụ, đối tác cung ứng và mức độ sử dụng theo chuyến'
+        }
+        meta={activeCounts ? {
+          dateBasis: null,
+          from: null,
+          to: null,
+          timezone: 'Asia/Ho_Chi_Minh',
+          currency: null,
+          asOf: activeCounts.loadedAtIso,
+          dataCompleteness: 'COMPLETE',
+          metricSemantics: null,
+        } : null}
+        loading={loading}
+        onReload={() => {
+          setReloadTick(t => t + 1)
+          setDetailReloadTick(t => t + 1)
+        }}
+        primaryAction={
           <Button type="button" tone="primary" autoWidth onClick={() => navigate('/asm/cruises')}>
-            Danh sách chuyến phụ trách
+            <span>Chuyến phụ trách</span>
+            <Icon name="chevronRight" size={16} />
           </Button>
-        </div>
-      </div>
+        }
+      />
 
-      <section className={styles.filterBar} aria-label="Tìm kiếm và lọc chuyến phụ trách">
-        <DashboardFilterFields label="Tìm kiếm và lọc chuyến" grid={styles.filterGrid4}>
-          <div className={styles.filterField}>
-            <label htmlFor="asm-q" className={styles.filterLabel}>Tìm theo mã hoặc tên chuyến</label>
-            <input
-              id="asm-q"
-              type="search"
-              maxLength={100}
-              className={styles.filterControl}
-              placeholder="Nhập mã chuyến, tên hải trình…"
-              value={q}
-              onChange={e => setQ(e.target.value)}
-            />
-          </div>
-          <div className={styles.filterField}>
-            <label htmlFor="asm-status" className={styles.filterLabel}>Trạng thái chuyến</label>
-            <select
-              id="asm-status"
-              className={styles.filterControl}
-              value={statusFilter}
-              onChange={e => { setStatusFilter(e.target.value); setPageNum(0) }}
-            >
-              <option value="">Tất cả trạng thái</option>
-              <option value="IN_PROGRESS">Đang vận hành</option>
-              <option value="APPROVED">Đã phê duyệt</option>
-              <option value="PENDING_APPROVAL">Chờ phê duyệt</option>
-              <option value="DRAFT">Bản nháp</option>
-              <option value="COMPLETED">Đã hoàn thành</option>
-              <option value="CANCELLED">Đã hủy</option>
-            </select>
-          </div>
-          <div className={styles.filterField}>
-            <label htmlFor="asm-sale" className={styles.filterLabel}>Trạng thái mở bán</label>
-            <select
-              id="asm-sale"
-              className={styles.filterControl}
-              value={saleStateFilter}
-              onChange={e => { setSaleStateFilter(e.target.value); setPageNum(0) }}
-            >
-              <option value="">Tất cả trạng thái bán</option>
-              <option value="OPEN">Đang mở bán</option>
-              <option value="NOT_YET_OPEN">Chưa đến lúc mở bán</option>
-              <option value="SUSPENDED">Tạm dừng bán</option>
-              <option value="CLOSED">Đã đóng bán</option>
-            </select>
-          </div>
-          <div className={styles.filterField}>
-            <label htmlFor="asm-sort" className={styles.filterLabel}>Thứ tự ưu tiên</label>
-            <select
-              id="asm-sort"
-              className={styles.filterControl}
-              value={sortBy}
-              onChange={e => { setSortBy(e.target.value as 'ACTIONABLE' | 'DEPARTURE_ASC' | 'DEPARTURE_DESC'); setPageNum(0) }}
-            >
-              <option value="ACTIONABLE">Ưu tiên cần xử lý</option>
-              <option value="DEPARTURE_ASC">Khởi hành sớm nhất</option>
-              <option value="DEPARTURE_DESC">Khởi hành muộn nhất</option>
-            </select>
-          </div>
-        </DashboardFilterFields>
+      {supplierSummary && supplierAttentionCount > 0 && (
+        <PriorityAlertStrip
+          tone="warning"
+          title={`Hồ sơ đối tác cần xử lý: ${supplierSummary.draftSuppliers} đối tác bản nháp · ${supplierSummary.pendingContractCount} hợp đồng chờ`}
+          description={
+            supplierSummary.firstAttentionSupplierName
+              ? `Ưu tiên kiểm tra hồ sơ ${supplierSummary.firstAttentionSupplierName} để kích hoạt và gửi duyệt hợp đồng trước kỳ khai thác.`
+              : 'Rà soát đối tác chưa kích hoạt và hợp đồng chưa trình phê duyệt.'
+          }
+          primaryLabel="Mở đối tác cung ứng"
+          onPrimary={() =>
+            navigate(
+              supplierSummary.firstAttentionSupplierId
+                ? `/asm/suppliers/${supplierSummary.firstAttentionSupplierId}`
+                : '/asm/suppliers',
+            )
+          }
+        />
+      )}
 
-        {(q.trim() || statusFilter || saleStateFilter || sortBy !== 'ACTIONABLE') && (
-          <div className={styles.filterActiveRow}>
-            <div className={styles.filterChipList}>
-              {q.trim() && (
-                <button type="button" className={styles.filterChip} onClick={() => { setQ(''); setDebouncedQ(''); setPageNum(0) }}>
-                  <span>Từ khóa: "{q.trim()}"</span>
-                  <span aria-hidden="true">×</span>
-                </button>
-              )}
-              {statusFilter && (
-                <button type="button" className={styles.filterChip} onClick={() => { setStatusFilter(''); setPageNum(0) }}>
-                  <span>Trạng thái: {formatCruiseStatusLabel(statusFilter)}</span>
-                  <span aria-hidden="true">×</span>
-                </button>
-              )}
-              {saleStateFilter && (
-                <button type="button" className={styles.filterChip} onClick={() => { setSaleStateFilter(''); setPageNum(0) }}>
-                  <span>Mở bán: {formatSaleStateLabel(saleStateFilter)}</span>
-                  <span aria-hidden="true">×</span>
-                </button>
-              )}
-            </div>
-            <Button
-              type="button"
-              tone="secondary"
-              size="compact"
-              autoWidth
-              onClick={() => {
-                setQ('')
-                setDebouncedQ('')
-                setStatusFilter('')
-                setSaleStateFilter('')
-                setSortBy('ACTIONABLE')
-                setPageNum(0)
-              }}
-            >
-              Xóa bộ lọc
-            </Button>
-          </div>
-        )}
-      </section>
+      <KpiTileStrip entries={kpiEntries} layout="row4" ariaLabel="Chỉ số điều phối chương trình và dịch vụ" />
 
       {error && (
         <Notice tone="error" title="Chưa thể tải danh sách chuyến phụ trách">
@@ -342,120 +394,142 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
         </Notice>
       )}
 
-      {loading && !summaryPage ? (
-        <Loading label="Đang tải danh sách chuyến ưu tiên…" />
-      ) : summaryPage && (
-        <>
-          <div className={styles.pairGrid}>
-            <section className={styles.card} aria-label="Chuyến đang vận hành trên trang này">
-              <div className={styles.cardHeader}>
-                <div className={styles.cardTitleGroup}>
-                  <h2 className={styles.cardTitle}>Đang vận hành</h2>
-                  <p className={styles.cardSubtitle}>Chọn chuyến để xem xung đột giờ hoạt động và mức độ sử dụng dịch vụ</p>
-                </div>
-                <Badge label={`${partitioned.operating.length} trên trang này`} tone={partitioned.operating.length > 0 ? 'info' : 'neutral'} />
-              </div>
+      <div className={styles.masterDetailGrid}>
+        {/* Left Master Rail: compact, tabbed by real server status, zero dead whitespace */}
+        <section className={`${styles.card} ${styles.masterRailCard}`} aria-label="Danh sách chuyến ưu tiên">
+          <DashboardTabs<AsmRailTab>
+            flush
+            ariaLabel="Nhóm trạng thái chuyến phụ trách"
+            activeId={activeTab}
+            onChange={selectRailTab}
+            items={[
+              { id: 'IN_PROGRESS', label: 'Đang chạy', count: activeCounts?.operating },
+              { id: 'PENDING_APPROVAL', label: 'Chờ duyệt', count: activeCounts?.pending },
+              { id: 'APPROVED', label: 'Đã duyệt', count: activeCounts?.approved },
+              { id: 'ALL', label: 'Tất cả', count: activeTab === 'ALL' ? summaryPage?.total : undefined },
+            ]}
+          />
 
-              {partitioned.operating.length === 0 ? (
-                <div className={styles.cardBody}>
-                  <p className={styles.cardSubtitle}>Không có chuyến đang vận hành trên trang này.</p>
-                </div>
-              ) : (
-                <div className={styles.rowList}>
-                  {partitioned.operating.map(c => (
-                    <ActionRow
-                      key={c.id}
-                      eyebrow={`${c.code} · ${c.shipName}`}
-                      title={c.title}
-                      subtitle={`Đi ${formatVnShortDateTime(c.departureAt)} – Về ${formatVnShortDateTime(c.returnAt)}`}
-                      badgeLabel={selectedCruiseId === c.id ? 'Đang xem' : 'Đang vận hành'}
-                      badgeTone="info"
-                      highlight={selectedCruiseId === c.id}
-                      onClick={() => setSelectedCruiseId(c.id)}
-                    />
-                  ))}
-                </div>
-              )}
-            </section>
-
-            <section className={styles.card} aria-label="Lịch cần chuẩn bị trên trang này">
-              <div className={styles.cardHeader}>
-                <div className={styles.cardTitleGroup}>
-                  <h2 className={styles.cardTitle}>Lịch cần chuẩn bị</h2>
-                  <p className={styles.cardSubtitle}>Chuyến nháp, chờ duyệt và đã duyệt sắp khởi hành</p>
-                </div>
-                <Badge label={`${partitioned.preparing.length} trên trang này`} tone="neutral" />
-              </div>
-
-              {partitioned.preparing.length === 0 ? (
-                <div className={styles.cardBody}>
-                  <p className={styles.cardSubtitle}>Không có chuyến chuẩn bị nào trên trang này.</p>
-                </div>
-              ) : (
-                <div className={styles.rowList}>
-                  {partitioned.preparing.map(c => (
-                    <ActionRow
-                      key={c.id}
-                      eyebrow={`${c.code} · ${c.shipName}`}
-                      title={c.title}
-                      subtitle={`Khởi hành ${formatVnShortDateTime(c.departureAt)} · ${formatSaleStateLabel(c.saleState)}`}
-                      badgeLabel={formatCruiseStatusLabel(c.status)}
-                      badgeTone={cruiseStatusTone(c.status)}
-                      highlight={selectedCruiseId === c.id}
-                      onClick={() => setSelectedCruiseId(c.id)}
-                    />
-                  ))}
-                </div>
-              )}
-            </section>
+          <div className={styles.masterRailSearchWrap}>
+            <label htmlFor="asm-q" className={styles.srOnly}>Tìm theo mã hoặc tên chuyến</label>
+            <input
+              id="asm-q"
+              type="search"
+              maxLength={100}
+              className={styles.filterControlCompact}
+              placeholder="Tìm nhanh mã chuyến, tàu, hải trình…"
+              value={q}
+              onChange={e => setQ(e.target.value)}
+            />
           </div>
 
-          {partitioned.finished.length > 0 && (
-            <section className={styles.card} aria-label="Chuyến đã kết thúc hoặc bị hủy">
-              <div className={styles.cardHeader}>
-                <h2 className={styles.cardTitle}>Chuyến đã kết thúc hoặc bị hủy</h2>
-              </div>
-              <div className={styles.rowList}>
-                {partitioned.finished.map(c => (
+          {loading && !summaryPage ? (
+            <div className={styles.cardBody}>
+              <Loading label="Đang tải danh sách chuyến…" />
+            </div>
+          ) : summaryItems.length === 0 ? (
+            <div className={styles.cardBody}>
+              <Empty title="Không có chuyến trong nhóm này">
+                {q.trim() ? (
+                  <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => { setQ(''); setDebouncedQ(''); setPageNum(0) }}>
+                    Xóa từ khóa tìm kiếm
+                  </Button>
+                ) : activeTab !== 'ALL' ? (
+                  <Button type="button" tone="secondary" size="compact" autoWidth onClick={() => selectRailTab('ALL')}>
+                    Xem tất cả chuyến phụ trách
+                  </Button>
+                ) : (
+                  'Chưa có chuyến nào được phân công cho tài khoản này.'
+                )}
+              </Empty>
+            </div>
+          ) : (
+            <>
+              <div className={`${styles.rowList} ${styles.masterRailScroll}`}>
+                {summaryItems.map(c => (
                   <ActionRow
                     key={c.id}
+                    compact
+                    truncate
+                    selected={selectedCruiseId === c.id}
                     eyebrow={`${c.code} · ${c.shipName}`}
                     title={c.title}
-                    subtitle={`Khởi hành ${formatVnShortDateTime(c.departureAt)}`}
+                    subtitle={
+                      c.status === 'IN_PROGRESS'
+                        ? `${formatVnShortDateTime(c.departureAt)} → ${formatVnShortDateTime(c.returnAt)}`
+                        : `Khởi hành ${formatVnShortDateTime(c.departureAt)} · ${formatSaleStateLabel(c.saleState)}`
+                    }
                     badgeLabel={formatCruiseStatusLabel(c.status)}
                     badgeTone={cruiseStatusTone(c.status)}
-                    highlight={selectedCruiseId === c.id}
                     onClick={() => setSelectedCruiseId(c.id)}
                   />
                 ))}
               </div>
-            </section>
+
+              {summaryPage && summaryPage.total > summaryPage.size && (
+                <div className={styles.masterRailPager}>
+                  <span>
+                    Trang {currentPage + 1}/{totalPages} · {summaryPage.total} chuyến
+                  </span>
+                  <div className={styles.paginationActions}>
+                    <Button
+                      type="button"
+                      tone="secondary"
+                      size="compact"
+                      autoWidth
+                      disabled={loading || currentPage <= 0}
+                      onClick={() => setPageNum(Math.max(0, currentPage - 1))}
+                    >
+                      <Icon name="chevronLeft" size={14} />
+                      <span>Trước</span>
+                    </Button>
+                    <Button
+                      type="button"
+                      tone="secondary"
+                      size="compact"
+                      autoWidth
+                      disabled={loading || currentPage + 1 >= totalPages}
+                      onClick={() => setPageNum(currentPage + 1)}
+                    >
+                      <span>Sau</span>
+                      <Icon name="chevronRight" size={14} />
+                    </Button>
+                  </div>
+                </div>
+              )}
+            </>
           )}
+        </section>
 
-          <section className={styles.card} aria-label="Phân trang danh sách chuyến">
-            <PaginationControls
-              page={summaryPage.page}
-              size={summaryPage.size}
-              totalElements={summaryPage.total}
-              loading={loading}
-              onPageChange={nextPage => setPageNum(nextPage)}
-            />
-          </section>
-
-          {selectedCruise && (
-            <section className={styles.card} aria-label="Chi tiết điều phối chuyến đang chọn">
+        {/* Right Detail Workbench: immediately visible above the fold when clicking any cruise */}
+        <section className={styles.card} aria-label="Chi tiết điều phối chuyến đang chọn">
+          {!selectedCruise ? (
+            <div className={styles.cardBody}>
+              <Empty title="Chọn một chuyến ở cột bên trái">
+                Thông tin xung đột giờ hoạt động, danh sách dịch vụ đã bố trí và mức độ sử dụng sẽ hiển thị ngay tại đây.
+              </Empty>
+            </div>
+          ) : (
+            <>
               <div className={styles.cardHeader}>
                 <div className={styles.cardTitleGroup}>
-                  <h2 className={styles.cardTitle}>
-                    Điều phối chương trình · {selectedCruise.code} ({selectedCruise.shipName})
-                  </h2>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: 8 }}>
+                    <h2 className={styles.cardTitle}>
+                      {selectedCruise.code} · {selectedCruise.shipName}
+                    </h2>
+                    <Badge
+                      label={formatCruiseStatusLabel(selectedCruise.status)}
+                      tone={cruiseStatusTone(selectedCruise.status)}
+                    />
+                  </div>
                   <p className={styles.cardSubtitle}>
                     {selectedCruise.title} · {formatVnShortDateTime(selectedCruise.departureAt)} – {formatVnShortDateTime(selectedCruise.returnAt)}
                   </p>
                 </div>
                 <div className={styles.headerControls}>
                   <Button type="button" tone="primary" size="compact" autoWidth onClick={() => navigate(`/asm/cruises/${selectedCruise.id}`)}>
-                    Mở hồ sơ chuyến
+                    <span>Mở hồ sơ chuyến</span>
+                    <Icon name="chevronRight" size={14} />
                   </Button>
                 </div>
               </div>
@@ -474,158 +548,207 @@ export function ActivityServiceOverviewView({ actorId, ports }: { actorId: strin
 
                 {!detailLoading && detailBundle && detailBundle.cruiseId === selectedCruise.id && (() => {
                   const activeWarnings = detailBundle.timeline?.affectedActivities.filter(isActiveActivityImpactWarning) ?? []
+                  const isLiveOrDone = selectedCruise.status === 'IN_PROGRESS' || selectedCruise.status === 'COMPLETED'
                   return (
-                  <>
-                    {activeWarnings.length > 0 && (
-                      <div style={{ display: 'grid', gap: 10 }}>
-                        <h3 className={styles.drawerSectionTitle}>Xung đột giờ hoạt động với lịch cảng</h3>
-                        <DataTable
-                          label="Cảnh báo xung đột giờ hoạt động"
-                          compact
-                          headers={['Hoạt động', 'Khung giờ hoạt động', 'Thời gian tàu ở cảng (hiệu lực)', 'Ảnh hưởng']}
-                        >
-                          {activeWarnings.map((w, idx) => {
-                            const stopInfo = w.stopId ? stopById.get(w.stopId) : null
-                            return (
-                              <tr key={w.windowId ?? `${w.offeringName}-${idx}`}>
-                                <td><strong>{w.offeringName}</strong></td>
-                                <td>
-                                  {formatVnShortDateTime(w.plannedStartsAt)} – {formatVnShortDateTime(w.plannedEndsAt)}
-                                </td>
-                                <td>
-                                  {stopInfo
-                                    ? `${stopInfo.label}: ${formatVnShortDateTime(stopInfo.arr)} – ${formatVnShortDateTime(stopInfo.dep)}`
-                                    : 'Kiểm tra lịch điểm dừng trong hồ sơ chuyến'}
-                                </td>
-                                <td>{w.impactReason || 'Khung giờ hoạt động lệch thời gian tàu lưu tại cảng.'}</td>
-                              </tr>
-                            )
-                          })}
-                        </DataTable>
-                      </div>
-                    )}
-
-                    {(selectedCruise.status === 'DRAFT' || selectedCruise.status === 'PENDING_APPROVAL' || selectedCruise.status === 'APPROVED') && (
-                      <div style={{ display: 'grid', gap: 8, marginBottom: 14 }}>
-                        <h3 className={styles.drawerSectionTitle}>
-                          Chuẩn bị chương trình dịch vụ ({detailBundle.offerings.length} dịch vụ đã bố trí)
-                        </h3>
-                        {detailBundle.offerings.length === 0 ? (
-                          <Notice tone="info" title="Chưa bố trí dịch vụ / hoạt động nào cho chuyến này">
-                            Mở hồ sơ chuyến để bố trí dịch vụ trên tàu, xác nhận hoạt động bờ và thiết lập khung phục vụ trước khi trình duyệt.
+                    <>
+                      {activeWarnings.length > 0 && (
+                        <div style={{ display: 'grid', gap: 10 }}>
+                          <Notice tone="warning" title={`${activeWarnings.length} hoạt động xung đột giờ với lịch cảng`}>
+                            Cần điều chỉnh khung giờ phục vụ hoặc phối hợp với Quản lý vận hành trong hồ sơ chuyến.
                           </Notice>
-                        ) : (
-                          <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
-                            {detailBundle.offerings.slice(0, 8).map(off => (
-                              <Badge key={off.id} label={off.offeringName} tone="info" />
-                            ))}
-                            {detailBundle.offerings.length > 8 && (
-                              <Badge label={`+${detailBundle.offerings.length - 8} mục khác`} tone="neutral" />
-                            )}
-                          </div>
-                        )}
-                      </div>
-                    )}
-
-                    <div>
-                      <h3 className={styles.drawerSectionTitle}>Mức độ sử dụng dịch vụ trên chuyến</h3>
-                      {detailBundle.usageFailed ? (
-                        <p className={styles.cardSubtitle} style={{ marginTop: 6 }}>
-                          Chưa thể xác định mức sử dụng. Hãy tải lại chi tiết.
-                        </p>
-                      ) : detailBundle.usageMetrics.length === 0 ? (
-                        <p className={styles.cardSubtitle} style={{ marginTop: 6 }}>
-                          {selectedCruise.status === 'IN_PROGRESS' || selectedCruise.status === 'COMPLETED'
-                            ? 'Chưa có số liệu sử dụng dịch vụ ghi nhận cho chuyến này.'
-                            : 'Số liệu sử dụng dịch vụ sẽ hiển thị khi chuyến bước vào giai đoạn vận hành.'}
-                        </p>
-                      ) : (
-                        <div style={{ display: 'grid', gap: 14, marginTop: 8 }}>
-                          <GroupedHorizontalBarChart
-                            title={`So sánh khách có quyền và đã sử dụng · ${selectedCruise.code}`}
-                            subtitle="Thanh trên là tổng khách có quyền dùng; thanh dưới là số khách thực tế đã sử dụng (riêng cho chuyến đang chọn)"
-                            unit="Đơn vị: hành khách"
-                            ariaLabel={`Biểu đồ cột nhóm khách có quyền và đã sử dụng dịch vụ trên chuyến ${selectedCruise.code}`}
-                            initialLimit={6}
-                            formatScaleTick={v => `${v} khách`}
-                            summaryInsight={
-                              detailBundle.usageMetrics.length > 0
-                                ? `Chuyến ${selectedCruise.code} có ${detailBundle.usageMetrics.length} dịch vụ được theo dõi: ${detailBundle.usageMetrics.map(m => `${m.offeringName} (${formatPercent(m.utilizationPercent)})`).join(' · ')}.`
-                                : undefined
-                            }
-                            series={[
-                              { id: 'eligible', label: 'Khách có quyền', tone: 'navy' },
-                              { id: 'served', label: 'Khách đã dùng', tone: 'teal' },
-                            ]}
-                            groups={detailBundle.usageMetrics.map(m => ({
-                              id: m.cruiseOfferingId,
-                              label: m.offeringName,
-                              ratioLabel: `Đã dùng ${formatPercent(m.utilizationPercent)} · ${m.usageEventCount} lượt`,
-                              values: [
-                                { seriesId: 'eligible', value: m.eligiblePassengers, formattedValue: `${m.eligiblePassengers} khách` },
-                                { seriesId: 'served', value: m.distinctServedPassengers, formattedValue: `${m.distinctServedPassengers} khách` },
-                              ],
-                              detail: `Tỷ lệ dùng ${formatPercent(m.utilizationPercent)} · Tổng ${m.usageEventCount} lượt sử dụng`,
-                            }))}
-                            onSelectGroup={grp => {
-                              const metric = detailBundle.usageMetrics.find(x => x.cruiseOfferingId === grp.id)
-                              const supId = metric?.supplierId ?? supplierIdByOfferingId.get(grp.id) ?? null
-                              if (supId) navigate(`/asm/suppliers/${supId}`)
-                            }}
-                          />
-
                           <DataTable
-                            label="Sử dụng dịch vụ theo quyền lợi"
-                            numericColumns={[1, 3, 4]}
+                            label="Cảnh báo xung đột giờ hoạt động"
                             compact
-                            headers={['Dịch vụ & đối tác', 'Khách có quyền', 'Khách đã dùng', 'Lượt sử dụng', 'Tỷ lệ dùng']}
+                            headers={['Hoạt động', 'Khung giờ', 'Giờ tàu ở cảng', 'Ảnh hưởng']}
                           >
-                            {detailBundle.usageMetrics.map(m => {
-                              const supId = m.supplierId ?? supplierIdByOfferingId.get(m.cruiseOfferingId) ?? null
+                            {activeWarnings.map((w, idx) => {
+                              const stopInfo = w.stopId ? stopById.get(w.stopId) : null
                               return (
-                                <tr key={m.cruiseOfferingId}>
+                                <tr key={w.windowId ?? `${w.offeringName}-${idx}`}>
+                                  <td><strong>{w.offeringName}</strong></td>
                                   <td>
-                                    <div className={styles.tableCellStack}>
-                                      <strong>{m.offeringName}</strong>
-                                      {supId && (
-                                        <button
-                                          type="button"
-                                          className={styles.inlineLinkBtn}
-                                          onClick={() => navigate(`/asm/suppliers/${supId}`)}
-                                        >
-                                          Xem hồ sơ đối tác
-                                        </button>
-                                      )}
-                                    </div>
+                                    {formatVnShortDateTime(w.plannedStartsAt)} – {formatVnShortDateTime(w.plannedEndsAt)}
                                   </td>
-                                  <td className={styles.numericCell}>{m.eligiblePassengers} khách</td>
                                   <td>
-                                    <div style={{ minWidth: 120 }}>
-                                      <ProgressRow
-                                        label="Đã dùng"
-                                        valueText={`${m.distinctServedPassengers} / ${m.eligiblePassengers}`}
-                                        current={m.distinctServedPassengers}
-                                        total={Math.max(m.eligiblePassengers, 1)}
-                                      />
-                                    </div>
+                                    {stopInfo
+                                      ? `${stopInfo.label}: ${formatVnShortDateTime(stopInfo.arr)} – ${formatVnShortDateTime(stopInfo.dep)}`
+                                      : 'Xem trong hồ sơ chuyến'}
                                   </td>
-                                  <td className={styles.numericCell}>{m.usageEventCount} lượt</td>
-                                  <td className={styles.numericCell}>{formatPercent(m.utilizationPercent)}</td>
+                                  <td>{w.impactReason || 'Khung giờ hoạt động lệch thời gian tàu lưu tại cảng.'}</td>
                                 </tr>
                               )
                             })}
                           </DataTable>
                         </div>
                       )}
-                    </div>
-                  </>
+
+                      {!isLiveOrDone && (
+                        <div style={{ display: 'grid', gap: 10 }}>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                            <h3 className={styles.drawerSectionTitle} style={{ margin: 0 }}>
+                              Dịch vụ &amp; hoạt động đã bố trí ({detailBundle.offerings.length})
+                            </h3>
+                            <span className={styles.tableCellSub}>{formatSaleStateLabel(selectedCruise.saleState)}</span>
+                          </div>
+                          {detailBundle.offerings.length === 0 ? (
+                            <Notice tone="warning" title="Chưa bố trí dịch vụ / hoạt động nào cho chuyến này">
+                              <p style={{ margin: '0 0 10px' }}>
+                                Mở hồ sơ chuyến để bố trí dịch vụ trên tàu, kiểm tra xác nhận tour bờ và thiết lập gói phục vụ trước khi trình duyệt.
+                              </p>
+                              <Button
+                                type="button"
+                                tone="primary"
+                                size="compact"
+                                autoWidth
+                                onClick={() => navigate(`/asm/cruises/${selectedCruise.id}`)}
+                              >
+                                Cấu hình dịch vụ &amp; gói ngay
+                              </Button>
+                            </Notice>
+                          ) : (
+                            <DataTable
+                              label="Danh sách dịch vụ và hoạt động đã bố trí trên chuyến"
+                              compact
+                              headers={['Dịch vụ / Hoạt động', 'Nguồn cung ứng']}
+                            >
+                              {detailBundle.offerings.slice(0, 10).map(off => (
+                                <tr key={off.id}>
+                                  <td><strong>{off.offeringName}</strong></td>
+                                  <td>
+                                    {off.supplierId ? (
+                                      <button
+                                        type="button"
+                                        className={styles.inlineLinkBtn}
+                                        onClick={() => navigate(`/asm/suppliers/${off.supplierId}`)}
+                                      >
+                                        <span>Xem hồ sơ đối tác</span>
+                                        <Icon name="chevronRight" size={14} />
+                                      </button>
+                                    ) : (
+                                      <span className={styles.tableCellSub}>Hoạt động bao gồm của tàu</span>
+                                    )}
+                                  </td>
+                                </tr>
+                              ))}
+                            </DataTable>
+                          )}
+                          {detailBundle.offerings.length > 10 && (
+                            <p className={styles.cardSubtitle} style={{ margin: 0 }}>
+                              Đang hiển thị 10/{detailBundle.offerings.length} mục đầu tiên. Mở hồ sơ chuyến để xem toàn bộ.
+                            </p>
+                          )}
+                        </div>
+                      )}
+
+                      {isLiveOrDone && (
+                        <div style={{ display: 'grid', gap: 10 }}>
+                          <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                            <h3 className={styles.drawerSectionTitle} style={{ margin: 0 }}>
+                              Mức độ sử dụng dịch vụ trên chuyến
+                            </h3>
+                            {detailBundle.usageMetrics.length > 0 && (
+                              <ViewToggle<AsmUsageViewMode>
+                                ariaLabel="Chế độ hiển thị mức sử dụng dịch vụ"
+                                activeId={usageViewMode}
+                                onChange={setUsageViewMode}
+                                items={[
+                                  { id: 'TABLE', label: 'Bảng chi tiết' },
+                                  { id: 'CHART', label: 'Biểu đồ' },
+                                ]}
+                              />
+                            )}
+                          </div>
+
+                          {detailBundle.usageFailed ? (
+                            <p className={styles.cardSubtitle}>
+                              Chưa thể xác định mức sử dụng. Hãy bấm Tải lại để đối chiếu.
+                            </p>
+                          ) : detailBundle.usageMetrics.length === 0 ? (
+                            <p className={styles.cardSubtitle}>
+                              Chưa có số liệu sử dụng dịch vụ ghi nhận cho chuyến này.
+                            </p>
+                          ) : usageViewMode === 'CHART' ? (
+                            <GroupedHorizontalBarChart
+                              hideHeader
+                              hideInsight
+                              title={`So sánh khách có quyền và đã sử dụng · ${selectedCruise.code}`}
+                              unit="Đơn vị: hành khách"
+                              ariaLabel={`Biểu đồ cột nhóm khách có quyền và đã sử dụng dịch vụ trên chuyến ${selectedCruise.code}`}
+                              initialLimit={8}
+                              formatScaleTick={v => `${v} khách`}
+                              series={[
+                                { id: 'eligible', label: 'Khách có quyền', tone: 'navy' },
+                                { id: 'served', label: 'Khách đã dùng', tone: 'teal' },
+                              ]}
+                              groups={detailBundle.usageMetrics.map(m => ({
+                                id: m.cruiseOfferingId,
+                                label: m.offeringName,
+                                ratioLabel: `${formatPercent(m.utilizationPercent)} · ${m.usageEventCount} lượt`,
+                                values: [
+                                  { seriesId: 'eligible', value: m.eligiblePassengers, formattedValue: `${m.eligiblePassengers} khách` },
+                                  { seriesId: 'served', value: m.distinctServedPassengers, formattedValue: `${m.distinctServedPassengers} khách` },
+                                ],
+                                detail: `Tỷ lệ dùng ${formatPercent(m.utilizationPercent)} · Tổng ${m.usageEventCount} lượt sử dụng`,
+                              }))}
+                              onSelectGroup={grp => {
+                                const metric = detailBundle.usageMetrics.find(x => x.cruiseOfferingId === grp.id)
+                                const supId = metric?.supplierId ?? supplierIdByOfferingId.get(grp.id) ?? null
+                                if (supId) navigate(`/asm/suppliers/${supId}`)
+                              }}
+                            />
+                          ) : (
+                            <DataTable
+                              label="Sử dụng dịch vụ theo quyền lợi"
+                              numericColumns={[1, 3, 4]}
+                              compact
+                              headers={['Dịch vụ & đối tác', 'Có quyền', 'Đã dùng', 'Lượt', 'Tỷ lệ']}
+                            >
+                              {detailBundle.usageMetrics.map(m => {
+                                const supId = m.supplierId ?? supplierIdByOfferingId.get(m.cruiseOfferingId) ?? null
+                                return (
+                                  <tr key={m.cruiseOfferingId}>
+                                    <td>
+                                      <div className={styles.tableCellStack}>
+                                        <strong>{m.offeringName}</strong>
+                                        {supId && (
+                                          <button
+                                            type="button"
+                                            className={styles.inlineLinkBtn}
+                                            onClick={() => navigate(`/asm/suppliers/${supId}`)}
+                                          >
+                                            Hồ sơ đối tác
+                                          </button>
+                                        )}
+                                      </div>
+                                    </td>
+                                    <td className={styles.numericCell}>{m.eligiblePassengers} khách</td>
+                                    <td>
+                                      <div style={{ minWidth: 112 }}>
+                                        <ProgressRow
+                                          label="Đã dùng"
+                                          valueText={`${m.distinctServedPassengers}/${m.eligiblePassengers}`}
+                                          current={m.distinctServedPassengers}
+                                          total={Math.max(m.eligiblePassengers, 1)}
+                                        />
+                                      </div>
+                                    </td>
+                                    <td className={styles.numericCell}>{m.usageEventCount}</td>
+                                    <td className={styles.numericCell}><strong>{formatPercent(m.utilizationPercent)}</strong></td>
+                                  </tr>
+                                )
+                              })}
+                            </DataTable>
+                          )}
+                        </div>
+                      )}
+                    </>
                   )
                 })()}
               </div>
-            </section>
+            </>
           )}
-        </>
-      )}
+        </section>
+      </div>
     </div>
   )
 }
